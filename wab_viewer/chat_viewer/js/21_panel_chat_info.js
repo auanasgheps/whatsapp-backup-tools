@@ -43,12 +43,10 @@
     const wrap = document.createElement('span');
     wrap.className = 'chat-info-copy-wrap';
     const txt = document.createElement('span');
-    txt.className = extraClass || '';
+    if (extraClass) txt.className = extraClass;
     txt.textContent = displayText;
     wrap.appendChild(txt);
-    if (copyText) {
-      wrap.appendChild(_makeCopyBtn(copyText, ariaLabel));
-    }
+    if (copyText) wrap.appendChild(_makeCopyBtn(copyText, ariaLabel));
     return wrap;
   }
 
@@ -208,12 +206,6 @@
       );
     }
 
-    if (info.jid) {
-      overviewCard.appendChild(
-        _infoRow(t('chat_info.whatsapp_id'), _makeCopyableValue(info.jid, info.jid, t('common.copy_jid'), 'chat-info-mono chat-info-jid-text')).row
-      );
-    }
-
     if (currentChat.type === 'group' && info.created_ts) {
       overviewCard.appendChild(_infoRow(t('chat_info.group_created'), fmtTs(info.created_ts)).row);
       if (info.creator_number || info.creator_name) {
@@ -353,8 +345,12 @@
           btn.appendChild(metaWrap);
           btn.appendChild(chev);
           btn.addEventListener('click', () => {
+            const targetId = String(g.id);
+            const match = (allChats || []).find(c => String(c.id) === targetId && c.type === 'group')
+              || { id: targetId, type: 'group', display_name: g.display_name || '' };
+            const itemEl = typeof _findChatListItem === 'function' ? _findChatListItem(match.id, match.type) : null;
             closeChatInfo();
-            selectChat(g.id, 'group');
+            selectChat(match, itemEl);
           });
           return btn;
         };
@@ -380,10 +376,34 @@
       const SHOW = 10;
       const membersCard = document.createElement('div');
       membersCard.className = 'chat-info-card';
+
+      const membersHeaderRow = document.createElement('div');
+      membersHeaderRow.className = 'chat-info-card-title-row';
       const membersTitle = document.createElement('div');
       membersTitle.className = 'chat-info-card-title';
       membersTitle.textContent = t('chat_info.members_header', { count: info.members.length });
-      membersCard.appendChild(membersTitle);
+      membersHeaderRow.appendChild(membersTitle);
+
+      const searchToggleBtn = document.createElement('button');
+      searchToggleBtn.type = 'button';
+      searchToggleBtn.className = 'chat-info-member-search-btn';
+      searchToggleBtn.title = t('chat_info.search_members_placeholder');
+      searchToggleBtn.setAttribute('aria-label', t('chat_info.search_members_placeholder'));
+      searchToggleBtn.setAttribute('aria-expanded', 'false');
+      searchToggleBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
+      membersHeaderRow.appendChild(searchToggleBtn);
+      membersCard.appendChild(membersHeaderRow);
+
+      const searchWrap = document.createElement('div');
+      searchWrap.className = 'chat-info-member-search-wrap';
+      searchWrap.style.display = 'none';
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'chat-info-member-search-input';
+      searchInput.placeholder = t('chat_info.search_members_placeholder');
+      searchInput.autocomplete = 'off';
+      searchWrap.appendChild(searchInput);
+      membersCard.appendChild(searchWrap);
 
       const membersWrap = document.createElement('div');
       membersWrap.className = 'chat-info-members';
@@ -405,7 +425,12 @@
           copyMemberBtn.classList.add('chat-info-member-copy');
           right.appendChild(copyMemberBtn);
         }
-        if (m.is_creator) {
+        if (m.is_creator && m.is_admin) {
+          const pill = document.createElement('span');
+          pill.className = 'chat-info-role-pill is-creator';
+          pill.textContent = t('chat_info.role_creator_admin');
+          right.appendChild(pill);
+        } else if (m.is_creator) {
           const pill = document.createElement('span');
           pill.className = 'chat-info-role-pill is-creator';
           pill.textContent = t('chat_info.role_creator');
@@ -421,19 +446,76 @@
         }
         return el;
       };
-      info.members.slice(0, SHOW).forEach(m => membersWrap.appendChild(renderMember(m)));
-      if (info.members.length > SHOW) {
-        const more = document.createElement('button');
-        more.className = 'chat-info-link';
-        more.style.marginTop = '6px';
-        const remaining = info.members.length - SHOW;
-        more.textContent = t('chat_info.more_members', { count: remaining });
-        more.addEventListener('click', () => {
-          info.members.slice(SHOW).forEach(m => membersWrap.insertBefore(renderMember(m), more));
-          more.remove();
-        });
-        membersWrap.appendChild(more);
-      }
+
+      let isMembersExpanded = false;
+      const renderMemberList = query => {
+        membersWrap.innerHTML = '';
+        const q = (query || '').trim().toLowerCase();
+        if (q) {
+          const filtered = info.members.filter(m =>
+            (m.name || '').toLowerCase().includes(q) || (m.number || '').toLowerCase().includes(q)
+          );
+          if (filtered.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'chat-info-member-empty';
+            empty.textContent = t('chat_info.no_matching_members');
+            membersWrap.appendChild(empty);
+            return;
+          }
+          filtered.forEach(m => membersWrap.appendChild(renderMember(m)));
+          return;
+        }
+        const visibleMembers = isMembersExpanded ? info.members : info.members.slice(0, SHOW);
+        visibleMembers.forEach(m => membersWrap.appendChild(renderMember(m)));
+        if (info.members.length > SHOW) {
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = 'chat-info-link';
+          toggleBtn.style.marginTop = '6px';
+          toggleBtn.textContent = isMembersExpanded
+            ? t('chat_info.show_less')
+            : t('chat_info.more_members', { count: info.members.length - SHOW });
+          toggleBtn.addEventListener('click', () => {
+            isMembersExpanded = !isMembersExpanded;
+            renderMemberList('');
+          });
+          membersWrap.appendChild(toggleBtn);
+        }
+      };
+
+      searchToggleBtn.addEventListener('click', () => {
+        const isOpen = searchWrap.style.display === 'block';
+        if (isOpen) {
+          searchWrap.style.display = 'none';
+          searchToggleBtn.classList.remove('active');
+          searchToggleBtn.setAttribute('aria-expanded', 'false');
+          searchInput.value = '';
+          renderMemberList('');
+        } else {
+          searchWrap.style.display = 'block';
+          searchToggleBtn.classList.add('active');
+          searchToggleBtn.setAttribute('aria-expanded', 'true');
+          searchInput.focus();
+        }
+      });
+
+      searchInput.addEventListener('input', () => {
+        renderMemberList(searchInput.value);
+      });
+
+      searchInput.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          searchWrap.style.display = 'none';
+          searchToggleBtn.classList.remove('active');
+          searchToggleBtn.setAttribute('aria-expanded', 'false');
+          searchInput.value = '';
+          renderMemberList('');
+          searchToggleBtn.focus();
+        }
+      });
+
+      renderMemberList('');
       membersCard.appendChild(membersWrap);
       details.appendChild(membersCard);
     }

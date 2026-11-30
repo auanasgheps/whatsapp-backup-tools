@@ -2644,7 +2644,7 @@ class TestLidAndContactResolution:
             CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0, sender_jid_row_id INTEGER, timestamp INTEGER, text_data TEXT, message_type INTEGER DEFAULT 0);
             CREATE TABLE message_media (_id INTEGER PRIMARY KEY, message_row_id INTEGER, file_path TEXT, media_name TEXT);
             CREATE TABLE message_quoted (_id INTEGER PRIMARY KEY, message_row_id INTEGER, text_data TEXT, from_me INTEGER, sender_jid_row_id INTEGER, timestamp INTEGER);
-            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, admin INTEGER DEFAULT 0);
+            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, rank INTEGER DEFAULT 0);
 
             INSERT INTO jid VALUES (1, 'grp100', 'g.us', 'grp100@g.us');
             INSERT INTO jid VALUES (2, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
@@ -2802,7 +2802,7 @@ class TestLidAndContactResolution:
             CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0, sender_jid_row_id INTEGER, timestamp INTEGER, text_data TEXT, message_type INTEGER DEFAULT 0);
             CREATE TABLE message_media (_id INTEGER PRIMARY KEY, message_row_id INTEGER, file_path TEXT);
             CREATE TABLE message_quoted (_id INTEGER PRIMARY KEY, message_row_id INTEGER, text_data TEXT);
-            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, admin INTEGER DEFAULT 0);
+            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, rank INTEGER DEFAULT 0);
 
             INSERT INTO jid VALUES (1, '15550111', 's.whatsapp.net', '15550111@s.whatsapp.net');
             INSERT INTO jid VALUES (2, '103000000000011', 'lid', '103000000000011@lid');

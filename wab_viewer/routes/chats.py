@@ -1287,7 +1287,6 @@ def api_chat_info():
                             for m in members:
                                 if m.get("number") and m["number"] == creator_number:
                                     m["is_creator"] = True
-                                    m["is_admin"] = True
                             members.sort(
                                 key=lambda m: (
                                     not m.get("is_creator"),
@@ -1527,7 +1526,6 @@ def api_chat_info():
                         for m in members:
                             if m.get("number") and m["number"] == creator_number:
                                 m["is_creator"] = True
-                                m["is_admin"] = True
                         members.sort(
                             key=lambda m: (
                                 not m.get("is_creator"),
