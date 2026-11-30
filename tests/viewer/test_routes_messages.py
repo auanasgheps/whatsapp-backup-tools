@@ -276,6 +276,8 @@ class TestRecentMessagesRouting:
             "live_location_share_duration",
             "is_starred",
             "is_pinned",
+            "is_forwarded",
+            "is_frequently_forwarded",
             "is_video_note",
             "is_voice_note",
             "waveform",

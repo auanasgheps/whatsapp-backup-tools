@@ -64,6 +64,8 @@ def _query_preserved_messages(
         d["is_edited"] = int(d.get("is_edited") or 0)
         d["is_starred"] = int(d.get("is_starred") or 0)
         d["is_pinned"] = int(d.get("is_pinned") or 0)
+        d["is_forwarded"] = int(d.get("is_forwarded") or 0)
+        d["is_frequently_forwarded"] = int(d.get("is_frequently_forwarded") or 0)
         d["quoted_msg_id"] = None
         path_check = (d.get("archive_path") or d.get("original_path") or "").lower()
         d["is_voice_note"] = (

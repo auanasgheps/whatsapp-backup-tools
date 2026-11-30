@@ -117,6 +117,10 @@ class SchemaCapabilities:
     has_msg_sys_biz_state: bool = False
     has_cs_unread: bool = False
     has_cs_last_msg_text: bool = False
+    has_msg_origination_flags: bool = False
+    has_message_forwarded: bool = False
+    has_mf_forward_score: bool = False
+    has_ios_zflags: bool = False
 
 
 @dataclass(frozen=True)

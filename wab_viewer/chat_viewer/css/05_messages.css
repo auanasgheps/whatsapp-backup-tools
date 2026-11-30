@@ -31,6 +31,7 @@
     .msg-bubble.has-media .msg-caption,
     .msg-bubble.has-media .msg-quote,
     .msg-bubble.has-media .msg-sender,
+    .msg-bubble.has-media .msg-forwarded,
     .msg-bubble.has-media .msg-meta {
       contain: inline-size;
       min-width: 0;
@@ -54,6 +55,19 @@
       background: var(--bubble-in);
       color: var(--bubble-in-text);
       border-bottom-left-radius: 2px;
+    }
+    .msg-forwarded {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11.5px;
+      font-style: italic;
+      color: var(--bubble-meta);
+      margin-bottom: 3px;
+      user-select: none;
+    }
+    .msg-forwarded svg {
+      flex-shrink: 0;
     }
 
     .sender-color-0 { --sender-color: var(--sender-color-0); }

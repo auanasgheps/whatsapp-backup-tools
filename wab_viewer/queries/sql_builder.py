@@ -418,6 +418,8 @@ _DEFAULT_IOS_SELECT = f"""
         CASE WHEN (m.ZMESSAGETYPE IN (3, 53) AND (mi.ZMEDIAORIGIN = 1 OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus')) THEN 1 ELSE 0 END AS is_voice_note,
         {ios_starred_expr}                                           AS is_starred,
         {ios_pinned_expr}                                            AS is_pinned,
+        0                                                            AS is_forwarded,
+        0                                                            AS is_frequently_forwarded,
         m.ZMESSAGETYPE                                               AS raw_msg_type,
         0                                                            AS group_event_type,
         gm.ZMEMBERJID                                                AS member_jid,
@@ -620,6 +622,10 @@ def detect_schema_capabilities(
     has_cs_last_msg_text = False
     has_cs_ident = False
     has_cs_last_msg_date = False
+    has_msg_origination_flags = False
+    has_message_forwarded = False
+    has_mf_forward_score = False
+    has_ios_zflags = False
     if wa_db_path is not None:
         with contextlib.closing(sqlite3.connect(str(wa_db_path))) as _tmp_wa:
             _wa_tables = {
@@ -767,6 +773,14 @@ def detect_schema_capabilities(
             )
             has_ios_group_event = "ZGROUPEVENTTYPE" in _zwa_cols
             has_ios_stanza_id = "ZSTANZAID" in _zwa_cols
+            has_ios_zflags = "ZFLAGS" in _zwa_cols
+            has_message_forwarded = "message_forwarded" in _wa_tables
+            _mf_cols = (
+                {r[1] for r in _tmp_wa.execute("PRAGMA table_info(message_forwarded)").fetchall()}
+                if has_message_forwarded
+                else set()
+            )
+            has_mf_forward_score = "forward_score" in _mf_cols
             _chat_cols = (
                 {r[1] for r in _tmp_wa.execute("PRAGMA table_info(chat)").fetchall()}
                 if "chat" in _wa_tables
@@ -796,6 +810,9 @@ def detect_schema_capabilities(
     has_ios_sort = "ZSORT" in _zwa_cols if wa_db_path is not None else False
     has_ios_starred = "ZSTARRED" in _zwa_cols if wa_db_path is not None else False
     has_msg_starred = "starred" in _msg_cols if wa_db_path is not None else False
+    has_msg_origination_flags = (
+        "origination_flags" in _msg_cols if wa_db_path is not None else False
+    )
     has_wa_zwamessage_parent = (
         ("ZWAMESSAGE" in _wa_tables and "ZPARENTMESSAGE" in _zwa_cols)
         if wa_db_path is not None
@@ -888,6 +905,10 @@ def detect_schema_capabilities(
         has_msg_sys_biz_state=has_msg_sys_biz_state,
         has_cs_unread=has_cs_unread,
         has_cs_last_msg_text=has_cs_last_msg_text,
+        has_msg_origination_flags=has_msg_origination_flags,
+        has_message_forwarded=has_message_forwarded if wa_db_path is not None else False,
+        has_mf_forward_score=has_mf_forward_score if wa_db_path is not None else False,
+        has_ios_zflags=has_ios_zflags if wa_db_path is not None else False,
     )
 
 
@@ -1067,6 +1088,11 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
             ios_filter_ts = base_ios_filter_ts
 
         ios_starred_expr = "COALESCE(m.ZSTARRED, 0)" if caps.has_ios_starred else "0"
+        ios_forwarded_expr = (
+            "CASE WHEN (COALESCE(m.ZFLAGS, 0) & 2) != 0 THEN 1 ELSE 0 END"
+            if caps.has_ios_zflags
+            else "0"
+        )
         ios_type66_cond = (
             "EXISTS ("
             "SELECT 1 FROM ZWAMESSAGE pin_m "
@@ -1208,6 +1234,8 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         CASE WHEN {ios_voice_cond} THEN 1 ELSE 0 END                  AS is_voice_note,
         {ios_starred_expr}                                           AS is_starred,
         {ios_pinned_expr}                                            AS is_pinned,
+        {ios_forwarded_expr}                                         AS is_forwarded,
+        0                                                            AS is_frequently_forwarded,
         m.ZMESSAGETYPE                                               AS raw_msg_type,
         {group_ev_col}                                               AS group_event_type,
         gm.ZMEMBERJID                                                AS member_jid,
@@ -1656,6 +1684,30 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     ad_join = (
         "    LEFT JOIN audio_data ad ON ad.message_row_id = m._id\n" if caps.has_audio_data else ""
     )
+    mf_join = (
+        "    LEFT JOIN message_forwarded mf ON mf.message_row_id = m._id\n"
+        if caps.has_message_forwarded
+        else ""
+    )
+    if caps.has_msg_origination_flags and caps.has_message_forwarded:
+        android_is_forwarded_expr = (
+            "CASE WHEN ((COALESCE(m.origination_flags, 0) & 1) != 0"
+            " OR mf.message_row_id IS NOT NULL) THEN 1 ELSE 0 END"
+        )
+    elif caps.has_msg_origination_flags:
+        android_is_forwarded_expr = (
+            "CASE WHEN (COALESCE(m.origination_flags, 0) & 1) != 0 THEN 1 ELSE 0 END"
+        )
+    elif caps.has_message_forwarded:
+        android_is_forwarded_expr = "CASE WHEN mf.message_row_id IS NOT NULL THEN 1 ELSE 0 END"
+    else:
+        android_is_forwarded_expr = "0"
+
+    android_is_freq_forwarded_expr = (
+        "CASE WHEN COALESCE(mf.forward_score, 0) >= 5 THEN 1 ELSE 0 END"
+        if (caps.has_message_forwarded and caps.has_mf_forward_score)
+        else "0"
+    )
 
     android_select = f"""
     SELECT
@@ -1737,6 +1789,8 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         CASE WHEN {android_voice_cond} THEN 1 ELSE 0 END              AS is_voice_note,
         {android_starred_expr}                                       AS is_starred,
         {android_pinned_expr}                                        AS is_pinned,
+        {android_is_forwarded_expr}                                  AS is_forwarded,
+        {android_is_freq_forwarded_expr}                             AS is_frequently_forwarded,
         m.message_type                                               AS raw_msg_type,
         {ms_col}                                                     AS action_type,
         ''                                                           AS participant_name,
@@ -1759,7 +1813,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         {android_waveform_col}                                       AS audio_waveform
     FROM message m
     LEFT JOIN message_media mm ON mm.message_row_id = m._id
-    {ad_join}{emd_join}{android_thumb_joins}{android_text_join}{android_loc_join}{mvom_join}    LEFT JOIN chat c ON c._id = m.chat_row_id
+    {ad_join}{mf_join}{emd_join}{android_thumb_joins}{android_text_join}{android_loc_join}{mvom_join}    LEFT JOIN chat c ON c._id = m.chat_row_id
     LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
     LEFT JOIN _jid_map_resolved jm_chat ON jm_chat.lid_row_id = c.jid_row_id
     LEFT JOIN jid j_chat_real ON j_chat_real._id = jm_chat.jid_row_id
