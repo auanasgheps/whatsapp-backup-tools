@@ -39,10 +39,13 @@ non-interactive container cannot answer.
 ```bash
 docker run -d --name wab-viewer \
   -p 5000:5000 \
-  -v /path/to/my-archive:/archive:ro \
+  -v /path/to/my-archive:/archive \
   ghcr.io/auanasgheps/whatsapp-backup-tools:latest \
   wab-viewer /archive --host 0.0.0.0 --port 5000 --no-browser
 ```
+
+> **Note:** Mount `/archive` read-write (do not add `:ro`). `wab-viewer` creates and updates
+> its search/preferences cache (`.wa_viewer.db`) and reactions cache inside the archive folder.
 
 Then open `http://<server>:5000`. To serve it behind a reverse proxy under a sub-path,
 add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
@@ -57,7 +60,7 @@ services:
     ports:
       - "5000:5000"
     volumes:
-      - /path/to/my-archive:/archive:ro
+      - /path/to/my-archive:/archive
     restart: unless-stopped
 
   archiver:
