@@ -273,6 +273,7 @@
     "open_gallery": "Mediengalerie öffnen →",
     "members_header": "Teilnehmer ({count})",
     "more_members": "+ {count} weitere…",
+    "show_less": "Weniger anzeigen",
     "top_senders": "Aktivste Absender",
     "disappearing_messages": "Selbstlöschende Nachrichten",
     "ephemeral_off": "Aus",
@@ -288,7 +289,10 @@
     "groups_in_common_count": "Gemeinsame Gruppen ({count})",
     "no_groups_in_common": "Keine gemeinsamen Gruppen",
     "role_creator": "Ersteller",
-    "role_admin": "Gruppenadmin"
+    "role_creator_admin": "Ersteller & Admin",
+    "role_admin": "Gruppenadmin",
+    "search_members_placeholder": "Mitglieder suchen…",
+    "no_matching_members": "Keine passenden Mitglieder"
   },
   "starred": {
     "title": "Mit Stern markierte",

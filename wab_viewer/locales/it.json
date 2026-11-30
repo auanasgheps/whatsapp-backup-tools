@@ -273,6 +273,7 @@
     "open_gallery": "Apri galleria media →",
     "members_header": "Partecipanti ({count})",
     "more_members": "+ altri {count}…",
+    "show_less": "Mostra meno",
     "top_senders": "Mittenti più attivi",
     "disappearing_messages": "Messaggi effimeri",
     "ephemeral_off": "Disattivati",
@@ -288,7 +289,10 @@
     "groups_in_common_count": "Gruppi in comune ({count})",
     "no_groups_in_common": "Nessun gruppo in comune",
     "role_creator": "Creatore",
-    "role_admin": "Admin del gruppo"
+    "role_creator_admin": "Creatore e admin",
+    "role_admin": "Admin del gruppo",
+    "search_members_placeholder": "Cerca membri…",
+    "no_matching_members": "Nessun membro corrispondente"
   },
   "starred": {
     "title": "Messaggi importanti",

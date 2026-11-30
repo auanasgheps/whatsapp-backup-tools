@@ -273,6 +273,7 @@
     "open_gallery": "Open Media Gallery →",
     "members_header": "Members ({count})",
     "more_members": "+ {count} more…",
+    "show_less": "Show less",
     "top_senders": "Top senders",
     "disappearing_messages": "Disappearing messages",
     "ephemeral_off": "Off",
@@ -288,7 +289,10 @@
     "groups_in_common_count": "Groups in common ({count})",
     "no_groups_in_common": "No groups in common",
     "role_creator": "Creator",
-    "role_admin": "Group Admin"
+    "role_creator_admin": "Creator & Admin",
+    "role_admin": "Group Admin",
+    "search_members_placeholder": "Search members…",
+    "no_matching_members": "No matching members"
   },
   "starred": {
     "title": "Starred Messages",

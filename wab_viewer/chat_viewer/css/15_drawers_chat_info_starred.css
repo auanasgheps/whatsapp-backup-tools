@@ -3,7 +3,7 @@
       position: absolute;
       top: 0;
       right: 0;
-      width: 340px;
+      width: calc(380px * var(--sidebar-scale, 1));
       max-width: 100%;
       height: 100%;
       background: var(--surface);
@@ -360,6 +360,7 @@
       background: none;
       border: none;
       color: var(--text-muted);
+      margin: 0;
       padding: 3px;
       border-radius: 4px;
       cursor: pointer;
@@ -489,5 +490,67 @@
     .chat-info-role-pill.is-creator {
       background: rgba(0, 168, 132, 0.22);
       border-color: rgba(0, 168, 132, 0.45);
+    }
+    .chat-info-card-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 0 6px 0;
+      border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+    }
+    .chat-info-card-title-row .chat-info-card-title {
+      padding: 0;
+      margin: 0;
+      border-bottom: none;
+      line-height: 1.2;
+    }
+    .chat-info-member-search-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      height: 24px;
+      margin: 0;
+      padding: 0;
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      border-radius: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: color 0.15s, background 0.15s;
+    }
+    .chat-info-member-search-btn:hover,
+    .chat-info-member-search-btn.active {
+      color: var(--accent);
+      background: var(--surface);
+    }
+    .chat-info-member-search-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .chat-info-member-search-wrap {
+      padding: 8px 0 4px 0;
+    }
+    .chat-info-member-search-input {
+      width: 100%;
+      box-sizing: border-box;
+      margin: 0;
+      font-size: 12px;
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      outline: none;
+    }
+    .chat-info-member-search-input:focus {
+      border-color: var(--accent);
+    }
+    .chat-info-member-empty {
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 6px 0;
     }
 

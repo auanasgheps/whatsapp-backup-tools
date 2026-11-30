@@ -44,7 +44,11 @@ def _group_members_android(conn, chat_id: str) -> list:
                 r["name"]
                 for r in conn.execute("PRAGMA table_info(group_participant_user)").fetchall()
             }
-            gpu_admin_col = "COALESCE(gpu.admin, 0)" if "admin" in gpu_cols else "0"
+            gpu_admin_col = (
+                "COALESCE(gpu.rank, 0)"
+                if "rank" in gpu_cols
+                else ("COALESCE(gpu.admin, 0)" if "admin" in gpu_cols else "0")
+            )
             phone_expr_gpu = (
                 """
                 COALESCE(
