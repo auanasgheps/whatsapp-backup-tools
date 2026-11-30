@@ -135,6 +135,7 @@
     "pinned_icon": "Message épinglé",
     "view_once": "Vue unique",
     "opened": "Ouvert",
+    "unopened": "Non ouvert",
     "live": "EN DIRECT",
     "live_photo_hint": "Live Photo : survolez ou cliquez pour lire l'animation",
     "live_photo_toggle": "Activer/désactiver la lecture Live Photo",

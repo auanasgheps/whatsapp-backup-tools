@@ -161,11 +161,12 @@
           }
           if (!isGrouableMedia(curr)) break;
           if (!sameSender(first, curr)) break;
-          if (curr.timestamp_ms - prev.timestamp_ms > MEDIA_GROUP_GAP_MS) break;
+          if ((first.album_id || curr.album_id) && curr.album_id !== first.album_id) break;
+          if (!first.album_id && (curr.timestamp_ms - prev.timestamp_ms > MEDIA_GROUP_GAP_MS)) break;
           run.push(curr);
           j++;
         }
-        if (run.length >= MEDIA_GROUP_MIN) {
+        if (run.length >= MEDIA_GROUP_MIN || (first.album_id && run.length >= 2)) {
           units.push({ type: 'group', members: run });
           i = j;
           continue;

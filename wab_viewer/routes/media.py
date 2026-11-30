@@ -692,17 +692,21 @@ def api_thumbnail(msg_id):
         int_msg_id = int(msg_id)
 
     if int_msg_id is not None and int_msg_id < 0:
+        prefer_quoted = request.args.get("quoted") == "1"
         pres = ctx.get_preserved()
         if pres is not None:
             pres_cols = {
                 r[1] for r in pres.execute("PRAGMA table_info(preserved_messages)").fetchall()
             }
             sm_col = ", service_metadata" if "service_metadata" in pres_cols else ""
+            qt_col = ", quoted_thumbnail" if "quoted_thumbnail" in pres_cols else ""
             row = pres.execute(
-                f"SELECT stanza_id, archive_path{sm_col} FROM preserved_messages WHERE rowid = ?",
+                f"SELECT stanza_id, archive_path{sm_col}{qt_col} FROM preserved_messages WHERE rowid = ?",
                 (-int_msg_id,),
             ).fetchone()
             if row:
+                if prefer_quoted and "quoted_thumbnail" in pres_cols and row["quoted_thumbnail"]:
+                    return Response(bytes(row["quoted_thumbnail"]), mimetype="image/jpeg")
                 if "archive_path" in pres_cols and row["archive_path"]:
                     cand = (ctx.output_root / row["archive_path"]).resolve()
                     if cand.exists():
@@ -732,6 +736,8 @@ def api_thumbnail(msg_id):
                                     return Response(thumb_data, mimetype="image/jpeg")
                     except Exception:
                         pass
+                if "quoted_thumbnail" in pres_cols and row["quoted_thumbnail"]:
+                    return Response(bytes(row["quoted_thumbnail"]), mimetype="image/jpeg")
                 if row["stanza_id"] and conn is not None:
                     int_msg_id = None
                     msg_id = row["stanza_id"]

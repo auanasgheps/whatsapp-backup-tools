@@ -66,6 +66,11 @@ def _query_preserved_messages(
         d["is_pinned"] = int(d.get("is_pinned") or 0)
         d["is_forwarded"] = int(d.get("is_forwarded") or 0)
         d["is_frequently_forwarded"] = int(d.get("is_frequently_forwarded") or 0)
+        d["is_broadcast"] = int(d.get("is_broadcast") or 0)
+        d["view_once_state"] = int(d.get("view_once_state") or 0)
+        q_thumb = d.pop("quoted_thumbnail", None)
+        if q_thumb:
+            d["quoted_has_thumb"] = 1
         d["quoted_msg_id"] = None
         path_check = (d.get("archive_path") or d.get("original_path") or "").lower()
         d["is_voice_note"] = (
@@ -486,6 +491,10 @@ def _merge_preserved_chats(
         select_cols.append("subject")
     if "description" in pres_cols:
         select_cols.append("description")
+    if "ephemeral_duration" in pres_cols:
+        select_cols.append("ephemeral_duration")
+    if "is_archived" in pres_cols:
+        select_cols.append("is_archived")
 
     try:
         pres_chats = pres_conn.execute(
@@ -587,9 +596,11 @@ def _merge_preserved_chats(
                 "last_msg_from_me": last_from_me,
                 "is_view_once": is_vo,
                 "is_preserved_only": True,
-                "is_archived": 0,
+                "is_archived": (int(pc["is_archived"] or 0) if "is_archived" in pc.keys() else 0),
                 "unread_count": 0,
-                "ephemeral_duration": 0,
+                "ephemeral_duration": (
+                    int(pc["ephemeral_duration"] or 0) if "ephemeral_duration" in pc.keys() else 0
+                ),
                 "is_pinned": False,
                 "pinned_time": 0,
                 "is_business": False,

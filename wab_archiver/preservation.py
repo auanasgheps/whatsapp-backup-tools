@@ -94,6 +94,12 @@ PRESERVED_SCHEMA_TABLES = """
         service_metadata             TEXT,
         mentions                     TEXT,
         waveform                     BLOB,
+        is_forwarded                 INTEGER NOT NULL DEFAULT 0,
+        is_frequently_forwarded      INTEGER NOT NULL DEFAULT 0,
+        is_broadcast                 INTEGER NOT NULL DEFAULT 0,
+        album_id                     TEXT,
+        quoted_thumbnail             BLOB,
+        view_once_state              INTEGER NOT NULL DEFAULT 0,
         preserved_at                 TEXT NOT NULL,
         preservation_reason          TEXT NOT NULL,
         source_platform              TEXT NOT NULL,
@@ -112,6 +118,8 @@ PRESERVED_SCHEMA_TABLES = """
         newest_ts                    INTEGER NOT NULL,
         msg_count                    INTEGER NOT NULL,
         members_json                 TEXT,
+        ephemeral_duration           INTEGER NOT NULL DEFAULT 0,
+        is_archived                  INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (chat_id, chat_type)
     );
 
@@ -202,6 +210,15 @@ NEW_V3_MESSAGE_COLUMNS: list[tuple[str, str]] = [
     ("waveform", "BLOB"),
 ]
 
+NEW_V4_MESSAGE_COLUMNS: list[tuple[str, str]] = [
+    ("is_forwarded", "INTEGER NOT NULL DEFAULT 0"),
+    ("is_frequently_forwarded", "INTEGER NOT NULL DEFAULT 0"),
+    ("is_broadcast", "INTEGER NOT NULL DEFAULT 0"),
+    ("album_id", "TEXT"),
+    ("quoted_thumbnail", "BLOB"),
+    ("view_once_state", "INTEGER NOT NULL DEFAULT 0"),
+]
+
 NEW_V2_CHAT_COLUMNS: list[tuple[str, str]] = [
     ("chat_jid", "TEXT"),
     ("subject", "TEXT"),
@@ -210,6 +227,11 @@ NEW_V2_CHAT_COLUMNS: list[tuple[str, str]] = [
     ("creator_jid", "TEXT"),
     ("oldest_ts", "INTEGER"),
     ("members_json", "TEXT"),
+]
+
+NEW_V4_CHAT_COLUMNS: list[tuple[str, str]] = [
+    ("ephemeral_duration", "INTEGER NOT NULL DEFAULT 0"),
+    ("is_archived", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 NEW_V2_RUN_COLUMNS: list[tuple[str, str]] = [
@@ -309,6 +331,22 @@ def open_preservation_db(output_root: str) -> sqlite3.Connection:
                 conn.execute(f"ALTER TABLE preserved_messages ADD COLUMN {col_name} {col_def}")
                 existing_msg_cols.add(col_name)
         conn.execute("PRAGMA user_version = 3")
+        conn.commit()
+
+    if user_ver < 4:
+        existing_msg_cols = {r[1] for r in conn.execute("PRAGMA table_info(preserved_messages)")}
+        for col_name, col_def in NEW_V4_MESSAGE_COLUMNS:
+            if col_name not in existing_msg_cols:
+                conn.execute(f"ALTER TABLE preserved_messages ADD COLUMN {col_name} {col_def}")
+                existing_msg_cols.add(col_name)
+
+        existing_chat_cols = {r[1] for r in conn.execute("PRAGMA table_info(preserved_chats)")}
+        for col_name, col_def in NEW_V4_CHAT_COLUMNS:
+            if col_name not in existing_chat_cols:
+                conn.execute(f"ALTER TABLE preserved_chats ADD COLUMN {col_name} {col_def}")
+                existing_chat_cols.add(col_name)
+
+        conn.execute("PRAGMA user_version = 4")
         conn.commit()
 
     conn.executescript(PRESERVED_SCHEMA_INDEXES)
@@ -1025,6 +1063,9 @@ def diff_and_extract_android(
         has_poll = "message_poll" in old_tables
         has_poll_option = "message_poll_option" in old_tables
         has_view_once = "message_view_once_media" in old_tables
+        has_forwarded = "message_forwarded" in old_tables
+        has_quoted_media = "message_quoted_media" in old_tables
+        has_association = "message_association" in old_tables
         has_group_participants = (
             "group_participant_user" in old_tables or "group_participants" in old_tables
         )
@@ -1046,6 +1087,9 @@ def diff_and_extract_android(
         )
         has_starred = "starred" in msg_cols
         starred_expr = "COALESCE(m.starred, 0)" if has_starred else "0"
+        has_origination_flags = "origination_flags" in msg_cols
+        has_broadcast = "broadcast" in msg_cols
+        is_broadcast_expr = "COALESCE(m.broadcast, 0)" if has_broadcast else "0"
 
         jid_cols = (
             {r[1] for r in conn.execute("PRAGMA old_db.table_info(jid)").fetchall()}
@@ -1156,9 +1200,83 @@ def diff_and_extract_android(
         chat_desc_expr = "c.description" if "description" in chat_cols else "NULL"
         chat_subject_expr = "c.subject" if "subject" in chat_cols else "NULL"
         chat_gjid_expr = "c.jid_row_id" if "jid_row_id" in chat_cols else "NULL"
+        chat_ephemeral_expr = (
+            "COALESCE(c.ephemeral_expiration, 0)" if "ephemeral_expiration" in chat_cols else "0"
+        )
+        chat_archived_expr = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
         chat_creator_jid_expr = (
             "(SELECT j_cr.raw_string FROM old_db.jid j_cr WHERE j_cr._id = c.creator_jid_row_id)"
             if ("creator_jid_row_id" in chat_cols and has_jid)
+            else "NULL"
+        )
+
+        mf_cols = (
+            {r[1] for r in conn.execute("PRAGMA old_db.table_info(message_forwarded)").fetchall()}
+            if has_forwarded
+            else set()
+        )
+        has_mf_forward_score = "forward_score" in mf_cols
+        mf_join = (
+            "LEFT JOIN old_db.message_forwarded mf ON mf.message_row_id = m._id"
+            if has_forwarded
+            else ""
+        )
+        if has_origination_flags and has_forwarded:
+            is_forwarded_expr = (
+                "CASE WHEN ((COALESCE(m.origination_flags, 0) & 1) != 0"
+                " OR mf.message_row_id IS NOT NULL) THEN 1 ELSE 0 END"
+            )
+        elif has_origination_flags:
+            is_forwarded_expr = (
+                "CASE WHEN (COALESCE(m.origination_flags, 0) & 1) != 0 THEN 1 ELSE 0 END"
+            )
+        elif has_forwarded:
+            is_forwarded_expr = "CASE WHEN mf.message_row_id IS NOT NULL THEN 1 ELSE 0 END"
+        else:
+            is_forwarded_expr = "0"
+        is_freq_forwarded_expr = (
+            "CASE WHEN COALESCE(mf.forward_score, 0) >= 5 THEN 1 ELSE 0 END"
+            if (has_forwarded and has_mf_forward_score)
+            else "0"
+        )
+
+        mqm_cols = (
+            {
+                r[1]
+                for r in conn.execute("PRAGMA old_db.table_info(message_quoted_media)").fetchall()
+            }
+            if has_quoted_media
+            else set()
+        )
+        has_mqm_thumbnail = "thumbnail" in mqm_cols
+        mqm_join = (
+            "LEFT JOIN old_db.message_quoted_media mqm ON mqm.message_row_id = m._id"
+            if (has_quoted_media and has_mqm_thumbnail)
+            else ""
+        )
+        quoted_thumb_expr = "mqm.thumbnail" if (has_quoted_media and has_mqm_thumbnail) else "NULL"
+
+        mvom_cols = (
+            {
+                r[1]
+                for r in conn.execute(
+                    "PRAGMA old_db.table_info(message_view_once_media)"
+                ).fetchall()
+            }
+            if has_view_once
+            else set()
+        )
+        has_mvom_state = "state" in mvom_cols
+        view_once_state_expr = (
+            "COALESCE(mvom.state, CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END)"
+            if (has_view_once and has_mvom_state)
+            else "CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END"
+        )
+        album_id_expr = (
+            "(SELECT p_m.key_id FROM old_db.message_association ma "
+            "JOIN old_db.message p_m ON p_m._id = ma.parent_message_row_id "
+            "WHERE ma.child_message_row_id = m._id AND ma.association_type = 13 LIMIT 1)"
+            if has_association
             else "NULL"
         )
 
@@ -1424,7 +1542,15 @@ def diff_and_extract_android(
                 {chat_created_ts_expr} AS _chat_created_ts,
                 {chat_creator_jid_expr} AS _chat_creator_jid,
                 {chat_gjid_expr} AS _chat_group_jid_id,
+                {chat_ephemeral_expr} AS _chat_ephemeral_duration,
+                {chat_archived_expr} AS _chat_is_archived,
                 {ad_wave_col} AS waveform,
+                {is_forwarded_expr} AS is_forwarded,
+                {is_freq_forwarded_expr} AS is_frequently_forwarded,
+                {is_broadcast_expr} AS is_broadcast,
+                {album_id_expr} AS album_id,
+                {quoted_thumb_expr} AS quoted_thumbnail,
+                {view_once_state_expr} AS view_once_state,
                 CASE
                     WHEN {is_device_reset} THEN 'device_reset'
                     WHEN NOT EXISTS (
@@ -1443,6 +1569,8 @@ def diff_and_extract_android(
             {jm_join}
             {mm_join}
             {mq_join}
+            {mqm_join}
+            {mf_join}
             {jq_join}
             {jmq_join}
             {ms_join}
@@ -1533,7 +1661,15 @@ def diff_and_extract_android(
                 {chat_created_ts_expr} AS _chat_created_ts,
                 {chat_creator_jid_expr} AS _chat_creator_jid,
                 {chat_gjid_expr} AS _chat_group_jid_id,
+                {chat_ephemeral_expr} AS _chat_ephemeral_duration,
+                {chat_archived_expr} AS _chat_is_archived,
                 {ad_wave_col} AS waveform,
+                {is_forwarded_expr} AS is_forwarded,
+                {is_freq_forwarded_expr} AS is_frequently_forwarded,
+                {is_broadcast_expr} AS is_broadcast,
+                {album_id_expr} AS album_id,
+                {quoted_thumb_expr} AS quoted_thumbnail,
+                {view_once_state_expr} AS view_once_state,
                 CASE
                     WHEN cur.message_type = 64 THEN 'revoked_by_admin'
                     ELSE 'revoked_by_sender'
@@ -1546,6 +1682,8 @@ def diff_and_extract_android(
             {jm_join}
             {mm_join}
             {mq_join}
+            {mqm_join}
+            {mf_join}
             {jq_join}
             {jmq_join}
             {ms_join}
@@ -2357,6 +2495,162 @@ def _parse_ios_receipt_poll(data: bytes) -> str | None:
         return None
 
 
+def _extract_ios_last_msg_meta(raw_b64: str | None) -> tuple[int, dict[str, int | None]]:
+    """Extract (ephemeral_duration, {pinned_stanza_id: pin_expiry_ts}) from iOS ZLASTMESSAGETEXT."""
+    if not raw_b64 or not isinstance(raw_b64, str):
+        return 0, {}
+    try:
+        raw = base64.b64decode(raw_b64.strip())
+    except Exception:
+        return 0, {}
+    ephem_dur = 0
+    pins: dict[str, int | None] = {}
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        try:
+            tag, pos = _read_protobuf_varint(raw, pos)
+        except Exception:
+            break
+        field_num = tag >> 3
+        wire_type = tag & 0x07
+        if wire_type == 0:
+            try:
+                val, pos = _read_protobuf_varint(raw, pos)
+            except Exception:
+                break
+            if field_num == 2:
+                ephem_dur = int(val)
+        elif wire_type == 2:
+            try:
+                length, pos = _read_protobuf_varint(raw, pos)
+            except Exception:
+                break
+            end = pos + length
+            if end > n:
+                break
+            chunk = raw[pos:end]
+            pos = end
+            if field_num in (31, 34):
+                # PinInChat: field 2 = composite key (<chat>_<stanza>_...), field 4 = (dur_sec, state)
+                p_pos = 0
+                pn = len(chunk)
+                target_stanza = None
+                pin_state = None
+                pin_dur_sec = None
+                while p_pos < pn:
+                    try:
+                        ptag, p_pos = _read_protobuf_varint(chunk, p_pos)
+                    except Exception:
+                        break
+                    pf = ptag >> 3
+                    pw = ptag & 0x07
+                    if pw == 0:
+                        try:
+                            _, p_pos = _read_protobuf_varint(chunk, p_pos)
+                        except Exception:
+                            break
+                    elif pw == 2:
+                        try:
+                            plen, p_pos = _read_protobuf_varint(chunk, p_pos)
+                        except Exception:
+                            break
+                        pend = p_pos + plen
+                        if pend > pn:
+                            break
+                        pchunk = chunk[p_pos:pend]
+                        p_pos = pend
+                        if pf == 2:
+                            parts = pchunk.decode("utf-8", errors="ignore").split("_")
+                            if len(parts) >= 2 and parts[1]:
+                                target_stanza = parts[1]
+                        elif pf == 4:
+                            s_pos = 0
+                            sn = len(pchunk)
+                            while s_pos < sn:
+                                try:
+                                    stag, s_pos = _read_protobuf_varint(pchunk, s_pos)
+                                except Exception:
+                                    break
+                                sf = stag >> 3
+                                sw = stag & 0x07
+                                if sw == 0:
+                                    try:
+                                        sval, s_pos = _read_protobuf_varint(pchunk, s_pos)
+                                    except Exception:
+                                        break
+                                    if sf == 1:
+                                        pin_dur_sec = int(sval)
+                                    elif sf == 2:
+                                        pin_state = int(sval)
+                                elif sw == 2:
+                                    try:
+                                        slen, s_pos = _read_protobuf_varint(pchunk, s_pos)
+                                    except Exception:
+                                        break
+                                    s_pos += slen
+                                else:
+                                    break
+                    else:
+                        break
+                if target_stanza:
+                    if pin_state == 1:
+                        pins[target_stanza] = pin_dur_sec
+                    else:
+                        pins.pop(target_stanza, None)
+        elif wire_type == 1:
+            pos += 8
+        elif wire_type == 5:
+            pos += 4
+        else:
+            break
+    return ephem_dur, pins
+
+
+def _extract_ios_quoted_thumb(raw_meta: bytes | None) -> bytes | None:
+    """Extract embedded JPEG micro-thumbnail from iOS ZWAMEDIAITEM.ZMETADATA Tag 19 (quotedMessage)."""
+    if not raw_meta or not isinstance(raw_meta, (bytes, bytearray)):
+        return None
+    data = bytes(raw_meta)
+    pos = 0
+    n = len(data)
+    while pos < n:
+        try:
+            tag, pos = _read_protobuf_varint(data, pos)
+        except Exception:
+            break
+        field_num = tag >> 3
+        wire_type = tag & 0x07
+        if wire_type == 0:
+            try:
+                _, pos = _read_protobuf_varint(data, pos)
+            except Exception:
+                break
+        elif wire_type == 2:
+            try:
+                length, pos = _read_protobuf_varint(data, pos)
+            except Exception:
+                break
+            end = pos + length
+            if end > n:
+                break
+            chunk = data[pos:end]
+            pos = end
+            if field_num == 19:
+                soi = chunk.find(b"\xff\xd8\xff")
+                if soi != -1:
+                    eoi = chunk.find(b"\xff\xd9", soi + 3)
+                    if eoi != -1:
+                        return chunk[soi : eoi + 2]
+        elif wire_type == 1:
+            pos += 8
+        elif wire_type == 5:
+            pos += 4
+        else:
+            break
+    return None
+
+
 def diff_and_extract_ios(
     old_db_path: str, new_db_path: str, archive_db_path: str, logger: logging.Logger
 ) -> list[dict]:
@@ -2381,6 +2675,31 @@ def diff_and_extract_ios(
             arch_p.parent.parent if arch_p.parent.name == "Whatsapp Databases" else arch_p.parent
         )
         old_db_dir = Path(old_db_path).resolve().parent
+        old_ext_path = old_db_dir / "ExtChatDatabase.sqlite"
+        has_old_ext_album = False
+        if old_ext_path.exists():
+            try:
+                conn.execute("ATTACH DATABASE ? AS old_ext", (str(old_ext_path),))
+                ext_tables = {
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT name FROM old_ext.sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                if "message_parent_association" in ext_tables:
+                    mpa_cols = {
+                        r[1]
+                        for r in conn.execute(
+                            "PRAGMA old_ext.table_info(message_parent_association)"
+                        ).fetchall()
+                    }
+                    has_old_ext_album = {
+                        "stanza_id",
+                        "parent_stanza_id",
+                        "type",
+                    }.issubset(mpa_cols)
+            except sqlite3.Error:
+                has_old_ext_album = False
 
         old_tables = {
             r[0]
@@ -2525,6 +2844,31 @@ def diff_and_extract_ios(
         starred_col = "COALESCE(m.ZSTARRED, 0)" if "ZSTARRED" in old_cols else "0"
         action_type_col = "m.ZGROUPEVENTTYPE" if "ZGROUPEVENTTYPE" in old_cols else "NULL"
         msg_info_col = "m.ZMESSAGEINFO" if "ZMESSAGEINFO" in old_cols else "NULL"
+        is_forwarded_expr = (
+            "CASE WHEN (COALESCE(m.ZFLAGS, 0) & 2) != 0 THEN 1 ELSE 0 END"
+            if "ZFLAGS" in old_cols
+            else "0"
+        )
+        is_broadcast_expr = (
+            "CASE WHEN m.ZTOJID LIKE '%@broadcast' THEN 1 ELSE 0 END"
+            if "ZTOJID" in old_cols
+            else "0"
+        )
+        view_once_state_expr = (
+            "CASE WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN "
+            "(CASE WHEN mi.ZMEDIALOCALPATH IS NULL THEN 2 ELSE 1 END) ELSE 0 END"
+            if (has_media and "ZMEDIALOCALPATH" in mi_cols)
+            else "CASE WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN 2 ELSE 0 END"
+        )
+        album_id_expr = (
+            "(SELECT mpa.parent_stanza_id FROM old_ext.message_parent_association mpa "
+            "WHERE mpa.stanza_id = m.ZSTANZAID AND mpa.type = 1 LIMIT 1)"
+            if has_old_ext_album
+            else "NULL"
+        )
+        chat_archived_expr = "COALESCE(cs.ZARCHIVED, 0)" if "ZARCHIVED" in cs_cols else "0"
+        chat_last_msg_col = "cs.ZLASTMESSAGETEXT" if "ZLASTMESSAGETEXT" in cs_cols else "NULL"
+        ios_zmeta_col = "mi.ZMETADATA" if (has_media and "ZMETADATA" in mi_cols) else "NULL"
 
         mi_join = "LEFT JOIN old_db.ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM" if has_media else ""
         pp_join = (
@@ -2730,9 +3074,18 @@ def diff_and_extract_ios(
                 NULL AS _chat_description,
                 {created_ts_col} AS _chat_created_ts,
                 {creator_jid_col} AS _chat_creator_jid,
+                {chat_archived_expr} AS _chat_is_archived,
+                {chat_last_msg_col} AS _ios_last_msg_text,
+                {ios_zmeta_col} AS _ios_zmetadata,
                 m.ZCHATSESSION AS _chat_session_pk,
                 {msg_info_col} AS _msg_info_pk,
                 NULL AS waveform,
+                {is_forwarded_expr} AS is_forwarded,
+                0 AS is_frequently_forwarded,
+                {is_broadcast_expr} AS is_broadcast,
+                {album_id_expr} AS album_id,
+                NULL AS quoted_thumbnail,
+                {view_once_state_expr} AS view_once_state,
                 CASE
                     WHEN {is_device_reset} THEN 'device_reset'
                     WHEN NOT EXISTS (
@@ -2830,9 +3183,18 @@ def diff_and_extract_ios(
                 NULL AS _chat_description,
                 {created_ts_col} AS _chat_created_ts,
                 {creator_jid_col} AS _chat_creator_jid,
+                {chat_archived_expr} AS _chat_is_archived,
+                {chat_last_msg_col} AS _ios_last_msg_text,
+                {ios_zmeta_col} AS _ios_zmetadata,
                 m.ZCHATSESSION AS _chat_session_pk,
                 {msg_info_col} AS _msg_info_pk,
                 NULL AS waveform,
+                {is_forwarded_expr} AS is_forwarded,
+                0 AS is_frequently_forwarded,
+                {is_broadcast_expr} AS is_broadcast,
+                {album_id_expr} AS album_id,
+                NULL AS quoted_thumbnail,
+                {view_once_state_expr} AS view_once_state,
                 'revoked_by_sender' AS preservation_reason
             FROM old_db.ZWAMESSAGE m
             JOIN ZWAMESSAGE cur ON cur.ZSTANZAID = m.ZSTANZAID
@@ -2885,6 +3247,29 @@ def diff_and_extract_ios(
                 extracted_rows.append(row_dict)
 
             revoked_count = len(extracted_rows) - deleted_count
+
+            # Hydrate iOS chat ephemeral duration, active pins, and quoted thumbnails
+            last_msg_cache: dict[str, tuple[int, dict[str, int | None]]] = {}
+            for row_dict in extracted_rows:
+                raw_lmt = row_dict.pop("_ios_last_msg_text", None)
+                if raw_lmt:
+                    if raw_lmt not in last_msg_cache:
+                        last_msg_cache[raw_lmt] = _extract_ios_last_msg_meta(raw_lmt)
+                    ephem_dur, pins_map = last_msg_cache[raw_lmt]
+                    row_dict["_chat_ephemeral_duration"] = ephem_dur
+                    stanza = row_dict.get("stanza_id")
+                    if stanza and stanza in pins_map:
+                        row_dict["is_pinned"] = 1
+                        dur_sec = pins_map[stanza]
+                        if dur_sec and row_dict.get("timestamp_ms"):
+                            row_dict["pin_expiry_ts"] = (
+                                int(row_dict["timestamp_ms"]) + dur_sec * 1000
+                            )
+                raw_zmeta = row_dict.pop("_ios_zmetadata", None)
+                if raw_zmeta and row_dict.get("quoted_stanza_id"):
+                    q_thumb = _extract_ios_quoted_thumb(raw_zmeta)
+                    if q_thumb:
+                        row_dict["quoted_thumbnail"] = q_thumb
 
             # 3. Hydrate reactions and polls from ZWAMESSAGEINFO.ZRECEIPTINFO if available
             if has_message_info and extracted_rows:
@@ -3189,8 +3574,10 @@ def record_preserved_messages(
             live_location_share_duration, poll_data, quoted_text, quoted_sender,
             quoted_ts, quoted_stanza_id, quoted_parent_type, reactions, is_edited,
             edited_ts, is_starred, is_pinned, pin_expiry_ts, action_type,
-            participant_name, service_metadata, mentions, waveform, preserved_at, preservation_reason,
-            source_platform
+            participant_name, service_metadata, mentions, waveform,
+            is_forwarded, is_frequently_forwarded, is_broadcast, album_id,
+            quoted_thumbnail, view_once_state,
+            preserved_at, preservation_reason, source_platform
         ) VALUES (
             :chat_id, :chat_jid, :chat_type, :stanza_id, :msg_id, :timestamp_ms,
             :sender, :sender_jid, :sender_phone, :from_me, :text_body, :original_text_body,
@@ -3200,8 +3587,10 @@ def record_preserved_messages(
             :live_location_share_duration, :poll_data, :quoted_text, :quoted_sender,
             :quoted_ts, :quoted_stanza_id, :quoted_parent_type, :reactions, :is_edited,
             :edited_ts, :is_starred, :is_pinned, :pin_expiry_ts, :action_type,
-            :participant_name, :service_metadata, :mentions, :waveform, :preserved_at, :preservation_reason,
-            :source_platform
+            :participant_name, :service_metadata, :mentions, :waveform,
+            :is_forwarded, :is_frequently_forwarded, :is_broadcast, :album_id,
+            :quoted_thumbnail, :view_once_state,
+            :preserved_at, :preservation_reason, :source_platform
         )
     """
 
@@ -3294,6 +3683,14 @@ def record_preserved_messages(
                     "service_metadata": r.get("service_metadata"),
                     "mentions": r.get("mentions"),
                     "waveform": bytes(r["waveform"]) if r.get("waveform") else None,
+                    "is_forwarded": int(r.get("is_forwarded", 0) or 0),
+                    "is_frequently_forwarded": int(r.get("is_frequently_forwarded", 0) or 0),
+                    "is_broadcast": int(r.get("is_broadcast", 0) or 0),
+                    "album_id": r.get("album_id"),
+                    "quoted_thumbnail": (
+                        bytes(r["quoted_thumbnail"]) if r.get("quoted_thumbnail") else None
+                    ),
+                    "view_once_state": int(r.get("view_once_state", 0) or 0),
                     "preserved_at": r.get("preserved_at") or now_iso,
                     "preservation_reason": r.get("preservation_reason") or "deleted_on_phone",
                     "source_platform": r.get("source_platform") or platform,
@@ -3302,6 +3699,12 @@ def record_preserved_messages(
                     "_chat_created_ts": r.get("_chat_created_ts") or r.get("chat_created_ts"),
                     "_chat_creator_jid": r.get("_chat_creator_jid") or r.get("chat_creator_jid"),
                     "_chat_members_json": r.get("_chat_members_json") or r.get("chat_members_json"),
+                    "_chat_ephemeral_duration": int(
+                        r.get("_chat_ephemeral_duration") or r.get("chat_ephemeral_duration") or 0
+                    ),
+                    "_chat_is_archived": int(
+                        r.get("_chat_is_archived") or r.get("chat_is_archived") or 0
+                    ),
                 }
                 new_rows.append(normalized)
             else:
@@ -3359,8 +3762,9 @@ def record_preserved_messages(
                         """
                         INSERT INTO preserved_chats (
                             chat_id, chat_type, chat_jid, subject, description,
-                            created_ts, creator_jid, oldest_ts, newest_ts, msg_count, members_json
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            created_ts, creator_jid, oldest_ts, newest_ts, msg_count, members_json,
+                            ephemeral_duration, is_archived
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(chat_id, chat_type) DO UPDATE SET
                             chat_jid = COALESCE(excluded.chat_jid, preserved_chats.chat_jid),
                             subject = COALESCE(excluded.subject, preserved_chats.subject),
@@ -3370,7 +3774,12 @@ def record_preserved_messages(
                             oldest_ts = excluded.oldest_ts,
                             newest_ts = excluded.newest_ts,
                             msg_count = excluded.msg_count,
-                            members_json = COALESCE(excluded.members_json, preserved_chats.members_json)
+                            members_json = COALESCE(excluded.members_json, preserved_chats.members_json),
+                            ephemeral_duration = CASE
+                                WHEN excluded.ephemeral_duration > 0 THEN excluded.ephemeral_duration
+                                ELSE preserved_chats.ephemeral_duration
+                            END,
+                            is_archived = MAX(preserved_chats.is_archived, excluded.is_archived)
                     """,
                         (
                             chat_id,
@@ -3384,6 +3793,8 @@ def record_preserved_messages(
                             newest_ts,
                             msg_count,
                             chat_sample.get("_chat_members_json"),
+                            chat_sample.get("_chat_ephemeral_duration", 0),
+                            chat_sample.get("_chat_is_archived", 0),
                         ),
                     )
         else:
@@ -3613,10 +4024,14 @@ def preserve_incremental_deletions(
     has_system_participant = "message_system_chat_participant" in tables
     has_edit_info = "message_edit_info" in tables
     has_add_on = "message_add_on" in tables
+    has_pin = "message_add_on_pin_in_chat" in tables
     has_location = "message_location" in tables
     has_vcard = "message_vcard" in tables
     has_poll = "message_poll" in tables
     has_view_once = "message_view_once_media" in tables
+    has_forwarded = "message_forwarded" in tables
+    has_quoted_media = "message_quoted_media" in tables
+    has_association = "message_association" in tables
     has_jid_map = "jid_map" in tables
     has_chat = "chat" in tables
     has_jid = "jid" in tables
@@ -3630,6 +4045,9 @@ def preserve_incremental_deletions(
     )
     has_starred = "starred" in msg_cols
     starred_expr = "COALESCE(m.starred, 0)" if has_starred else "0"
+    has_origination_flags = "origination_flags" in msg_cols
+    has_broadcast = "broadcast" in msg_cols
+    is_broadcast_expr = "COALESCE(m.broadcast, 0)" if has_broadcast else "0"
 
     jid_cols = (
         {r[1] for r in conn.execute("PRAGMA table_info(jid)").fetchall()} if has_jid else set()
@@ -3661,9 +4079,71 @@ def preserve_incremental_deletions(
     chat_desc_expr = "c.description" if "description" in chat_cols else "NULL"
     chat_created_ts_expr = "c.created_timestamp" if "created_timestamp" in chat_cols else "NULL"
     chat_gjid_expr = "c.jid_row_id" if "jid_row_id" in chat_cols else "NULL"
+    chat_ephemeral_expr = (
+        "COALESCE(c.ephemeral_expiration, 0)" if "ephemeral_expiration" in chat_cols else "0"
+    )
+    chat_archived_expr = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
     chat_creator_jid_expr = (
         "(SELECT j_cr.raw_string FROM jid j_cr WHERE j_cr._id = c.creator_jid_row_id)"
         if ("creator_jid_row_id" in chat_cols and has_jid)
+        else "NULL"
+    )
+
+    mf_cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(message_forwarded)").fetchall()}
+        if has_forwarded
+        else set()
+    )
+    has_mf_forward_score = "forward_score" in mf_cols
+    mf_join = "LEFT JOIN message_forwarded mf ON mf.message_row_id = m._id" if has_forwarded else ""
+    if has_origination_flags and has_forwarded:
+        is_forwarded_expr = (
+            "CASE WHEN ((COALESCE(m.origination_flags, 0) & 1) != 0"
+            " OR mf.message_row_id IS NOT NULL) THEN 1 ELSE 0 END"
+        )
+    elif has_origination_flags:
+        is_forwarded_expr = (
+            "CASE WHEN (COALESCE(m.origination_flags, 0) & 1) != 0 THEN 1 ELSE 0 END"
+        )
+    elif has_forwarded:
+        is_forwarded_expr = "CASE WHEN mf.message_row_id IS NOT NULL THEN 1 ELSE 0 END"
+    else:
+        is_forwarded_expr = "0"
+    is_freq_forwarded_expr = (
+        "CASE WHEN COALESCE(mf.forward_score, 0) >= 5 THEN 1 ELSE 0 END"
+        if (has_forwarded and has_mf_forward_score)
+        else "0"
+    )
+
+    mqm_cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(message_quoted_media)").fetchall()}
+        if has_quoted_media
+        else set()
+    )
+    has_mqm_thumbnail = "thumbnail" in mqm_cols
+    mqm_join = (
+        "LEFT JOIN message_quoted_media mqm ON mqm.message_row_id = m._id"
+        if (has_quoted_media and has_mqm_thumbnail)
+        else ""
+    )
+    quoted_thumb_expr = "mqm.thumbnail" if (has_quoted_media and has_mqm_thumbnail) else "NULL"
+
+    mvom_cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(message_view_once_media)").fetchall()}
+        if has_view_once
+        else set()
+    )
+    has_mvom_state = "state" in mvom_cols
+    view_once_state_expr = (
+        "COALESCE(mvom.state, CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END)"
+        if (has_view_once and has_mvom_state)
+        else "CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END"
+    )
+    album_id_expr = (
+        "(SELECT p_m.key_id FROM message_association ma "
+        "JOIN message p_m ON p_m._id = ma.parent_message_row_id "
+        "WHERE ma.child_message_row_id = m._id AND ma.association_type = 13 LIMIT 1)"
+        if has_association
         else "NULL"
     )
 
@@ -3865,6 +4345,14 @@ def preserve_incremental_deletions(
                 {chat_created_ts_expr} AS _chat_created_ts,
                 {chat_creator_jid_expr} AS _chat_creator_jid,
                 {chat_gjid_expr} AS _chat_group_jid_id,
+                {chat_ephemeral_expr} AS _chat_ephemeral_duration,
+                {chat_archived_expr} AS _chat_is_archived,
+                {is_forwarded_expr} AS is_forwarded,
+                {is_freq_forwarded_expr} AS is_frequently_forwarded,
+                {is_broadcast_expr} AS is_broadcast,
+                {album_id_expr} AS album_id,
+                {quoted_thumb_expr} AS quoted_thumbnail,
+                {view_once_state_expr} AS view_once_state,
                 'deleted_on_phone' AS preservation_reason
             FROM message m
             LEFT JOIN chat c ON c._id = m.chat_row_id
@@ -3874,6 +4362,8 @@ def preserve_incremental_deletions(
             {jm_chat_join}
             {mm_join}
             {mq_join}
+            {mqm_join}
+            {mf_join}
             {jq_join}
             {jmq_join}
             {ms_join}
@@ -3926,6 +4416,26 @@ def preserve_incremental_deletions(
                 for row in extracted_rows:
                     if row["msg_id"] in rx_map:
                         row["reactions"] = rx_map[row["msg_id"]]
+
+            if has_pin:
+                ao_cols = {
+                    r[1] for r in conn.execute("PRAGMA table_info(message_add_on)").fetchall()
+                }
+                exp_col = "ao.expiry_timestamp" if "expiry_timestamp" in ao_cols else "NULL"
+                pin_sql = f"""
+                    SELECT ao.parent_message_row_id, pic.pin_in_chat_state, {exp_col}
+                    FROM message_add_on ao
+                    JOIN message_add_on_pin_in_chat pic ON pic.message_add_on_row_id = ao._id
+                    WHERE ao.parent_message_row_id IN ({ph})
+                      AND ao.message_add_on_type = 79
+                    ORDER BY ao._id DESC
+                """
+                with contextlib.suppress(sqlite3.OperationalError):
+                    for mid, pin_state, exp_ts in conn.execute(pin_sql, chunk).fetchall():
+                        for row in extracted_rows:
+                            if row["msg_id"] == mid and row.get("is_pinned", 0) == 0:
+                                row["is_pinned"] = 1 if pin_state == 1 else 0
+                                row["pin_expiry_ts"] = exp_ts
 
     hydrate_android_link_previews(
         conn,
