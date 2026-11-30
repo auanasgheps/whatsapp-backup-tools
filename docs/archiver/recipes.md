@@ -208,7 +208,9 @@ wab-archiver update-metadata \
 
 ### 6. Report Scheduled Runs to a Monitor (`--ping-url`)
 
-When the archiver runs unattended (cron, systemd timer, a Docker container), pass a push URL so a monitor such as [Uptime Kuma](https://github.com/louislam/uptime-kuma) or any healthchecks-style endpoint alerts you when a run fails or never happens:
+When the archiver runs unattended (cron, systemd timer, a Docker container), pass a push URL so [Uptime Kuma](https://github.com/louislam/uptime-kuma) or [Healthchecks.io](https://healthchecks.io/) alerts you when a run fails or never happens:
+
+**Uptime Kuma** (default `uptime-kuma` format):
 
 ```bash
 wab-archiver archive \
@@ -216,9 +218,20 @@ wab-archiver archive \
   --ping-url "https://kuma.example.com/api/push/TOKEN"
 ```
 
-Or set `ping_url = "..."` in `config.toml`.
+**Healthchecks.io** (`--ping-format healthchecks`):
 
-- **What is sent**: one HTTP GET at the end of the run, with `status=up&msg=OK` on success or `status=down&msg=wab-archiver exit N` on failure, appended to the URL's query string. No archive data, paths, or chat content is ever sent.
+```bash
+wab-archiver archive \
+  --config config.toml \
+  --ping-url "https://hc-ping.com/UUID" \
+  --ping-format healthchecks
+```
+
+Or set `ping_url = "..."` (and `ping_format = "healthchecks"` if using Healthchecks.io) in `config.toml`.
+
+- **What is sent**: one HTTP GET at the end of the run. No archive data, paths, or chat content is ever sent.
+  - `uptime-kuma`: appends `status=up&msg=OK` on success or `status=down&msg=wab-archiver exit N` on failure to the URL's query string.
+  - `healthchecks`: requests the URL as-is on success (exit `0`), or appends `/<exit_code>` (for exit codes `1`–`255`, otherwise `/fail`) to the path on failure.
 - **Opt-in only**: nothing is sent unless `--ping-url` or `ping_url` is set, and never on `--dry-run`.
 - **Never breaks the run**: if the endpoint is unreachable, a warning is logged and the archiver's exit code is unchanged.
 - **Pair with a heartbeat interval**: configure the monitor to expect a ping slightly more often than your schedule, so a run that never starts is also reported.
