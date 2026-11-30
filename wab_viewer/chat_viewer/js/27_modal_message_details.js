@@ -61,7 +61,7 @@
     msgDetailsPopup.classList.add('visible');
   }
 
-  async function showMsgDetails(msgId, anchorEl, archivePath, presInfo, editInfo) {
+  async function showMsgDetails(msgId, anchorEl, archivePath, presInfo, editInfo, copyInfo) {
     let html = '';
 
     if (presInfo) {
@@ -86,6 +86,8 @@
       html += '</div>';
     }
 
+    const hasCopyText = Boolean(copyInfo && copyInfo.textBody);
+
     if (msgId !== null) {
       msgDetailsPopup.innerHTML = `<span style="color:var(--text-muted)">${esc(t('common.loading'))}</span>`;
       positionPopup(anchorEl);
@@ -99,37 +101,53 @@
         data = { available: false };
       }
 
-      if (!data.available || !(data.members || []).length) {
-        if (!html) {
-          html = `<span class="msg-details-na">${esc(t('details.no_receipt_data'))}</span>`;
+      if (data.available && (data.members || []).length) {
+        if (data.members.length === 1) {
+          html +=
+            `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.delivered'))}</span><span class="msg-details-value">${fmtReceipt(data.delivered_ts)}</span></div>` +
+            `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.read'))}</span><span class="msg-details-value">${fmtRead(data)}</span></div>`;
+        } else {
+          let rows = '';
+          for (const m of data.members) {
+            rows += `<tr><td>${esc(m.name || m.jid || '?')}</td><td>${fmtReceipt(m.delivered_ts)}</td><td>${fmtRead(m)}</td></tr>`;
+          }
+          html += `<table class="msg-details-table"><thead><tr><th>${esc(t('details.participants'))}</th><th>${esc(t('details.delivered'))}</th><th>${esc(t('details.read'))}</th></tr></thead><tbody>${rows}</tbody></table>`;
         }
-      } else if (data.members.length === 1) {
-        html +=
-          `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.delivered'))}</span><span class="msg-details-value">${fmtReceipt(data.delivered_ts)}</span></div>` +
-          `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.read'))}</span><span class="msg-details-value">${fmtRead(data)}</span></div>`;
-      } else {
-        let rows = '';
-        for (const m of data.members) {
-          rows += `<tr><td>${esc(m.name || m.jid || '?')}</td><td>${fmtReceipt(m.delivered_ts)}</td><td>${fmtRead(m)}</td></tr>`;
-        }
-        html += `<table class="msg-details-table"><thead><tr><th>${esc(t('details.participants'))}</th><th>${esc(t('details.delivered'))}</th><th>${esc(t('details.read'))}</th></tr></thead><tbody>${rows}</tbody></table>`;
       }
     }
 
-    if (archivePath) {
-      html += `<div class="msg-details-copy-row"><button class="msg-details-copy-btn" data-path="${esc(archivePath)}">${esc(t('common.copy_path'))}</button></div>`;
+    if (!html && !archivePath && !hasCopyText) {
+      html = `<span class="msg-details-na">${esc(t('details.no_receipt_data'))}</span>`;
+    }
+
+    if (archivePath || hasCopyText) {
+      html += '<div class="msg-details-copy-row">';
+      if (hasCopyText) {
+        html += `<button type="button" class="msg-details-copy-btn" data-copy-action="text">${esc(t('common.copy_text'))}</button>`;
+      }
+      if (archivePath) {
+        html += `<button type="button" class="msg-details-copy-btn" data-copy-action="path" data-path="${esc(archivePath)}">${esc(t('common.copy_path'))}</button>`;
+      }
+      html += '</div>';
     }
 
     msgDetailsPopup.innerHTML = html;
-    msgDetailsPopup.querySelector('.msg-details-copy-btn')?.addEventListener('click', e => {
+    msgDetailsPopup.querySelector('[data-copy-action="text"]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      const resolvedText = resolveMentionsPlainText(
+        copyInfo.textBody,
+        copyInfo.mentions,
+        Boolean(currentChat && currentChat.type === 'group')
+      );
+      copyToClipboard(resolvedText, btn, t('common.copied'));
+    });
+    msgDetailsPopup.querySelector('[data-copy-action="path"]')?.addEventListener('click', e => {
       e.stopPropagation();
       const btn = e.currentTarget;
       const sep = outputRoot.includes('\\') ? '\\' : '/';
       const fullPath = outputRoot.replace(/[/\\]+$/, '') + sep + btn.dataset.path.replace(/\//g, sep);
-      navigator.clipboard.writeText(fullPath).then(() => {
-        btn.textContent = t('common.copied');
-        setTimeout(() => { btn.textContent = t('common.copy_path'); }, 1500);
-      });
+      copyToClipboard(fullPath, btn, t('common.copied'));
     });
 
     positionPopup(anchorEl);

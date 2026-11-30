@@ -351,7 +351,7 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 ### Viewer
 
 - **Profile pictures are not displayed**: Local WhatsApp backups do not store contact avatars.
-- **Unsaved contact push names on Android require root**: Friendly push names for unsaved numbers reside in private application storage (`wa.db`), excluded from backups. Unsaved numbers display their international phone number.
+- **Unsaved contact push names, About/Bio text, and full Business profiles on Android require root**: Friendly push names, contact "About" / bio text, and full WhatsApp Business profile details reside in private application storage (`wa.db`), which is excluded/stripped from local backups. Unsaved numbers display their international phone number, and Android contact bios are omitted.
 - **Recent Android link previews and media thumbnails may be missing until the next full backup**: To save space and mobile data, WhatsApp's daily incremental backups only save message text and details, leaving out image previews. Once WhatsApp completes its next full base backup on your phone (typically every 5 to 7 days, or when manually triggering a backup in WhatsApp settings), those missing previews will appear after updating your archive. Because this tool runs 100% locally and offline, it never connects to WhatsApp servers to download missing previews.
 - See [viewer known limitations](docs/viewer/index.md#known-limitations) for full technical details on receipts and incremental preview caches.
 

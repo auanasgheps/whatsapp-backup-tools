@@ -464,3 +464,55 @@ const COLLAPSE_CHAR_LIMIT = 750;
       }
     });
   }
+
+  function copyToClipboard(text, btnEl, feedbackLabel) {
+    if (!text) return Promise.resolve(false);
+    const applyFeedback = () => {
+      if (!btnEl) return;
+      if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+      btnEl.classList.add('copied');
+      if (feedbackLabel) {
+        const orig = btnEl.dataset.origLabel || btnEl.textContent;
+        btnEl.dataset.origLabel = orig;
+        btnEl.textContent = feedbackLabel;
+        btnEl._copyTimer = setTimeout(() => {
+          btnEl.classList.remove('copied');
+          btnEl.textContent = orig;
+          btnEl._copyTimer = null;
+        }, 1500);
+      } else {
+        btnEl._copyTimer = setTimeout(() => {
+          btnEl.classList.remove('copied');
+          btnEl._copyTimer = null;
+        }, 1500);
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(
+        () => {
+          applyFeedback();
+          return true;
+        },
+        () => _fallbackCopyText(text, applyFeedback)
+      );
+    }
+    return Promise.resolve(_fallbackCopyText(text, applyFeedback));
+  }
+
+  function _fallbackCopyText(text, onSuccess) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) onSuccess();
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
+  }

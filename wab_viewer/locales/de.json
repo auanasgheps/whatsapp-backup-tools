@@ -21,6 +21,9 @@
     "done": "Fertig.",
     "copied": "Kopiert!",
     "copy_path": "Pfad kopieren",
+    "copy_text": "Nachrichtentext kopieren",
+    "copy_phone": "Telefonnummer kopieren",
+    "copy_jid": "WhatsApp-ID kopieren",
     "back": "Zurück",
     "unavailable": "Nicht verfügbar",
     "preserved": "Gesichert"
@@ -276,7 +279,16 @@
     "ephemeral_24h": "24 Stunden",
     "ephemeral_7d": "7 Tage",
     "ephemeral_90d": "90 Tage",
-    "business_account": "Unternehmenskonto"
+    "business_account": "Unternehmenskonto",
+    "business_category": "Kategorie",
+    "business_description": "Unternehmensinfo",
+    "about": "Info",
+    "whatsapp_id": "WhatsApp-ID",
+    "groups_in_common": "Gemeinsame Gruppen",
+    "groups_in_common_count": "Gemeinsame Gruppen ({count})",
+    "no_groups_in_common": "Keine gemeinsamen Gruppen",
+    "role_creator": "Ersteller",
+    "role_admin": "Gruppenadmin"
   },
   "starred": {
     "title": "Mit Stern markierte",

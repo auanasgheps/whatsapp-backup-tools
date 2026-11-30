@@ -21,6 +21,9 @@
     "done": "Listo.",
     "copied": "¡Copiado!",
     "copy_path": "Copiar ruta",
+    "copy_text": "Copiar texto del mensaje",
+    "copy_phone": "Copiar número de teléfono",
+    "copy_jid": "Copiar ID de WhatsApp",
     "back": "Atrás",
     "unavailable": "No disponible",
     "preserved": "Conservado"
@@ -276,7 +279,16 @@
     "ephemeral_24h": "24 horas",
     "ephemeral_7d": "7 días",
     "ephemeral_90d": "90 días",
-    "business_account": "Cuenta de empresa"
+    "business_account": "Cuenta de empresa",
+    "business_category": "Categoría",
+    "business_description": "Info de empresa",
+    "about": "Info.",
+    "whatsapp_id": "ID de WhatsApp",
+    "groups_in_common": "Grupos en común",
+    "groups_in_common_count": "Grupos en común ({count})",
+    "no_groups_in_common": "No hay grupos en común",
+    "role_creator": "Creador",
+    "role_admin": "Admin. del grupo"
   },
   "starred": {
     "title": "Mensajes destacados",

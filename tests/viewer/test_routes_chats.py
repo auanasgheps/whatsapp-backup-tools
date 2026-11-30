@@ -2631,3 +2631,281 @@ class TestLidAndContactResolution:
             assert resp.status_code == 200
             chats = resp.get_json()
             assert len(chats) == 950
+
+    def test_android_group_members_admin_creator_pills_and_sorting(self, tmp_path):
+        """Group members include is_admin/is_creator flags and sort Creator -> Admins -> Members."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+
+        conn = sqlite3.connect(str(wa_path))
+        conn.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT, hidden INTEGER DEFAULT 0, sort_timestamp INTEGER, created_timestamp INTEGER);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0, sender_jid_row_id INTEGER, timestamp INTEGER, text_data TEXT, message_type INTEGER DEFAULT 0);
+            CREATE TABLE message_media (_id INTEGER PRIMARY KEY, message_row_id INTEGER, file_path TEXT, media_name TEXT);
+            CREATE TABLE message_quoted (_id INTEGER PRIMARY KEY, message_row_id INTEGER, text_data TEXT, from_me INTEGER, sender_jid_row_id INTEGER, timestamp INTEGER);
+            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, admin INTEGER DEFAULT 0);
+
+            INSERT INTO jid VALUES (1, 'grp100', 'g.us', 'grp100@g.us');
+            INSERT INTO jid VALUES (2, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+            INSERT INTO jid VALUES (3, '15550102', 's.whatsapp.net', '15550102@s.whatsapp.net');
+            INSERT INTO jid VALUES (4, '15550103', 's.whatsapp.net', '15550103@s.whatsapp.net');
+
+            INSERT INTO chat VALUES (10, 1, 'Team Alpha', 0, 1700000000000, 1700000000000);
+            INSERT INTO group_participant_user VALUES (1, 1, 2, 0);
+            INSERT INTO group_participant_user VALUES (2, 1, 3, 1);
+            INSERT INTO group_participant_user VALUES (3, 1, 4, 2);
+        """)
+        conn.commit()
+        conn.close()
+
+        archive_conn = make_archive_db(archive_path)
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101', 'Alice', 'Alice')"
+        )
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550102', 'Bob', 'Bob')"
+        )
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550103', 'Charlie', 'Charlie')"
+        )
+        archive_conn.execute(
+            "INSERT INTO groups (chat_row_id, folder, subject) VALUES ('10', 'Team Alpha', 'Team Alpha')"
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get("/api/chat-info?chat_id=10&chat_type=group")
+            assert resp.status_code == 200
+            data = resp.get_json()
+            assert data["jid"] == "grp100@g.us"
+            members = data["members"]
+            assert [m["name"] for m in members] == ["Charlie", "Bob", "Alice"]
+            assert members[0]["is_creator"] is True and members[0]["is_admin"] is True
+            assert members[1]["is_creator"] is False and members[1]["is_admin"] is True
+            assert members[2]["is_creator"] is False and members[2]["is_admin"] is False
+
+    def test_ios_contact_about_business_and_jid_in_chat_info(self, tmp_path):
+        """iOS ContactsV2.sqlite projects ZABOUTTEXT, ZABOUTTIMESTAMP, business fields, and canonical JID."""
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        cv_path = tmp_path / "ContactsV2.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+
+        conn = sqlite3.connect(str(wa_path))
+        conn.executescript("""
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCONTACTJID TEXT,
+                ZCONTACTIDENTIFIER TEXT,
+                ZPARTNERNAME TEXT,
+                ZGROUPINFO INTEGER,
+                ZLASTMESSAGEDATE REAL,
+                ZLASTMESSAGETEXT TEXT,
+                ZHIDDEN INTEGER DEFAULT 0
+            );
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER NOT NULL,
+                ZISFROMME INTEGER NOT NULL DEFAULT 0,
+                ZMESSAGEDATE REAL,
+                ZMESSAGETYPE INTEGER DEFAULT 0,
+                ZTEXT TEXT,
+                ZFROMJID TEXT,
+                ZTOJID TEXT,
+                ZMEDIAITEM INTEGER,
+                ZGROUPMEMBER INTEGER,
+                ZPARENTMESSAGE INTEGER,
+                ZSTANZAID TEXT,
+                ZGROUPEVENTTYPE INTEGER DEFAULT 0,
+                ZPUSHNAME TEXT
+            );
+            CREATE TABLE ZWAMEDIAITEM (
+                Z_PK INTEGER PRIMARY KEY,
+                ZMEDIALOCALPATH TEXT,
+                ZTITLE TEXT
+            );
+            CREATE TABLE ZWAGROUPMEMBER (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER,
+                ZMEMBERJID TEXT,
+                ZISACTIVE INTEGER,
+                ZISADMIN INTEGER
+            );
+            CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT PRIMARY KEY, ZPUSHNAME TEXT);
+            INSERT INTO ZWACHATSESSION VALUES (1, '103000000000001@lid', '15550199@s.whatsapp.net', 'Acme Support', NULL, 700000000.0, NULL, 0);
+            INSERT INTO ZWAMESSAGE VALUES (1, 1, 0, 700000000.0, 0, 'Hello!', '103000000000001@lid', NULL, NULL, NULL, NULL, 'STZ1', 0, NULL);
+        """)
+        conn.commit()
+        conn.close()
+
+        cv_conn = sqlite3.connect(str(cv_path))
+        cv_conn.executescript("""
+            CREATE TABLE ZWAADDRESSBOOKCONTACT (
+                Z_PK INTEGER PRIMARY KEY,
+                ZWHATSAPPID TEXT,
+                ZLID TEXT,
+                ZFULLNAME TEXT,
+                ZBUSINESSNAME TEXT,
+                ZDISAPPEARINGMODEDURATION INTEGER,
+                ZABOUTTEXT TEXT,
+                ZABOUTTIMESTAMP REAL,
+                ZBUSINESSDESCRIPTION TEXT,
+                ZBUSINESSCATEGORY TEXT
+            );
+            INSERT INTO ZWAADDRESSBOOKCONTACT VALUES (
+                1,
+                '15550199@s.whatsapp.net',
+                '103000000000001@lid',
+                'Acme Support',
+                'Acme Corp',
+                0,
+                'Available 9-5 Mon-Fri',
+                700000000.0,
+                'Customer service desk',
+                'Software'
+            );
+        """)
+        cv_conn.commit()
+        cv_conn.close()
+
+        archive_conn = make_archive_db(archive_path)
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get("/api/chat-info?chat_id=1&chat_type=contact")
+            assert resp.status_code == 200
+            data = resp.get_json()
+            assert data["jid"] == "15550199@s.whatsapp.net"
+            assert data["about"] == "Available 9-5 Mon-Fri"
+            assert data["about_ts"] == int((700000000.0 + 978307200) * 1000)
+            assert data["is_business"] is True
+            assert data["business_name"] == "Acme Corp"
+            assert data["business_desc"] == "Customer service desk"
+            assert data["business_cat"] == "Software"
+
+    def test_android_common_groups_with_lid_resolution(self, tmp_path):
+        """Common groups endpoint resolves @lid and phone JIDs across Android groups."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+
+        conn = sqlite3.connect(str(wa_path))
+        conn.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT, hidden INTEGER DEFAULT 0, sort_timestamp INTEGER);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0, sender_jid_row_id INTEGER, timestamp INTEGER, text_data TEXT, message_type INTEGER DEFAULT 0);
+            CREATE TABLE message_media (_id INTEGER PRIMARY KEY, message_row_id INTEGER, file_path TEXT);
+            CREATE TABLE message_quoted (_id INTEGER PRIMARY KEY, message_row_id INTEGER, text_data TEXT);
+            CREATE TABLE group_participant_user (_id INTEGER PRIMARY KEY, group_jid_row_id INTEGER, user_jid_row_id INTEGER, admin INTEGER DEFAULT 0);
+
+            INSERT INTO jid VALUES (1, '15550111', 's.whatsapp.net', '15550111@s.whatsapp.net');
+            INSERT INTO jid VALUES (2, '103000000000011', 'lid', '103000000000011@lid');
+            INSERT INTO jid VALUES (3, 'grpA', 'g.us', 'grpA@g.us');
+            INSERT INTO jid VALUES (4, 'grpB', 'g.us', 'grpB@g.us');
+            INSERT INTO jid VALUES (5, '15550122', 's.whatsapp.net', '15550122@s.whatsapp.net');
+
+            INSERT INTO jid_map VALUES (2, 1);
+
+            INSERT INTO chat VALUES (10, 3, 'Project A', 0, 1700000002000);
+            INSERT INTO chat VALUES (20, 4, 'Project B', 0, 1700000001000);
+
+            -- Contact is in Project A via @lid (jid 2) and in Project B via phone (jid 1)
+            INSERT INTO group_participant_user VALUES (1, 3, 2, 0);
+            INSERT INTO group_participant_user VALUES (2, 3, 5, 0);
+            INSERT INTO group_participant_user VALUES (3, 4, 1, 1);
+        """)
+        conn.commit()
+        conn.close()
+
+        archive_conn = make_archive_db(archive_path)
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get("/api/chat-info/common-groups?chat_id=15550111")
+            assert resp.status_code == 200
+            groups = resp.get_json()["groups"]
+            assert [g["id"] for g in groups] == ["10", "20"]
+            assert groups[0]["display_name"] == "Project A"
+            assert groups[0]["member_count"] == 2
+            assert groups[1]["display_name"] == "Project B"
+            assert groups[1]["member_count"] == 1
+
+            empty_resp = client.get("/api/chat-info/common-groups?chat_id=15550122")
+            assert [g["id"] for g in empty_resp.get_json()["groups"]] == ["10"]
+
+            none_resp = client.get("/api/chat-info/common-groups?chat_id=15559999")
+            assert none_resp.get_json()["groups"] == []
+
+    def test_ios_common_groups_and_empty_state(self, tmp_path):
+        """Common groups endpoint queries active ZWAGROUPMEMBER rows on iOS."""
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+
+        conn = sqlite3.connect(str(wa_path))
+        conn.executescript("""
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCONTACTJID TEXT,
+                ZCONTACTIDENTIFIER TEXT,
+                ZPARTNERNAME TEXT,
+                ZGROUPINFO INTEGER,
+                ZLASTMESSAGEDATE REAL,
+                ZHIDDEN INTEGER DEFAULT 0
+            );
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER NOT NULL,
+                ZISFROMME INTEGER NOT NULL DEFAULT 0,
+                ZMESSAGEDATE REAL,
+                ZMESSAGETYPE INTEGER DEFAULT 0,
+                ZTEXT TEXT,
+                ZFROMJID TEXT,
+                ZMEDIAITEM INTEGER
+            );
+            CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT);
+            CREATE TABLE ZWAGROUPMEMBER (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER,
+                ZMEMBERJID TEXT,
+                ZISACTIVE INTEGER,
+                ZISADMIN INTEGER
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, '15550144@s.whatsapp.net', NULL, 'Alice', NULL, 700000000.0, 0);
+            INSERT INTO ZWACHATSESSION VALUES (2, '15550155@s.whatsapp.net', NULL, 'Bob', NULL, 700000000.0, 0);
+            INSERT INTO ZWACHATSESSION VALUES (10, 'grp1@g.us', NULL, 'Book Club', 1, 700000500.0, 0);
+            INSERT INTO ZWACHATSESSION VALUES (11, 'grp2@g.us', NULL, 'Old Club', 2, 700000100.0, 0);
+
+            INSERT INTO ZWAGROUPMEMBER VALUES (1, 10, '15550144@s.whatsapp.net', 1, 1);
+            INSERT INTO ZWAGROUPMEMBER VALUES (2, 10, '15550155@s.whatsapp.net', 1, 0);
+            INSERT INTO ZWAGROUPMEMBER VALUES (3, 11, '15550144@s.whatsapp.net', 0, 0);
+        """)
+        conn.commit()
+        conn.close()
+
+        archive_conn = make_archive_db(archive_path)
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get("/api/chat-info/common-groups?chat_id=1")
+            assert resp.status_code == 200
+            groups = resp.get_json()["groups"]
+            assert len(groups) == 1
+            assert groups[0]["id"] == "10"
+            assert groups[0]["display_name"] == "Book Club"
+            assert groups[0]["member_count"] == 2
+
+            resp_none = client.get("/api/chat-info/common-groups?chat_id=999")
+            assert resp_none.status_code == 200
+            assert resp_none.get_json()["groups"] == []
