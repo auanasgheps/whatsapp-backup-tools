@@ -1984,6 +1984,12 @@ def parse_args() -> argparse.Namespace:
             _config_path = sys.argv[_i + 1]
             break
 
+    # Fall back to WAB_CONFIG if --config was not passed on the CLI.
+    if _config_path is None:
+        _env_config = os.environ.get("WAB_CONFIG", "").strip()
+        if _env_config:
+            _config_path = _env_config
+
     # Auto-detect config.toml (skip for the 'config' subcommand).
     _is_config_cmd = len(sys.argv) > 1 and sys.argv[1] == "config"
     if _config_path is None and not _is_config_cmd:

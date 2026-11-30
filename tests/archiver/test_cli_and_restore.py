@@ -255,6 +255,29 @@ link_duplicates = true
             args = wa.parse_args()
         assert args.wa_roots == ["/wa"]
 
+    def test_wab_config_env_var_used_without_prompt(self, tmp_path, monkeypatch):
+        cfg = tmp_path / "env_config.toml"
+        out = self._toml_path(tmp_path)
+        self._write_config(cfg, f'output = "{out}"\nwa_root = "/from_env"\n')
+        monkeypatch.setenv("WAB_CONFIG", str(cfg))
+        with (
+            patch("sys.argv", ["wa"]),
+            patch("builtins.input", side_effect=AssertionError("should not prompt")),
+        ):
+            args = wa.parse_args()
+        assert args.wa_roots == ["/from_env"]
+
+    def test_cli_config_overrides_wab_config_env_var(self, tmp_path, monkeypatch):
+        env_cfg = tmp_path / "env.toml"
+        cli_cfg = tmp_path / "cli.toml"
+        out = self._toml_path(tmp_path)
+        self._write_config(env_cfg, f'output = "{out}"\nwa_root = "/from_env"\n')
+        self._write_config(cli_cfg, f'output = "{out}"\nwa_root = "/from_cli"\n')
+        monkeypatch.setenv("WAB_CONFIG", str(env_cfg))
+        with patch("sys.argv", ["wa", "--config", str(cli_cfg)]):
+            args = wa.parse_args()
+        assert args.wa_roots == ["/from_cli"]
+
     def test_ios_backup_and_wa_root_mutually_exclusive(self, tmp_path):
         with patch(
             "sys.argv",

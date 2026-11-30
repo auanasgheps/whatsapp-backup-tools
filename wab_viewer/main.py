@@ -58,7 +58,20 @@ def parse_args():
     p.add_argument(
         "output_root", nargs="?", default=None, help="Path to the archive output directory"
     )
-    p.add_argument("--port", type=int, default=5000, help="Port to listen on (default: 5000)")
+    raw_port = os.environ.get("WAB_PORT", "").strip()
+    if raw_port:
+        try:
+            default_port = int(raw_port)
+        except ValueError:
+            p.error(f"WAB_PORT must be an integer, got: {raw_port!r}")
+    else:
+        default_port = 5000
+    p.add_argument(
+        "--port",
+        type=int,
+        default=default_port,
+        help="Port to listen on (default: $WAB_PORT, or 5000)",
+    )
     p.add_argument("--host", default="127.0.0.1", help="Host to bind to (default: 127.0.0.1)")
     p.add_argument(
         "--no-browser", action="store_true", help="Do not open the browser automatically"
