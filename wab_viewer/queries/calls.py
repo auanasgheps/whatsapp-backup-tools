@@ -872,6 +872,8 @@ def _build_chat_call_bubble(
         "has_thumbnail": 0,
         "is_starred": 0,
         "is_pinned": 0,
+        "is_forwarded": 0,
+        "is_frequently_forwarded": 0,
         "is_preserved": 1 if is_preserved else 0,
         "preservation_reason": preservation_reason,
         "preserved_at": preserved_at,

@@ -15,6 +15,11 @@ function renderBubble(unit) {
       if (!msg.from_me && msg.sender) {
         bubble.appendChild(createSenderEl(msg.sender));
       }
+      const isGroupFreqFwd = group.some(m => Boolean(m.is_frequently_forwarded));
+      const isGroupFwd = isGroupFreqFwd || group.some(m => Boolean(m.is_forwarded));
+      if (isGroupFwd) {
+        bubble.appendChild(createForwardedTag(isGroupFreqFwd));
+      }
 
       bubble.appendChild(renderMediaGrid(group));
 
@@ -116,6 +121,9 @@ function renderBubble(unit) {
 
     if (msg.sender && !msg.from_me && currentChat && currentChat.type === 'group') {
       bubble.appendChild(createSenderEl(msg.sender));
+    }
+    if ((msg.is_forwarded || msg.is_frequently_forwarded) && msg.media_type !== 'deleted') {
+      bubble.appendChild(createForwardedTag(Boolean(msg.is_frequently_forwarded)));
     }
 
     if ((msg.quoted_text || msg.quoted_stanza_id || msg.quoted_msg_id) && msg.media_type !== 'deleted') {
@@ -550,4 +558,32 @@ function renderBubble(unit) {
       wrap.classList.add('is-landscape');
       wrap.style.aspectRatio = '1.333';
     }
+  }
+
+  function createForwardedTag(isFrequentlyForwarded) {
+    const tag = document.createElement('div');
+    tag.className = 'msg-forwarded' + (isFrequentlyForwarded ? ' is-frequent' : '');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.1');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    if (isFrequentlyForwarded) {
+      svg.setAttribute('width', '15');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('viewBox', '0 0 28 24');
+      svg.innerHTML = '<polyline points="13 14 18 9 13 4"/><polyline points="20 14 25 9 20 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h10"/>';
+    } else {
+      svg.setAttribute('width', '13');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.innerHTML = '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>';
+    }
+    const label = document.createElement('span');
+    label.textContent = t(isFrequentlyForwarded ? 'msg.frequently_forwarded' : 'msg.forwarded');
+    tag.appendChild(svg);
+    tag.appendChild(label);
+    return tag;
   }

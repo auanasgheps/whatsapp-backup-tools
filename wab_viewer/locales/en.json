@@ -119,6 +119,8 @@
   "msg": {
     "edited": "Edited",
     "edited_on": "Edited: {time}",
+    "forwarded": "Forwarded",
+    "frequently_forwarded": "Forwarded many times",
     "deleted_you": "You deleted this message",
     "deleted_other": "This message was deleted",
     "deleted_admin": "This message was deleted by an admin",
