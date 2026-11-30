@@ -34,6 +34,7 @@ from . import (
     backup_reader,
     increment_merger,
     ios_handler,
+    ping,
     preservation,
 )
 from .progress import ProgressReporter
@@ -1837,6 +1838,8 @@ _VALID_CONFIG_KEYS = {
     "link_duplicates",
     "preserve_deleted",
     "exif_timestamps",
+    "ping_url",
+    "ping_format",
 }
 
 _EXAMPLE_CONFIG = """\
@@ -1859,6 +1862,8 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # debug    = false                      # Enable debug logging in the log file (default: false, INFO level)
 # timezone = ""                         # IANA timezone (e.g. Europe/Rome, UTC) for year folders & reports
 # business = false                      # Target WhatsApp Business instead of regular WhatsApp
+# ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
+# ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
 
 # -----------------------------------------------------------------------------
 # Archiving Features & Filtering
@@ -2224,6 +2229,22 @@ def parse_args() -> argparse.Namespace:
         help="Write WhatsApp message timestamps to media EXIF/metadata headers (disabled by default).",
     )
     archive_p.add_argument(
+        "--ping-url",
+        dest="ping_url",
+        default=None,
+        metavar="URL",
+        help="When the run ends, GET this push URL to report success or failure "
+        "(Uptime Kuma or Healthchecks.io). Only the status is sent. Skipped on --dry-run.",
+    )
+    archive_p.add_argument(
+        "--ping-format",
+        dest="ping_format",
+        choices=tuple(ping.PING_FORMATS),
+        default="uptime-kuma",
+        metavar="FORMAT",
+        help="Push endpoint format for --ping-url: 'uptime-kuma' (default) or 'healthchecks' (Healthchecks.io).",
+    )
+    archive_p.add_argument(
         "-v",
         "--debug",
         "--verbose",
@@ -2368,6 +2389,15 @@ def parse_args() -> argparse.Namespace:
         return args
 
     # --- archive validation ---
+    if args.ping_url:
+        try:
+            ping.validate_url(args.ping_url)
+        except ValueError as e:
+            archive_p.error(f"invalid --ping-url: {e}")
+    if args.ping_format not in ping.PING_FORMATS:
+        archive_p.error(
+            f"invalid ping_format {args.ping_format!r}: choose from {', '.join(ping.PING_FORMATS)}"
+        )
     if not args.output:
         archive_p.error("the following arguments are required: -o/--output")
 
@@ -3466,7 +3496,17 @@ def main():
     )
     if args.dry_run:
         logger.info("*** DRY RUN MODE — no files will be copied ***")
-    run_forward_mode(args, logger)
+    ping_url = getattr(args, "ping_url", None)
+    ping_format = getattr(args, "ping_format", "uptime-kuma")
+    failure = None
+    try:
+        run_forward_mode(args, logger)
+    except BaseException as e:
+        failure = e
+        raise
+    finally:
+        if ping_url and not args.dry_run:
+            ping.send(ping_url, ping.exit_code(failure), ping_format, logger)
 
 
 if __name__ == "__main__":

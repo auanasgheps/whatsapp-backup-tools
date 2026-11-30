@@ -34,6 +34,8 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # debug    = false                      # Enable debug logging in the log file (default: false, INFO level)
 # timezone = ""                         # IANA timezone (e.g. Europe/Rome, UTC) for folders & reports
 # business = false                      # Target WhatsApp Business instead of regular WhatsApp
+# ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
+# ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
 
 # --- Archiving Features & Filtering ---
 # preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
