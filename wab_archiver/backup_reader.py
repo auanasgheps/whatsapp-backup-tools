@@ -343,6 +343,7 @@ def extract_encrypted(
     by the filtered query is decrypted.
     """
     try:
+        import iphone_backup_decrypt
         from iphone_backup_decrypt import EncryptedBackup
     except ImportError:
         logger.error(
@@ -350,6 +351,12 @@ def extract_encrypted(
             "  Run: pip install iphone-backup-decrypt"
         )
         raise SystemExit(1)
+
+    _unlock_errors: tuple[type[BaseException], ...] = (ValueError,)
+    for _exc_name in ("IncorrectPassphraseError", "BackupNotEncryptedError"):
+        _exc_cls = getattr(iphone_backup_decrypt, _exc_name, None)
+        if isinstance(_exc_cls, type) and issubclass(_exc_cls, BaseException):
+            _unlock_errors = (*_unlock_errors, _exc_cls)
 
     logger.info("Unlocking encrypted backup...")
     try:
@@ -360,7 +367,7 @@ def extract_encrypted(
         unlock_out = buf.getvalue().strip()
         if unlock_out:
             logger.debug(f"iphone_backup_decrypt unlock output: {unlock_out}")
-    except ValueError as e:
+    except _unlock_errors as e:
         logger.error(f"Failed to unlock backup: {e}\n  Check that --ios-password is correct.")
         raise SystemExit(1)
 
