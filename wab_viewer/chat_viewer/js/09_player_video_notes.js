@@ -249,7 +249,10 @@ function renderVideoNote(msg) {
     if (msg.is_view_once) {
       const voBadge = document.createElement('span');
       voBadge.className = 'msg-view-once-badge';
-      voBadge.innerHTML = `<span class="vo-icon">①</span> ${esc(t('msg.view_once'))}`;
+      const voSuffix = msg.view_once_state === 2
+        ? ` · ${esc(t('msg.opened'))}`
+        : (msg.view_once_state === 1 ? ` · ${esc(t('msg.unopened'))}` : '');
+      voBadge.innerHTML = `<span class="vo-icon">①</span> ${esc(t('msg.view_once'))}${voSuffix}`;
       wrap.appendChild(voBadge);
     }
 

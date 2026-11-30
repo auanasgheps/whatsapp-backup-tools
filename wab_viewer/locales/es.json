@@ -135,6 +135,7 @@
     "pinned_icon": "Mensaje fijado",
     "view_once": "Visualización única",
     "opened": "Abierto",
+    "unopened": "Sin abrir",
     "live": "EN DIRECTO",
     "live_photo_hint": "Live Photo: pasa el cursor o haz clic para reproducir",
     "live_photo_toggle": "Activar/desactivar reproducción Live Photo",

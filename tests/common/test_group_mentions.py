@@ -496,7 +496,7 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
     pconn.close()
 
     migrated_p = open_preservation_db(pres_dir)
-    assert migrated_p.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert migrated_p.execute("PRAGMA user_version").fetchone()[0] == 4
     p_cols = {r[1] for r in migrated_p.execute("PRAGMA table_info(preserved_messages)").fetchall()}
     assert "mentions" in p_cols
 

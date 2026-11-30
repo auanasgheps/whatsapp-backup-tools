@@ -151,10 +151,12 @@ function renderBubble(unit) {
         qThumb.decoding = 'async';
         const primaryId = msg.quoted_msg_id || msg.msg_id;
         const fallbackId = (msg.quoted_msg_id && msg.msg_id && msg.quoted_msg_id !== msg.msg_id) ? msg.msg_id : null;
-        qThumb.src = API + '/thumbnail/' + primaryId;
+        const primaryUrl = API + '/thumbnail/' + primaryId + ((!msg.quoted_msg_id && msg.is_preserved) ? '?quoted=1' : '');
+        const fallbackUrl = fallbackId ? (API + '/thumbnail/' + fallbackId + (msg.is_preserved ? '?quoted=1' : '')) : null;
+        qThumb.src = primaryUrl;
         qThumb.onerror = () => {
-          if (fallbackId && qThumb.src.indexOf('/' + fallbackId) === -1) {
-            qThumb.src = API + '/thumbnail/' + fallbackId;
+          if (fallbackUrl && qThumb.src !== fallbackUrl) {
+            qThumb.src = fallbackUrl;
           } else {
             qThumb.remove();
           }
@@ -295,7 +297,8 @@ function renderBubble(unit) {
       const voLabel = document.createElement('span');
       voLabel.className = 'vo-label';
       const typeLabel = msg.media_type === 'video' ? t('media.video') : (msg.media_type === 'audio' ? t('media.voice_message') : t('media.photo'));
-      voLabel.textContent = typeLabel + ' · ' + t('msg.opened');
+      const voStateKey = msg.view_once_state === 1 ? 'msg.unopened' : 'msg.opened';
+      voLabel.textContent = typeLabel + ' · ' + t(voStateKey);
       voEl.appendChild(voIcon);
       voEl.appendChild(voLabel);
       bubble.appendChild(voEl);

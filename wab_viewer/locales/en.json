@@ -135,6 +135,7 @@
     "pinned_icon": "Pinned message",
     "view_once": "View Once",
     "opened": "Opened",
+    "unopened": "Unopened",
     "live": "LIVE",
     "live_photo_hint": "Live Photo: hover or click to play motion",
     "live_photo_toggle": "Toggle Live Photo playback",
