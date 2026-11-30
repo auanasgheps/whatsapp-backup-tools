@@ -21,6 +21,9 @@
     "done": "Fatto.",
     "copied": "Copiato!",
     "copy_path": "Copia percorso",
+    "copy_text": "Copia testo del messaggio",
+    "copy_phone": "Copia numero di telefono",
+    "copy_jid": "Copia ID WhatsApp",
     "back": "Indietro",
     "unavailable": "Non disponibile",
     "preserved": "Conservato"
@@ -276,7 +279,16 @@
     "ephemeral_24h": "24 ore",
     "ephemeral_7d": "7 giorni",
     "ephemeral_90d": "90 giorni",
-    "business_account": "Account aziendale"
+    "business_account": "Account aziendale",
+    "business_category": "Categoria",
+    "business_description": "Info azienda",
+    "about": "Info",
+    "whatsapp_id": "ID WhatsApp",
+    "groups_in_common": "Gruppi in comune",
+    "groups_in_common_count": "Gruppi in comune ({count})",
+    "no_groups_in_common": "Nessun gruppo in comune",
+    "role_creator": "Creatore",
+    "role_admin": "Admin del gruppo"
   },
   "starred": {
     "title": "Messaggi importanti",

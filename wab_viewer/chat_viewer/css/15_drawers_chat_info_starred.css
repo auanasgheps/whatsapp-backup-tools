@@ -323,3 +323,171 @@
       vertical-align: middle;
     }
 
+    /* ---- about, copyable values, common groups & role pills ---- */
+    .chat-info-about-text {
+      font-size: 13px;
+      color: var(--text);
+      line-height: 1.45;
+      padding-top: 6px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .chat-info-about-ts {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+    .chat-info-copy-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+    }
+    .chat-info-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+    .chat-info-jid-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 155px;
+    }
+    .chat-info-copy-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      padding: 3px;
+      border-radius: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: color 0.15s, background 0.15s;
+    }
+    .chat-info-copy-btn:hover {
+      color: var(--text);
+      background: var(--surface);
+    }
+    .chat-info-copy-btn.copied {
+      color: var(--accent);
+    }
+    .chat-info-copy-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .chat-info-common-groups {
+      display: flex;
+      flex-direction: column;
+      margin-top: 4px;
+    }
+    .chat-info-common-empty {
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 6px 0;
+    }
+    .chat-info-common-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      background: none;
+      border: none;
+      border-bottom: 1px solid rgba(128, 128, 128, 0.12);
+      padding: 7px 4px;
+      margin: 0 -4px;
+      border-radius: 6px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--text);
+      transition: background 0.15s;
+      box-sizing: border-box;
+    }
+    .chat-info-common-group:last-of-type {
+      border-bottom: none;
+    }
+    .chat-info-common-group:hover {
+      background: var(--surface);
+    }
+    .chat-info-common-group:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .chat-info-common-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 700;
+      color: #ffffff;
+      flex-shrink: 0;
+      text-transform: uppercase;
+    }
+    .chat-info-common-meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      flex: 1;
+    }
+    .chat-info-common-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .chat-info-common-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .chat-info-common-chevron {
+      font-size: 15px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .chat-info-member-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .chat-info-member-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .chat-info-member-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .chat-info-member-copy {
+      opacity: 0;
+      transition: opacity 0.15s, color 0.15s, background 0.15s;
+    }
+    .chat-info-member-row:hover .chat-info-member-copy,
+    .chat-info-member-copy:focus-visible {
+      opacity: 1;
+    }
+    .chat-info-role-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(0, 168, 132, 0.14);
+      color: var(--accent);
+      border: 1px solid rgba(0, 168, 132, 0.28);
+      white-space: nowrap;
+    }
+    .chat-info-role-pill.is-creator {
+      background: rgba(0, 168, 132, 0.22);
+      border-color: rgba(0, 168, 132, 0.45);
+    }
+

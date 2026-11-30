@@ -244,7 +244,8 @@ class ViewerContext:
         conn.execute(
             "CREATE TEMP TABLE IF NOT EXISTS _ios_contacts "
             "(jid TEXT PRIMARY KEY, full_name TEXT, phone_number TEXT, "
-            "business_name TEXT, disappearing_duration INTEGER DEFAULT 0)"
+            "business_name TEXT, disappearing_duration INTEGER DEFAULT 0, "
+            "about TEXT, about_ts INTEGER, business_desc TEXT, business_cat TEXT)"
         )
         contacts_v2 = _find_ios_db(self.wa_db_path, "ContactsV2.sqlite", self.output_root)
         if contacts_v2:
@@ -259,9 +260,28 @@ class ViewerContext:
                 if "ZDISAPPEARINGMODEDURATION" in cv_cols
                 else "0"
             )
+            about_col = (
+                "NULLIF(TRIM(ZABOUTTEXT), '')"
+                if "ZABOUTTEXT" in cv_cols
+                else ("NULLIF(TRIM(ZSTATUS), '')" if "ZSTATUS" in cv_cols else "NULL")
+            )
+            about_ts_col = (
+                "CASE WHEN ZABOUTTIMESTAMP IS NOT NULL AND ZABOUTTIMESTAMP > 0 "
+                "THEN CAST((ZABOUTTIMESTAMP + 978307200) * 1000 AS INTEGER) ELSE NULL END"
+                if "ZABOUTTIMESTAMP" in cv_cols
+                else "NULL"
+            )
+            biz_desc_col = (
+                "NULLIF(TRIM(ZBUSINESSDESCRIPTION), '')"
+                if "ZBUSINESSDESCRIPTION" in cv_cols
+                else "NULL"
+            )
+            biz_cat_col = (
+                "NULLIF(TRIM(ZBUSINESSCATEGORY), '')" if "ZBUSINESSCATEGORY" in cv_cols else "NULL"
+            )
             if "ZLID" in cv_cols:
                 conn.execute(f"""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration)
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         ZLID AS jid,
                         ZFULLNAME AS full_name,
@@ -269,18 +289,26 @@ class ViewerContext:
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
                         END AS phone_number,
                         {biz_col} AS business_name,
-                        {dis_col} AS disappearing_duration
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZLID IS NOT NULL
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
                         phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
                         business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
-                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0))
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
                 conn.execute(f"""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration)
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         SUBSTR(ZLID, 1, INSTR(ZLID, '@') - 1) AS jid,
                         ZFULLNAME AS full_name,
@@ -288,19 +316,27 @@ class ViewerContext:
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
                         END AS phone_number,
                         {biz_col} AS business_name,
-                        {dis_col} AS disappearing_duration
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZLID LIKE '%@lid'
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
                         phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
                         business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
-                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0))
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
             if "ZWHATSAPPID" in cv_cols:
                 conn.execute(f"""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration)
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         ZWHATSAPPID AS jid,
                         ZFULLNAME AS full_name,
@@ -308,18 +344,26 @@ class ViewerContext:
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
                         END AS phone_number,
                         {biz_col} AS business_name,
-                        {dis_col} AS disappearing_duration
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZWHATSAPPID IS NOT NULL
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
                         phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
                         business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
-                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0))
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
                 conn.execute(f"""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration)
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1) AS jid,
                         ZFULLNAME AS full_name,
@@ -327,14 +371,22 @@ class ViewerContext:
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
                         END AS phone_number,
                         {biz_col} AS business_name,
-                        {dis_col} AS disappearing_duration
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZWHATSAPPID LIKE '%@s.whatsapp.net'
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
                         phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
                         business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
-                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0))
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
 
         lid_db = _find_ios_db(self.wa_db_path, "LID.sqlite", self.output_root)

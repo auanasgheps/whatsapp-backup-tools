@@ -21,6 +21,9 @@
     "done": "Done.",
     "copied": "Copied!",
     "copy_path": "Copy path",
+    "copy_text": "Copy message text",
+    "copy_phone": "Copy phone number",
+    "copy_jid": "Copy WhatsApp ID",
     "back": "Back",
     "unavailable": "Unavailable",
     "preserved": "Preserved"
@@ -276,7 +279,16 @@
     "ephemeral_24h": "24 hours",
     "ephemeral_7d": "7 days",
     "ephemeral_90d": "90 days",
-    "business_account": "Business account"
+    "business_account": "Business account",
+    "business_category": "Category",
+    "business_description": "Business info",
+    "about": "About",
+    "whatsapp_id": "WhatsApp ID",
+    "groups_in_common": "Groups in common",
+    "groups_in_common_count": "Groups in common ({count})",
+    "no_groups_in_common": "No groups in common",
+    "role_creator": "Creator",
+    "role_admin": "Group Admin"
   },
   "starred": {
     "title": "Starred Messages",

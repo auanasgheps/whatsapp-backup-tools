@@ -40,6 +40,11 @@ def _group_members_android(conn, chat_id: str) -> list:
     # 1. Modern WhatsApp: group_participant_user
     if has_gpu:
         try:
+            gpu_cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(group_participant_user)").fetchall()
+            }
+            gpu_admin_col = "COALESCE(gpu.admin, 0)" if "admin" in gpu_cols else "0"
             phone_expr_gpu = (
                 """
                 COALESCE(
@@ -64,6 +69,7 @@ def _group_members_android(conn, chat_id: str) -> list:
                 f"""
                 SELECT
                     COALESCE({phone_expr_gpu}, '') AS number,
+                    {gpu_admin_col} AS admin_role,
                     CASE WHEN j_user.raw_string = 'lid_me' THEN 'You'
                          ELSE COALESCE(
                              NULLIF(con.display_name, ''),
@@ -89,7 +95,19 @@ def _group_members_android(conn, chat_id: str) -> list:
                 (chat_id,),
             ).fetchall()
             if rows:
-                return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+                members = [
+                    {
+                        "name": r["name"] or "",
+                        "number": r["number"] or "",
+                        "is_admin": int(r["admin_role"] or 0) in (1, 2),
+                        "is_creator": int(r["admin_role"] or 0) == 2,
+                    }
+                    for r in rows
+                ]
+                members.sort(
+                    key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower())
+                )
+                return members
         except sqlite3.OperationalError as e:
             if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
                 raise
@@ -106,6 +124,12 @@ def _group_members_android(conn, chat_id: str) -> list:
         else "1=1"
     )
     try:
+        gp_cols = (
+            {r["name"] for r in conn.execute("PRAGMA table_info(group_participants)").fetchall()}
+            if "group_participants" in tables
+            else set()
+        )
+        gp_admin_col = "COALESCE(gp.admin, 0)" if "admin" in gp_cols else "0"
         phone_expr_gp = """
             COALESCE(
                 j_phone.user,
@@ -128,6 +152,7 @@ def _group_members_android(conn, chat_id: str) -> list:
             f"""
             SELECT
                 COALESCE({phone_expr_gp}, '') AS number,
+                {gp_admin_col} AS admin_role,
                 COALESCE(
                     NULLIF(con.display_name, ''),
                     NULLIF(con_lid.display_name, ''),
@@ -152,7 +177,17 @@ def _group_members_android(conn, chat_id: str) -> list:
             (chat_id,),
         ).fetchall()
         if rows:
-            return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+            members = [
+                {
+                    "name": r["name"] or "",
+                    "number": r["number"] or "",
+                    "is_admin": int(r["admin_role"] or 0) in (1, 2),
+                    "is_creator": int(r["admin_role"] or 0) == 2,
+                }
+                for r in rows
+            ]
+            members.sort(key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower()))
+            return members
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
             raise
@@ -197,10 +232,20 @@ def _group_members_android(conn, chat_id: str) -> list:
     """,
         (chat_id,),
     ).fetchall()
-    return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+    return [
+        {
+            "name": r["name"] or "",
+            "number": r["number"] or "",
+            "is_admin": False,
+            "is_creator": False,
+        }
+        for r in rows
+    ]
 
 
 def _group_members_ios(conn, chat_id: str) -> list:
+    gm_cols = {r["name"] for r in conn.execute("PRAGMA table_info(ZWAGROUPMEMBER)").fetchall()}
+    gm_admin_col = "COALESCE(gm.ZISADMIN, 0)" if "ZISADMIN" in gm_cols else "0"
     phone_expr = """
         COALESCE(
             CASE WHEN gm.ZMEMBERJID LIKE '%@s.whatsapp.net'
@@ -218,6 +263,7 @@ def _group_members_ios(conn, chat_id: str) -> list:
                 {phone_expr},
                 ''
             ) AS number,
+            {gm_admin_col} AS admin_role,
             COALESCE(
                 CASE WHEN ic.full_name NOT LIKE '+%' THEN NULLIF(ic.full_name, '') END,
                 NULLIF(con.display_name, ''),
@@ -244,6 +290,20 @@ def _group_members_ios(conn, chat_id: str) -> list:
           AND gm.ZMEMBERJID != ''
         ORDER BY name
     """
+
+    def _format_ios_rows(fetched_rows: list) -> list:
+        members = [
+            {
+                "name": r["name"] or "",
+                "number": r["number"] or "",
+                "is_admin": int(r["admin_role"] or 0) in (1, 2),
+                "is_creator": int(r["admin_role"] or 0) == 2,
+            }
+            for r in fetched_rows
+        ]
+        members.sort(key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower()))
+        return members
+
     try:
         # 1. Try active members from ZWAGROUPMEMBER
         rows = conn.execute(
@@ -263,7 +323,7 @@ def _group_members_ios(conn, chat_id: str) -> list:
                 (chat_id,),
             ).fetchall()
         if rows:
-            return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+            return _format_ios_rows(rows)
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
             raise
@@ -278,7 +338,7 @@ def _group_members_ios(conn, chat_id: str) -> list:
             (chat_id,),
         ).fetchall()
         if rows:
-            return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+            return _format_ios_rows(rows)
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower():
             raise
@@ -331,7 +391,15 @@ def _group_members_ios(conn, chat_id: str) -> list:
         """,
             (chat_id,),
         ).fetchall()
-        return [{"name": r["name"] or "", "number": r["number"] or ""} for r in rows]
+        return [
+            {
+                "name": r["name"] or "",
+                "number": r["number"] or "",
+                "is_admin": False,
+                "is_creator": False,
+            }
+            for r in rows
+        ]
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower():
             raise

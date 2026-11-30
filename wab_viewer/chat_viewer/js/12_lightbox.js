@@ -432,10 +432,7 @@ function isLightboxMedia(m) {
         const curMsg = lightboxItems[lightboxIndex];
         if (!curMsg) return;
         const curFullPath = outputRoot.replace(/[/\\]+$/, '') + sep + curMsg.archive_path.replace(/\//g, sep);
-        navigator.clipboard.writeText(curFullPath).then(() => {
-          copyBtn.classList.add('copied');
-          setTimeout(() => copyBtn.classList.remove('copied'), 1500);
-        });
+        copyToClipboard(curFullPath, copyBtn, null);
       });
       pathRow.appendChild(pathText);
       pathRow.appendChild(copyBtn);

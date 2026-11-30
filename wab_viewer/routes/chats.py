@@ -11,7 +11,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, request
 
 from ..context import get_viewer_context
-from ..db_cache import _find_ios_call_history_db
+from ..db_cache import _ensure_jid_map_resolved, _find_ios_call_history_db
 from ..hydration import (
     _build_android_service_row,
     _build_ios_service_row,
@@ -1061,6 +1061,9 @@ def api_chat_info():
 
     display_name = None
     number = None
+    jid = None
+    about = None
+    about_ts = None
     description = None
     members = []
     top_senders = []
@@ -1069,6 +1072,8 @@ def api_chat_info():
     creator_name = None
     is_business = False
     business_name = None
+    business_desc = None
+    business_cat = None
     ephemeral_duration = 0
 
     if conn is not None:
@@ -1083,9 +1088,19 @@ def api_chat_info():
                     "COALESCE(c.ephemeral_expiration, 0)" if ctx.caps.has_chat_ephemeral else "0"
                 )
                 biz_col = "c.business_chat_state" if ctx.caps.has_chat_business_state else "NULL"
+                raw_jid_col = (
+                    "COALESCE("
+                    "MAX(CASE WHEN COALESCE(j_real.raw_string, j.raw_string) LIKE '%@s.whatsapp.net' "
+                    "THEN COALESCE(j_real.raw_string, j.raw_string) END), "
+                    "MAX(COALESCE(j_real.raw_string, j.raw_string))"
+                    ")"
+                    if ctx.caps.has_jid_raw_string
+                    else "NULL"
+                )
                 row = conn.execute(
                     f"""
                     SELECT MAX(COALESCE(j_real.user, j.user)) AS user,
+                           {raw_jid_col} AS raw_jid,
                            MAX({ephem_col}) AS ephemeral_duration,
                            MAX(CASE WHEN {biz_col} > 0 THEN 1 ELSE 0 END) AS has_biz_state
                     FROM chat c
@@ -1098,6 +1113,9 @@ def api_chat_info():
                     (chat_id,),
                 ).fetchone()
                 number = (row["user"] if row and row["user"] else None) or chat_id
+                jid = (row["raw_jid"] if row and row["raw_jid"] else None) or (
+                    f"{number}@s.whatsapp.net" if number else None
+                )
                 if row:
                     ephemeral_duration = int(row["ephemeral_duration"] or 0)
                     if row["has_biz_state"]:
@@ -1237,6 +1255,7 @@ def api_chat_info():
                     cre_row = conn.execute(
                         f"""
                         SELECT c.created_timestamp,
+                               {("j_grp.raw_string" if "raw_string" in jid_cols else "NULL")} AS group_jid,
                                {creator_expr} AS creator,
                                COALESCE(
                                    NULLIF(con.display_name, ''),
@@ -1245,6 +1264,7 @@ def api_chat_info():
                                    ''
                                ) AS creator_name
                         FROM chat c
+                        LEFT JOIN jid j_grp ON j_grp._id = c.jid_row_id
                         LEFT JOIN message m
                                ON m.chat_row_id = c._id
                               AND m.timestamp = c.created_timestamp
@@ -1259,9 +1279,22 @@ def api_chat_info():
                         (chat_id,),
                     ).fetchone()
                     if cre_row:
+                        jid = cre_row["group_jid"] or None
                         created_ts = cre_row["created_timestamp"]
                         creator_number = cre_row["creator"]
                         creator_name = cre_row["creator_name"]
+                        if creator_number and members:
+                            for m in members:
+                                if m.get("number") and m["number"] == creator_number:
+                                    m["is_creator"] = True
+                                    m["is_admin"] = True
+                            members.sort(
+                                key=lambda m: (
+                                    not m.get("is_creator"),
+                                    not m.get("is_admin"),
+                                    (m.get("name") or "").lower(),
+                                )
+                            )
                 except sqlite3.OperationalError:
                     pass
 
@@ -1312,11 +1345,35 @@ def api_chat_info():
                     if has_cs_ident
                     else "COALESCE(ic.disappearing_duration, 0)"
                 )
+                ic_about_expr = "COALESCE(ic.about, ic_ident.about)" if has_cs_ident else "ic.about"
+                ic_about_ts_expr = (
+                    "COALESCE(ic.about_ts, ic_ident.about_ts)" if has_cs_ident else "ic.about_ts"
+                )
+                ic_biz_desc_expr = (
+                    "COALESCE(ic.business_desc, ic_ident.business_desc)"
+                    if has_cs_ident
+                    else "ic.business_desc"
+                )
+                ic_biz_cat_expr = (
+                    "COALESCE(ic.business_cat, ic_ident.business_cat)"
+                    if has_cs_ident
+                    else "ic.business_cat"
+                )
+                ios_jid_expr = (
+                    "COALESCE(NULLIF(cs.ZCONTACTIDENTIFIER, ''), cs.ZCONTACTJID)"
+                    if has_cs_ident
+                    else "cs.ZCONTACTJID"
+                )
                 row = conn.execute(
                     f"""
                     SELECT
                         ({phone_expr}) AS user,
+                        {ios_jid_expr} AS canonical_jid,
                         {ic_biz_expr} AS business_name,
+                        {ic_biz_desc_expr} AS business_desc,
+                        {ic_biz_cat_expr} AS business_cat,
+                        {ic_about_expr} AS about,
+                        {ic_about_ts_expr} AS about_ts,
                         {ic_dis_expr} AS contact_ephemeral_duration,
                         {ios_lmt_col} AS last_msg_proto,
                         COALESCE(
@@ -1344,9 +1401,16 @@ def api_chat_info():
                 number = row["user"] if row else None
                 display_name = row["name"] if row else None
                 if row:
+                    jid = row["canonical_jid"] or (f"{number}@s.whatsapp.net" if number else None)
+                    about = row["about"] or None
+                    about_ts = row["about_ts"] or None
                     if row["business_name"]:
                         is_business = True
                         business_name = str(row["business_name"]).strip() or None
+                    if row["business_desc"]:
+                        business_desc = str(row["business_desc"]).strip() or None
+                    if row["business_cat"]:
+                        business_cat = str(row["business_cat"]).strip() or None
                     ephem_pb, _, _ = _parse_ios_chat_session_meta(row["last_msg_proto"] or "")
                     ephemeral_duration = (
                         ephem_pb if ephem_pb > 0 else int(row["contact_ephemeral_duration"] or 0)
@@ -1425,6 +1489,7 @@ def api_chat_info():
                 cre_row = conn.execute(
                     f"""
                     SELECT CAST((gi.ZCREATIONDATE + 978307200) * 1000 AS INTEGER) AS created_ms,
+                           cs.ZCONTACTJID AS group_jid,
                            {ios_grp_lmt_col},
                            COALESCE({phone_expr_c}, '') AS creator_number,
                            COALESCE(
@@ -1452,11 +1517,24 @@ def api_chat_info():
                     (chat_id,),
                 ).fetchone()
                 if cre_row:
+                    jid = cre_row["group_jid"] or None
                     created_ts = cre_row["created_ms"]
                     ephem_pb, _, _ = _parse_ios_chat_session_meta(cre_row["last_msg_proto"] or "")
                     ephemeral_duration = ephem_pb
                     creator_number = cre_row["creator_number"] or None
                     creator_name = cre_row["creator_name"] or None
+                    if creator_number and members:
+                        for m in members:
+                            if m.get("number") and m["number"] == creator_number:
+                                m["is_creator"] = True
+                                m["is_admin"] = True
+                        members.sort(
+                            key=lambda m: (
+                                not m.get("is_creator"),
+                                not m.get("is_admin"),
+                                (m.get("name") or "").lower(),
+                            )
+                        )
                     cre_keys = cre_row.keys()
                     if "direct_desc" in cre_keys and cre_row["direct_desc"]:
                         description = str(cre_row["direct_desc"]).strip() or None
@@ -1649,6 +1727,9 @@ def api_chat_info():
     result = {
         "display_name": display_name,
         "number": number,
+        "jid": jid,
+        "about": about,
+        "about_ts": about_ts,
         "first_ts": first_ts,
         "last_ts": last_ts,
         "sent": sent,
@@ -1658,6 +1739,8 @@ def api_chat_info():
         "calls": calls_count,
         "is_business": is_business,
         "business_name": business_name,
+        "business_desc": business_desc,
+        "business_cat": business_cat,
         "ephemeral_duration": ephemeral_duration,
         "has_preservation": ctx.get_preserved() is not None,
     }
@@ -1669,6 +1752,163 @@ def api_chat_info():
         result["creator_number"] = creator_number
         result["creator_name"] = creator_name
     return jsonify(result)
+
+
+@bp.route("/api/chat-info/common-groups")
+def api_chat_info_common_groups():
+    """Return group chats shared with a given 1-to-1 contact."""
+    ctx = get_viewer_context()
+    chat_id = (request.args.get("chat_id", "") or "").strip()
+    if not chat_id:
+        return jsonify({"groups": []})
+
+    conn = ctx.get_wa()
+    if conn is None:
+        return jsonify({"groups": []})
+
+    groups: list[dict] = []
+    if ctx.source_type == "android":
+        _ensure_jid_map_resolved(conn, ctx.get_archive())
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        temp_tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_temp_master WHERE type='table'"
+            ).fetchall()
+        }
+        jid_cols = (
+            {r["name"] for r in conn.execute("PRAGMA table_info(jid)").fetchall()}
+            if "jid" in tables
+            else set()
+        )
+        has_server = "server" in jid_cols
+        user_pred = (
+            "j.user = ? AND j.server IN ('s.whatsapp.net', 'lid')" if has_server else "j.user = ?"
+        )
+        base_jids = {
+            r[0]
+            for r in conn.execute(
+                f"SELECT j._id FROM jid j WHERE {user_pred}", (chat_id,)
+            ).fetchall()
+        }
+        if base_jids:
+            ph = ",".join("?" for _ in base_jids)
+            params = tuple(base_jids)
+            if "_jid_map_resolved" in temp_tables:
+                for r in conn.execute(
+                    f"SELECT lid_row_id, jid_row_id FROM _jid_map_resolved WHERE jid_row_id IN ({ph}) OR lid_row_id IN ({ph})",
+                    params + params,
+                ).fetchall():
+                    if r[0] is not None:
+                        base_jids.add(r[0])
+                    if r[1] is not None:
+                        base_jids.add(r[1])
+            if "_lid_map_resolved" in temp_tables:
+                for r in conn.execute(
+                    f"SELECT lid_row_id, jid_row_id FROM _lid_map_resolved WHERE jid_row_id IN ({ph}) OR lid_row_id IN ({ph})",
+                    params + params,
+                ).fetchall():
+                    if r[0] is not None:
+                        base_jids.add(r[0])
+                    if r[1] is not None:
+                        base_jids.add(r[1])
+
+        if base_jids:
+            is_group_pred = (
+                "(c.subject IS NOT NULL OR j_grp.server = 'g.us')"
+                if has_server
+                else "c.subject IS NOT NULL"
+            )
+            ph_jids = ",".join("?" for _ in base_jids)
+            if "group_participant_user" in tables:
+                rows = conn.execute(
+                    f"""
+                    SELECT DISTINCT
+                        CAST(c._id AS TEXT) AS id,
+                        c.jid_row_id AS group_jid_row_id,
+                        COALESCE(NULLIF(c.subject, ''), NULLIF(grp.subject, ''), grp.folder, 'Unknown Group (' || c._id || ')') AS display_name,
+                        COALESCE(c.sort_timestamp, 0) AS last_ts
+                    FROM group_participant_user gpu
+                    JOIN chat c ON c.jid_row_id = gpu.group_jid_row_id
+                    LEFT JOIN jid j_grp ON j_grp._id = c.jid_row_id
+                    LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+                    WHERE gpu.user_jid_row_id IN ({ph_jids})
+                      AND {is_group_pred}
+                    ORDER BY last_ts DESC, display_name ASC
+                    """,
+                    tuple(base_jids),
+                ).fetchall()
+                grp_jid_ids = [
+                    r["group_jid_row_id"] for r in rows if r["group_jid_row_id"] is not None
+                ]
+                counts: dict[int, int] = {}
+                if grp_jid_ids:
+                    ph_grp = ",".join("?" for _ in grp_jid_ids)
+                    for cr in conn.execute(
+                        f"SELECT group_jid_row_id, COUNT(*) AS cnt FROM group_participant_user WHERE group_jid_row_id IN ({ph_grp}) GROUP BY group_jid_row_id",
+                        tuple(grp_jid_ids),
+                    ).fetchall():
+                        counts[cr["group_jid_row_id"]] = int(cr["cnt"] or 0)
+                groups = [
+                    {
+                        "id": r["id"],
+                        "display_name": r["display_name"],
+                        "member_count": counts.get(r["group_jid_row_id"], 0),
+                        "last_ts": int(r["last_ts"] or 0),
+                    }
+                    for r in rows
+                ]
+    else:
+        cand_jids = _resolve_ios_chat_jids(conn, chat_id)
+        gm_cols = (
+            {r["name"] for r in conn.execute("PRAGMA table_info(ZWAGROUPMEMBER)").fetchall()}
+            if cand_jids
+            else set()
+        )
+        if cand_jids and gm_cols:
+            ph = ",".join("?" for _ in cand_jids)
+            active_clause = "AND gm.ZISACTIVE = 1" if "ZISACTIVE" in gm_cols else ""
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT
+                    CAST(cs.Z_PK AS TEXT) AS id,
+                    cs.Z_PK AS pk,
+                    COALESCE(NULLIF(cs.ZPARTNERNAME, ''), NULLIF(grp.subject, ''), grp.folder, 'Unknown Group (' || cs.Z_PK || ')') AS display_name,
+                    COALESCE(CAST((cs.ZLASTMESSAGEDATE + 978307200) * 1000 AS INTEGER), 0) AS last_ts
+                FROM ZWAGROUPMEMBER gm
+                JOIN ZWACHATSESSION cs ON cs.Z_PK = gm.ZCHATSESSION
+                LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(cs.Z_PK AS TEXT)
+                WHERE gm.ZMEMBERJID IN ({ph})
+                  {active_clause}
+                  AND cs.ZGROUPINFO IS NOT NULL
+                ORDER BY last_ts DESC, display_name ASC
+                """,
+                tuple(cand_jids),
+            ).fetchall()
+            pks = [r["pk"] for r in rows if r["pk"] is not None]
+            counts_ios: dict[int, int] = {}
+            if pks:
+                ph_pk = ",".join("?" for _ in pks)
+                cnt_active = "AND ZISACTIVE = 1" if "ZISACTIVE" in gm_cols else ""
+                for cr in conn.execute(
+                    f"SELECT ZCHATSESSION, COUNT(*) AS cnt FROM ZWAGROUPMEMBER WHERE ZCHATSESSION IN ({ph_pk}) {cnt_active} GROUP BY ZCHATSESSION",
+                    tuple(pks),
+                ).fetchall():
+                    counts_ios[cr["ZCHATSESSION"]] = int(cr["cnt"] or 0)
+            groups = [
+                {
+                    "id": r["id"],
+                    "display_name": r["display_name"],
+                    "member_count": counts_ios.get(r["pk"], 0),
+                    "last_ts": int(r["last_ts"] or 0),
+                }
+                for r in rows
+            ]
+
+    return jsonify({"groups": groups})
 
 
 @bp.route("/api/chat-info/media-size")

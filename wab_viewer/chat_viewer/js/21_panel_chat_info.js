@@ -25,6 +25,33 @@
     return { row, val };
   }
 
+  function _makeCopyBtn(textToCopy, ariaLabel) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chat-info-copy-btn';
+    btn.title = ariaLabel;
+    btn.setAttribute('aria-label', ariaLabel);
+    btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      copyToClipboard(textToCopy, btn, null);
+    });
+    return btn;
+  }
+
+  function _makeCopyableValue(displayText, copyText, ariaLabel, extraClass) {
+    const wrap = document.createElement('span');
+    wrap.className = 'chat-info-copy-wrap';
+    const txt = document.createElement('span');
+    txt.className = extraClass || '';
+    txt.textContent = displayText;
+    wrap.appendChild(txt);
+    if (copyText) {
+      wrap.appendChild(_makeCopyBtn(copyText, ariaLabel));
+    }
+    return wrap;
+  }
+
   function _spinner() {
     const s = document.createElement('span');
     s.className = 'chat-info-spinner';
@@ -99,10 +126,15 @@
     const params = new URLSearchParams({ chat_id: currentChat.id, chat_type: currentChat.type });
     const chatAtOpen = currentChat;
 
-    // Kick off both requests in parallel
+    // Kick off requests in parallel
     const sizePromise = fetch(API + '/chat-info/media-size?' + params)
       .then(r => r.ok ? r.json() : { bytes: 0 })
       .catch(() => ({ bytes: 0 }));
+    const commonGroupsPromise = currentChat.type === 'contact'
+      ? fetch(API + '/chat-info/common-groups?' + new URLSearchParams({ chat_id: currentChat.id }))
+          .then(r => r.ok ? r.json() : { groups: [] })
+          .catch(() => ({ groups: [] }))
+      : Promise.resolve({ groups: [] });
 
     let info;
     try {
@@ -143,11 +175,43 @@
     const fmtTs = ts => ts ? new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
     const fmtNum = n => (n === null || n === undefined || n < 0) ? '—' : n.toLocaleString();
 
+    // About / Bio card (iOS ContactsV2.sqlite when available)
+    if (currentChat.type === 'contact' && info.about) {
+      const aboutCard = document.createElement('div');
+      aboutCard.className = 'chat-info-card';
+      const aboutTitle = document.createElement('div');
+      aboutTitle.className = 'chat-info-card-title';
+      aboutTitle.textContent = t('chat_info.about');
+      aboutCard.appendChild(aboutTitle);
+
+      const aboutText = document.createElement('div');
+      aboutText.className = 'chat-info-about-text';
+      aboutText.textContent = info.about;
+      aboutCard.appendChild(aboutText);
+
+      if (info.about_ts) {
+        const aboutTs = document.createElement('div');
+        aboutTs.className = 'chat-info-about-ts';
+        aboutTs.textContent = fmtTs(info.about_ts);
+        aboutCard.appendChild(aboutTs);
+      }
+      details.appendChild(aboutCard);
+    }
+
     const overviewCard = document.createElement('div');
     overviewCard.className = 'chat-info-card';
 
     if (currentChat.type === 'contact' && info.number) {
-      overviewCard.appendChild(_infoRow(t('chat_info.phone'), '+' + info.number).row);
+      const phoneStr = '+' + info.number;
+      overviewCard.appendChild(
+        _infoRow(t('chat_info.phone'), _makeCopyableValue(phoneStr, phoneStr, t('common.copy_phone'), 'chat-info-mono')).row
+      );
+    }
+
+    if (info.jid) {
+      overviewCard.appendChild(
+        _infoRow(t('chat_info.whatsapp_id'), _makeCopyableValue(info.jid, info.jid, t('common.copy_jid'), 'chat-info-mono chat-info-jid-text')).row
+      );
     }
 
     if (currentChat.type === 'group' && info.created_ts) {
@@ -198,6 +262,12 @@
       overviewCard.appendChild(
         _infoRow(t('chat_info.business_account'), info.business_name || t('chat.business_badge')).row
       );
+      if (info.business_cat) {
+        overviewCard.appendChild(_infoRow(t('chat_info.business_category'), info.business_cat).row);
+      }
+      if (info.business_desc) {
+        overviewCard.appendChild(_infoRow(t('chat_info.business_description'), info.business_desc).row);
+      }
     }
 
     // Media size row (placed before gallery link button)
@@ -218,6 +288,93 @@
 
     details.appendChild(overviewCard);
 
+    // Groups in common (1:1 contacts only)
+    if (currentChat.type === 'contact') {
+      const commonCard = document.createElement('div');
+      commonCard.className = 'chat-info-card';
+      const commonTitle = document.createElement('div');
+      commonTitle.className = 'chat-info-card-title';
+      commonTitle.textContent = t('chat_info.groups_in_common');
+      commonCard.appendChild(commonTitle);
+
+      const commonBody = document.createElement('div');
+      commonBody.className = 'chat-info-common-groups';
+      const loadingSpan = document.createElement('div');
+      loadingSpan.className = 'chat-info-common-empty';
+      loadingSpan.textContent = t('common.loading');
+      commonBody.appendChild(loadingSpan);
+      commonCard.appendChild(commonBody);
+      details.appendChild(commonCard);
+
+      commonGroupsPromise.then(data => {
+        if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+        const groups = Array.isArray(data && data.groups) ? data.groups : [];
+        commonTitle.textContent = t('chat_info.groups_in_common_count', { count: groups.length });
+        commonBody.innerHTML = '';
+
+        if (groups.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'chat-info-common-empty';
+          empty.textContent = t('chat_info.no_groups_in_common');
+          commonBody.appendChild(empty);
+          return;
+        }
+
+        const SHOW_GROUPS = 5;
+        const renderCommonGroup = g => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'chat-info-common-group';
+
+          const av = document.createElement('span');
+          av.className = 'chat-info-common-avatar';
+          av.style.backgroundColor = getAvatarColor(g.id || g.display_name);
+          av.textContent = getInitials(g.display_name);
+
+          const metaWrap = document.createElement('span');
+          metaWrap.className = 'chat-info-common-meta';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'chat-info-common-name';
+          nameEl.textContent = g.display_name || '';
+          metaWrap.appendChild(nameEl);
+          if (g.member_count > 0) {
+            const subEl = document.createElement('span');
+            subEl.className = 'chat-info-common-sub';
+            subEl.textContent = tp('chat.participants', g.member_count);
+            metaWrap.appendChild(subEl);
+          }
+
+          const chev = document.createElement('span');
+          chev.className = 'chat-info-common-chevron';
+          chev.setAttribute('aria-hidden', 'true');
+          chev.innerHTML = '&#8250;';
+
+          btn.appendChild(av);
+          btn.appendChild(metaWrap);
+          btn.appendChild(chev);
+          btn.addEventListener('click', () => {
+            closeChatInfo();
+            selectChat(g.id, 'group');
+          });
+          return btn;
+        };
+
+        groups.slice(0, SHOW_GROUPS).forEach(g => commonBody.appendChild(renderCommonGroup(g)));
+        if (groups.length > SHOW_GROUPS) {
+          const moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'chat-info-link';
+          moreBtn.style.marginTop = '6px';
+          moreBtn.textContent = t('chat_info.more_members', { count: groups.length - SHOW_GROUPS });
+          moreBtn.addEventListener('click', () => {
+            groups.slice(SHOW_GROUPS).forEach(g => commonBody.insertBefore(renderCommonGroup(g), moreBtn));
+            moreBtn.remove();
+          });
+          commonBody.appendChild(moreBtn);
+        }
+      });
+    }
+
     // Group members (Card 2: before Top Senders, with grey card background)
     if (currentChat.type === 'group' && info.members && info.members.length > 0) {
       const SHOW = 10;
@@ -232,10 +389,36 @@
       membersWrap.className = 'chat-info-members';
       const renderMember = m => {
         const el = document.createElement('div');
-        el.className = 'chat-info-member';
+        el.className = 'chat-info-member chat-info-member-row';
+
+        const left = document.createElement('span');
+        left.className = 'chat-info-member-name';
         const displayName = m.name || (m.number ? '+' + m.number : '?');
         const numSuffix = m.number && ('+' + m.number) !== displayName ? ' (+' + m.number + ')' : '';
-        el.textContent = displayName + numSuffix;
+        left.textContent = displayName + numSuffix;
+        el.appendChild(left);
+
+        const right = document.createElement('span');
+        right.className = 'chat-info-member-actions';
+        if (m.number) {
+          const copyMemberBtn = _makeCopyBtn('+' + m.number, t('common.copy_phone'));
+          copyMemberBtn.classList.add('chat-info-member-copy');
+          right.appendChild(copyMemberBtn);
+        }
+        if (m.is_creator) {
+          const pill = document.createElement('span');
+          pill.className = 'chat-info-role-pill is-creator';
+          pill.textContent = t('chat_info.role_creator');
+          right.appendChild(pill);
+        } else if (m.is_admin) {
+          const pill = document.createElement('span');
+          pill.className = 'chat-info-role-pill is-admin';
+          pill.textContent = t('chat_info.role_admin');
+          right.appendChild(pill);
+        }
+        if (right.childNodes.length > 0) {
+          el.appendChild(right);
+        }
         return el;
       };
       info.members.slice(0, SHOW).forEach(m => membersWrap.appendChild(renderMember(m)));

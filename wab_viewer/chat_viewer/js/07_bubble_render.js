@@ -196,11 +196,7 @@ function renderBubble(unit) {
       meta.appendChild(badge);
     }
     const isCallEvent = msg.media_type === 'call' && !!msg.call;
-    const showInfo = isCallEvent ||
-                     (msg.from_me && !msg.is_preserved && !!msg.msg_id && msg.media_type !== 'deleted') ||
-                     (!!msg.archive_path && msg.media_type !== 'deleted') ||
-                     !!msg.is_preserved ||
-                     (msg.is_edited && !!msg.original_text_body);
+    const showInfo = isCallEvent || msg.media_type !== 'deleted';
     if (showInfo) {
       const infoBtn = document.createElement('button');
       infoBtn.type = 'button';
@@ -220,7 +216,8 @@ function renderBubble(unit) {
           infoBtn,
           msg.archive_path || null,
           msg.is_preserved ? { reason: msg.preservation_reason, at: msg.preserved_at, platform: msg.source_platform || null } : null,
-          msg.is_edited ? { original_text: msg.original_text_body || null, edited_ts: msg.edited_ts || null, mentions: msg.mentions || null } : null
+          msg.is_edited ? { original_text: msg.original_text_body || null, edited_ts: msg.edited_ts || null, mentions: msg.mentions || null } : null,
+          msg.text_body ? { textBody: msg.text_body, mentions: msg.mentions || null } : null
         );
       });
       meta.appendChild(infoBtn);
