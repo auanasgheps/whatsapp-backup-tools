@@ -111,6 +111,49 @@ services:
 Run the archiver on demand or from cron with
 `docker compose run --rm archiver`.
 
+### Scheduled Archiving with a Sidecar (Ofelia)
+
+If you manage your stack purely through Docker Compose (e.g. Portainer, Dockge, or a NAS UI) and prefer not to edit the host crontab, you can add an [Ofelia](https://github.com/mcuadros/ofelia) sidecar to start the `archiver` container on a schedule:
+
+```yaml
+services:
+  viewer:
+    image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    environment:
+      WAB_MODE: viewer
+    ports:
+      - "5000:5000"
+    volumes:
+      - /path/to/my-archive:/archive
+    restart: unless-stopped
+
+  archiver:
+    image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-archiver
+    environment:
+      WAB_MODE: archiver
+    volumes:
+      - /path/to/WhatsApp:/source/WhatsApp:ro
+      - /path/to/my-archive:/archive
+      - /path/to/config:/config
+    restart: "no"
+
+  scheduler:
+    image: mcuadros/ofelia:latest
+    command: daemon --docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      ofelia.job-run.wab-archiver.schedule: "0 0 4 * * *" # Daily at 04:00 (sec min hour dom month dow)
+      ofelia.job-run.wab-archiver.container: wab-archiver
+      ofelia.job-run.wab-archiver.no-overlap: "true"
+    restart: unless-stopped
+```
+
+- **6-field cron:** Ofelia's `schedule` starts with seconds (`sec min hour dom month dow`) or accepts presets like `@daily`. Running overnight (e.g. `04:00`) gives WhatsApp's local backup and your sync tool (Syncthing/`rsync`) time to finish.
+- **Overlap protection:** `no-overlap: "true"` skips a scheduled tick if the previous run is still active.
+- **Monitoring:** Pair this with `ping_url` in `config.toml` (see [Report Scheduled Runs to a Monitor](archiver/recipes.md#6-report-scheduled-runs-to-a-monitor---ping-url)) to get alerted if a run fails or is missed.
+
 ## Explicit Commands
 
 Passing an explicit command (such as `wab-viewer ...`, `wab-archiver ...`, or `sh`)
