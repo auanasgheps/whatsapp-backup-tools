@@ -16,32 +16,62 @@ machine by other means (Syncthing, SFTP, a mounted backup). Anything that talks 
 phone over ADB is not supported inside the container: `wab-archiver --from-adb` and
 `wab-sweeper`.
 
+## Configuration via Environment Variables
+
+The container is configured through environment variables via its entrypoint (`WAB_MODE`
+defaults to `viewer`):
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `WAB_MODE` | `viewer` | Container mode: `viewer`, `archiver`, or `archive` (alias for `archiver`). |
+| `WAB_CONFIG` | `/config/config.toml` | Path to the archiver TOML config file (used when `WAB_MODE=archiver`). |
+| `WAB_PORT` | `5000` | Port `wab-viewer` listens on (useful with `network_mode: host`). |
+| `WAB_ARCHIVE_DIR` | `/archive` | Archive directory passed to `wab-viewer`. |
+| `WAB_BASE_PATH` | `""` | URL prefix when served behind a reverse proxy (e.g. `/whatsapp`). |
+
 ## Archiving
 
-Mount the WhatsApp source, the archive and the folder holding `config.toml`, then use
+Mount the WhatsApp source, the archive, and the folder holding `config.toml`, then use
 container paths in the config (e.g. `wa_root = "/source/WhatsApp"`,
 `output = "/archive"`):
 
 ```bash
 docker run --rm \
+  -e WAB_MODE=archiver \
+  -v /path/to/WhatsApp:/source/WhatsApp:ro \
+  -v /path/to/my-archive:/archive \
+  -v /path/to/config:/config \
+  ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+```
+
+If `/config/config.toml` does not exist yet and `/config` is mounted read-write, the
+container generates `/config/example-config.toml` and exits so you can edit and rename it
+to `config.toml`. Once configured, you can mount `/config` read-only (`:ro`) if preferred.
+
+You can still pass extra flags (e.g. `--dry-run`) or use a custom config path via
+`WAB_CONFIG`:
+
+```bash
+docker run --rm \
+  -e WAB_MODE=archiver \
+  -e WAB_CONFIG=/config/my-backup.toml \
   -v /path/to/WhatsApp:/source/WhatsApp:ro \
   -v /path/to/my-archive:/archive \
   -v /path/to/config:/config:ro \
   ghcr.io/auanasgheps/whatsapp-backup-tools:latest \
-  wab-archiver archive --config /config/config.toml
+  --dry-run
 ```
 
-Always pass `--config` explicitly: the auto-detection asks for confirmation, which a
-non-interactive container cannot answer.
-
 ## Viewing
+
+`WAB_MODE` defaults to `viewer`, which automatically binds to `0.0.0.0` on `WAB_PORT`
+(default `5000`) with `--no-browser` and serves `/archive`:
 
 ```bash
 docker run -d --name wab-viewer \
   -p 5000:5000 \
   -v /path/to/my-archive:/archive \
-  ghcr.io/auanasgheps/whatsapp-backup-tools:latest \
-  wab-viewer /archive --host 0.0.0.0 --port 5000 --no-browser
+  ghcr.io/auanasgheps/whatsapp-backup-tools:latest
 ```
 
 > **Note:** Mount `/archive` read-write (do not add `:ro`). `wab-viewer` creates and updates
@@ -56,7 +86,10 @@ add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
 services:
   viewer:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
-    command: wab-viewer /archive --host 0.0.0.0 --port 5000 --no-browser
+    environment:
+      WAB_MODE: viewer
+      # WAB_PORT: 5000
+      # WAB_BASE_PATH: /whatsapp
     ports:
       - "5000:5000"
     volumes:
@@ -65,16 +98,27 @@ services:
 
   archiver:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
-    command: wab-archiver archive --config /config/config.toml
+    environment:
+      WAB_MODE: archiver
+      # WAB_CONFIG: /config/config.toml
     volumes:
       - /path/to/WhatsApp:/source/WhatsApp:ro
       - /path/to/my-archive:/archive
-      - /path/to/config:/config:ro
+      - /path/to/config:/config
     profiles: ["archive"]
 ```
 
 Run the archiver on demand or from cron with
 `docker compose run --rm archiver`.
+
+## Explicit Commands
+
+Passing an explicit command (such as `wab-viewer ...`, `wab-archiver ...`, or `sh`)
+bypasses `WAB_MODE` and executes your command directly:
+
+```bash
+docker run --rm ghcr.io/auanasgheps/whatsapp-backup-tools:latest wab-archiver --help
+```
 
 ## File ownership
 
