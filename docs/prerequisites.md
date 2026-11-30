@@ -81,8 +81,8 @@ WhatsApp Backup Tools uses the following open-source dependencies (installed aut
 | Library | Type | Purpose | Component |
 | :--- | :--- | :--- | :--- |
 | [`flask`](https://palletsprojects.com/p/flask/) | Python Package | Local WebUI server (`127.0.0.1:5000`) | `wab-viewer` |
-| [`wa-crypt-tools`](https://github.com/eladnava/wa-crypt-tools) | Python Package | Android `crypt12/14/15` backup decryption | `wab-archiver` |
-| [`iphone-backup-decrypt`](https://github.com/johanley/iphone-backup-decrypt) | Python Package | iOS backup parsing and decryption | `wab-archiver` |
+| [`wa-crypt-tools`](https://github.com/ElDavoo/wa-crypt-tools) | Python Package | Android `crypt12/14/15` backup decryption | `wab-archiver` |
+| [`iphone-backup-decrypt`](https://github.com/jsharkey13/iphone_backup_decrypt) | Python Package | iOS backup parsing and decryption | `wab-archiver` |
 | [`cryptography`](https://cryptography.io/) | Python Package | Low-level cryptographic primitives | Archiver decryption pipelines |
 | [`Pico CSS`](https://picocss.com/) | CSS (Bundled) | Semantic, zero-CDN dark/light styling | `wab-viewer` |
 

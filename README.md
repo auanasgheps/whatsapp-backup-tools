@@ -377,7 +377,7 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 - Inspired by [Wa_Immich_Tagger](https://github.com/mac12m99/Wa_Immich_Tagger) by mac12m99 — provided the initial Android DB query pattern
 - iOS backup reading approach inspired by [whatsapp-chat-exporter](https://github.com/KnugiHK/whatsapp-chat-exporter) by KnugiHK
-- Decryption powered by [wa-crypt-tools](https://github.com/eladnava/wa-crypt-tools) (Android) and [iphone-backup-decrypt](https://github.com/johanley/iphone-backup-decrypt) (iOS)
+- Decryption powered by [wa-crypt-tools](https://github.com/ElDavoo/wa-crypt-tools) (Android) and [iphone-backup-decrypt](https://github.com/jsharkey13/iphone_backup_decrypt) (iOS)
 - WebUI styled with [Pico CSS](https://picocss.com/)
 - Protobuf schema and wire tag definitions cross-referenced with [wa-proto](https://github.com/wppconnect-team/wa-proto) by WPPConnect and [Baileys](https://github.com/WhiskeySockets/Baileys) by WhiskeySockets
 

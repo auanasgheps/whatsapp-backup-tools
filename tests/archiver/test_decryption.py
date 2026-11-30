@@ -286,6 +286,34 @@ class TestExtractEncrypted:
                     logger,
                 )
 
+    def test_wrong_password_custom_exception_exits(self, tmp_path, logger):
+        import sys
+        import types
+        import unittest.mock as mock
+
+        class IncorrectPassphraseError(Exception):
+            pass
+
+        mock_backup = mock.MagicMock()
+        mock_backup.test_decryption.side_effect = IncorrectPassphraseError("bad password")
+        output_dir = tmp_path / "output"
+
+        fake_mod = types.ModuleType("iphone_backup_decrypt")
+        fake_mod.EncryptedBackup = mock.MagicMock(return_value=mock_backup)
+        fake_mod.DomainLike = mock.MagicMock()
+        fake_mod.IncorrectPassphraseError = IncorrectPassphraseError
+
+        with mock.patch.dict(sys.modules, {"iphone_backup_decrypt": fake_mod}):
+            with pytest.raises(SystemExit):
+                br.extract_encrypted(
+                    str(tmp_path / "backup"),
+                    "wrongpw",
+                    str(output_dir),
+                    None,
+                    False,
+                    logger,
+                )
+
     def test_missing_library_exits(self, tmp_path, logger):
         import sys
         import unittest.mock as mock
