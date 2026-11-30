@@ -25,19 +25,29 @@
 
   function getInitials(name) {
     if (!name) return '?';
-    const cleaned = String(name).trim();
+    const cleaned = String(name).normalize('NFC').trim();
     if (!cleaned) return '?';
-    const digitsOnly = cleaned.replace(/[\s\-\(\)\+]/g, '');
+    const digitsOnly = cleaned.replace(/[\s\-\(\)\+\.]/g, '');
     if (/^\d+$/.test(digitsOnly)) {
       return '👤';
     }
-    const parts = cleaned.split(/\s+/).filter(Boolean);
+    const parts = cleaned
+      .split(/\s+/)
+      .map((part) => part.replace(/[^\p{L}\p{N}]/gu, ''))
+      .filter(Boolean);
     if (parts.length >= 2) {
       const first = Array.from(parts[0])[0] || '';
       const last = Array.from(parts[parts.length - 1])[0] || '';
       return (first + last).toUpperCase();
     }
-    return Array.from(cleaned).slice(0, 2).join('').toUpperCase();
+    if (parts.length === 1) {
+      return Array.from(parts[0]).slice(0, 2).join('').toUpperCase();
+    }
+    const symbols = cleaned.replace(/[\s\p{P}\p{Cc}]/gu, '');
+    if (symbols) {
+      return Array.from(symbols).slice(0, 2).join('').toUpperCase();
+    }
+    return '?';
   }
 
   function formatPhoneNumber(num) {

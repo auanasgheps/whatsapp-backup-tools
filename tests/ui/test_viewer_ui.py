@@ -5045,3 +5045,48 @@ def test_group_all_mention_highlight_and_i18n(browser, ui_server_url) -> None:
     assert "@allen" in res["grpResult"]["html"]
     assert int(res["grpResult"]["fontWeight"]) >= 600
     assert res["contactHasMention"] is False
+
+
+def test_avatar_initials_strip_unwanted_characters(browser) -> None:
+    """getInitials strips parentheses, punctuation, and decorative emojis around words."""
+    js_src = (
+        Path(__file__).resolve().parents[2]
+        / "wab_viewer"
+        / "chat_viewer"
+        / "js"
+        / "01_utils_text.js"
+    )
+    src = js_src.read_text(encoding="utf-8")
+    start = src.index("function getInitials(")
+    end = src.index("function formatPhoneNumber(")
+    fn_src = src[start:end]
+
+    cases = [
+        ("", "?"),
+        ("   ", "?"),
+        ("+1 (555) 010-1234", "👤"),
+        ("Alice Bob 🍪 (friends)", "AF"),
+        ("Alice Bob 🍪", "AB"),
+        ("(Family) Group", "FG"),
+        ("[VIP] Team", "VT"),
+        ("~Alice", "AL"),
+        ("O'Connor", "OC"),
+        ("Jean-Luc Picard", "JP"),
+        ("Élodie Çelik", "ÉÇ"),
+        ("e\u0301lodie", "ÉL"),
+        ("🎉 Party 🎉", "PA"),
+        ("🍪", "🍪"),
+        ("---", "?"),
+    ]
+    payload = json.dumps([name for name, _ in cases])
+    actual = browser.evaluate(
+        f"""
+        (() => {{
+            {fn_src}
+            return {payload}.map((name) => getInitials(name));
+        }})()
+        """,
+        10.0,
+    )
+    expected = [exp for _, exp in cases]
+    assert actual == expected
