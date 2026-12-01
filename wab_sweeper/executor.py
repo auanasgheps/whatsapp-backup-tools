@@ -28,6 +28,7 @@ from .reports import (
 from .sweeper_db import (
     create_restore_batch,
     create_sweep_batch,
+    finalize_sweeper_db,
     get_last_undoable_sweep_id,
     get_latest_incomplete_restore_id,
     get_latest_incomplete_sweep_id,
@@ -229,6 +230,7 @@ def execute_sweep(
             _prune_empty_leaf_dirs(plan.device_serial, deleted_paths, plan.media_root, logger)
         finally:
             adb.set_usb_wake_lock(plan.device_serial, False, logger)
+        finalize_sweeper_db(conn)
     finally:
         conn.close()
 
@@ -486,6 +488,7 @@ def execute_restore(
             restore_id,
             None,
         )
+        finalize_sweeper_db(conn)
         return {
             "restore_id": restore_id,
             "restored_count": len(restored_paths),
@@ -584,6 +587,7 @@ def execute_undo_last(
             None,
             _mark_one_undone,
         )
+        finalize_sweeper_db(conn)
         return {
             "sweep_id": sweep_id,
             "restored_count": len(restored_paths),

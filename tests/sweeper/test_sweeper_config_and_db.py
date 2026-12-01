@@ -17,6 +17,7 @@ from wab_sweeper.reports import write_unprotected_skipped_report
 from wab_sweeper.sweeper_db import (
     create_restore_batch,
     create_sweep_batch,
+    finalize_sweeper_db,
     get_latest_incomplete_restore_id,
     get_pending_restore_entries,
     mark_restore_entry_status,
@@ -320,3 +321,37 @@ class TestSweeperDbAndReports:
                 "details": "MD5 mismatch",
             }
         ]
+
+    def test_open_sweeper_db_tuning_pragmas_and_finalize(self, tmp_path: Path):
+        conn = open_sweeper_db(str(tmp_path))
+        try:
+            assert conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+            assert conn.execute("PRAGMA synchronous").fetchone()[0] == 1
+            assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+            assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+            assert conn.execute("PRAGMA cache_size").fetchone()[0] == -32000
+            assert conn.execute("PRAGMA temp_store").fetchone()[0] == 2
+            assert conn.execute("PRAGMA mmap_size").fetchone()[0] >= 0
+
+            create_sweep_batch(
+                conn,
+                "sweep_1",
+                "DEV1",
+                [
+                    {
+                        "remote_path": "/sdcard/IMG-1.jpg",
+                        "archive_path": "Contacts/Alice/IMG-1.jpg",
+                        "chat_jid": "15550101@s.whatsapp.net",
+                        "size_bytes": 128,
+                    }
+                ],
+                "2026-01-01T00:00:00Z",
+            )
+            wal_path = tmp_path / ".wab-sweeper.db-wal"
+            assert wal_path.exists() and wal_path.stat().st_size > 0
+
+            finalize_sweeper_db(conn)
+            assert wal_path.stat().st_size == 0
+        finally:
+            conn.close()
