@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+
 from tests.conftest import make_android_db, make_archive_db, make_ios_db
+from tests.fixtures.protobuf_factory import encode_varint
 from wab_viewer import main as viewer
+
+
+def _pb_varint(field_num: int, val: int) -> bytes:
+    return encode_varint((field_num << 3) | 0) + encode_varint(val)
+
+
+def _pb_bytes(field_num: int, payload: bytes) -> bytes:
+    return encode_varint((field_num << 3) | 2) + encode_varint(len(payload)) + payload
 
 
 def _setup_app(tmp_path):
@@ -44,6 +55,7 @@ def test_android_community_hierarchy_and_unjoined_subgroups(tmp_path):
             (102, "120363000000000102", "120363000000000102@g.us"),
             (103, "120363000000000103", "120363000000000103@g.us"),
             (104, "120363000000000104", "120363000000000104@g.us"),
+            (105, "120363000000000105", "120363000000000105@g.us"),
         ],
     )
     conn.executemany(
@@ -72,6 +84,7 @@ def test_android_community_hierarchy_and_unjoined_subgroups(tmp_path):
         [
             (10, 1, "K10", 1000, 7, "Official neighborhood community."),
             (11, 1, "K11", 1100, 7, ""),
+            (111, 1, "K111", 1150, 7, ""),
             (12, 2, "K12", 1200, 7, ""),
             (13, 2, "K13", 3000, 0, "Street sweeping tomorrow"),
             (14, 3, "K14", 1300, 7, ""),
@@ -79,6 +92,8 @@ def test_android_community_hierarchy_and_unjoined_subgroups(tmp_path):
         ],
     )
     conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (10, 27)")
+    conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (11, 110)")
+    conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (111, 111)")
     conn.executemany(
         "INSERT INTO message_system_with_group_nodes "
         "(message_row_id, group_jid_row_id, group_node_type, group_subject, version) "
@@ -89,6 +104,8 @@ def test_android_community_hierarchy_and_unjoined_subgroups(tmp_path):
             (11, 102, 2, "Running Club"),
             (11, 103, 2, "Gardening Club"),
             (11, 104, 2, ""),  # Nameless unjoined node must be skipped
+            (11, 105, 2, "Removed Club"),
+            (111, 105, 2, "Removed Club"),  # Unlinked later via action_type 111
             (12, 100, 1, "Oakwood Hub"),
             (14, 100, 1, "Oakwood Hub"),
         ],
@@ -131,8 +148,9 @@ def test_android_community_hierarchy_and_unjoined_subgroups(tmp_path):
     assert by_name["Gardening Club"]["community_id"] == "1"
     assert by_name["Gardening Club"]["is_joined"] is False
 
-    # Nameless unjoined node (104) must not appear
+    # Nameless unjoined node (104) and removed sub-group (105) must not appear
     assert not any("104" in str(c["id"]) for c in chats)
+    assert "Removed Club" not in by_name
 
     info_resp = client.get("/api/chat-info?chat_id=3&chat_type=group")
     assert info_resp.status_code == 200
@@ -233,3 +251,97 @@ def test_ios_graceful_community_fallback(tmp_path):
 
     info = client.get("/api/chat-info?chat_id=1&chat_type=group").get_json()
     assert info["community"] is None
+
+
+def test_ios_community_hierarchy_and_unjoined_subgroups(tmp_path):
+    db_dir = tmp_path / "Whatsapp Databases"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    wa_path = db_dir / "ChatStorage.sqlite"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+
+    conn = make_ios_db(wa_path)
+    conn.execute("ALTER TABLE ZWACHATSESSION ADD COLUMN ZSESSIONTYPE INTEGER DEFAULT 0")
+    conn.execute("ALTER TABLE ZWAGROUPINFO ADD COLUMN ZPICTUREID TEXT")
+
+    root_jid = "120363000000000100@g.us"
+    ann_jid = "120363000000000101@g.us"
+    sub_jid = "120363000000000102@g.us"
+    unjoined_jid = "120363000000000103@g.us"
+
+    root_lmt = base64.b64encode(
+        _pb_bytes(
+            10, _pb_bytes(1, ann_jid.encode()) + _pb_bytes(2, b"Announcements") + _pb_varint(4, 1)
+        )
+        + _pb_bytes(10, _pb_bytes(1, sub_jid.encode()) + _pb_bytes(2, b"Running Club"))
+        + _pb_bytes(10, _pb_bytes(1, unjoined_jid.encode()) + _pb_bytes(2, b"Gardening Club"))
+        + _pb_bytes(10, _pb_bytes(1, b"120363000000000104@g.us"))  # nameless unjoined
+        + _pb_varint(131, 1)
+    ).decode("ascii")
+    child_lmt = base64.b64encode(
+        _pb_bytes(10, _pb_bytes(1, root_jid.encode())) + _pb_varint(131, 2)
+    ).decode("ascii")
+    pic_blob = "+" + base64.b64encode(_pb_bytes(1, _pb_bytes(3, b"iOS Community Desc"))).decode(
+        "ascii"
+    )
+
+    conn.executemany(
+        "INSERT INTO ZWAGROUPINFO (Z_PK, ZCREATIONDATE, ZPICTUREID) VALUES (?, 700000000.0, ?)",
+        [(1, pic_blob), (2, None), (3, None)],
+    )
+    conn.executemany(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZGROUPINFO, ZHIDDEN, ZSESSIONTYPE, ZLASTMESSAGETEXT) "
+        "VALUES (?, ?, ?, ?, 0, ?, ?)",
+        [
+            (10, root_jid, "Oakwood iOS", 1, 4, root_lmt),
+            (11, ann_jid, "Announcements", 2, 1, child_lmt),
+            (12, sub_jid, "Running Club", 3, 1, child_lmt),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZTEXT) "
+        "VALUES (?, ?, 0, ?, 0, ?)",
+        [
+            (100, 11, 700000200.0, "Welcome announcement"),
+            (101, 12, 700000100.0, "Saturday run?"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZISACTIVE) VALUES (?, ?, ?, 1)",
+        [
+            (1, 10, "15550101@s.whatsapp.net"),
+            (2, 11, "15550101@s.whatsapp.net"),
+            (3, 11, "15550102@s.whatsapp.net"),
+            (4, 12, "15550101@s.whatsapp.net"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    arch_conn = make_archive_db(archive_path)
+    arch_conn.commit()
+    arch_conn.close()
+
+    client = _setup_app(tmp_path)
+    chats = client.get("/api/chats").get_json()
+    by_name = {c["display_name"]: c for c in chats}
+
+    assert by_name["Oakwood iOS"]["group_type"] == 1
+    assert by_name["Oakwood iOS"]["community_member_count"] == 1
+    assert by_name["Announcements"]["group_type"] == 2
+    assert by_name["Announcements"]["community_id"] == "10"
+    assert by_name["Announcements"]["member_count"] == 2
+    assert by_name["Running Club"]["group_type"] == 3
+    assert by_name["Running Club"]["community_id"] == "10"
+    assert by_name["Gardening Club"]["group_type"] == 3
+    assert by_name["Gardening Club"]["is_joined"] is False
+    assert not any("104" in str(c["id"]) for c in chats)
+
+    info = client.get("/api/chat-info?chat_id=12&chat_type=group").get_json()
+    assert info["community"] is not None
+    assert info["community"]["name"] == "Oakwood iOS"
+    assert info["community"]["description"] == "iOS Community Desc"
+    assert [s["name"] for s in info["community"]["siblings"]] == [
+        "Announcements",
+        "Running Club",
+        "Gardening Club",
+    ]

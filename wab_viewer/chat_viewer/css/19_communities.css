@@ -26,6 +26,24 @@
       outline-offset: -2px;
     }
 
+    .community-tree-header .chat-name {
+      font-size: var(--font-size);
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .community-tree-header .chat-meta {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .community-avatar {
       border-radius: 12px;
     }

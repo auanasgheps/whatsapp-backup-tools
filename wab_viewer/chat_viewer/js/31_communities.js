@@ -37,7 +37,7 @@
     body.className = 'chat-item-body';
     const countLabel = tp('communities.groups_count', childrenCount, { count: childrenCount });
     const membersPart = comm.community_member_count
-      ? ` • ${tp('chat_info.members_count', comm.community_member_count, { count: comm.community_member_count })}`
+      ? ` • ${tp('chat.participants', comm.community_member_count, { count: comm.community_member_count })}`
       : '';
     body.innerHTML = `<div class="chat-item-top"><div class="chat-name">${esc(comm.display_name)}</div></div><div class="chat-item-bottom"><div class="chat-meta">${esc(countLabel + membersPart)}</div></div>`;
     btn.appendChild(body);
