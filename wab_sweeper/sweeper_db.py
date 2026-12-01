@@ -22,7 +22,7 @@ def open_readonly_sqlite(db_path: str) -> sqlite3.Connection:
 
 
 def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
-    """Open or initialize .wab-sweeper.db in archive_dir with safe durability PRAGMAs."""
+    """Open or initialize .wab-sweeper.db in archive_dir with safe durability and tuning PRAGMAs."""
     db_path = os.path.join(archive_dir, SWEEPER_DB_NAME)
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -30,6 +30,10 @@ def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA cache_size = -32000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA mmap_size = 268435456")
 
     conn.executescript(
         """
@@ -76,6 +80,13 @@ def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
         raise sqlite3.DatabaseError(f"Sweeper DB integrity check failed: {check}")
 
     return conn
+
+
+def finalize_sweeper_db(conn: sqlite3.Connection) -> None:
+    """Run incremental vacuum, query-planner optimization, and WAL truncation before closing."""
+    conn.execute("PRAGMA incremental_vacuum(500)")
+    conn.execute("PRAGMA optimize")
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def create_sweep_batch(
