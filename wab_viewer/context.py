@@ -227,7 +227,25 @@ class ViewerContext:
         self.media_counts_cache: dict[tuple[str, str], dict] = {}
         self.android_communities_cache: dict | None = None
         self.ios_communities_cache: dict | None = None
+        self.stats_cache_lock = threading.Lock()
+        self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
+        self.stats_inflight_lock = threading.Lock()
+        self.stats_inflight: dict[tuple[str, str], dict] = {}
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
+
+    def get_source_fingerprint(self) -> str:
+        """Return a stable fingerprint of source, archive, and preserved DB mtimes and sizes."""
+        parts: list[str] = []
+        for raw_path in (self.wa_db_path, self.archive_db_path, self.preserved_db_path):
+            if not raw_path:
+                parts.append("none")
+                continue
+            try:
+                st = Path(raw_path).stat()
+                parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+            except OSError:
+                parts.append("missing")
+        return "|".join(parts)
 
     def get_wa(self) -> sqlite3.Connection | None:
         """Return thread-local SQLite connection to the WhatsApp source DB with ancillary attaches."""

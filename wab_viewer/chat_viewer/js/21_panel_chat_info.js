@@ -648,27 +648,6 @@
       membersCard.appendChild(membersWrap);
       details.appendChild(membersCard);
     }
-
-    // Top senders (Card 3: after Members, with grey card background)
-    if (currentChat.type === 'group' && info.top_senders && info.top_senders.length > 0) {
-      const sendersCard = document.createElement('div');
-      sendersCard.className = 'chat-info-card';
-      const sendersTitle = document.createElement('div');
-      sendersTitle.className = 'chat-info-card-title';
-      sendersTitle.textContent = t('chat_info.top_senders');
-      sendersCard.appendChild(sendersTitle);
-
-      const sendersWrap = document.createElement('div');
-      sendersWrap.className = 'chat-info-senders';
-      info.top_senders.forEach(s => {
-        const el = document.createElement('div');
-        el.className = 'chat-info-member';
-        el.textContent = (s.name || '?') + ': ' + s.count.toLocaleString();
-        sendersWrap.appendChild(el);
-      });
-      sendersCard.appendChild(sendersWrap);
-      details.appendChild(sendersCard);
-    }
   }
 
   function toggleChatInfo() {

@@ -564,11 +564,9 @@ class TestChatInfo:
             data = client.get("/api/chat-info?chat_id=20&chat_type=group").get_json()
 
         assert "members" in data
-        assert "top_senders" in data
+        assert "top_senders" not in data
         assert data["total"] == 1
         assert data["number"] is None
-        # top senders should list Bob
-        assert any(s["name"] == "Bob" for s in data["top_senders"])
 
     def test_group_no_participants_table_falls_back_to_senders(self, tmp_path):
         wa_path = tmp_path / "msgstore.db"

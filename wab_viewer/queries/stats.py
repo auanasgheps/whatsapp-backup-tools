@@ -1,0 +1,1522 @@
+"""Cross-platform statistics SQL queries for Global and Per-Chat dashboards."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from typing import Any
+
+from ..db_cache import _find_ios_call_history_db
+from .group_members import _group_members_android, _group_members_ios
+from .sql_builder import (
+    _clean_user_sql,
+    _ios_chat_filter,
+    _resolve_android_chat_filter,
+    _resolve_android_chat_row_ids,
+)
+
+_APPLE_EPOCH_OFFSET_S = 978307200
+_CONVERSATION_GAP_MS = 6 * 3600 * 1000  # 6 hours
+
+_ANDROID_MEDIA_CASE = """
+CASE
+    WHEN m.message_type = 15 THEN 'deleted'
+    WHEN m.message_type IN (82, 83) THEN 'view_once'
+    WHEN m.message_type = 1 THEN 'image'
+    WHEN m.message_type = 3 THEN 'video'
+    WHEN m.message_type = 2 THEN 'audio'
+    WHEN m.message_type = 9 THEN 'document'
+    WHEN m.message_type = 20 THEN 'sticker'
+    WHEN m.message_type = 13 THEN 'gif'
+    WHEN m.message_type IN (5, 16) THEN 'location'
+    WHEN m.message_type = 4 THEN 'vcard'
+    WHEN m.message_type = 66 THEN 'poll'
+    ELSE 'text'
+END
+"""
+
+_IOS_MEDIA_CASE = """
+CASE
+    WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
+    WHEN m.ZMESSAGETYPE = 1 THEN 'image'
+    WHEN m.ZMESSAGETYPE = 2 THEN 'video'
+    WHEN m.ZMESSAGETYPE = 3 THEN 'audio'
+    WHEN m.ZMESSAGETYPE = 8 THEN 'document'
+    WHEN m.ZMESSAGETYPE = 15 THEN 'sticker'
+    WHEN m.ZMESSAGETYPE = 11 THEN 'gif'
+    WHEN m.ZMESSAGETYPE IN (5, 16) THEN 'location'
+    WHEN m.ZMESSAGETYPE = 4 THEN 'vcard'
+    WHEN m.ZMESSAGETYPE = 46 THEN 'poll'
+    ELSE 'text'
+END
+"""
+
+
+def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+
+
+def _compute_streak_and_peak(
+    day_counts: list[tuple[str, int]],
+) -> tuple[int, dict[str, Any] | None]:
+    """Compute longest consecutive daily streak and single busiest day from sorted (YYYY-MM-DD, count) rows."""
+    if not day_counts:
+        return 0, None
+    best_streak = 0
+    cur_streak = 0
+    prev_ord: int | None = None
+    peak_day: str = day_counts[0][0]
+    peak_cnt: int = -1
+
+    for day_str, cnt in day_counts:
+        if cnt > peak_cnt:
+            peak_cnt = cnt
+            peak_day = day_str
+        try:
+            d_ord = datetime.strptime(day_str, "%Y-%m-%d").date().toordinal()
+        except ValueError:
+            continue
+        if prev_ord is not None and d_ord == prev_ord + 1:
+            cur_streak += 1
+        else:
+            cur_streak = 1
+        if cur_streak > best_streak:
+            best_streak = cur_streak
+        prev_ord = d_ord
+
+    return best_streak, {"date": peak_day, "count": peak_cnt}
+
+
+def _compute_heatmap(rows: list[sqlite3.Row]) -> list[list[int]]:
+    """Build a 7x24 matrix [Mon=0..Sun=6][0..23] from (dow_sun0, hour, cnt) rows."""
+    grid = [[0] * 24 for _ in range(7)]
+    for r in rows:
+        sun0 = int(r["dow"])
+        mon0 = (sun0 - 1) % 7
+        hr = int(r["hr"])
+        if 0 <= mon0 < 7 and 0 <= hr < 24:
+            grid[mon0][hr] += int(r["cnt"])
+    return grid
+
+
+def _count_words(text: str | None) -> int:
+    if not text:
+        return 0
+    return len(text.split())
+
+
+def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str, Any]:
+    """Query global or per-chat call summary from CallHistory.sqlite if available."""
+    empty = {
+        "available": False,
+        "total": 0,
+        "voice_count": 0,
+        "video_count": 0,
+        "total_duration_s": 0,
+        "missed_count": 0,
+    }
+    if not ctx.wa_db_path:
+        return empty
+    call_db = _find_ios_call_history_db(ctx.wa_db_path, ctx.output_root)
+    if not call_db:
+        return empty
+
+    c_conn = sqlite3.connect(f"file:{call_db.resolve().as_posix()}?mode=ro", uri=True)
+    c_conn.row_factory = sqlite3.Row
+    try:
+        if not _table_exists(c_conn, "ZWAAGGREGATECALLEVENT"):
+            return empty
+        cols = _table_columns(c_conn, "ZWAAGGREGATECALLEVENT")
+        dur_expr = "COALESCE(ZTOTALDURATION, 0)" if "ZTOTALDURATION" in cols else "0"
+        vid_expr = "COALESCE(ZISVIDEO, 0)" if "ZISVIDEO" in cols else "0"
+        out_expr = "COALESCE(ZOUTCOME, 0)" if "ZOUTCOME" in cols else "0"
+
+        where_sql = ""
+        params: list[Any] = []
+        if chat_jids is not None:
+            if not chat_jids or "ZADDRESS" not in cols:
+                return {**empty, "available": True}
+            placeholders = ",".join("?" for _ in chat_jids)
+            where_sql = f"WHERE ZADDRESS IN ({placeholders})"
+            params.extend(chat_jids)
+
+        row = c_conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN {vid_expr} = 0 THEN 1 ELSE 0 END), 0) AS voice_count,
+                COALESCE(SUM(CASE WHEN {vid_expr} != 0 THEN 1 ELSE 0 END), 0) AS video_count,
+                COALESCE(SUM({dur_expr}), 0) AS total_duration_s,
+                COALESCE(SUM(CASE WHEN {out_expr} IN (1, 3, 4) THEN 1 ELSE 0 END), 0) AS missed_count
+            FROM ZWAAGGREGATECALLEVENT
+            {where_sql}
+            """,
+            params,
+        ).fetchone()
+        return {
+            "available": True,
+            "total": int(row["total"] or 0),
+            "voice_count": int(row["voice_count"] or 0),
+            "video_count": int(row["video_count"] or 0),
+            "total_duration_s": int(row["total_duration_s"] or 0),
+            "missed_count": int(row["missed_count"] or 0),
+        }
+    except sqlite3.OperationalError:
+        return empty
+    finally:
+        c_conn.close()
+
+
+def _query_android_calls_summary(
+    conn: sqlite3.Connection, chat_row_ids: list[int] | None
+) -> dict[str, Any]:
+    """Query global or per-chat call summary from Android call_log table."""
+    empty = {
+        "available": False,
+        "total": 0,
+        "voice_count": 0,
+        "video_count": 0,
+        "total_duration_s": 0,
+        "missed_count": 0,
+    }
+    if not _table_exists(conn, "call_log"):
+        return empty
+    cols = _table_columns(conn, "call_log")
+    vid_expr = "COALESCE(cl.video_call, 0)" if "video_call" in cols else "0"
+    dur_expr = "COALESCE(cl.duration, 0)" if "duration" in cols else "0"
+    res_expr = "COALESCE(cl.call_result, 0)" if "call_result" in cols else "0"
+
+    where_sql = ""
+    params: list[Any] = []
+    if chat_row_ids is not None:
+        if not chat_row_ids or "jid_row_id" not in cols:
+            return {**empty, "available": True}
+        placeholders = ",".join("?" for _ in chat_row_ids)
+        where_sql = f"""
+            WHERE cl.jid_row_id IN (
+                SELECT c.jid_row_id FROM chat c WHERE c._id IN ({placeholders})
+            )
+        """
+        params.extend(chat_row_ids)
+
+    row = conn.execute(
+        f"""
+        SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN {vid_expr} = 0 THEN 1 ELSE 0 END), 0) AS voice_count,
+            COALESCE(SUM(CASE WHEN {vid_expr} != 0 THEN 1 ELSE 0 END), 0) AS video_count,
+            COALESCE(SUM({dur_expr}), 0) AS total_duration_s,
+            COALESCE(SUM(CASE WHEN {res_expr} IN (2, 4) THEN 1 ELSE 0 END), 0) AS missed_count
+        FROM call_log cl
+        {where_sql}
+        """,
+        params,
+    ).fetchone()
+    return {
+        "available": True,
+        "total": int(row["total"] or 0),
+        "voice_count": int(row["voice_count"] or 0),
+        "video_count": int(row["video_count"] or 0),
+        "total_duration_s": int(row["total_duration_s"] or 0),
+        "missed_count": int(row["missed_count"] or 0),
+    }
+
+
+def _android_archived_predicate(conn: sqlite3.Connection, include_archived: bool) -> str:
+    if include_archived:
+        return "1=1"
+    cols = _table_columns(conn, "chat")
+    if "archived" in cols:
+        return "COALESCE(c.archived, 0) = 0"
+    return "1=1"
+
+
+def _ios_archived_predicate(conn: sqlite3.Connection, include_archived: bool) -> str:
+    if include_archived:
+        return "1=1"
+    cols = _table_columns(conn, "ZWACHATSESSION")
+    if "ZARCHIVED" in cols:
+        return "COALESCE(cs.ZARCHIVED, 0) = 0"
+    return "1=1"
+
+
+def _android_chat_id_expr() -> str:
+    return f"""
+    CASE
+        WHEN c.subject IS NOT NULL THEN CAST(c._id AS TEXT)
+        ELSE COALESCE(
+            {_clean_user_sql("j_real.user")},
+            {_clean_user_sql("j_chat.user")},
+            CAST(c._id AS TEXT)
+        )
+    END
+    """
+
+
+def _android_chat_name_expr() -> str:
+    return """
+    COALESCE(
+        NULLIF(grp.subject, ''),
+        NULLIF(grp.folder, ''),
+        NULLIF(c.subject, ''),
+        NULLIF(con.display_name, ''),
+        NULLIF(con.folder, ''),
+        CASE WHEN COALESCE(j_real.user, j_chat.user) IS NOT NULL
+             THEN '+' || COALESCE(j_real.user, j_chat.user) END,
+        'Chat #' || c._id
+    )
+    """
+
+
+def _android_sender_name_expr() -> str:
+    return """
+    COALESCE(
+        NULLIF(con_s.display_name, ''),
+        NULLIF(con_s.folder, ''),
+        CASE WHEN COALESCE(j2.user, j.user) IS NOT NULL
+             THEN '+' || COALESCE(j2.user, j.user) END,
+        'Unknown'
+    )
+    """
+
+
+def query_global_overview(
+    ctx: Any, conn: sqlite3.Connection, include_archived: bool
+) -> dict[str, Any]:
+    """Query Tier 1 global KPIs: message counts, chat counts, date span, and call totals."""
+    if ctx.source_type == "android":
+        arch_pred = _android_archived_predicate(conn, include_archived)
+        chat_cols = _table_columns(conn, "chat")
+        arch_col = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
+        hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
+        msg_row = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_messages,
+                COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_messages,
+                COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_messages,
+                MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS min_ts_ms,
+                MAX(m.timestamp) AS max_ts_ms
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
+            """
+        ).fetchone()
+        chat_row = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_chats,
+                COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_chats,
+                COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_chats,
+                COALESCE(SUM(CASE WHEN {arch_col} != 0 THEN 1 ELSE 0 END), 0) AS archived_chats
+            FROM chat c
+            WHERE {hidden_pred} AND {arch_pred}
+            """
+        ).fetchone()
+        media_row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS media_files
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            WHERE {hidden_pred} AND {arch_pred}
+              AND m.message_type IN (1, 2, 3, 9, 13, 20)
+            """
+        ).fetchone()
+        calls = _query_android_calls_summary(conn, None)
+    else:
+        arch_pred = _ios_archived_predicate(conn, include_archived)
+        cs_cols = _table_columns(conn, "ZWACHATSESSION")
+        arch_col = "COALESCE(cs.ZARCHIVED, 0)" if "ZARCHIVED" in cs_cols else "0"
+        is_grp_expr = (
+            "COALESCE(cs.ZSESSIONTYPE, 0) = 1"
+            if "ZSESSIONTYPE" in cs_cols
+            else "cs.ZCONTACTJID LIKE '%@g.us'"
+        )
+        msg_row = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_messages,
+                COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_messages,
+                COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_messages,
+                CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN (m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000 END) AS INTEGER) AS min_ts_ms,
+                CAST(MAX((m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000) AS INTEGER) AS max_ts_ms
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            WHERE {arch_pred} AND m.ZMESSAGETYPE != 6
+            """
+        ).fetchone()
+        chat_row = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_chats,
+                COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_chats,
+                COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_chats,
+                COALESCE(SUM(CASE WHEN {arch_col} != 0 THEN 1 ELSE 0 END), 0) AS archived_chats
+            FROM ZWACHATSESSION cs
+            WHERE {arch_pred}
+            """
+        ).fetchone()
+        media_row = conn.execute(
+            f"""
+            SELECT COUNT(*) AS media_files
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            WHERE {arch_pred}
+              AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+            """
+        ).fetchone()
+        calls = _query_ios_calls_summary(ctx, None)
+
+    return {
+        "total_messages": int(msg_row["total_messages"] or 0),
+        "dm_messages": int(msg_row["dm_messages"] or 0),
+        "group_messages": int(msg_row["group_messages"] or 0),
+        "min_ts_ms": msg_row["min_ts_ms"],
+        "max_ts_ms": msg_row["max_ts_ms"],
+        "total_chats": int(chat_row["total_chats"] or 0),
+        "dm_chats": int(chat_row["dm_chats"] or 0),
+        "group_chats": int(chat_row["group_chats"] or 0),
+        "archived_chats": int(chat_row["archived_chats"] or 0),
+        "media_files": int(media_row["media_files"] or 0),
+        "calls": calls,
+    }
+
+
+def query_global_activity(
+    ctx: Any, conn: sqlite3.Connection, include_archived: bool
+) -> dict[str, Any]:
+    """Query Tier 2 global activity: yearly volume and top chats by messages, span, and participants."""
+    if ctx.source_type == "android":
+        arch_pred = _android_archived_predicate(conn, include_archived)
+        chat_cols = _table_columns(conn, "chat")
+        hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
+        name_expr = _android_chat_name_expr()
+
+        yearly_rows = conn.execute(
+            f"""
+            SELECT
+                strftime('%Y', m.timestamp / 1000, 'unixepoch') AS yr,
+                COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_count,
+                COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_count
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            WHERE {hidden_pred} AND {arch_pred} AND m.timestamp > 0 AND m.message_type != 7
+            GROUP BY yr
+            ORDER BY yr ASC
+            """
+        ).fetchall()
+
+        top_msg_rows = conn.execute(
+            f"""
+            SELECT
+                {_android_chat_id_expr()} AS chat_id,
+                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                COUNT(*) AS cnt
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+            WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
+            GROUP BY c._id
+            ORDER BY cnt DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        top_span_rows = conn.execute(
+            f"""
+            SELECT
+                {_android_chat_id_expr()} AS chat_id,
+                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                MIN(m.timestamp) AS first_ts_ms,
+                MAX(m.timestamp) AS last_ts_ms,
+                COUNT(DISTINCT date(m.timestamp / 1000, 'unixepoch')) AS active_days
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+            WHERE {hidden_pred} AND {arch_pred} AND m.timestamp > 0 AND m.message_type != 7
+            GROUP BY c._id
+            HAVING COUNT(*) >= 2
+            ORDER BY (MAX(m.timestamp) - MIN(m.timestamp)) DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        largest_groups: list[dict[str, Any]] = []
+        if _table_exists(conn, "group_participant_user"):
+            grp_rows = conn.execute(
+                f"""
+                SELECT
+                    CAST(c._id AS TEXT) AS chat_id,
+                    COALESCE(NULLIF(grp.subject, ''), NULLIF(grp.folder, ''), NULLIF(c.subject, ''), 'Group #' || c._id) AS name,
+                    COUNT(DISTINCT gpu.user_jid_row_id) AS participant_count,
+                    (
+                        SELECT COUNT(DISTINCT COALESCE(jm2.jid_row_id, m2.sender_jid_row_id))
+                        FROM message m2
+                        LEFT JOIN _jid_map_resolved jm2 ON jm2.lid_row_id = m2.sender_jid_row_id
+                        WHERE m2.chat_row_id = c._id AND m2.message_type != 7
+                    ) AS active_count
+                FROM chat c
+                JOIN group_participant_user gpu ON gpu.group_jid_row_id = c.jid_row_id
+                LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+                WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+                GROUP BY c._id
+                ORDER BY participant_count DESC
+                LIMIT 10
+                """
+            ).fetchall()
+            largest_groups = [
+                {
+                    "chat_id": r["chat_id"],
+                    "name": r["name"],
+                    "participant_count": int(r["participant_count"] or 0),
+                    "active_count": int(r["active_count"] or 0),
+                }
+                for r in grp_rows
+            ]
+    else:
+        arch_pred = _ios_archived_predicate(conn, include_archived)
+        cs_cols = _table_columns(conn, "ZWACHATSESSION")
+        is_grp_expr = (
+            "COALESCE(cs.ZSESSIONTYPE, 0) = 1"
+            if "ZSESSIONTYPE" in cs_cols
+            else "cs.ZCONTACTJID LIKE '%@g.us'"
+        )
+        ts_expr = f"(m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S})"
+        name_expr = (
+            "COALESCE(NULLIF(cs.ZPARTNERNAME, ''), NULLIF(ic.full_name, ''), cs.ZCONTACTJID)"
+        )
+
+        yearly_rows = conn.execute(
+            f"""
+            SELECT
+                strftime('%Y', {ts_expr}, 'unixepoch') AS yr,
+                COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_count,
+                COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_count
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            WHERE {arch_pred} AND m.ZMESSAGEDATE > 0 AND m.ZMESSAGETYPE != 6
+            GROUP BY yr
+            ORDER BY yr ASC
+            """
+        ).fetchall()
+
+        top_msg_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(cs.Z_PK AS TEXT) AS chat_id,
+                CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                COUNT(*) AS cnt
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+            WHERE {arch_pred} AND m.ZMESSAGETYPE != 6
+            GROUP BY cs.Z_PK
+            ORDER BY cnt DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        top_span_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(cs.Z_PK AS TEXT) AS chat_id,
+                CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                CAST(MIN({ts_expr} * 1000) AS INTEGER) AS first_ts_ms,
+                CAST(MAX({ts_expr} * 1000) AS INTEGER) AS last_ts_ms,
+                COUNT(DISTINCT date({ts_expr}, 'unixepoch')) AS active_days
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+            WHERE {arch_pred} AND m.ZMESSAGEDATE > 0 AND m.ZMESSAGETYPE != 6
+            GROUP BY cs.Z_PK
+            HAVING COUNT(*) >= 2
+            ORDER BY (MAX({ts_expr}) - MIN({ts_expr})) DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        largest_groups = []
+        if _table_exists(conn, "ZWAGROUPMEMBER"):
+            grp_rows = conn.execute(
+                f"""
+                SELECT
+                    CAST(cs.Z_PK AS TEXT) AS chat_id,
+                    COALESCE(NULLIF(cs.ZPARTNERNAME, ''), cs.ZCONTACTJID) AS name,
+                    COUNT(DISTINCT gm.ZMEMBERJID) AS participant_count,
+                    COUNT(DISTINCT m.ZFROMJID) AS active_count
+                FROM ZWACHATSESSION cs
+                JOIN ZWAGROUPMEMBER gm ON gm.ZCHATSESSION = cs.Z_PK
+                LEFT JOIN ZWAMESSAGE m ON m.ZCHATSESSION = cs.Z_PK AND m.ZMESSAGETYPE != 6
+                WHERE ({is_grp_expr}) AND {arch_pred}
+                GROUP BY cs.Z_PK
+                ORDER BY participant_count DESC
+                LIMIT 10
+                """
+            ).fetchall()
+            largest_groups = [
+                {
+                    "chat_id": r["chat_id"],
+                    "name": r["name"],
+                    "participant_count": int(r["participant_count"] or 0),
+                    "active_count": int(r["active_count"] or 0),
+                }
+                for r in grp_rows
+            ]
+
+    return {
+        "yearly": [
+            {
+                "year": r["yr"],
+                "dm_count": int(r["dm_count"] or 0),
+                "group_count": int(r["group_count"] or 0),
+            }
+            for r in yearly_rows
+            if r["yr"]
+        ],
+        "top_chats_messages": [
+            {
+                "chat_id": r["chat_id"],
+                "chat_type": r["chat_type"],
+                "name": r["name"],
+                "count": int(r["cnt"] or 0),
+            }
+            for r in top_msg_rows
+        ],
+        "top_chats_span": [
+            {
+                "chat_id": r["chat_id"],
+                "chat_type": r["chat_type"],
+                "name": r["name"],
+                "first_ts_ms": int(r["first_ts_ms"] or 0),
+                "last_ts_ms": int(r["last_ts_ms"] or 0),
+                "span_days": max(
+                    0, int(((r["last_ts_ms"] or 0) - (r["first_ts_ms"] or 0)) // 86400000)
+                ),
+                "active_days": int(r["active_days"] or 0),
+            }
+            for r in top_span_rows
+        ],
+        "largest_groups": largest_groups,
+    }
+
+
+def query_global_users(
+    ctx: Any, conn: sqlite3.Connection, include_archived: bool
+) -> dict[str, Any]:
+    """Query Tier 3 cross-group active users (canonical JIDs) and top 1:1 contacts."""
+    if ctx.source_type == "android":
+        arch_pred = _android_archived_predicate(conn, include_archived)
+        chat_cols = _table_columns(conn, "chat")
+        hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
+        sender_expr = _android_sender_name_expr()
+
+        group_user_rows = conn.execute(
+            f"""
+            SELECT
+                CASE
+                    WHEN m.from_me = 1 THEN 'You'
+                    ELSE {sender_expr}
+                END AS name,
+                CASE
+                    WHEN m.from_me = 1 THEN '__me__'
+                    ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT))
+                END AS canonical_id,
+                COUNT(DISTINCT m.chat_row_id) AS group_count,
+                COUNT(*) AS message_count
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            LEFT JOIN jid j ON j._id = m.sender_jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+            LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+            LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
+            WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+              AND m.message_type != 7 AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
+            GROUP BY canonical_id
+            ORDER BY message_count DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+        dm_rows = conn.execute(
+            f"""
+            SELECT
+                {_android_chat_id_expr()} AS chat_id,
+                {_android_chat_name_expr()} AS name,
+                COUNT(*) AS message_count,
+                COALESCE(SUM(CASE WHEN m.from_me = 1 THEN 1 ELSE 0 END), 0) AS sent_count,
+                COALESCE(SUM(CASE WHEN m.from_me = 0 THEN 1 ELSE 0 END), 0) AS received_count
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+            WHERE c.subject IS NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
+            GROUP BY c._id
+            ORDER BY message_count DESC
+            LIMIT 15
+            """
+        ).fetchall()
+    else:
+        arch_pred = _ios_archived_predicate(conn, include_archived)
+        cs_cols = _table_columns(conn, "ZWACHATSESSION")
+        is_grp_expr = (
+            "COALESCE(cs.ZSESSIONTYPE, 0) = 1"
+            if "ZSESSIONTYPE" in cs_cols
+            else "cs.ZCONTACTJID LIKE '%@g.us'"
+        )
+        group_user_rows = conn.execute(
+            f"""
+            SELECT
+                CASE
+                    WHEN m.ZISFROMME = 1 THEN 'You'
+                    ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
+                END AS name,
+                CASE
+                    WHEN m.ZISFROMME = 1 THEN '__me__'
+                    ELSE COALESCE(m.ZFROMJID, 'unknown')
+                END AS canonical_id,
+                COUNT(DISTINCT m.ZCHATSESSION) AS group_count,
+                COUNT(*) AS message_count
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
+            WHERE ({is_grp_expr}) AND {arch_pred} AND m.ZMESSAGETYPE != 6
+              AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
+            GROUP BY canonical_id
+            ORDER BY message_count DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+        dm_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(cs.Z_PK AS TEXT) AS chat_id,
+                COALESCE(NULLIF(cs.ZPARTNERNAME, ''), NULLIF(ic.full_name, ''), cs.ZCONTACTJID) AS name,
+                COUNT(*) AS message_count,
+                COALESCE(SUM(CASE WHEN m.ZISFROMME = 1 THEN 1 ELSE 0 END), 0) AS sent_count,
+                COALESCE(SUM(CASE WHEN m.ZISFROMME = 0 THEN 1 ELSE 0 END), 0) AS received_count
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+            WHERE NOT ({is_grp_expr}) AND {arch_pred} AND m.ZMESSAGETYPE != 6
+            GROUP BY cs.Z_PK
+            ORDER BY message_count DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+    return {
+        "most_active_group_users": [
+            {
+                "name": r["name"],
+                "canonical_id": r["canonical_id"],
+                "group_count": int(r["group_count"] or 0),
+                "message_count": int(r["message_count"] or 0),
+            }
+            for r in group_user_rows
+        ],
+        "most_active_contacts": [
+            {
+                "chat_id": r["chat_id"],
+                "name": r["name"],
+                "message_count": int(r["message_count"] or 0),
+                "sent_count": int(r["sent_count"] or 0),
+                "received_count": int(r["received_count"] or 0),
+            }
+            for r in dm_rows
+        ],
+    }
+
+
+def query_global_storage(
+    ctx: Any, conn: sqlite3.Connection, include_archived: bool
+) -> dict[str, Any]:
+    """Query Tier 3 global storage breakdown by media type, heaviest chats, files, and dedup savings."""
+    if ctx.source_type == "android":
+        arch_pred = _android_archived_predicate(conn, include_archived)
+        chat_cols = _table_columns(conn, "chat")
+        hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
+        mm_cols = (
+            _table_columns(conn, "message_media") if _table_exists(conn, "message_media") else set()
+        )
+        size_expr = "COALESCE(mm.file_size, 0)" if "file_size" in mm_cols else "0"
+        name_expr = _android_chat_name_expr()
+
+        type_rows = conn.execute(
+            f"""
+            SELECT
+                {_ANDROID_MEDIA_CASE} AS media_type,
+                COUNT(*) AS cnt,
+                COALESCE(SUM({size_expr}), 0) AS logical_bytes
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            JOIN message_media mm ON mm.message_row_id = m._id
+            WHERE {hidden_pred} AND {arch_pred}
+              AND m.message_type IN (1, 2, 3, 9, 13, 20)
+            GROUP BY media_type
+            ORDER BY logical_bytes DESC
+            """
+        ).fetchall()
+
+        chat_rows = conn.execute(
+            f"""
+            SELECT
+                {_android_chat_id_expr()} AS chat_id,
+                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                COUNT(*) AS file_count,
+                COALESCE(SUM({size_expr}), 0) AS bytes
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            JOIN message_media mm ON mm.message_row_id = m._id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+            WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
+            GROUP BY c._id
+            ORDER BY bytes DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        media_name_col = "mm.media_name" if "media_name" in mm_cols else "mm.file_path"
+        file_rows = conn.execute(
+            f"""
+            SELECT
+                {_android_chat_id_expr()} AS chat_id,
+                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS chat_name,
+                m._id AS msg_id,
+                m.timestamp AS timestamp_ms,
+                {_ANDROID_MEDIA_CASE} AS media_type,
+                COALESCE(NULLIF({media_name_col}, ''), mm.file_path, 'Media #' || m._id) AS filename,
+                {size_expr} AS bytes
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            JOIN message_media mm ON mm.message_row_id = m._id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+            WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
+            ORDER BY bytes DESC
+            LIMIT 15
+            """
+        ).fetchall()
+    else:
+        arch_pred = _ios_archived_predicate(conn, include_archived)
+        cs_cols = _table_columns(conn, "ZWACHATSESSION")
+        is_grp_expr = (
+            "COALESCE(cs.ZSESSIONTYPE, 0) = 1"
+            if "ZSESSIONTYPE" in cs_cols
+            else "cs.ZCONTACTJID LIKE '%@g.us'"
+        )
+        mi_cols = (
+            _table_columns(conn, "ZWAMEDIAITEM") if _table_exists(conn, "ZWAMEDIAITEM") else set()
+        )
+        size_expr = "COALESCE(mi.ZFILESIZE, 0)" if "ZFILESIZE" in mi_cols else "0"
+        title_expr = "mi.ZTITLE" if "ZTITLE" in mi_cols else "mi.ZMEDIALOCALPATH"
+        ts_expr = f"CAST((m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000 AS INTEGER)"
+        name_expr = (
+            "COALESCE(NULLIF(cs.ZPARTNERNAME, ''), NULLIF(ic.full_name, ''), cs.ZCONTACTJID)"
+        )
+
+        type_rows = conn.execute(
+            f"""
+            SELECT
+                {_IOS_MEDIA_CASE} AS media_type,
+                COUNT(*) AS cnt,
+                COALESCE(SUM({size_expr}), 0) AS logical_bytes
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            WHERE {arch_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+            GROUP BY media_type
+            ORDER BY logical_bytes DESC
+            """
+        ).fetchall()
+
+        chat_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(cs.Z_PK AS TEXT) AS chat_id,
+                CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS name,
+                COUNT(*) AS file_count,
+                COALESCE(SUM({size_expr}), 0) AS bytes
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+            WHERE {arch_pred} AND {size_expr} > 0
+            GROUP BY cs.Z_PK
+            ORDER BY bytes DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+        file_rows = conn.execute(
+            f"""
+            SELECT
+                CAST(cs.Z_PK AS TEXT) AS chat_id,
+                CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
+                {name_expr} AS chat_name,
+                m.Z_PK AS msg_id,
+                {ts_expr} AS timestamp_ms,
+                {_IOS_MEDIA_CASE} AS media_type,
+                COALESCE(NULLIF({title_expr}, ''), mi.ZMEDIALOCALPATH, 'Media #' || m.Z_PK) AS filename,
+                {size_expr} AS bytes
+            FROM ZWAMESSAGE m
+            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+            JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+            WHERE {arch_pred} AND {size_expr} > 0
+            ORDER BY bytes DESC
+            LIMIT 15
+            """
+        ).fetchall()
+
+    dedup = {
+        "logical_bytes": 0,
+        "unique_bytes": 0,
+        "saved_bytes": 0,
+        "unique_files": 0,
+        "total_references": 0,
+    }
+    try:
+        arch_conn = sqlite3.connect(str(ctx.archive_db_path), timeout=5.0)
+        arch_conn.row_factory = sqlite3.Row
+        try:
+            if _table_exists(arch_conn, "files") and _table_exists(arch_conn, "archive_copies"):
+                f_cols = _table_columns(arch_conn, "files")
+                if "size" in f_cols:
+                    d_row = arch_conn.execute(
+                        """
+                        SELECT
+                            COUNT(*) AS total_refs,
+                            COUNT(DISTINCT f.md5) AS unique_files,
+                            COALESCE(SUM(f.size), 0) AS logical_bytes
+                        FROM archive_copies ac
+                        JOIN files f ON f.original_path = ac.original_path
+                        """
+                    ).fetchone()
+                    u_row = arch_conn.execute(
+                        """
+                        SELECT COALESCE(SUM(sz), 0) AS unique_bytes
+                        FROM (SELECT MAX(COALESCE(size, 0)) AS sz FROM files GROUP BY md5)
+                        """
+                    ).fetchone()
+                    logical_b = int(d_row["logical_bytes"] or 0)
+                    unique_b = int(u_row["unique_bytes"] or 0)
+                    dedup = {
+                        "logical_bytes": logical_b,
+                        "unique_bytes": unique_b,
+                        "saved_bytes": max(0, logical_b - unique_b),
+                        "unique_files": int(d_row["unique_files"] or 0),
+                        "total_references": int(d_row["total_refs"] or 0),
+                    }
+        finally:
+            arch_conn.close()
+    except sqlite3.OperationalError:
+        pass
+
+    return {
+        "by_media_type": [
+            {
+                "media_type": r["media_type"],
+                "count": int(r["cnt"] or 0),
+                "logical_bytes": int(r["logical_bytes"] or 0),
+            }
+            for r in type_rows
+        ],
+        "heaviest_chats": [
+            {
+                "chat_id": r["chat_id"],
+                "chat_type": r["chat_type"],
+                "name": r["name"],
+                "file_count": int(r["file_count"] or 0),
+                "bytes": int(r["bytes"] or 0),
+            }
+            for r in chat_rows
+        ],
+        "heaviest_files": [
+            {
+                "chat_id": r["chat_id"],
+                "chat_type": r["chat_type"],
+                "chat_name": r["chat_name"],
+                "msg_id": int(r["msg_id"]),
+                "timestamp_ms": int(r["timestamp_ms"] or 0),
+                "media_type": r["media_type"],
+                "filename": r["filename"],
+                "bytes": int(r["bytes"] or 0),
+            }
+            for r in file_rows
+        ],
+        "dedup": dedup,
+    }
+
+
+def query_chat_overview(
+    ctx: Any, conn: sqlite3.Connection, chat_id: str, chat_type: str
+) -> dict[str, Any]:
+    """Query Tier 1/2 per-chat overview: KPIs, media mix, calls, and 1:1 balance or group leaders."""
+    if ctx.source_type == "android":
+        row_ids = _resolve_android_chat_row_ids(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        chat_pred, chat_params = _resolve_android_chat_filter(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        if not row_ids:
+            return {"empty": True}
+        mm_cols = (
+            _table_columns(conn, "message_media") if _table_exists(conn, "message_media") else set()
+        )
+        dur_expr = "COALESCE(mm.media_duration, 0)" if "media_duration" in mm_cols else "0"
+
+        agg = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_messages,
+                COUNT(DISTINCT CASE WHEN m.timestamp > 0 THEN date(m.timestamp / 1000, 'unixepoch') END) AS active_days,
+                MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS first_ts_ms,
+                MAX(m.timestamp) AS last_ts_ms,
+                COALESCE(SUM(CASE WHEN m.message_type = 15 THEN 1 ELSE 0 END), 0) AS deleted_count,
+                COALESCE(SUM(CASE WHEN m.message_type = 2 THEN {dur_expr} ELSE 0 END), 0) AS voice_duration_s
+            FROM message m
+            LEFT JOIN message_media mm ON mm.message_row_id = m._id
+            WHERE {chat_pred} AND m.message_type != 7
+            """,
+            chat_params,
+        ).fetchone()
+
+        mix_rows = conn.execute(
+            f"""
+            SELECT {_ANDROID_MEDIA_CASE} AS media_type, COUNT(*) AS cnt
+            FROM message m
+            WHERE {chat_pred} AND m.message_type != 7
+            GROUP BY media_type
+            ORDER BY cnt DESC
+            """,
+            chat_params,
+        ).fetchall()
+
+        calls = _query_android_calls_summary(conn, row_ids)
+
+        balance = None
+        most_active_users: list[dict[str, Any]] = []
+        participation = None
+        top_replied_users: list[dict[str, Any]] = []
+        polls_count = 0
+
+        if chat_type == "contact":
+            bal_rows = conn.execute(
+                f"""
+                SELECT m.from_me, m.text_data
+                FROM message m
+                WHERE {chat_pred} AND m.message_type != 7
+                """,
+                chat_params,
+            ).fetchall()
+            you_cnt, them_cnt, you_words, them_words = 0, 0, 0, 0
+            for r in bal_rows:
+                w = _count_words(r["text_data"])
+                if r["from_me"] == 1:
+                    you_cnt += 1
+                    you_words += w
+                else:
+                    them_cnt += 1
+                    them_words += w
+            balance = {
+                "you_count": you_cnt,
+                "them_count": them_cnt,
+                "you_avg_words": round(you_words / you_cnt, 1) if you_cnt else 0.0,
+                "them_avg_words": round(them_words / them_cnt, 1) if them_cnt else 0.0,
+            }
+        else:
+            sender_expr = _android_sender_name_expr()
+            total_non_svc = int(agg["total_messages"] or 0)
+            top_rows = conn.execute(
+                f"""
+                SELECT
+                    CASE WHEN m.from_me = 1 THEN 'You' ELSE {sender_expr} END AS name,
+                    COUNT(*) AS cnt
+                FROM message m
+                LEFT JOIN jid j ON j._id = m.sender_jid_row_id
+                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+                LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+                LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
+                WHERE {chat_pred} AND m.message_type != 7
+                  AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
+                GROUP BY CASE WHEN m.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) END
+                ORDER BY cnt DESC
+                LIMIT 15
+                """,
+                chat_params,
+            ).fetchall()
+            most_active_users = [
+                {
+                    "name": r["name"],
+                    "count": int(r["cnt"]),
+                    "pct": round((int(r["cnt"]) / total_non_svc) * 100, 1)
+                    if total_non_svc
+                    else 0.0,
+                }
+                for r in top_rows
+            ]
+            members = _group_members_android(conn, chat_id)
+            active_cnt_row = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT CASE WHEN m.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) END) AS active_cnt
+                FROM message m
+                LEFT JOIN jid j ON j._id = m.sender_jid_row_id
+                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+                LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+                WHERE {chat_pred} AND m.message_type != 7
+                  AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
+                """,
+                chat_params,
+            ).fetchone()
+            participation = {
+                "active_members": int(active_cnt_row["active_cnt"] or 0),
+                "total_members": len(members)
+                if members
+                else int(active_cnt_row["active_cnt"] or 0),
+            }
+            if _table_exists(conn, "message_quoted"):
+                rep_rows = conn.execute(
+                    f"""
+                    SELECT
+                        CASE WHEN mq.from_me = 1 THEN 'You' ELSE {sender_expr} END AS name,
+                        COUNT(*) AS cnt
+                    FROM message_quoted mq
+                    JOIN message m ON m._id = mq.message_row_id
+                    LEFT JOIN jid j ON j._id = mq.sender_jid_row_id
+                    LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = mq.sender_jid_row_id
+                    LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+                    LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
+                    WHERE {chat_pred}
+                    GROUP BY CASE WHEN mq.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(mq.sender_jid_row_id AS TEXT)) END
+                    ORDER BY cnt DESC
+                    LIMIT 5
+                    """,
+                    chat_params,
+                ).fetchall()
+                top_replied_users = [{"name": r["name"], "count": int(r["cnt"])} for r in rep_rows]
+            if _table_exists(conn, "message_poll"):
+                p_row = conn.execute(
+                    f"""
+                    SELECT COUNT(*) AS cnt
+                    FROM message_poll mp
+                    JOIN message m ON m._id = mp.message_row_id
+                    WHERE {chat_pred}
+                    """,
+                    chat_params,
+                ).fetchone()
+                polls_count = int(p_row["cnt"] or 0)
+    else:
+        chat_pred, chat_params = _ios_chat_filter(chat_id)
+        mi_cols = (
+            _table_columns(conn, "ZWAMEDIAITEM") if _table_exists(conn, "ZWAMEDIAITEM") else set()
+        )
+        dur_expr = "COALESCE(mi.ZMOVIEDURATION, 0)" if "ZMOVIEDURATION" in mi_cols else "0"
+        ts_expr = f"(m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S})"
+
+        agg = conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS total_messages,
+                COUNT(DISTINCT CASE WHEN m.ZMESSAGEDATE > 0 THEN date({ts_expr}, 'unixepoch') END) AS active_days,
+                CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN {ts_expr} * 1000 END) AS INTEGER) AS first_ts_ms,
+                CAST(MAX({ts_expr} * 1000) AS INTEGER) AS last_ts_ms,
+                COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 14 THEN 1 ELSE 0 END), 0) AS deleted_count,
+                COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 3 THEN {dur_expr} ELSE 0 END), 0) AS voice_duration_s
+            FROM ZWAMESSAGE m
+            LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
+            """,
+            chat_params,
+        ).fetchone()
+
+        mix_rows = conn.execute(
+            f"""
+            SELECT {_IOS_MEDIA_CASE} AS media_type, COUNT(*) AS cnt
+            FROM ZWAMESSAGE m
+            WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
+            GROUP BY media_type
+            ORDER BY cnt DESC
+            """,
+            chat_params,
+        ).fetchall()
+
+        jid_row = conn.execute(
+            "SELECT ZCONTACTJID FROM ZWACHATSESSION WHERE Z_PK = CAST(? AS INTEGER)",
+            (chat_id,),
+        ).fetchone()
+        chat_jids = [jid_row["ZCONTACTJID"]] if jid_row and jid_row["ZCONTACTJID"] else []
+        calls = _query_ios_calls_summary(ctx, chat_jids)
+
+        balance = None
+        most_active_users = []
+        participation = None
+        top_replied_users = []
+        polls_count = 0
+
+        if chat_type == "contact":
+            bal_rows = conn.execute(
+                f"SELECT m.ZISFROMME, m.ZTEXT FROM ZWAMESSAGE m WHERE {chat_pred} AND m.ZMESSAGETYPE != 6",
+                chat_params,
+            ).fetchall()
+            you_cnt, them_cnt, you_words, them_words = 0, 0, 0, 0
+            for r in bal_rows:
+                w = _count_words(r["ZTEXT"])
+                if r["ZISFROMME"] == 1:
+                    you_cnt += 1
+                    you_words += w
+                else:
+                    them_cnt += 1
+                    them_words += w
+            balance = {
+                "you_count": you_cnt,
+                "them_count": them_cnt,
+                "you_avg_words": round(you_words / you_cnt, 1) if you_cnt else 0.0,
+                "them_avg_words": round(them_words / them_cnt, 1) if them_cnt else 0.0,
+            }
+        else:
+            total_non_svc = int(agg["total_messages"] or 0)
+            top_rows = conn.execute(
+                f"""
+                SELECT
+                    CASE
+                        WHEN m.ZISFROMME = 1 THEN 'You'
+                        ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
+                    END AS name,
+                    COUNT(*) AS cnt
+                FROM ZWAMESSAGE m
+                LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
+                WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
+                  AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
+                GROUP BY CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE COALESCE(m.ZFROMJID, 'unknown') END
+                ORDER BY cnt DESC
+                LIMIT 15
+                """,
+                chat_params,
+            ).fetchall()
+            most_active_users = [
+                {
+                    "name": r["name"],
+                    "count": int(r["cnt"]),
+                    "pct": round((int(r["cnt"]) / total_non_svc) * 100, 1)
+                    if total_non_svc
+                    else 0.0,
+                }
+                for r in top_rows
+            ]
+            members = _group_members_ios(conn, chat_id)
+            active_cnt_row = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE m.ZFROMJID END) AS active_cnt
+                FROM ZWAMESSAGE m
+                WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
+                  AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
+                """,
+                chat_params,
+            ).fetchone()
+            participation = {
+                "active_members": int(active_cnt_row["active_cnt"] or 0),
+                "total_members": len(members)
+                if members
+                else int(active_cnt_row["active_cnt"] or 0),
+            }
+            polls_row = conn.execute(
+                f"SELECT COUNT(*) AS cnt FROM ZWAMESSAGE m WHERE {chat_pred} AND m.ZMESSAGETYPE = 46",
+                chat_params,
+            ).fetchone()
+            polls_count = int(polls_row["cnt"] or 0)
+
+    preserved_count = 0
+    if ctx.preserved_db_path and ctx.preserved_db_path.exists():
+        try:
+            p_conn = sqlite3.connect(
+                f"file:{ctx.preserved_db_path.resolve().as_posix()}?mode=ro", uri=True
+            )
+            try:
+                if _table_exists(p_conn, "preserved_messages"):
+                    p_row = p_conn.execute(
+                        "SELECT COUNT(*) FROM preserved_messages WHERE chat_id = ? AND chat_type = ?",
+                        (str(chat_id), chat_type),
+                    ).fetchone()
+                    preserved_count = int(p_row[0] or 0) if p_row else 0
+            finally:
+                p_conn.close()
+        except sqlite3.OperationalError:
+            pass
+
+    return {
+        "total_messages": int(agg["total_messages"] or 0),
+        "active_days": int(agg["active_days"] or 0),
+        "first_ts_ms": agg["first_ts_ms"],
+        "last_ts_ms": agg["last_ts_ms"],
+        "deleted_count": int(agg["deleted_count"] or 0),
+        "preserved_count": preserved_count,
+        "voice_duration_s": int(agg["voice_duration_s"] or 0),
+        "media_mix": [
+            {"media_type": r["media_type"], "count": int(r["cnt"] or 0)} for r in mix_rows
+        ],
+        "calls": calls,
+        "balance": balance,
+        "most_active_users": most_active_users,
+        "participation": participation,
+        "top_replied_users": top_replied_users,
+        "polls_count": polls_count,
+    }
+
+
+def query_chat_timeline(
+    ctx: Any, conn: sqlite3.Connection, chat_id: str, chat_type: str
+) -> dict[str, Any]:
+    """Query Tier 2 per-chat timeline: monthly buckets, 7x24 heatmap, streaks, peak day, starters."""
+    if ctx.source_type == "android":
+        row_ids = _resolve_android_chat_row_ids(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        chat_pred, chat_params = _resolve_android_chat_filter(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        if not row_ids:
+            return {
+                "monthly": [],
+                "heatmap": [[0] * 24 for _ in range(7)],
+                "longest_streak_days": 0,
+                "peak_day": None,
+                "starters": None,
+            }
+        ts_sec_expr = "m.timestamp / 1000"
+        ts_ms_col = "m.timestamp"
+        from_me_col = "m.from_me"
+        where_base = f"{chat_pred} AND m.timestamp > 0 AND m.message_type != 7"
+        table_from = "message m"
+    else:
+        chat_pred, chat_params = _ios_chat_filter(chat_id)
+        ts_sec_expr = f"(m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S})"
+        ts_ms_col = f"CAST(({ts_sec_expr}) * 1000 AS INTEGER)"
+        from_me_col = "m.ZISFROMME"
+        where_base = f"{chat_pred} AND m.ZMESSAGEDATE > 0 AND m.ZMESSAGETYPE != 6"
+        table_from = "ZWAMESSAGE m"
+
+    monthly_rows = conn.execute(
+        f"""
+        SELECT strftime('%Y-%m', {ts_sec_expr}, 'unixepoch') AS ym, COUNT(*) AS cnt
+        FROM {table_from}
+        WHERE {where_base}
+        GROUP BY ym
+        ORDER BY ym ASC
+        """,
+        chat_params,
+    ).fetchall()
+
+    hm_rows = conn.execute(
+        f"""
+        SELECT
+            CAST(strftime('%w', {ts_sec_expr}, 'unixepoch') AS INTEGER) AS dow,
+            CAST(strftime('%H', {ts_sec_expr}, 'unixepoch') AS INTEGER) AS hr,
+            COUNT(*) AS cnt
+        FROM {table_from}
+        WHERE {where_base}
+        GROUP BY dow, hr
+        """,
+        chat_params,
+    ).fetchall()
+
+    day_rows = conn.execute(
+        f"""
+        SELECT date({ts_sec_expr}, 'unixepoch') AS d, COUNT(*) AS cnt
+        FROM {table_from}
+        WHERE {where_base}
+        GROUP BY d
+        ORDER BY d ASC
+        """,
+        chat_params,
+    ).fetchall()
+
+    longest_streak, peak_day = _compute_streak_and_peak(
+        [(r["d"], int(r["cnt"])) for r in day_rows if r["d"]]
+    )
+
+    starters = None
+    if chat_type == "contact":
+        ts_rows = conn.execute(
+            f"""
+            SELECT {ts_ms_col} AS ts_ms, {from_me_col} AS from_me
+            FROM {table_from}
+            WHERE {where_base}
+            ORDER BY ts_ms ASC
+            """,
+            chat_params,
+        ).fetchall()
+        you_starts = 0
+        them_starts = 0
+        prev_ts: int | None = None
+        for r in ts_rows:
+            ts = int(r["ts_ms"] or 0)
+            if prev_ts is None or (ts - prev_ts) >= _CONVERSATION_GAP_MS:
+                if r["from_me"] == 1:
+                    you_starts += 1
+                else:
+                    them_starts += 1
+            prev_ts = ts
+        starters = {"you_starts": you_starts, "them_starts": them_starts, "gap_hours": 6}
+
+    return {
+        "monthly": [{"month": r["ym"], "count": int(r["cnt"])} for r in monthly_rows if r["ym"]],
+        "heatmap": _compute_heatmap(hm_rows),
+        "longest_streak_days": longest_streak,
+        "peak_day": peak_day,
+        "starters": starters,
+    }
+
+
+def query_chat_storage(
+    ctx: Any, conn: sqlite3.Connection, chat_id: str, chat_type: str
+) -> dict[str, Any]:
+    """Query Tier 3 per-chat storage breakdown by media type and top group contributors."""
+    if ctx.source_type == "android":
+        row_ids = _resolve_android_chat_row_ids(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        chat_pred, chat_params = _resolve_android_chat_filter(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+        if not row_ids or not _table_exists(conn, "message_media"):
+            return {"total_bytes": 0, "total_files": 0, "by_media_type": [], "top_contributors": []}
+        mm_cols = _table_columns(conn, "message_media")
+        size_expr = "COALESCE(mm.file_size, 0)" if "file_size" in mm_cols else "0"
+        type_rows = conn.execute(
+            f"""
+            SELECT {_ANDROID_MEDIA_CASE} AS media_type, COUNT(*) AS cnt, COALESCE(SUM({size_expr}), 0) AS bytes
+            FROM message m
+            JOIN message_media mm ON mm.message_row_id = m._id
+            WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+            GROUP BY media_type
+            ORDER BY bytes DESC
+            """,
+            chat_params,
+        ).fetchall()
+        top_contributors: list[dict[str, Any]] = []
+        if chat_type == "group":
+            sender_expr = _android_sender_name_expr()
+            contrib_rows = conn.execute(
+                f"""
+                SELECT
+                    CASE WHEN m.from_me = 1 THEN 'You' ELSE {sender_expr} END AS name,
+                    COUNT(*) AS file_count,
+                    COALESCE(SUM({size_expr}), 0) AS bytes
+                FROM message m
+                JOIN message_media mm ON mm.message_row_id = m._id
+                LEFT JOIN jid j ON j._id = m.sender_jid_row_id
+                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+                LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+                LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
+                WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                GROUP BY CASE WHEN m.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) END
+                ORDER BY bytes DESC
+                LIMIT 10
+                """,
+                chat_params,
+            ).fetchall()
+            top_contributors = [
+                {
+                    "name": r["name"],
+                    "file_count": int(r["file_count"] or 0),
+                    "bytes": int(r["bytes"] or 0),
+                }
+                for r in contrib_rows
+            ]
+    else:
+        chat_pred, chat_params = _ios_chat_filter(chat_id)
+        if not _table_exists(conn, "ZWAMEDIAITEM"):
+            return {"total_bytes": 0, "total_files": 0, "by_media_type": [], "top_contributors": []}
+        mi_cols = _table_columns(conn, "ZWAMEDIAITEM")
+        size_expr = "COALESCE(mi.ZFILESIZE, 0)" if "ZFILESIZE" in mi_cols else "0"
+        type_rows = conn.execute(
+            f"""
+            SELECT {_IOS_MEDIA_CASE} AS media_type, COUNT(*) AS cnt, COALESCE(SUM({size_expr}), 0) AS bytes
+            FROM ZWAMESSAGE m
+            JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+            GROUP BY media_type
+            ORDER BY bytes DESC
+            """,
+            chat_params,
+        ).fetchall()
+        top_contributors = []
+        if chat_type == "group":
+            contrib_rows = conn.execute(
+                f"""
+                SELECT
+                    CASE
+                        WHEN m.ZISFROMME = 1 THEN 'You'
+                        ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
+                    END AS name,
+                    COUNT(*) AS file_count,
+                    COALESCE(SUM({size_expr}), 0) AS bytes
+                FROM ZWAMESSAGE m
+                JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
+                WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                GROUP BY CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE COALESCE(m.ZFROMJID, 'unknown') END
+                ORDER BY bytes DESC
+                LIMIT 10
+                """,
+                chat_params,
+            ).fetchall()
+            top_contributors = [
+                {
+                    "name": r["name"],
+                    "file_count": int(r["file_count"] or 0),
+                    "bytes": int(r["bytes"] or 0),
+                }
+                for r in contrib_rows
+            ]
+
+    total_bytes = sum(int(r["bytes"] or 0) for r in type_rows)
+    total_files = sum(int(r["cnt"] or 0) for r in type_rows)
+    return {
+        "total_bytes": total_bytes,
+        "total_files": total_files,
+        "by_media_type": [
+            {
+                "media_type": r["media_type"],
+                "count": int(r["cnt"] or 0),
+                "bytes": int(r["bytes"] or 0),
+            }
+            for r in type_rows
+        ],
+        "top_contributors": top_contributors,
+    }

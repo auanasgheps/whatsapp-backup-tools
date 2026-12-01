@@ -549,6 +549,8 @@
     closeChatStarred();
     closeChatMenu();
     closeMediaGallery();
+    if (typeof closeGlobalStats === 'function') closeGlobalStats();
+    if (typeof closeChatStats === 'function') closeChatStats();
     currentChat = chat;
     msgList = [];
     expandedMsgIds.clear();
