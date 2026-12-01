@@ -567,6 +567,8 @@
     "of_messages": "der Nachrichten",
     "msgs_across_groups": "Nachrichten in allen Gruppen",
     "msgs_short": "Nachr.",
-    "missing_word": "fehlend"
+    "missing_word": "fehlend",
+    "members_active_senders": "Mitglieder (aktive Absender)",
+    "include_communities": "Communities einschließen"
   }
 }
