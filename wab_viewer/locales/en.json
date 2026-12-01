@@ -498,7 +498,7 @@
     "include_archived": "Include archived",
     "back_to_chat": "Back to chat",
     "total_messages": "Total Messages",
-    "unique_storage": "Unique Disk Storage",
+    "unique_storage": "Disk Storage",
     "media_files": "Media Files",
     "total_calls": "Total Call Time",
     "yearly_volume": "Message Volume Over Time",
@@ -563,6 +563,9 @@
     "type_vcard": "Contacts",
     "type_poll": "Polls",
     "type_view_once": "View Once",
-    "type_deleted": "Deleted"
+    "type_deleted": "Deleted",
+    "of_messages": "of messages",
+    "msgs_across_groups": "Total messages across groups",
+    "msgs_short": "msgs"
   }
 }
