@@ -156,7 +156,7 @@
         phone.textContent = partLabel;
       }
       const subEl = document.getElementById('chat-subtitle');
-      if (subEl) {
+      if (subEl && !currentChat.community_name) {
         let subHtml = esc(partLabel);
         if (currentChat.is_preserved_only) {
           subHtml += ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
@@ -279,6 +279,135 @@
     overviewCard.appendChild(_infoRow(t('gallery.title'), galleryLink).row);
 
     details.appendChild(overviewCard);
+
+    // Parent Community & Sibling Groups (Community chats only)
+    if (currentChat.type === 'group' && info.community) {
+      const comm = info.community;
+      const commCard = document.createElement('div');
+      commCard.className = 'chat-info-card';
+      const commTitle = document.createElement('div');
+      commTitle.className = 'chat-info-card-title';
+      commTitle.textContent = t('communities.parent_label');
+      commCard.appendChild(commTitle);
+
+      const commNameBtn = document.createElement('button');
+      commNameBtn.type = 'button';
+      commNameBtn.className = 'chat-info-community-header';
+      commNameBtn.innerHTML = `<span class="chat-info-community-name">${esc(comm.name || '')}</span><span class="chat-info-community-jump">›</span>`;
+      commNameBtn.addEventListener('click', () => {
+        closeChatInfo();
+        if (typeof jumpToCommunityInSidebar === 'function') {
+          jumpToCommunityInSidebar(comm.id);
+        }
+      });
+      commCard.appendChild(commNameBtn);
+
+      if (comm.description) {
+        const commDesc = document.createElement('div');
+        commDesc.className = 'chat-info-community-desc';
+        commDesc.textContent = comm.description;
+        commCard.appendChild(commDesc);
+      }
+
+      const siblings = Array.isArray(comm.siblings) ? comm.siblings : [];
+      if (siblings.length > 0) {
+        const renderSiblingRow = sib => {
+          const isCurrent = String(sib.id) === String(currentChat.id);
+          const isAnn = Number(sib.group_type) === 2;
+          const isUnjoined = sib.is_joined === false;
+          const item = document.createElement('button');
+          item.type = 'button';
+          item.className = 'chat-info-common-group'
+            + (isCurrent ? ' is-current' : '')
+            + (isUnjoined ? ' is-unjoined' : '');
+          if (isUnjoined) {
+            item.disabled = true;
+          }
+
+          const av = document.createElement('span');
+          av.className = 'chat-info-common-avatar'
+            + (isAnn ? ' is-announcement' : '')
+            + (isUnjoined ? ' is-unjoined' : '');
+          if (isAnn) {
+            av.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
+          } else {
+            if (!isUnjoined) {
+              av.style.backgroundColor = getAvatarColor(sib.id || sib.name);
+            }
+            av.textContent = getInitials(sib.name);
+          }
+
+          const metaWrap = document.createElement('span');
+          metaWrap.className = 'chat-info-common-meta';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'chat-info-common-name';
+          nameEl.textContent = sib.name || '';
+          metaWrap.appendChild(nameEl);
+
+          const subParts = [];
+          if (sib.member_count && Number(sib.member_count) > 0) {
+            subParts.push(t('communities.members_count', { count: Number(sib.member_count).toLocaleString() }));
+          } else if (isUnjoined) {
+            subParts.push(t('communities.not_joined'));
+          }
+          if (isAnn) subParts.push(t('communities.announcements'));
+          if (isCurrent) subParts.push(t('communities.current_group'));
+          if (subParts.length > 0) {
+            const subEl = document.createElement('span');
+            subEl.className = 'chat-info-common-sub';
+            subEl.textContent = subParts.join(' · ');
+            metaWrap.appendChild(subEl);
+          }
+
+          item.appendChild(av);
+          item.appendChild(metaWrap);
+
+          if (!isUnjoined && !isCurrent) {
+            const chev = document.createElement('span');
+            chev.className = 'chat-info-common-chevron';
+            chev.setAttribute('aria-hidden', 'true');
+            chev.innerHTML = '&#8250;';
+            item.appendChild(chev);
+            item.addEventListener('click', () => {
+              const target = allChats.find(c => String(c.id) === String(sib.id) && c.type === 'group');
+              if (target) {
+                closeChatInfo();
+                selectChat(target, _findChatListItem(target.id, target.type));
+              }
+            });
+          }
+          return item;
+        };
+
+        const sibList = document.createElement('div');
+        sibList.className = 'chat-info-common-groups';
+
+        const annSibs = siblings.filter(s => Number(s.group_type) === 2 && s.is_joined !== false);
+        const joinedSibs = siblings.filter(s => Number(s.group_type) !== 2 && s.is_joined !== false);
+        const otherSibs = siblings.filter(s => s.is_joined === false);
+
+        annSibs.forEach(s => sibList.appendChild(renderSiblingRow(s)));
+
+        if (joinedSibs.length > 0) {
+          const jHead = document.createElement('div');
+          jHead.className = 'chat-info-community-subhead';
+          jHead.textContent = t('communities.section_joined');
+          sibList.appendChild(jHead);
+          joinedSibs.forEach(s => sibList.appendChild(renderSiblingRow(s)));
+        }
+
+        if (otherSibs.length > 0) {
+          const oHead = document.createElement('div');
+          oHead.className = 'chat-info-community-subhead';
+          oHead.textContent = t('communities.section_other');
+          sibList.appendChild(oHead);
+          otherSibs.forEach(s => sibList.appendChild(renderSiblingRow(s)));
+        }
+
+        commCard.appendChild(sibList);
+      }
+      details.appendChild(commCard);
+    }
 
     // Groups in common (1:1 contacts only)
     if (currentChat.type === 'contact') {

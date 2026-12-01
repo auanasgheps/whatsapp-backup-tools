@@ -121,6 +121,13 @@ class SchemaCapabilities:
     has_message_forwarded: bool = False
     has_mf_forward_score: bool = False
     has_ios_zflags: bool = False
+    has_chat_group_type: bool = False
+    has_community_chat: bool = False
+    has_msg_sys_group_nodes: bool = False
+    has_msg_sys_comm_link: bool = False
+    has_msg_sys_group_parent: bool = False
+    has_msg_sys_sibling_link: bool = False
+    has_parent_group_participants: bool = False
 
 
 @dataclass(frozen=True)
@@ -218,6 +225,7 @@ class ViewerContext:
         self.ios_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.thumbnail_404_cache: set[str] = set()
         self.media_counts_cache: dict[tuple[str, str], dict] = {}
+        self.android_communities_cache: dict | None = None
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
 
     def get_wa(self) -> sqlite3.Connection | None:

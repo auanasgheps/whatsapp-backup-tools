@@ -30,6 +30,7 @@ from ..queries.calls import (
     _resolve_ios_call_schema,
     _resolve_ios_chat_jids,
 )
+from ..queries.communities import enrich_chats_with_communities, get_chat_community_info
 from ..queries.group_members import _group_members_android, _group_members_ios
 from ..queries.sql_builder import (
     _SUPPORTED_ANDROID_SYSTEM_ACTIONS,
@@ -118,6 +119,7 @@ def api_chats():
             result = _merge_preserved_chats(result, pres, ctx.get_archive())
             for c in result:
                 c["has_preservation"] = True
+        result = enrich_chats_with_communities(result, None, ctx)
         return jsonify(result)
 
     if ctx.source_type == "android":
@@ -209,6 +211,7 @@ def api_chats():
         chat_real_jid_col = "j_chat_real.raw_string" if ctx.caps.has_jid_raw_string else "NULL"
         android_pinned_map = _load_android_pinned_chats(ctx)
         android_biz_map = _load_android_business_chats(conn, ctx)
+        android_group_root_clause = "OR (c.group_type = 1)" if ctx.caps.has_chat_group_type else ""
         rows = conn.execute(f"""
             SELECT
                 c._id                                               AS chat_row_id,
@@ -300,6 +303,7 @@ def api_chats():
             {ms_chat_join}
             WHERE (
                 ({chat_archived_col} = 1)
+                {android_group_root_clause}
                 OR
                 ({is_group_chat} AND (c.hidden = 0 OR c.hidden IS NULL OR m._id IS NOT NULL))
                 OR
@@ -988,6 +992,7 @@ def api_chats():
         )
     for c in result:
         c["has_preservation"] = has_preservation
+    result = enrich_chats_with_communities(result, conn, ctx)
     return jsonify(result)
 
 
@@ -1749,6 +1754,9 @@ def api_chat_info():
         result["created_ts"] = created_ts
         result["creator_number"] = creator_number
         result["creator_name"] = creator_name
+        result["community"] = (
+            get_chat_community_info(conn, ctx, chat_id) if conn is not None else None
+        )
     return jsonify(result)
 
 

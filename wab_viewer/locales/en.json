@@ -77,7 +77,8 @@
     "disappearing_title": "Disappearing messages ({duration})",
     "disappearing_preserved_note": "Preservation enabled: expired messages may still appear",
     "unread_tooltip_one": "{count} unread message at backup time (read-only archive)",
-    "unread_tooltip_other": "{count} unread messages at backup time (read-only archive)"
+    "unread_tooltip_other": "{count} unread messages at backup time (read-only archive)",
+    "filter_communities": "Communities"
   },
   "chat": {
     "loading": "Loading chat…",
@@ -472,5 +473,22 @@
     "settings_changed": "Group settings changed",
     "approval_settings_changed": "Group membership approval settings changed",
     "group_event": "Group event"
+  },
+  "communities": {
+    "announcements": "Announcements",
+    "not_joined": "Not joined",
+    "not_joined_desc": "Not joined in this backup",
+    "archived": "Archived",
+    "parent_label": "Community",
+    "groups_in_community": "Groups in this Community ({count})",
+    "groups_count_one": "{count} group",
+    "groups_count_other": "{count} groups",
+    "header_subtitle": "Community: {name} ›",
+    "current_group": "Open",
+    "empty_title": "No Communities",
+    "empty_desc": "No communities were found in this backup.",
+    "section_joined": "Groups you're in",
+    "section_other": "Other groups",
+    "members_count": "Members: {count}"
   }
 }

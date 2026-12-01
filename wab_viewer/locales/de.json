@@ -77,7 +77,8 @@
     "disappearing_title": "Selbstlöschende Nachrichten ({duration})",
     "disappearing_preserved_note": "Archivierung aktiv: abgelaufene Nachrichten können weiterhin sichtbar sein",
     "unread_tooltip_one": "{count} ungelesene Nachricht zum Zeitpunkt des Backups (schreibgeschütztes Archiv)",
-    "unread_tooltip_other": "{count} ungelesene Nachrichten zum Zeitpunkt des Backups (schreibgeschütztes Archiv)"
+    "unread_tooltip_other": "{count} ungelesene Nachrichten zum Zeitpunkt des Backups (schreibgeschütztes Archiv)",
+    "filter_communities": "Communitys"
   },
   "chat": {
     "loading": "Chat wird geladen…",
@@ -472,5 +473,22 @@
     "settings_changed": "Gruppeneinstellungen geändert",
     "approval_settings_changed": "Genehmigungseinstellungen der Gruppe geändert",
     "group_event": "Gruppenereignis"
+  },
+  "communities": {
+    "announcements": "Ankündigungen",
+    "not_joined": "Nicht beigetreten",
+    "not_joined_desc": "In diesem Backup nicht beigetreten",
+    "archived": "Archiviert",
+    "parent_label": "Community",
+    "groups_in_community": "Gruppen in dieser Community ({count})",
+    "groups_count_one": "{count} Gruppe",
+    "groups_count_other": "{count} Gruppen",
+    "header_subtitle": "Community: {name} ›",
+    "current_group": "Offen",
+    "empty_title": "Keine Communitys",
+    "empty_desc": "In diesem Backup wurden keine Communitys gefunden.",
+    "section_joined": "Gruppen, in denen du bist",
+    "section_other": "Weitere Gruppen",
+    "members_count": "Mitglieder: {count}"
   }
 }
