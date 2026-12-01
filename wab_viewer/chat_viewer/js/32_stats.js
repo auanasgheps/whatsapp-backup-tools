@@ -81,8 +81,9 @@
     const found = (typeof allChats !== 'undefined' && Array.isArray(allChats))
       ? allChats.find(c => String(c.id) === String(chatId) && (!chatType || c.type === chatType))
       : null;
-    if (found) { openChat(found); return; }
-    openChat({ id: String(chatId), type: chatType || 'contact', display_name: String(chatId) });
+    const chat = found || { id: String(chatId), type: chatType || 'contact', display_name: String(chatId) };
+    const el = (typeof _findChatListItem === 'function') ? _findChatListItem(chat.id, chat.type) : null;
+    if (typeof selectChat === 'function') selectChat(chat, el);
   }
 
   function _bindStatsClicks(container) {
@@ -90,9 +91,10 @@
       el.addEventListener('click', () => {
         const cid = el.getAttribute('data-jump-chat');
         const ctype = el.getAttribute('data-jump-type') || 'contact';
-        const tsMs = Number(el.getAttribute('data-jump-ts') || 0);
-        if (tsMs && typeof openChatAtTimestamp === 'function') {
-          openChatAtTimestamp(cid, tsMs);
+        const msgId = Number(el.getAttribute('data-jump-msg') || 0);
+        const cname = el.getAttribute('data-jump-name') || '';
+        if (msgId && typeof openChatAtMessage === 'function') {
+          openChatAtMessage(cid, msgId, ctype, cname);
         } else {
           _openChatById(cid, ctype);
         }
@@ -360,7 +362,7 @@
           const files = d.heaviest_files || [];
           const maxF = files.length ? Math.max(...files.map(f => f.bytes)) || 1 : 1;
           hfCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.heaviest_files'))}</h3></div>` +
-            _renderRankedList(files, f => `${esc(f.filename)} <span class="stats-row-muted">(${esc(f.chat_name)})</span>`, f => _fmtBytes(f.bytes), f => (f.bytes / maxF) * 100, false, f => `data-jump-chat="${esc(f.chat_id)}" data-jump-type="${esc(f.chat_type)}" data-jump-ts="${esc(f.timestamp_ms)}"`);
+            _renderRankedList(files, f => `${esc(f.filename)} <span class="stats-row-muted">(${esc(f.chat_name)})</span>`, f => _fmtBytes(f.bytes), f => (f.bytes / maxF) * 100, false, f => `data-jump-chat="${esc(f.chat_id)}" data-jump-type="${esc(f.chat_type)}" data-jump-msg="${esc(f.msg_id)}" data-jump-name="${esc(f.chat_name)}"`);
           _bindStatsClicks(hfCard);
         }
       } catch (_) {
