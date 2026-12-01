@@ -77,7 +77,8 @@
     "disappearing_title": "Messaggi effimeri ({duration})",
     "disappearing_preserved_note": "Conservazione attiva: i messaggi scaduti possono comunque apparire",
     "unread_tooltip_one": "{count} messaggio non letto al momento del backup (archivio di sola lettura)",
-    "unread_tooltip_other": "{count} messaggi non letti al momento del backup (archivio di sola lettura)"
+    "unread_tooltip_other": "{count} messaggi non letti al momento del backup (archivio di sola lettura)",
+    "filter_communities": "Community"
   },
   "chat": {
     "loading": "Caricamento chat…",
@@ -472,5 +473,22 @@
     "settings_changed": "Impostazioni del gruppo modificate",
     "approval_settings_changed": "Impostazioni di approvazione del gruppo modificate",
     "group_event": "Evento di gruppo"
+  },
+  "communities": {
+    "announcements": "Avvisi",
+    "not_joined": "Non iscritto",
+    "not_joined_desc": "Non iscritto in questo backup",
+    "archived": "Archiviato",
+    "parent_label": "Community",
+    "groups_in_community": "Gruppi in questa community ({count})",
+    "groups_count_one": "{count} gruppo",
+    "groups_count_other": "{count} gruppi",
+    "header_subtitle": "Community: {name} ›",
+    "current_group": "Aperto",
+    "empty_title": "Nessuna community",
+    "empty_desc": "Nessuna community trovata in questo backup.",
+    "section_joined": "Gruppi di cui fai parte",
+    "section_other": "Altri gruppi",
+    "members_count": "Membri: {count}"
   }
 }

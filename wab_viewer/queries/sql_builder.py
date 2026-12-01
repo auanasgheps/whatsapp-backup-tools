@@ -617,6 +617,13 @@ def detect_schema_capabilities(
     has_chat_ephemeral = False
     has_chat_business_state = False
     has_msg_sys_biz_state = False
+    has_chat_group_type = False
+    has_community_chat = False
+    has_msg_sys_group_nodes = False
+    has_msg_sys_comm_link = False
+    has_msg_sys_group_parent = False
+    has_msg_sys_sibling_link = False
+    has_parent_group_participants = False
     has_cs_archived = False
     has_cs_unread = False
     has_cs_last_msg_text = False
@@ -791,6 +798,13 @@ def detect_schema_capabilities(
             has_chat_ephemeral = "ephemeral_expiration" in _chat_cols
             has_chat_business_state = "business_chat_state" in _chat_cols
             has_msg_sys_biz_state = "message_system_business_state" in _wa_tables
+            has_chat_group_type = "group_type" in _chat_cols
+            has_community_chat = "community_chat" in _wa_tables
+            has_msg_sys_group_nodes = "message_system_with_group_nodes" in _wa_tables
+            has_msg_sys_comm_link = "message_system_community_link_changed" in _wa_tables
+            has_msg_sys_group_parent = "message_system_group_with_parent" in _wa_tables
+            has_msg_sys_sibling_link = "message_system_sibling_group_link_change" in _wa_tables
+            has_parent_group_participants = "parent_group_participants" in _wa_tables
             _cs_cols = (
                 {r[1] for r in _tmp_wa.execute("PRAGMA table_info(ZWACHATSESSION)").fetchall()}
                 if "ZWACHATSESSION" in _wa_tables
@@ -909,6 +923,13 @@ def detect_schema_capabilities(
         has_message_forwarded=has_message_forwarded if wa_db_path is not None else False,
         has_mf_forward_score=has_mf_forward_score if wa_db_path is not None else False,
         has_ios_zflags=has_ios_zflags if wa_db_path is not None else False,
+        has_chat_group_type=has_chat_group_type,
+        has_community_chat=has_community_chat,
+        has_msg_sys_group_nodes=has_msg_sys_group_nodes,
+        has_msg_sys_comm_link=has_msg_sys_comm_link,
+        has_msg_sys_group_parent=has_msg_sys_group_parent,
+        has_msg_sys_sibling_link=has_msg_sys_sibling_link,
+        has_parent_group_participants=has_parent_group_participants,
     )
 
 

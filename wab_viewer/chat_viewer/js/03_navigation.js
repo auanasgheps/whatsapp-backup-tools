@@ -6,6 +6,9 @@
     }
     const res = await fetch(API + '/chats');
     allChats = await res.json();
+    if (typeof updateCommunitiesFilterVisibility === 'function') {
+      updateCommunitiesFilterVisibility();
+    }
     const hasArchived = allChats.some(c => c.is_archived);
     setTabEnabled('tab-btn-archived', hasArchived, t('nav.archived'), t('nav.archived_empty_title'));
     await checkCallsAvailability();
@@ -136,10 +139,16 @@
     return tip;
   }
 
-  function _createChatListItem(chat) {
+  function _createChatListItem(chat, opts) {
+    const nested = Boolean(opts && opts.nested);
     const el = document.createElement('div');
     const isActive = currentChat && String(currentChat.id) === String(chat.id) && currentChat.type === chat.type;
-    el.className = 'chat-item' + (chat.type === 'group' ? ' group' : '') + (isActive ? ' active' : '');
+    const isAnn = Number(chat.group_type) === 2;
+    el.className = 'chat-item'
+      + (chat.type === 'group' ? ' group' : '')
+      + (isAnn ? ' is-announcement' : '')
+      + (nested ? ' community-nested-item' : '')
+      + (isActive ? ' active' : '');
     el.dataset.id = chat.id;
     el.dataset.type = chat.type;
 
@@ -147,10 +156,14 @@
     avatarWrap.className = 'chat-item-avatar-wrap';
 
     const avatar = document.createElement('div');
-    avatar.className = 'chat-item-avatar';
+    avatar.className = 'chat-item-avatar' + (isAnn ? ' announcement-avatar' : '');
     const avatarKey = chat.phone_number || chat.id || chat.display_name;
-    avatar.style.backgroundColor = getAvatarColor(avatarKey);
-    avatar.textContent = getInitials(chat.display_name);
+    if (isAnn) {
+      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
+    } else {
+      avatar.style.backgroundColor = getAvatarColor(avatarKey);
+      avatar.textContent = getInitials(chat.display_name);
+    }
     avatar.setAttribute('aria-hidden', 'true');
     avatarWrap.appendChild(avatar);
 
@@ -168,9 +181,15 @@
 
     const body = document.createElement('div');
     body.className = 'chat-item-body';
-    const tagHtml = chat.is_preserved_only
+    const tagHtml = (chat.is_preserved_only
       ? `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
-      : '';
+      : '')
+      + (isAnn
+        ? `<span class="community-ann-badge" title="${esc(t('communities.announcements'))}">${esc(t('communities.announcements'))}</span>`
+        : '')
+      + (nested && chat.is_archived
+        ? `<span class="community-archived-tag">${esc(t('communities.archived'))}</span>`
+        : '');
     const unreadCount = Number(chat.unread_count) || 0;
     const timeStr = fmtTime(chat.newest_ts);
     const timeCls = 'chat-time' + (unreadCount > 0 ? ' is-unread' : '');
@@ -186,8 +205,11 @@
       badgesHtml += `<span class="chat-unread-badge" title="${unreadTip}" aria-label="${unreadTip}">${unreadText}</span>`;
     }
     const badgesWrap = badgesHtml ? `<div class="chat-badges">${badgesHtml}</div>` : '';
+    const commPrefix = (!nested && chat.community_name)
+      ? `<span class="chat-community-prefix">${esc(chat.community_name)} • </span>`
+      : '';
 
-    body.innerHTML = `<div class="chat-item-top"><div class="chat-name">${esc(chat.display_name)}${tagHtml}</div><span class="${timeCls}">${esc(timeStr)}</span></div><div class="chat-item-bottom"><div class="chat-meta">${chatPreview(chat)}</div>${badgesWrap}</div>`;
+    body.innerHTML = `<div class="chat-item-top"><div class="chat-name">${esc(chat.display_name)}${tagHtml}</div><span class="${timeCls}">${esc(timeStr)}</span></div><div class="chat-item-bottom"><div class="chat-meta">${commPrefix}${chatPreview(chat)}</div>${badgesWrap}</div>`;
     el.appendChild(body);
 
     el.addEventListener('click', () => selectChat(chat, el));
@@ -196,8 +218,13 @@
 
   function renderChatList() {
     const list = document.getElementById('chat-list');
+    if (currentFilter === 'communities' && typeof renderCommunitiesList === 'function') {
+      renderCommunitiesList();
+      return;
+    }
     list.innerHTML = '';
-    const activeChats = allChats.filter(c => !c.is_archived);
+    const activeChats = allChats.filter(c => !c.is_archived)
+      .filter(c => Number(c.group_type) !== 1 && c.is_joined !== false);
     let visible;
     if (currentFilter === 'all') {
       visible = activeChats;
@@ -210,7 +237,7 @@
       list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">✓</span><strong>${esc(t('sidebar.no_unread_chats'))}</strong></div>`;
       return;
     }
-    visible.forEach(chat => list.appendChild(_createChatListItem(chat)));
+    visible.forEach(chat => list.appendChild(_createChatListItem(chat, null)));
   }
 
   function renderArchivedList(searchQuery) {
@@ -218,7 +245,9 @@
     if (!list) return;
     list.innerHTML = '';
 
-    const archivedChats = allChats.filter(c => Boolean(c.is_archived));
+    const archivedChats = allChats.filter(
+      c => Boolean(c.is_archived) && Number(c.group_type) !== 1 && c.is_joined !== false
+    );
     if (archivedChats.length === 0) {
       list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">📦</span><strong>${esc(t('sidebar.archived_title'))}</strong><span>${esc(t('sidebar.archived_empty'))}</span></div>`;
       return;
@@ -557,14 +586,32 @@
       avatarEl.textContent = getInitials(chat.display_name);
     }
 
+    const commBadge = document.getElementById('chat-header-community-badge');
+    if (commBadge) {
+      commBadge.style.display = (chat.type === 'group' && Number(chat.group_type) === 2)
+        ? 'inline-flex'
+        : 'none';
+    }
+
     const subtitleEl = document.getElementById('chat-subtitle');
     if (subtitleEl) {
       if (chat.type === 'group') {
-        let subHtml = esc(t('chat.group_conversation'));
+        let subHtml = chat.community_name
+          ? `<button type="button" class="chat-header-community-link" data-community-id="${esc(chat.community_id || '')}">${esc(t('communities.header_subtitle', { name: chat.community_name }))}</button>`
+          : esc(t('chat.group_conversation'));
         if (chat.is_preserved_only) {
           subHtml += ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
         }
         subtitleEl.innerHTML = subHtml;
+        const commLink = subtitleEl.querySelector('.chat-header-community-link');
+        if (commLink) {
+          commLink.addEventListener('click', e => {
+            e.stopPropagation();
+            if (typeof jumpToCommunityInSidebar === 'function') {
+              jumpToCommunityInSidebar(commLink.dataset.communityId);
+            }
+          });
+        }
       } else {
         const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
         let subHtml = formattedPhone ? esc(formattedPhone) : '';

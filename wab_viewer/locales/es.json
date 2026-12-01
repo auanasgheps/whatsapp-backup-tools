@@ -77,7 +77,8 @@
     "disappearing_title": "Mensajes temporales ({duration})",
     "disappearing_preserved_note": "Preservación activada: los mensajes caducados aún pueden mostrarse",
     "unread_tooltip_one": "{count} mensaje sin leer en la copia de seguridad (archivo de solo lectura)",
-    "unread_tooltip_other": "{count} mensajes sin leer en la copia de seguridad (archivo de solo lectura)"
+    "unread_tooltip_other": "{count} mensajes sin leer en la copia de seguridad (archivo de solo lectura)",
+    "filter_communities": "Comunidades"
   },
   "chat": {
     "loading": "Cargando chat…",
@@ -472,5 +473,22 @@
     "settings_changed": "Ajustes del grupo modificados",
     "approval_settings_changed": "Ajustes de aprobación del grupo modificados",
     "group_event": "Evento del grupo"
+  },
+  "communities": {
+    "announcements": "Avisos",
+    "not_joined": "No unido",
+    "not_joined_desc": "No unido en esta copia",
+    "archived": "Archivado",
+    "parent_label": "Comunidad",
+    "groups_in_community": "Grupos en esta comunidad ({count})",
+    "groups_count_one": "{count} grupo",
+    "groups_count_other": "{count} grupos",
+    "header_subtitle": "Comunidad: {name} ›",
+    "current_group": "Abierto",
+    "empty_title": "Sin comunidades",
+    "empty_desc": "No se encontraron comunidades en esta copia.",
+    "section_joined": "Grupos en los que estás",
+    "section_other": "Otros grupos",
+    "members_count": "Miembros: {count}"
   }
 }

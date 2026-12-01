@@ -77,7 +77,8 @@
     "disappearing_title": "Messages éphémères ({duration})",
     "disappearing_preserved_note": "Préservation activée : les messages expirés peuvent encore apparaître",
     "unread_tooltip_one": "{count} message non lu lors de la sauvegarde (archive en lecture seule)",
-    "unread_tooltip_other": "{count} messages non lus lors de la sauvegarde (archive en lecture seule)"
+    "unread_tooltip_other": "{count} messages non lus lors de la sauvegarde (archive en lecture seule)",
+    "filter_communities": "Communautés"
   },
   "chat": {
     "loading": "Chargement de la discussion…",
@@ -472,5 +473,22 @@
     "settings_changed": "Paramètres du groupe modifiés",
     "approval_settings_changed": "Paramètres d'approbation du groupe modifiés",
     "group_event": "Événement de groupe"
+  },
+  "communities": {
+    "announcements": "Annonces",
+    "not_joined": "Non rejoint",
+    "not_joined_desc": "Non rejoint dans cette sauvegarde",
+    "archived": "Archivé",
+    "parent_label": "Communauté",
+    "groups_in_community": "Groupes dans cette communauté ({count})",
+    "groups_count_one": "{count} groupe",
+    "groups_count_other": "{count} groupes",
+    "header_subtitle": "Communauté : {name} ›",
+    "current_group": "Ouvert",
+    "empty_title": "Aucune communauté",
+    "empty_desc": "Aucune communauté trouvée dans cette sauvegarde.",
+    "section_joined": "Groupes dont vous faites partie",
+    "section_other": "Autres groupes",
+    "members_count": "Membres : {count}"
   }
 }
