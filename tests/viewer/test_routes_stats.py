@@ -90,6 +90,7 @@ class TestStatsRoutes:
             )
             assert len(stg["heaviest_files"]) == 1
             assert stg["heaviest_files"][0]["filename"] == "IMG-001.jpg"
+            assert stg["missing_files"] >= 1
 
         # Verify stats_cache persisted in .wa_viewer.db
         ctx = app.extensions["viewer"]
@@ -125,6 +126,7 @@ class TestStatsRoutes:
             grp_stg = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
             assert grp_stg["total_bytes"] == 2048000
             assert grp_stg["total_files"] == 1
+            assert grp_stg["missing_files"] == 1
 
     def test_ios_stats_endpoints(self, tmp_path):
         wa_path = tmp_path / "ChatStorage.sqlite"
@@ -170,3 +172,47 @@ class TestStatsRoutes:
             assert c_tl["longest_streak_days"] >= 2
             c_stg = client.get("/api/chat-stats/1/storage?chat_type=contact").get_json()
             assert c_stg["total_files"] == 1
+
+    def test_per_chat_deleted_and_preserved_counts(self, tmp_path):
+        import sqlite3
+
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        # Add 2 revoked stubs in msgstore.db for chat 10
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (50, 10, 0, 1, 1700086500000, '', 15)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (51, 10, 0, 1, 1700086510000, '', 15)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        p_conn = sqlite3.connect(str(tmp_path / "preserved_messages.db"))
+        p_conn.execute(
+            """
+            CREATE TABLE preserved_messages (
+                chat_id TEXT,
+                chat_type TEXT,
+                preservation_reason TEXT
+            )
+            """
+        )
+        # 2 deleted (not in msgstore.db) + 1 revoked_by_sender (already in msgstore.db as type 15)
+        p_conn.execute("INSERT INTO preserved_messages VALUES ('10', 'contact', 'deleted')")
+        p_conn.execute("INSERT INTO preserved_messages VALUES ('10', 'contact', 'deleted')")
+        p_conn.execute(
+            "INSERT INTO preserved_messages VALUES ('10', 'contact', 'revoked_by_sender')"
+        )
+        p_conn.commit()
+        p_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            ov = client.get("/api/chat-stats/10/overview?chat_type=contact").get_json()
+            # 2 revoked stubs in DB + 2 non-revoked preserved = 4 deleted total; 3 preserved total
+            assert ov["deleted_count"] == 4
+            assert ov["preserved_count"] == 3
