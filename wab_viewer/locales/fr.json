@@ -567,6 +567,8 @@
     "of_messages": "des messages",
     "msgs_across_groups": "Total des messages dans les groupes",
     "msgs_short": "msgs",
-    "missing_word": "manquants"
+    "missing_word": "manquants",
+    "members_active_senders": "Membres (expéditeurs actifs)",
+    "include_communities": "Inclure les communautés"
   }
 }

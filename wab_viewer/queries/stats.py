@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from ..db_cache import _find_ios_call_history_db
+from .communities import _get_community_graph
 from .group_members import _group_members_android, _group_members_ios
 from .sql_builder import (
     _clean_user_sql,
@@ -460,6 +461,7 @@ def query_global_activity(
         ).fetchall()
 
         largest_groups: list[dict[str, Any]] = []
+        largest_groups_no_communities: list[dict[str, Any]] = []
         if _table_exists(conn, "group_participant_user"):
             grp_rows = conn.execute(
                 f"""
@@ -479,18 +481,11 @@ def query_global_activity(
                 WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
                 GROUP BY c._id
                 ORDER BY participant_count DESC
-                LIMIT 10
                 """
             ).fetchall()
-            largest_groups = [
-                {
-                    "chat_id": r["chat_id"],
-                    "name": r["name"],
-                    "participant_count": int(r["participant_count"] or 0),
-                    "active_count": int(r["active_count"] or 0),
-                }
-                for r in grp_rows
-            ]
+            largest_groups, largest_groups_no_communities = _build_largest_groups(
+                ctx, conn, grp_rows
+            )
     else:
         arch_pred = _ios_archived_predicate(conn, include_archived)
         cs_cols = _table_columns(conn, "ZWACHATSESSION")
@@ -556,6 +551,7 @@ def query_global_activity(
         ).fetchall()
 
         largest_groups = []
+        largest_groups_no_communities = []
         if _table_exists(conn, "ZWAGROUPMEMBER"):
             grp_rows = conn.execute(
                 f"""
@@ -570,18 +566,11 @@ def query_global_activity(
                 WHERE ({is_grp_expr}) AND {arch_pred}
                 GROUP BY cs.Z_PK
                 ORDER BY participant_count DESC
-                LIMIT 10
                 """
             ).fetchall()
-            largest_groups = [
-                {
-                    "chat_id": r["chat_id"],
-                    "name": r["name"],
-                    "participant_count": int(r["participant_count"] or 0),
-                    "active_count": int(r["active_count"] or 0),
-                }
-                for r in grp_rows
-            ]
+            largest_groups, largest_groups_no_communities = _build_largest_groups(
+                ctx, conn, grp_rows
+            )
 
     return {
         "yearly": [
@@ -617,7 +606,27 @@ def query_global_activity(
             for r in top_span_rows
         ],
         "largest_groups": largest_groups,
+        "largest_groups_no_communities": largest_groups_no_communities,
     }
+
+
+def _build_largest_groups(
+    ctx: Any, conn: sqlite3.Connection, grp_rows: list[sqlite3.Row]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split ranked group rows into top-10 lists with and without Communities."""
+    graph = _get_community_graph(conn, ctx)
+    group_types = graph["group_types_by_chat_id"] if graph else {}
+    all_groups = [
+        {
+            "chat_id": r["chat_id"],
+            "name": r["name"],
+            "participant_count": int(r["participant_count"] or 0),
+            "active_count": int(r["active_count"] or 0),
+            "is_community": group_types.get(r["chat_id"], 0) > 0,
+        }
+        for r in grp_rows
+    ]
+    return all_groups[:10], [g for g in all_groups if not g["is_community"]][:10]
 
 
 def query_global_users(

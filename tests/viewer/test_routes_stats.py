@@ -216,3 +216,42 @@ class TestStatsRoutes:
             # 2 revoked stubs in DB + 2 non-revoked preserved = 4 deleted total; 3 preserved total
             assert ov["deleted_count"] == 4
             assert ov["preserved_count"] == 3
+
+    def test_largest_groups_community_filtering(self, tmp_path):
+        import sqlite3
+
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN group_type INTEGER DEFAULT 0")
+        wa_conn.execute(
+            "CREATE TABLE group_participant_user ("
+            "group_jid_row_id INTEGER, user_jid_row_id INTEGER)"
+        )
+        # Community announcement group (chat_id=30, jid=30) with 3 participants
+        wa_conn.execute(
+            "INSERT INTO jid (_id, user, raw_string) VALUES (30, '120363000000030', '120363000000030@g.us')"
+        )
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, group_type, sort_timestamp) "
+            "VALUES (30, 30, 'Neighborhood Announcements', 0, 2, 1700086600000)"
+        )
+        for uid in (1, 3, 31):
+            wa_conn.execute(
+                "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id) VALUES (30, ?)",
+                (uid,),
+            )
+        # Regular group (chat_id=20, jid=2) with 1 participant
+        wa_conn.execute(
+            "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id) VALUES (2, 3)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            act = client.get("/api/global-stats/activity").get_json()
+            assert [g["chat_id"] for g in act["largest_groups"]] == ["30", "20"]
+            assert act["largest_groups"][0]["is_community"] is True
+            assert [g["chat_id"] for g in act["largest_groups_no_communities"]] == ["20"]
+            assert act["largest_groups_no_communities"][0]["is_community"] is False

@@ -196,6 +196,38 @@
     _bindStatsClicks(card);
   }
 
+  function _renderGlobalLargestGroupsCard() {
+    const lgCard = document.querySelector('#gs-largest-groups');
+    if (!lgCard || !_globalActivityData) return;
+    const toggle = lgCard.querySelector('#gs-largest-groups-communities-toggle');
+    const includeCommunities = toggle ? toggle.checked : true;
+    const lgs = includeCommunities
+      ? (_globalActivityData.largest_groups || [])
+      : (_globalActivityData.largest_groups_no_communities || []);
+    const maxP = lgs.length ? Math.max(...lgs.map(g => g.participant_count)) || 1 : 1;
+    lgCard.innerHTML =
+      `<div class="stats-card-header">` +
+        `<div>` +
+          `<h3 class="stats-card-title">${esc(t('stats.largest_groups'))}</h3>` +
+          `<span class="stats-card-meta">${esc(t('stats.members_active_senders'))}</span>` +
+        `</div>` +
+        `<label class="stats-toggle-label">` +
+          `<input type="checkbox" id="gs-largest-groups-communities-toggle"${includeCommunities ? ' checked' : ''}>` +
+          `<span>${esc(t('stats.include_communities'))}</span>` +
+        `</label>` +
+      `</div>` +
+      _renderRankedList(
+        lgs,
+        (g, i) => `${i + 1}. ${esc(g.name)}`,
+        g => `${g.participant_count} (${g.active_count} ${t('stats.active_word')})`,
+        g => (g.participant_count / maxP) * 100,
+        true,
+        g => `data-jump-chat="${esc(g.chat_id)}" data-jump-type="group"`
+      );
+    lgCard.querySelector('#gs-largest-groups-communities-toggle').addEventListener('change', _renderGlobalLargestGroupsCard);
+    _bindStatsClicks(lgCard);
+  }
+
   async function openGlobalStats() {
     const pane = document.getElementById('pane-global-stats');
     const body = document.getElementById('global-stats-body');
@@ -286,14 +318,7 @@
           yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>1:1</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
         }
         _renderGlobalTopChatsCard();
-        const lgCard = body.querySelector('#gs-largest-groups');
-        if (lgCard) {
-          const lgs = d.largest_groups || [];
-          const maxP = lgs.length ? Math.max(...lgs.map(g => g.participant_count)) || 1 : 1;
-          lgCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.largest_groups'))}</h3></div>` +
-            _renderRankedList(lgs, (g, i) => `${i + 1}. ${esc(g.name)}`, g => `${g.participant_count} (${g.active_count} ${t('stats.active_word')})`, g => (g.participant_count / maxP) * 100, true, g => `data-jump-chat="${esc(g.chat_id)}" data-jump-type="group"`);
-          _bindStatsClicks(lgCard);
-        }
+        _renderGlobalLargestGroupsCard();
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         _setCardError(body.querySelector('#gs-yearly'), t('stats.yearly_volume'), loadActivity);
