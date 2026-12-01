@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import TYPE_CHECKING
 
+from ..protobuf import _extract_ios_group_description, parse_ios_community_meta
+
 if TYPE_CHECKING:
     from ..context import SchemaCapabilities, ViewerContext
 
@@ -29,7 +31,7 @@ def _load_group_chat_rows(
                {raw_col} AS raw_string
         FROM chat c
         LEFT JOIN jid j ON j._id = c.jid_row_id
-        WHERE c.subject IS NOT NULL
+        WHERE ((c.hidden = 0 OR c.hidden IS NULL) AND c.subject IS NOT NULL)
            OR {gt_col} IN (1, 2, 3)
         """
     ).fetchall()
@@ -160,7 +162,7 @@ def build_android_community_graph(
     group_jid_ids = [
         info["jid_row_id"]
         for info in chats_by_id.values()
-        if info["jid_row_id"] is not None and info["group_type"] in (2, 3)
+        if info["jid_row_id"] is not None and info["group_type"] in (1, 2, 3)
     ]
     group_member_counts = _load_group_member_counts(conn, group_jid_ids)
     group_member_counts_by_chat_id = {
@@ -181,6 +183,9 @@ def build_android_community_graph(
         root_id = info["id"]
         jid_id = info["jid_row_id"]
         raw_jid = info["raw_jid"]
+        root_members = member_counts.get(jid_id) if jid_id is not None else None
+        if not root_members and jid_id is not None:
+            root_members = group_member_counts.get(jid_id) or None
         root_entry = {
             "id": root_id,
             "chat_row_id": cid,
@@ -188,7 +193,7 @@ def build_android_community_graph(
             "raw_jid": raw_jid,
             "name": info["subject"] or f"Community ({cid})",
             "description": descriptions.get(cid),
-            "member_count": member_counts.get(jid_id) if jid_id is not None else None,
+            "member_count": root_members,
             "is_virtual": False,
         }
         roots_by_id[root_id] = root_entry
@@ -203,13 +208,20 @@ def build_android_community_graph(
 
     if caps.has_msg_sys_group_nodes:
         raw_col = "j.raw_string" if caps.has_jid_raw_string else "NULL"
+        ms_col = "ms.action_type" if caps.has_message_system else "NULL"
+        ms_join = (
+            "LEFT JOIN message_system ms ON ms.message_row_id = m._id"
+            if caps.has_message_system
+            else ""
+        )
         try:
             node_rows = conn.execute(
                 f"""
                 SELECT m.chat_row_id, n.group_jid_row_id, n.group_node_type,
-                       n.group_subject, {raw_col} AS raw_string
+                       n.group_subject, {raw_col} AS raw_string, {ms_col} AS action_type
                 FROM message_system_with_group_nodes n
                 JOIN message m ON m._id = n.message_row_id
+                {ms_join}
                 LEFT JOIN jid j ON j._id = n.group_jid_row_id
                 ORDER BY m.timestamp DESC, m._id DESC
                 """
@@ -246,12 +258,18 @@ def build_android_community_graph(
             )
             child_to_parent_id[str(src_cid)] = root_id
 
+        # node_rows is ordered newest-first; track the latest action and best non-empty subject
+        # per (parent_id, node_key) so unlinked/removed sub-groups (action_type 109, 111)
+        # are excluded without losing subjects from earlier rows.
+        latest_sibling_event: dict[tuple[str, str], tuple[int | None, int | None, str]] = {}
+        best_sibling_subject: dict[tuple[str, str], str] = {}
         for row in node_rows:
             src_cid = int(row[0])
             node_jid_id = int(row[1]) if row[1] is not None else None
             node_type = int(row[2] or 0)
             node_subject = _clean_subject(row[3])
             node_raw_jid = str(row[4]).strip() if row[4] else ""
+            action_type = int(row[5]) if row[5] is not None else None
             if node_type != 2:
                 continue
             src_str = str(src_cid)
@@ -261,7 +279,26 @@ def build_android_community_graph(
                 parent_id = child_to_parent_id[src_str]
             else:
                 continue
-            discovered_siblings.append((parent_id, node_jid_id, node_raw_jid, node_subject))
+            node_key = node_raw_jid or (
+                f"jid:{node_jid_id}" if node_jid_id is not None else node_subject
+            )
+            if not node_key:
+                continue
+            ev_key = (parent_id, node_key)
+            if ev_key not in latest_sibling_event:
+                latest_sibling_event[ev_key] = (action_type, node_jid_id, node_raw_jid)
+            if node_subject and ev_key not in best_sibling_subject:
+                best_sibling_subject[ev_key] = node_subject
+
+        for (parent_id, _), (
+            action_type,
+            node_jid_id,
+            node_raw_jid,
+        ) in latest_sibling_event.items():
+            if action_type in (109, 111):
+                continue
+            sib_subj = best_sibling_subject.get((parent_id, _), "")
+            discovered_siblings.append((parent_id, node_jid_id, node_raw_jid, sib_subj))
 
     if caps.has_msg_sys_comm_link:
         raw_col = "j.raw_string" if caps.has_jid_raw_string else "NULL"
@@ -374,6 +411,14 @@ def build_android_community_graph(
                     }
                 child_to_parent_id[src_str] = virtual_id
 
+    for child_cid, parent_id in child_to_parent_id.items():
+        if group_types_by_chat_id.get(child_cid) == 2 and parent_id in roots_by_id:
+            ann_cnt = group_member_counts_by_chat_id.get(child_cid)
+            if ann_cnt and parent_id not in [
+                r["id"] for r in roots_by_id.values() if member_counts.get(r.get("jid_row_id"))
+            ]:
+                roots_by_id[parent_id]["member_count"] = ann_cnt
+
     unjoined_by_parent_id: dict[str, list[dict]] = {}
     seen_unjoined: dict[str, set[str]] = {}
     for parent_id, sib_jid_id, sib_raw, sib_subj in discovered_siblings:
@@ -460,27 +505,219 @@ def get_android_community_graph(
     return ctx.android_communities_cache
 
 
+def build_ios_community_graph(
+    conn: sqlite3.Connection,
+    caps: SchemaCapabilities,
+) -> dict:
+    """Build the relational community tree for an iOS ChatStorage.sqlite database."""
+    empty = {
+        "roots_by_id": {},
+        "child_to_parent_id": {},
+        "unjoined_by_parent_id": {},
+        "group_types_by_chat_id": {},
+        "group_member_counts_by_chat_id": {},
+    }
+    if not caps.has_cs_last_msg_text:
+        return empty
+    cs_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWACHATSESSION)").fetchall()}
+    if "ZSESSIONTYPE" not in cs_cols:
+        return empty
+
+    gi_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAGROUPINFO)").fetchall()}
+    pic_col = "gi.ZPICTUREID" if "ZPICTUREID" in gi_cols else "NULL"
+    gi_join = (
+        "LEFT JOIN ZWAGROUPINFO gi ON gi.ZCHATSESSION = cs.Z_PK"
+        if "ZCHATSESSION" in gi_cols and "ZGROUPINFO" not in cs_cols
+        else "LEFT JOIN ZWAGROUPINFO gi ON gi.Z_PK = cs.ZGROUPINFO"
+    )
+    rows = conn.execute(
+        f"""
+        SELECT cs.Z_PK, cs.ZCONTACTJID, cs.ZPARTNERNAME,
+               COALESCE(cs.ZSESSIONTYPE, 0) AS session_type,
+               cs.ZLASTMESSAGETEXT,
+               {pic_col} AS picture_id
+        FROM ZWACHATSESSION cs
+        {gi_join}
+        WHERE cs.ZGROUPINFO IS NOT NULL
+           OR COALESCE(cs.ZSESSIONTYPE, 0) = 4
+        """
+    ).fetchall()
+
+    member_counts: dict[str, int] = {}
+    try:
+        gm_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAGROUPMEMBER)").fetchall()}
+        active_filter = "WHERE ZISACTIVE = 1" if "ZISACTIVE" in gm_cols else ""
+        if "ZCHATSESSION" in gm_cols:
+            for gm_r in conn.execute(
+                f"SELECT ZCHATSESSION, COUNT(*) FROM ZWAGROUPMEMBER {active_filter} GROUP BY ZCHATSESSION"
+            ).fetchall():
+                if gm_r[0] is not None:
+                    member_counts[str(int(gm_r[0]))] = int(gm_r[1])
+    except sqlite3.OperationalError:
+        pass
+
+    jid_to_row: dict[str, dict] = {}
+    parsed_by_cid: dict[str, dict] = {}
+    roots_by_id: dict[str, dict] = {}
+    jid_to_root_id: dict[str, str] = {}
+    child_to_parent_id: dict[str, str] = {}
+    group_types_by_chat_id: dict[str, int] = {}
+
+    for r in rows:
+        cid = str(int(r[0]))
+        jid = str(r[1]).strip() if r[1] else ""
+        name = _clean_subject(r[2])
+        stype = int(r[3] or 0)
+        lmt = r[4] or ""
+        pic_id = r[5]
+        meta = parse_ios_community_meta(lmt)
+        if meta is not None:
+            parsed_by_cid[cid] = meta
+        info = {
+            "id": cid,
+            "jid": jid,
+            "name": name,
+            "session_type": stype,
+            "picture_id": pic_id,
+        }
+        if jid:
+            jid_to_row[jid] = info
+        if stype == 4 or (meta and meta.get("role_tag") == 1):
+            desc = _extract_ios_group_description(pic_id) if pic_id else None
+            roots_by_id[cid] = {
+                "id": cid,
+                "chat_row_id": int(r[0]),
+                "jid_row_id": None,
+                "raw_jid": jid,
+                "name": name or f"Community ({cid})",
+                "description": desc,
+                "member_count": member_counts.get(cid),
+                "is_virtual": False,
+            }
+            group_types_by_chat_id[cid] = 1
+            if jid:
+                jid_to_root_id[jid] = cid
+
+    unjoined_by_parent_id: dict[str, list[dict]] = {}
+    seen_unjoined: dict[str, set[str]] = {}
+
+    for root_id in list(roots_by_id.keys()):
+        meta = parsed_by_cid.get(root_id)
+        if not meta:
+            continue
+        for link in meta.get("links", []):
+            child_jid = link["jid"]
+            if child_jid in jid_to_row:
+                child_cid = jid_to_row[child_jid]["id"]
+                if child_cid == root_id:
+                    continue
+                child_to_parent_id[child_cid] = root_id
+                group_types_by_chat_id[child_cid] = 2 if link["is_announcement"] else 3
+            else:
+                subj = _clean_subject(link.get("subject"))
+                if not subj:
+                    continue
+                parent_seen = seen_unjoined.setdefault(root_id, set())
+                if child_jid in parent_seen:
+                    continue
+                parent_seen.add(child_jid)
+                unjoined_by_parent_id.setdefault(root_id, []).append(
+                    {
+                        "id": f"unjoined:{root_id}:{child_jid}",
+                        "raw_jid": child_jid,
+                        "name": subj,
+                        "group_type": 2 if link["is_announcement"] else 3,
+                        "is_joined": False,
+                    }
+                )
+
+    for info in jid_to_row.values():
+        cid = info["id"]
+        if cid in roots_by_id or cid in child_to_parent_id:
+            continue
+        meta = parsed_by_cid.get(cid)
+        if not meta or meta.get("role_tag") != 2:
+            continue
+        for link in meta.get("links", []):
+            p_jid = link["jid"]
+            if p_jid == info["jid"]:
+                continue
+            if p_jid in jid_to_root_id:
+                root_id = jid_to_root_id[p_jid]
+            else:
+                virtual_id = f"community:{p_jid}"
+                if virtual_id not in roots_by_id:
+                    roots_by_id[virtual_id] = {
+                        "id": virtual_id,
+                        "chat_row_id": None,
+                        "jid_row_id": None,
+                        "raw_jid": p_jid,
+                        "name": _clean_subject(link.get("subject"))
+                        or f"Community ({p_jid.split('@')[0]})",
+                        "description": None,
+                        "member_count": None,
+                        "is_virtual": True,
+                    }
+                jid_to_root_id[p_jid] = virtual_id
+                root_id = virtual_id
+            child_to_parent_id[cid] = root_id
+            group_types_by_chat_id[cid] = 2 if link["is_announcement"] else 3
+            break
+
+    return {
+        "roots_by_id": roots_by_id,
+        "child_to_parent_id": child_to_parent_id,
+        "unjoined_by_parent_id": unjoined_by_parent_id,
+        "group_types_by_chat_id": group_types_by_chat_id,
+        "group_member_counts_by_chat_id": member_counts,
+    }
+
+
+def get_ios_community_graph(
+    conn: sqlite3.Connection,
+    ctx: ViewerContext,
+) -> dict:
+    """Return cached iOS community graph for the active ViewerContext."""
+    if ctx.ios_communities_cache is None:
+        ctx.ios_communities_cache = build_ios_community_graph(conn, ctx.caps)
+    return ctx.ios_communities_cache
+
+
+def _get_community_graph(
+    conn: sqlite3.Connection | None,
+    ctx: ViewerContext,
+) -> dict | None:
+    """Return platform-appropriate community graph or None when unsupported."""
+    if conn is None:
+        return None
+    if ctx.source_type == "android" and ctx.caps.has_chat_group_type:
+        return get_android_community_graph(conn, ctx)
+    if ctx.source_type == "ios":
+        return get_ios_community_graph(conn, ctx)
+    return None
+
+
 def enrich_chats_with_communities(
     chats: list[dict],
     conn: sqlite3.Connection | None,
     ctx: ViewerContext,
 ) -> list[dict]:
     """Attach community hierarchy metadata and synthetic/unjoined nodes to /api/chats."""
-    if ctx.source_type != "android" or conn is None or not ctx.caps.has_chat_group_type:
+    graph = _get_community_graph(conn, ctx)
+    if graph is None:
         for chat in chats:
             chat.setdefault("group_type", 0)
             chat.setdefault("community_id", None)
             chat.setdefault("community_name", None)
             chat.setdefault("is_joined", True)
             chat.setdefault("community_member_count", None)
+            chat.setdefault("member_count", None)
         return chats
 
-    graph = get_android_community_graph(conn, ctx)
     roots_by_id = graph["roots_by_id"]
     child_to_parent_id = graph["child_to_parent_id"]
     unjoined_by_parent_id = graph["unjoined_by_parent_id"]
     group_types = graph["group_types_by_chat_id"]
-    group_member_counts = graph.get("group_member_counts_by_chat_id", {})
     group_member_counts = graph.get("group_member_counts_by_chat_id", {})
 
     present_ids: set[str] = set()
@@ -585,9 +822,9 @@ def get_chat_community_info(
     chat_id: str,
 ) -> dict | None:
     """Return parent community metadata and ordered sibling list for /api/chat-info."""
-    if ctx.source_type != "android" or not ctx.caps.has_chat_group_type:
+    graph = _get_community_graph(conn, ctx)
+    if graph is None:
         return None
-    graph = get_android_community_graph(conn, ctx)
     roots_by_id = graph["roots_by_id"]
     child_to_parent_id = graph["child_to_parent_id"]
     unjoined_by_parent_id = graph["unjoined_by_parent_id"]
@@ -612,14 +849,27 @@ def get_chat_community_info(
         int_ids = [int(c) for c in child_ids if c.isdigit()]
         if int_ids:
             ph = ",".join("?" * len(int_ids))
-            rows = conn.execute(
-                f"""
-                SELECT c._id, c.subject, COALESCE(c.sort_timestamp, 0) AS sort_ts
-                FROM chat c
-                WHERE c._id IN ({ph})
-                """,
-                int_ids,
-            ).fetchall()
+            if ctx.source_type == "android":
+                rows = conn.execute(
+                    f"""
+                    SELECT c._id, c.subject, COALESCE(c.sort_timestamp, 0) AS sort_ts
+                    FROM chat c
+                    WHERE c._id IN ({ph})
+                    """,
+                    int_ids,
+                ).fetchall()
+            else:
+                ts_expr = (
+                    "COALESCE(cs.ZLASTMESSAGEDATE, 0)" if ctx.caps.has_cs_last_msg_date else "0"
+                )
+                rows = conn.execute(
+                    f"""
+                    SELECT cs.Z_PK, cs.ZPARTNERNAME, {ts_expr} AS sort_ts
+                    FROM ZWACHATSESSION cs
+                    WHERE cs.Z_PK IN ({ph})
+                    """,
+                    int_ids,
+                ).fetchall()
             for r in rows:
                 scid = str(int(r[0]))
                 s_gt = group_types.get(scid, 3)

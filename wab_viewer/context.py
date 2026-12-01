@@ -226,6 +226,7 @@ class ViewerContext:
         self.thumbnail_404_cache: set[str] = set()
         self.media_counts_cache: dict[tuple[str, str], dict] = {}
         self.android_communities_cache: dict | None = None
+        self.ios_communities_cache: dict | None = None
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
 
     def get_wa(self) -> sqlite3.Connection | None:
