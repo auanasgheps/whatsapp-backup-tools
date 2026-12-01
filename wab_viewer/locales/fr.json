@@ -504,7 +504,7 @@
     "yearly_volume": "Volume de messages",
     "storage_by_type": "Stockage par type",
     "top_chats": "Principaux chats",
-    "most_active_group_users": "Utilisateurs les plus actifs (groupes)",
+    "most_active_group_users": "Utilisateurs les plus actifs (groupes, hors vous)",
     "largest_groups": "Plus grands groupes",
     "heaviest_files": "Fichiers les plus lourds",
     "most_active_contacts": "Contacts 1:1 les plus actifs",

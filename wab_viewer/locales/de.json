@@ -504,7 +504,7 @@
     "yearly_volume": "Nachrichtenverlauf",
     "storage_by_type": "Speicher nach Medientyp",
     "top_chats": "Top-Chats",
-    "most_active_group_users": "Aktivste Nutzer (alle Gruppen)",
+    "most_active_group_users": "Aktivste Nutzer (alle Gruppen, außer dir)",
     "largest_groups": "Größte Gruppen",
     "heaviest_files": "Größte Dateien",
     "most_active_contacts": "Aktivste 1:1-Kontakte",

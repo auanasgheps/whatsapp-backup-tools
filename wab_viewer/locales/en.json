@@ -504,7 +504,7 @@
     "yearly_volume": "Message Volume Over Time",
     "storage_by_type": "Storage by Media Type",
     "top_chats": "Top Chats",
-    "most_active_group_users": "Most Active Users (All Groups)",
+    "most_active_group_users": "Most Active Users (All Groups, excluding yourself)",
     "largest_groups": "Largest Groups",
     "heaviest_files": "Heaviest Files",
     "most_active_contacts": "Most Active 1:1 Contacts",

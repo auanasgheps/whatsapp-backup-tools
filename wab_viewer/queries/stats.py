@@ -633,14 +633,8 @@ def query_global_users(
         group_user_rows = conn.execute(
             f"""
             SELECT
-                CASE
-                    WHEN m.from_me = 1 THEN 'You'
-                    ELSE {sender_expr}
-                END AS name,
-                CASE
-                    WHEN m.from_me = 1 THEN '__me__'
-                    ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT))
-                END AS canonical_id,
+                {sender_expr} AS name,
+                COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) AS canonical_id,
                 COUNT(DISTINCT m.chat_row_id) AS group_count,
                 COUNT(*) AS message_count
             FROM message m
@@ -650,7 +644,7 @@ def query_global_users(
             LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
             LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
             WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
-              AND m.message_type != 7 AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
+              AND m.message_type != 7 AND COALESCE(m.from_me, 0) = 0 AND m.sender_jid_row_id IS NOT NULL
             GROUP BY canonical_id
             ORDER BY message_count DESC
             LIMIT 15
@@ -689,21 +683,15 @@ def query_global_users(
         group_user_rows = conn.execute(
             f"""
             SELECT
-                CASE
-                    WHEN m.ZISFROMME = 1 THEN 'You'
-                    ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
-                END AS name,
-                CASE
-                    WHEN m.ZISFROMME = 1 THEN '__me__'
-                    ELSE COALESCE(m.ZFROMJID, 'unknown')
-                END AS canonical_id,
+                COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown') AS name,
+                COALESCE(m.ZFROMJID, 'unknown') AS canonical_id,
                 COUNT(DISTINCT m.ZCHATSESSION) AS group_count,
                 COUNT(*) AS message_count
             FROM ZWAMESSAGE m
             JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
             LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
             WHERE ({is_grp_expr}) AND {arch_pred} AND m.ZMESSAGETYPE != 6
-              AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
+              AND COALESCE(m.ZISFROMME, 0) = 0 AND m.ZFROMJID IS NOT NULL
             GROUP BY canonical_id
             ORDER BY message_count DESC
             LIMIT 15

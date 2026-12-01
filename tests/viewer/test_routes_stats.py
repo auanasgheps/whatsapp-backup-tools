@@ -80,6 +80,7 @@ class TestStatsRoutes:
 
             usr = client.get("/api/global-stats/users").get_json()
             assert any(u["name"] == "Bob" for u in usr["most_active_group_users"])
+            assert not any(u["canonical_id"] == "__me__" for u in usr["most_active_group_users"])
             assert len(usr["most_active_contacts"]) >= 1
 
             stg = client.get("/api/global-stats/storage").get_json()
