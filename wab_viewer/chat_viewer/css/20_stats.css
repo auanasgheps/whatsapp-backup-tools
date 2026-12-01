@@ -63,7 +63,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 18px;
+  padding: 8px 16px;
+  min-height: 56px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -216,14 +217,60 @@
 }
 
 .stats-select {
-  background: var(--bg);
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-color: var(--bg);
+  background-image: var(--pico-icon-chevron);
+  background-position: center right 8px;
+  background-size: 14px auto;
+  background-repeat: no-repeat;
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 4px 8px;
+  padding: 4px 28px 4px 10px;
   font-size: 12px;
+  cursor: pointer;
   width: auto;
   margin: 0;
+  transition: border-color 0.15s;
+}
+
+.stats-select:hover,
+.stats-select:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.stats-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.stats-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stats-legend-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.stats-legend-swatch.is-dm {
+  background: var(--accent);
+}
+
+.stats-legend-swatch.is-grp {
+  background: var(--bubble-action);
 }
 
 /* Ranked lists & progress bars */

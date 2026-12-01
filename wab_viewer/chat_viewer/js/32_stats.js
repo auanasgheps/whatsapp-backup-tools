@@ -207,8 +207,8 @@
       return;
     }
 
-    _hideChatSurfaceForStats();
     closeChatStats();
+    _hideChatSurfaceForStats();
     showDetailPane();
     pane.style.display = 'flex';
     if (btn) btn.classList.add('active');
@@ -228,14 +228,15 @@
         if (gen !== _statsRequestGen) return;
         if (sub) {
           const span = _fmtDateRange(d.min_ts_ms, d.max_ts_ms);
-          sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label');
+          sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label') + ` (${d.dm_chats.toLocaleString()} 1:1 • ${d.group_chats.toLocaleString()} ${t('stats.groups_label')})`;
         }
         const kpis = body.querySelector('#gs-kpis');
         if (kpis) {
           const cards = kpis.querySelectorAll('.stats-card');
           const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
+          const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
           cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% 1:1 • ${100 - dmPct}% ${esc(t('stats.group_tag'))}</div>`;
-          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub">${d.dm_chats.toLocaleString()} 1:1 • ${d.group_chats.toLocaleString()} ${esc(t('stats.groups_label'))}</div>`;
+          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub">${mediaPct}% ${esc(t('stats.of_messages'))}</div>`;
           const c = d.calls || {};
           cards[3].innerHTML = c.available
             ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
@@ -264,10 +265,10 @@
             ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${yrs.map(y => {
                 const dmH = Math.round((y.dm_count / maxY) * 105);
                 const grpH = Math.round((y.group_count / maxY) * 105);
-                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
+                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()} (1:1: ${y.dm_count.toLocaleString()}, ${esc(t('stats.group_tag'))}: ${y.group_count.toLocaleString()})"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
               }).join('')}</div></div>`
             : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
-          yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-card-meta">1:1 / ${esc(t('stats.group_tag'))}</span></div>${barsHtml}`;
+          yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>1:1</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
         }
         _renderGlobalTopChatsCard();
         const lgCard = body.querySelector('#gs-largest-groups');
@@ -295,8 +296,8 @@
         if (guCard) {
           const users = d.most_active_group_users || [];
           const maxU = users.length ? Math.max(...users.map(u => u.message_count)) || 1 : 1;
-          guCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_group_users'))}</h3></div>` +
-            _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.name)} <span class="stats-row-muted">(${u.group_count} ${esc(t('stats.groups_label'))})</span>`, u => u.message_count.toLocaleString(), u => (u.message_count / maxU) * 100, true, null);
+          guCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_group_users'))}</h3><span class="stats-card-meta">${esc(t('stats.msgs_across_groups'))}</span></div>` +
+            _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.canonical_id === '__me__' ? t('common.you') : u.name)} <span class="stats-row-muted">(${u.group_count} ${esc(t('stats.groups_label'))})</span>`, u => `${u.message_count.toLocaleString()} ${t('stats.msgs_short')}`, u => (u.message_count / maxU) * 100, true, null);
         }
         const cCard = body.querySelector('#gs-top-contacts');
         if (cCard) {
@@ -381,8 +382,8 @@
     const sub = document.getElementById('chat-stats-subtitle');
     if (!pane || !body) return;
 
-    _hideChatSurfaceForStats();
     closeGlobalStats();
+    _hideChatSurfaceForStats();
     pane.style.display = 'flex';
     if (title) title.textContent = currentChat.display_name || t('chat.chat_statistics');
     if (sub) sub.textContent = t('chat.chat_statistics');
