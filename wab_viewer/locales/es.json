@@ -566,6 +566,7 @@
     "type_deleted": "Eliminados",
     "of_messages": "de los mensajes",
     "msgs_across_groups": "Mensajes totales en grupos",
-    "msgs_short": "msj."
+    "msgs_short": "msj.",
+    "missing_word": "faltantes"
   }
 }

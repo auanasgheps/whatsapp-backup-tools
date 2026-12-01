@@ -219,6 +219,17 @@
     const includeArchived = document.getElementById('global-stats-archived-toggle')?.checked !== false ? '1' : '0';
     const qs = '?include_archived=' + includeArchived;
     _globalActivityData = {};
+    let mediaSubBase = null;
+    let missingFiles = null;
+
+    const _updateMediaCardSub = () => {
+      const subEl = body.querySelector('#gs-kpis .stats-card:nth-child(3) .stats-kpi-sub');
+      if (!subEl || mediaSubBase === null) return;
+      const missingPart = typeof missingFiles === 'number'
+        ? ` • ${missingFiles.toLocaleString()} ${t('stats.missing_word')}`
+        : '';
+      subEl.textContent = mediaSubBase + missingPart;
+    };
 
     const loadOverview = async () => {
       try {
@@ -236,7 +247,9 @@
           const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
           const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
           cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% 1:1 • ${100 - dmPct}% ${esc(t('stats.group_tag'))}</div>`;
-          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub">${mediaPct}% ${esc(t('stats.of_messages'))}</div>`;
+          mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
+          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
+          _updateMediaCardSub();
           const c = d.calls || {};
           cards[3].innerHTML = c.available
             ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
@@ -330,6 +343,10 @@
           const shownBytes = dd.unique_bytes || (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
           const subText = dd.saved_bytes > 0 ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}` : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`;
           kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(shownBytes)}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
+        }
+        if (typeof d.missing_files === 'number') {
+          missingFiles = d.missing_files;
+          _updateMediaCardSub();
         }
         const mtCard = body.querySelector('#gs-media-types');
         if (mtCard) {
@@ -521,7 +538,8 @@
         if (gen !== _statsRequestGen) return;
         const kpis = body.querySelector('#cs-kpis');
         if (kpis && kpis.children[2]) {
-          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(d.total_bytes)}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}</div>`;
+          const missingPart = typeof d.missing_files === 'number' ? ` • ${d.missing_files.toLocaleString()} ${esc(t('stats.missing_word'))}` : '';
+          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(d.total_bytes)}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}${missingPart}</div>`;
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;

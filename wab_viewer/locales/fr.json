@@ -566,6 +566,7 @@
     "type_deleted": "Supprimés",
     "of_messages": "des messages",
     "msgs_across_groups": "Total des messages dans les groupes",
-    "msgs_short": "msgs"
+    "msgs_short": "msgs",
+    "missing_word": "manquants"
   }
 }

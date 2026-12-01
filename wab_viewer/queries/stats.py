@@ -817,6 +817,33 @@ def query_global_storage(
             LIMIT 15
             """
         ).fetchall()
+
+        missing_files = 0
+        has_arch_copies = (
+            conn.execute(
+                "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
+            ).fetchone()
+            is not None
+        )
+        if has_arch_copies and "file_path" in mm_cols:
+            m_row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS missing_files
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                WHERE {hidden_pred} AND {arch_pred}
+                  AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                  AND (
+                      mm.file_path IS NULL
+                      OR mm.file_path = ''
+                      OR NOT EXISTS (
+                          SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                      )
+                  )
+                """
+            ).fetchone()
+            missing_files = int(m_row["missing_files"] or 0)
     else:
         arch_pred = _ios_archived_predicate(conn, include_archived)
         cs_cols = _table_columns(conn, "ZWACHATSESSION")
@@ -889,6 +916,34 @@ def query_global_storage(
             LIMIT 15
             """
         ).fetchall()
+
+        missing_files = 0
+        has_arch_copies = (
+            conn.execute(
+                "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
+            ).fetchone()
+            is not None
+        )
+        if has_arch_copies and "ZMEDIALOCALPATH" in mi_cols:
+            m_row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS missing_files
+                FROM ZWAMESSAGE m
+                JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                WHERE {arch_pred}
+                  AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                  AND (
+                      mi.ZMEDIALOCALPATH IS NULL
+                      OR mi.ZMEDIALOCALPATH = ''
+                      OR NOT EXISTS (
+                          SELECT 1 FROM arch.archive_copies ac
+                          WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                      )
+                  )
+                """
+            ).fetchone()
+            missing_files = int(m_row["missing_files"] or 0)
 
     dedup = {
         "logical_bytes": 0,
@@ -967,6 +1022,7 @@ def query_global_storage(
             for r in file_rows
         ],
         "dedup": dedup,
+        "missing_files": missing_files,
     }
 
 
@@ -1249,29 +1305,60 @@ def query_chat_overview(
             polls_count = int(polls_row["cnt"] or 0)
 
     preserved_count = 0
+    non_revoked_preserved = 0
     if ctx.preserved_db_path and ctx.preserved_db_path.exists():
         try:
             p_conn = sqlite3.connect(
                 f"file:{ctx.preserved_db_path.resolve().as_posix()}?mode=ro", uri=True
             )
+            p_conn.row_factory = sqlite3.Row
             try:
                 if _table_exists(p_conn, "preserved_messages"):
-                    p_row = p_conn.execute(
-                        "SELECT COUNT(*) FROM preserved_messages WHERE chat_id = ? AND chat_type = ?",
-                        (str(chat_id), chat_type),
-                    ).fetchone()
-                    preserved_count = int(p_row[0] or 0) if p_row else 0
+                    p_cols = _table_columns(p_conn, "preserved_messages")
+                    if "preservation_reason" in p_cols:
+                        p_row = p_conn.execute(
+                            """
+                            SELECT
+                                COUNT(*) AS total_preserved,
+                                COALESCE(SUM(
+                                    CASE
+                                        WHEN COALESCE(preservation_reason, '') NOT IN ('revoked_by_sender', 'revoked_by_admin')
+                                        THEN 1 ELSE 0
+                                    END
+                                ), 0) AS non_revoked_preserved
+                            FROM preserved_messages
+                            WHERE chat_id = ? AND chat_type = ?
+                            """,
+                            (str(chat_id), chat_type),
+                        ).fetchone()
+                    else:
+                        p_row = p_conn.execute(
+                            """
+                            SELECT
+                                COUNT(*) AS total_preserved,
+                                COUNT(*) AS non_revoked_preserved
+                            FROM preserved_messages
+                            WHERE chat_id = ? AND chat_type = ?
+                            """,
+                            (str(chat_id), chat_type),
+                        ).fetchone()
+                    if p_row:
+                        preserved_count = int(p_row["total_preserved"] or 0)
+                        non_revoked_preserved = int(p_row["non_revoked_preserved"] or 0)
             finally:
                 p_conn.close()
         except sqlite3.OperationalError:
             pass
+
+    revoked_in_db = int(agg["deleted_count"] or 0)
+    deleted_total = max(revoked_in_db + non_revoked_preserved, preserved_count)
 
     return {
         "total_messages": int(agg["total_messages"] or 0),
         "active_days": int(agg["active_days"] or 0),
         "first_ts_ms": agg["first_ts_ms"],
         "last_ts_ms": agg["last_ts_ms"],
-        "deleted_count": int(agg["deleted_count"] or 0),
+        "deleted_count": deleted_total,
         "preserved_count": preserved_count,
         "voice_duration_s": int(agg["voice_duration_s"] or 0),
         "media_mix": [
@@ -1402,7 +1489,13 @@ def query_chat_storage(
             conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
         )
         if not row_ids or not _table_exists(conn, "message_media"):
-            return {"total_bytes": 0, "total_files": 0, "by_media_type": [], "top_contributors": []}
+            return {
+                "total_bytes": 0,
+                "total_files": 0,
+                "missing_files": 0,
+                "by_media_type": [],
+                "top_contributors": [],
+            }
         mm_cols = _table_columns(conn, "message_media")
         size_expr = "COALESCE(mm.file_size, 0)" if "file_size" in mm_cols else "0"
         type_rows = conn.execute(
@@ -1416,6 +1509,31 @@ def query_chat_storage(
             """,
             chat_params,
         ).fetchall()
+        missing_files = 0
+        has_arch_copies = (
+            conn.execute(
+                "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
+            ).fetchone()
+            is not None
+        )
+        if has_arch_copies and "file_path" in mm_cols:
+            m_row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS missing_files
+                FROM message m
+                LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                  AND (
+                      mm.file_path IS NULL
+                      OR mm.file_path = ''
+                      OR NOT EXISTS (
+                          SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                      )
+                  )
+                """,
+                chat_params,
+            ).fetchone()
+            missing_files = int(m_row["missing_files"] or 0)
         top_contributors: list[dict[str, Any]] = []
         if chat_type == "group":
             sender_expr = _android_sender_name_expr()
@@ -1449,7 +1567,13 @@ def query_chat_storage(
     else:
         chat_pred, chat_params = _ios_chat_filter(chat_id)
         if not _table_exists(conn, "ZWAMEDIAITEM"):
-            return {"total_bytes": 0, "total_files": 0, "by_media_type": [], "top_contributors": []}
+            return {
+                "total_bytes": 0,
+                "total_files": 0,
+                "missing_files": 0,
+                "by_media_type": [],
+                "top_contributors": [],
+            }
         mi_cols = _table_columns(conn, "ZWAMEDIAITEM")
         size_expr = "COALESCE(mi.ZFILESIZE, 0)" if "ZFILESIZE" in mi_cols else "0"
         type_rows = conn.execute(
@@ -1463,6 +1587,32 @@ def query_chat_storage(
             """,
             chat_params,
         ).fetchall()
+        missing_files = 0
+        has_arch_copies = (
+            conn.execute(
+                "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
+            ).fetchone()
+            is not None
+        )
+        if has_arch_copies and "ZMEDIALOCALPATH" in mi_cols:
+            m_row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS missing_files
+                FROM ZWAMESSAGE m
+                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                  AND (
+                      mi.ZMEDIALOCALPATH IS NULL
+                      OR mi.ZMEDIALOCALPATH = ''
+                      OR NOT EXISTS (
+                          SELECT 1 FROM arch.archive_copies ac
+                          WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                      )
+                  )
+                """,
+                chat_params,
+            ).fetchone()
+            missing_files = int(m_row["missing_files"] or 0)
         top_contributors = []
         if chat_type == "group":
             contrib_rows = conn.execute(
@@ -1498,6 +1648,7 @@ def query_chat_storage(
     return {
         "total_bytes": total_bytes,
         "total_files": total_files,
+        "missing_files": missing_files,
         "by_media_type": [
             {
                 "media_type": r["media_type"],

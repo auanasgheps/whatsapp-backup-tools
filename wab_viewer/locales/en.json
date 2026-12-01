@@ -566,6 +566,7 @@
     "type_deleted": "Deleted",
     "of_messages": "of messages",
     "msgs_across_groups": "Total messages across groups",
-    "msgs_short": "msgs"
+    "msgs_short": "msgs",
+    "missing_word": "missing"
   }
 }
