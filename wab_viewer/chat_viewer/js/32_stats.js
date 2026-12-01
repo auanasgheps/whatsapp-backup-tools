@@ -509,7 +509,8 @@
           if (sm && d.starters) {
             const totS = (d.starters.you_starts + d.starters.them_starts) || 1;
             const yPct = Math.round((d.starters.you_starts / totS) * 100);
-            sm.textContent = `${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${100 - yPct}%`;
+            const themName = (currentChat && currentChat.display_name) ? `${currentChat.display_name} ` : '';
+            sm.textContent = `${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${themName}${100 - yPct}%`;
           }
         }
         const tlCard = body.querySelector('#cs-timeline');
