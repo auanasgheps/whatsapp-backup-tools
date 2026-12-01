@@ -1071,7 +1071,6 @@ def api_chat_info():
     about_ts = None
     description = None
     members = []
-    top_senders = []
     created_ts = None
     creator_number = None
     creator_name = None
@@ -1169,14 +1168,6 @@ def api_chat_info():
                     ).fetchone()
                     if ep_row:
                         ephemeral_duration = int(ep_row[0] or 0)
-
-                top_rows = conn.execute(
-                    f"SELECT CASE WHEN from_me=1 THEN 'You' ELSE sender END AS sndr,"
-                    f" COUNT(*) AS cnt FROM ({ctx.queries.android_stat_select} WHERE {chat_pred} {extra})"
-                    f" WHERE (from_me=1 OR sender != '') AND media_type != 'service' GROUP BY sndr ORDER BY cnt DESC LIMIT 5",
-                    chat_params,
-                ).fetchall()
-                top_senders = [{"name": r["sndr"], "count": r["cnt"]} for r in top_rows]
 
                 grp_row = conn.execute(
                     "SELECT COALESCE(NULLIF(grp.subject,''), grp.folder) AS name"
@@ -1450,14 +1441,6 @@ def api_chat_info():
                         pass
             else:
                 members = _group_members_ios(conn, chat_id)
-
-                top_rows = conn.execute(
-                    f"SELECT CASE WHEN from_me=1 THEN 'You' ELSE sender END AS sndr,"
-                    f" COUNT(*) AS cnt FROM ({select} WHERE {chat_pred} {extra})"
-                    f" WHERE (from_me=1 OR sender != '') AND media_type != 'service' GROUP BY sndr ORDER BY cnt DESC LIMIT 5",
-                    chat_params,
-                ).fetchall()
-                top_senders = [{"name": r["sndr"], "count": r["cnt"]} for r in top_rows]
 
                 grp_row = conn.execute(
                     "SELECT COALESCE(NULLIF(grp.subject,''), grp.folder) AS name"
@@ -1750,7 +1733,6 @@ def api_chat_info():
     if chat_type == "group":
         result["description"] = description
         result["members"] = members
-        result["top_senders"] = top_senders
         result["created_ts"] = created_ts
         result["creator_number"] = creator_number
         result["creator_name"] = creator_name

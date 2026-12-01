@@ -241,12 +241,14 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
+    from .routes import stats as stats_routes
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)
+    app.register_blueprint(stats_routes.bp)
 
     return app
 

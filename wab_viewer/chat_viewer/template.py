@@ -49,10 +49,16 @@ HTML_TEMPLATE = (
       <h1 data-i18n="app.title">WhatsApp Backup Viewer</h1>
       <span class="subtitle">{{ output_root }}{% if platform_name %} • <span class="platform-badge">{{ platform_name }}</span>{% endif %}</span>
     </div>
-    <button id="settings-btn" title="Settings" aria-label="Settings" data-i18n-title="nav.settings" data-i18n-aria="nav.settings">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      <span class="settings-btn-label" data-i18n="nav.settings">Settings</span>
-    </button>
+    <div id="header-actions">
+      <button id="global-stats-btn" title="Statistics" aria-label="Statistics" data-i18n-title="nav.statistics" data-i18n-aria="nav.statistics">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        <span class="stats-btn-label" data-i18n="nav.statistics">Statistics</span>
+      </button>
+      <button id="settings-btn" title="Settings" aria-label="Settings" data-i18n-title="nav.settings" data-i18n-aria="nav.settings">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span class="settings-btn-label" data-i18n="nav.settings">Settings</span>
+      </button>
+    </div>
   </div>
 
   <div id="body">
@@ -139,6 +145,14 @@ HTML_TEMPLATE = (
                 </svg>
                 <span class="chat-menu-item-text" data-i18n="chat.starred_messages">Starred messages</span>
                 <span id="chat-starred-badge" class="chat-menu-badge" style="display:none;"></span>
+              </button>
+              <button id="chat-stats-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
+                <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="18" y1="20" x2="18" y2="10"/>
+                  <line x1="12" y1="20" x2="12" y2="4"/>
+                  <line x1="6" y1="20" x2="6" y2="14"/>
+                </svg>
+                <span class="chat-menu-item-text" data-i18n="chat.chat_statistics">Chat statistics</span>
               </button>
               <button id="chat-info-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
                 <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -246,6 +260,42 @@ HTML_TEMPLATE = (
           </div>
         </div>
       </div>
+
+      <!-- Global Statistics Pane -->
+      <section id="pane-global-stats" class="stats-pane" style="display:none;" role="region" aria-label="Archive statistics" data-i18n-aria="stats.global_title">
+        <div class="stats-pane-header">
+          <div class="stats-pane-header-left">
+            <button id="global-stats-back-btn" class="pane-back-btn stats-back-btn" type="button" title="Back" aria-label="Back" data-i18n-title="common.back" data-i18n-aria="common.back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div>
+              <h2 class="stats-pane-title" data-i18n="stats.global_title">Archive Statistics</h2>
+              <div id="global-stats-subtitle" class="stats-pane-subtitle"></div>
+            </div>
+          </div>
+          <div class="stats-pane-actions">
+            <label class="stats-toggle-label">
+              <input type="checkbox" id="global-stats-archived-toggle" checked>
+              <span data-i18n="stats.include_archived">Include archived</span>
+            </label>
+            <button id="global-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+          </div>
+        </div>
+        <div id="global-stats-body" class="stats-pane-body"></div>
+      </section>
+
+      <!-- Per-Chat Statistics Pane -->
+      <section id="pane-chat-stats" class="stats-pane" style="display:none;" role="region" aria-label="Chat statistics" data-i18n-aria="chat.chat_statistics">
+        <div class="stats-pane-header">
+          <div class="stats-pane-header-left">
+            <button id="chat-stats-back-btn" class="stats-chat-back-btn" type="button" title="Back to chat" aria-label="Back to chat" data-i18n-title="stats.back_to_chat" data-i18n-aria="stats.back_to_chat"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div>
+              <h2 id="chat-stats-title" class="stats-pane-title" data-i18n="chat.chat_statistics">Chat statistics</h2>
+              <div id="chat-stats-subtitle" class="stats-pane-subtitle"></div>
+            </div>
+          </div>
+          <button id="chat-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+        </div>
+        <div id="chat-stats-body" class="stats-pane-body"></div>
+      </section>
 
       <!-- In-Chat Starred Messages Flyout Drawer -->
       <aside id="chat-starred-drawer" class="chat-drawer" role="region" aria-label="Starred messages" data-i18n-aria="chat.starred_messages" style="display:none;">

@@ -1,0 +1,171 @@
+"""Tests for Global and Per-Chat Statistics endpoints and caching."""
+
+from __future__ import annotations
+
+from tests.conftest import make_android_db, make_archive_db, make_ios_db, seed_android_db
+from wab_viewer import main as viewer
+
+
+def _seed_stats_android_db(tmp_path):
+    wa_path = tmp_path / "msgstore.db"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+    wa_conn = make_android_db(wa_path)
+    archive_conn = make_archive_db(archive_path)
+    seed_android_db(wa_conn, archive_conn)
+
+    # 1:1 chat (chat_id=10 from seed_android_db) + add 2 more messages across 2 days (>6h apart)
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (3, 10, 1, NULL, 1700086400000, 'Next day hello world', 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (4, 10, 0, 1, 1700086460000, 'Hi back', 0)"
+    )
+
+    # Group chat (chat_id=20)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '120363000000001', '120363000000001@g.us')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (3, '15550100002', '15550100002@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+        "VALUES (20, 2, 'Baking Club', 0, 1700086500000, 10)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (10, 20, 0, 3, 1700086500000, 'Group msg 1', 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (11, 20, 1, NULL, 1700086560000, 'Group msg 2', 0)"
+    )
+    wa_conn.execute("ALTER TABLE message_media ADD COLUMN file_size INTEGER")
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, file_size, media_name) "
+        "VALUES (11, 'Media/WhatsApp Images/IMG-001.jpg', 2048000, 'IMG-001.jpg')"
+    )
+    wa_conn.execute("UPDATE message SET message_type = 1 WHERE _id = 11")
+
+    archive_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100002', 'Bob', 'Bob')"
+    )
+    archive_conn.execute(
+        "INSERT INTO groups (chat_row_id, folder, subject) VALUES ('20', 'Baking Club', 'Baking Club')"
+    )
+    wa_conn.commit()
+    archive_conn.commit()
+    wa_conn.close()
+    archive_conn.close()
+
+
+class TestStatsRoutes:
+    def test_global_stats_tiered_endpoints_and_cache(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+
+        with app.test_client() as client:
+            ov = client.get("/api/global-stats/overview").get_json()
+            assert ov["total_messages"] >= 5
+            assert ov["dm_chats"] >= 1
+            assert ov["group_chats"] >= 1
+
+            act = client.get("/api/global-stats/activity").get_json()
+            assert len(act["yearly"]) >= 1
+            assert len(act["top_chats_messages"]) >= 2
+            assert len(act["top_chats_span"]) >= 1
+
+            usr = client.get("/api/global-stats/users").get_json()
+            assert any(u["name"] == "Bob" for u in usr["most_active_group_users"])
+            assert len(usr["most_active_contacts"]) >= 1
+
+            stg = client.get("/api/global-stats/storage").get_json()
+            assert any(
+                m["media_type"] == "image" and m["logical_bytes"] == 2048000
+                for m in stg["by_media_type"]
+            )
+            assert len(stg["heaviest_files"]) == 1
+            assert stg["heaviest_files"][0]["filename"] == "IMG-001.jpg"
+
+        # Verify stats_cache persisted in .wa_viewer.db
+        ctx = app.extensions["viewer"]
+        cached_rows = ctx.cache_conn.execute("SELECT cache_key FROM stats_cache").fetchall()
+        keys = {r["cache_key"] for r in cached_rows}
+        assert "global:overview:arch=1" in keys
+        assert "global:storage:arch=1" in keys
+
+    def test_per_chat_stats_direct_and_group(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+
+        with app.test_client() as client:
+            dm_ov = client.get("/api/chat-stats/10/overview?chat_type=contact").get_json()
+            assert dm_ov["total_messages"] >= 3
+            assert dm_ov["balance"] is not None
+            assert dm_ov["balance"]["you_count"] >= 1
+            assert dm_ov["balance"]["them_count"] >= 1
+
+            dm_tl = client.get("/api/chat-stats/10/timeline?chat_type=contact").get_json()
+            assert len(dm_tl["monthly"]) >= 1
+            assert len(dm_tl["heatmap"]) == 7
+            assert len(dm_tl["heatmap"][0]) == 24
+            assert dm_tl["longest_streak_days"] >= 2
+            assert dm_tl["starters"] is not None
+
+            grp_ov = client.get("/api/chat-stats/20/overview?chat_type=group").get_json()
+            assert grp_ov["total_messages"] == 2
+            assert any(u["name"] == "Bob" for u in grp_ov["most_active_users"])
+            assert grp_ov["participation"]["active_members"] == 2
+
+            grp_stg = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
+            assert grp_stg["total_bytes"] == 2048000
+            assert grp_stg["total_files"] == 1
+
+    def test_ios_stats_endpoints(self, tmp_path):
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_ios_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute(
+            "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZHIDDEN) "
+            "VALUES (1, '15550100001@s.whatsapp.net', 'Alice', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMEDIAITEM (Z_PK, ZMEDIALOCALPATH) VALUES (100, 'Media/photo.jpg')"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZTEXT) "
+            "VALUES (1, 1, 0, 720000000.0, 0, 'Hello iOS')"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZMEDIAITEM, ZTEXT) "
+            "VALUES (2, 1, 1, 720090000.0, 1, 100, 'Photo')"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            ov = client.get("/api/global-stats/overview").get_json()
+            assert ov["total_messages"] == 2
+            act = client.get("/api/global-stats/activity").get_json()
+            assert len(act["yearly"]) == 1
+            usr = client.get("/api/global-stats/users").get_json()
+            assert len(usr["most_active_contacts"]) == 1
+            stg = client.get("/api/global-stats/storage").get_json()
+            assert len(stg["by_media_type"]) >= 1
+
+            c_ov = client.get("/api/chat-stats/1/overview?chat_type=contact").get_json()
+            assert c_ov["total_messages"] == 2
+            assert c_ov["balance"]["you_count"] == 1
+            c_tl = client.get("/api/chat-stats/1/timeline?chat_type=contact").get_json()
+            assert c_tl["longest_streak_days"] >= 2
+            c_stg = client.get("/api/chat-stats/1/storage?chat_type=contact").get_json()
+            assert c_stg["total_files"] == 1

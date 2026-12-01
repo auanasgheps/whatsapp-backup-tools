@@ -1,0 +1,547 @@
+// ---- global & per-chat statistics -----------------------------------------
+
+  let _statsRequestGen = 0;
+  let _globalActivityData = null;
+
+  function _fmtBytes(bytes) {
+    const b = Number(bytes || 0);
+    if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB';
+    if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+    if (b >= 1024) return (b / 1024).toFixed(1) + ' KB';
+    return b + ' B';
+  }
+
+  function _fmtDuration(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds || 0)));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h > 0) return h + 'h ' + m + 'm';
+    if (m > 0) return m + 'm ' + (s % 60) + 's';
+    return s + 's';
+  }
+
+  function _fmtDateRange(minMs, maxMs) {
+    if (!minMs || !maxMs) return '';
+    const fmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    return fmt.format(new Date(minMs)) + ' – ' + fmt.format(new Date(maxMs));
+  }
+
+  function _fmtMediaLabel(type) {
+    const map = {
+      text: t('stats.type_text'), image: t('stats.type_image'), video: t('stats.type_video'),
+      audio: t('stats.type_audio'), document: t('stats.type_document'), sticker: t('stats.type_sticker'),
+      gif: t('stats.type_gif'), location: t('stats.type_location'), vcard: t('stats.type_vcard'),
+      poll: t('stats.type_poll'), view_once: t('stats.type_view_once'), deleted: t('stats.type_deleted'),
+    };
+    return map[type] || type;
+  }
+
+  function _cardSkeleton(title, lines) {
+    const skels = Array.from({ length: lines || 3 }, (_, i) =>
+      `<div class="stats-skeleton${i === 0 ? ' is-lg' : ''}"></div>`
+    ).join('');
+    return `<div class="stats-card-header"><h3 class="stats-card-title">${esc(title)}</h3></div>${skels}`;
+  }
+
+  function _setCardError(card, title, retryFn) {
+    if (!card) return;
+    card.innerHTML = `
+      <div class="stats-card-header"><h3 class="stats-card-title">${esc(title)}</h3></div>
+      <div class="stats-error-box">
+        <span>${esc(t('stats.load_failed'))}</span>
+        <button type="button" class="stats-retry-btn">${esc(t('stats.retry'))}</button>
+      </div>`;
+    const btn = card.querySelector('.stats-retry-btn');
+    if (btn && retryFn) {
+      btn.addEventListener('click', () => {
+        card.innerHTML = _cardSkeleton(title, 3);
+        retryFn();
+      });
+    }
+  }
+
+  function _renderRankedList(items, labelFn, valueFn, pctFn, altBar, clickFn) {
+    if (!items || !items.length) return `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+    return '<div class="stats-list">' + items.map((item, idx) => {
+      const pct = Math.max(0, Math.min(100, pctFn(item)));
+      const clickable = clickFn ? ' stats-row-clickable' : '';
+      const dataAttr = clickFn ? clickFn(item, idx) : '';
+      return `
+        <div class="stats-row${clickable}" ${dataAttr}>
+          <div class="stats-row-top">
+            <span class="stats-row-label">${labelFn(item, idx)}</span>
+            <span class="stats-row-value">${esc(valueFn(item))}</span>
+          </div>
+          <div class="stats-bar-track"><div class="stats-bar-fill${altBar ? ' is-alt' : ''}" style="width:${pct}%"></div></div>
+        </div>`;
+    }).join('') + '</div>';
+  }
+
+  function _openChatById(chatId, chatType) {
+    const found = (typeof allChats !== 'undefined' && Array.isArray(allChats))
+      ? allChats.find(c => String(c.id) === String(chatId) && (!chatType || c.type === chatType))
+      : null;
+    if (found) { openChat(found); return; }
+    openChat({ id: String(chatId), type: chatType || 'contact', display_name: String(chatId) });
+  }
+
+  function _bindStatsClicks(container) {
+    container.querySelectorAll('[data-jump-chat]').forEach(el => {
+      el.addEventListener('click', () => {
+        const cid = el.getAttribute('data-jump-chat');
+        const ctype = el.getAttribute('data-jump-type') || 'contact';
+        const tsMs = Number(el.getAttribute('data-jump-ts') || 0);
+        if (tsMs && typeof openChatAtTimestamp === 'function') {
+          openChatAtTimestamp(cid, tsMs);
+        } else {
+          _openChatById(cid, ctype);
+        }
+      });
+    });
+  }
+
+  function closeGlobalStats() {
+    const pane = document.getElementById('pane-global-stats');
+    const btn = document.getElementById('global-stats-btn');
+    if (pane) pane.style.display = 'none';
+    if (btn) btn.classList.remove('active');
+    if (currentChat) {
+      const hdr = document.getElementById('chat-header');
+      const scroll = document.getElementById('message-scroll');
+      if (hdr) hdr.style.display = 'flex';
+      if (scroll) scroll.style.display = 'flex';
+    } else {
+      const empty = document.getElementById('empty-pane');
+      if (empty) empty.style.display = 'flex';
+    }
+  }
+
+  function closeChatStats() {
+    const pane = document.getElementById('pane-chat-stats');
+    if (pane) pane.style.display = 'none';
+    if (currentChat) {
+      const hdr = document.getElementById('chat-header');
+      const scroll = document.getElementById('message-scroll');
+      if (hdr) hdr.style.display = 'flex';
+      if (scroll) scroll.style.display = 'flex';
+    }
+  }
+
+  function _hideChatSurfaceForStats() {
+    closeChatMenu();
+    closeChatInfo();
+    closeChatStarred();
+    closeMediaGallery();
+    ['chat-header', 'message-scroll', 'empty-pane', 'pane-call-inspector'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+  }
+
+  // ---- Global Statistics ----------------------------------------------------
+
+  function _renderGlobalShell(body) {
+    body.innerHTML = `
+      <div id="gs-kpis" class="stats-kpi-grid">
+        <div class="stats-card">${_cardSkeleton(t('stats.total_messages'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(t('stats.unique_storage'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(t('stats.media_files'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(t('stats.total_calls'), 2)}</div>
+      </div>
+      <div class="stats-grid-2">
+        <div id="gs-yearly" class="stats-card">${_cardSkeleton(t('stats.yearly_volume'), 4)}</div>
+        <div id="gs-media-types" class="stats-card">${_cardSkeleton(t('stats.storage_by_type'), 4)}</div>
+      </div>
+      <div class="stats-grid-2">
+        <div id="gs-top-chats" class="stats-card">${_cardSkeleton(t('stats.top_chats'), 5)}</div>
+        <div id="gs-group-users" class="stats-card">${_cardSkeleton(t('stats.most_active_group_users'), 5)}</div>
+      </div>
+      <div class="stats-grid-2">
+        <div id="gs-largest-groups" class="stats-card">${_cardSkeleton(t('stats.largest_groups'), 4)}</div>
+        <div id="gs-heaviest-files" class="stats-card">${_cardSkeleton(t('stats.heaviest_files'), 4)}</div>
+      </div>
+      <div id="gs-top-contacts" class="stats-card">${_cardSkeleton(t('stats.most_active_contacts'), 4)}</div>`;
+  }
+
+  function _renderGlobalTopChatsCard() {
+    const card = document.querySelector('#gs-top-chats');
+    if (!card || !_globalActivityData) return;
+    const selectEl = card.querySelector('#gs-chat-metric-select');
+    const metric = selectEl ? selectEl.value : 'messages';
+    const rows = metric === 'messages'
+      ? (_globalActivityData.top_chats_messages || [])
+      : (metric === 'span' ? (_globalActivityData.top_chats_span || []) : (_globalActivityData._heaviest_chats || []));
+    const valOf = r => metric === 'messages' ? r.count : (metric === 'span' ? r.span_days : r.bytes);
+    const maxVal = rows.length ? Math.max(...rows.map(valOf)) || 1 : 1;
+    const listHtml = _renderRankedList(
+      rows,
+      (r, i) => `${i + 1}. ${esc(r.name)} <span class="stats-row-muted">[${esc(r.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
+      r => metric === 'messages' ? r.count.toLocaleString() : (metric === 'span' ? `${r.span_days.toLocaleString()}d (${r.active_days.toLocaleString()} ${t('stats.active_days_short')})` : _fmtBytes(r.bytes)),
+      r => (valOf(r) / maxVal) * 100,
+      false,
+      r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
+    );
+    card.innerHTML = `
+      <div class="stats-card-header">
+        <h3 class="stats-card-title">${esc(t('stats.top_chats'))}</h3>
+        <select id="gs-chat-metric-select" class="stats-select" aria-label="${esc(t('stats.top_chats'))}">
+          <option value="messages"${metric === 'messages' ? ' selected' : ''}>${esc(t('stats.metric_messages'))}</option>
+          <option value="storage"${metric === 'storage' ? ' selected' : ''}>${esc(t('stats.metric_storage'))}</option>
+          <option value="span"${metric === 'span' ? ' selected' : ''}>${esc(t('stats.metric_span'))}</option>
+        </select>
+      </div>${listHtml}`;
+    card.querySelector('#gs-chat-metric-select').addEventListener('change', _renderGlobalTopChatsCard);
+    _bindStatsClicks(card);
+  }
+
+  async function openGlobalStats() {
+    const pane = document.getElementById('pane-global-stats');
+    const body = document.getElementById('global-stats-body');
+    const sub = document.getElementById('global-stats-subtitle');
+    const btn = document.getElementById('global-stats-btn');
+    if (!pane || !body) return;
+
+    if (pane.style.display === 'flex') {
+      closeGlobalStats();
+      if (typeof phoneLayout !== 'undefined' && phoneLayout.matches) closeDetailPane();
+      return;
+    }
+
+    _hideChatSurfaceForStats();
+    closeChatStats();
+    showDetailPane();
+    pane.style.display = 'flex';
+    if (btn) btn.classList.add('active');
+    if (sub) sub.textContent = t('common.loading');
+    _renderGlobalShell(body);
+
+    const gen = ++_statsRequestGen;
+    const includeArchived = document.getElementById('global-stats-archived-toggle')?.checked !== false ? '1' : '0';
+    const qs = '?include_archived=' + includeArchived;
+    _globalActivityData = {};
+
+    const loadOverview = async () => {
+      try {
+        const res = await fetch(API + '/global-stats/overview' + qs);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+        if (sub) {
+          const span = _fmtDateRange(d.min_ts_ms, d.max_ts_ms);
+          sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label');
+        }
+        const kpis = body.querySelector('#gs-kpis');
+        if (kpis) {
+          const cards = kpis.querySelectorAll('.stats-card');
+          const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
+          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% 1:1 • ${100 - dmPct}% ${esc(t('stats.group_tag'))}</div>`;
+          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub">${d.dm_chats.toLocaleString()} 1:1 • ${d.group_chats.toLocaleString()} ${esc(t('stats.groups_label'))}</div>`;
+          const c = d.calls || {};
+          cards[3].innerHTML = c.available
+            ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
+            : `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">—</div><div class="stats-kpi-sub">${esc(t('stats.no_call_history'))}</div>`;
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#gs-kpis');
+        if (kpis) _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+      }
+    };
+
+    const loadActivity = async () => {
+      try {
+        const res = await fetch(API + '/global-stats/activity' + qs);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+        _globalActivityData = Object.assign(_globalActivityData || {}, d);
+
+        const yCard = body.querySelector('#gs-yearly');
+        if (yCard) {
+          const yrs = d.yearly || [];
+          const maxY = yrs.length ? Math.max(...yrs.map(y => y.dm_count + y.group_count)) || 1 : 1;
+          const barsHtml = yrs.length
+            ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${yrs.map(y => {
+                const dmH = Math.round((y.dm_count / maxY) * 105);
+                const grpH = Math.round((y.group_count / maxY) * 105);
+                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
+              }).join('')}</div></div>`
+            : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+          yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-card-meta">1:1 / ${esc(t('stats.group_tag'))}</span></div>${barsHtml}`;
+        }
+        _renderGlobalTopChatsCard();
+        const lgCard = body.querySelector('#gs-largest-groups');
+        if (lgCard) {
+          const lgs = d.largest_groups || [];
+          const maxP = lgs.length ? Math.max(...lgs.map(g => g.participant_count)) || 1 : 1;
+          lgCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.largest_groups'))}</h3></div>` +
+            _renderRankedList(lgs, (g, i) => `${i + 1}. ${esc(g.name)}`, g => `${g.participant_count} (${g.active_count} ${t('stats.active_word')})`, g => (g.participant_count / maxP) * 100, true, g => `data-jump-chat="${esc(g.chat_id)}" data-jump-type="group"`);
+          _bindStatsClicks(lgCard);
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        _setCardError(body.querySelector('#gs-yearly'), t('stats.yearly_volume'), loadActivity);
+      }
+    };
+
+    const loadUsers = async () => {
+      try {
+        const res = await fetch(API + '/global-stats/users' + qs);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+
+        const guCard = body.querySelector('#gs-group-users');
+        if (guCard) {
+          const users = d.most_active_group_users || [];
+          const maxU = users.length ? Math.max(...users.map(u => u.message_count)) || 1 : 1;
+          guCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_group_users'))}</h3></div>` +
+            _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.name)} <span class="stats-row-muted">(${u.group_count} ${esc(t('stats.groups_label'))})</span>`, u => u.message_count.toLocaleString(), u => (u.message_count / maxU) * 100, true, null);
+        }
+        const cCard = body.querySelector('#gs-top-contacts');
+        if (cCard) {
+          const contacts = d.most_active_contacts || [];
+          const maxC = contacts.length ? Math.max(...contacts.map(c => c.message_count)) || 1 : 1;
+          cCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_contacts'))}</h3></div>` +
+            _renderRankedList(contacts, (c, i) => `${i + 1}. ${esc(c.name)}`, c => `${c.message_count.toLocaleString()} (${c.sent_count.toLocaleString()} ↑ / ${c.received_count.toLocaleString()} ↓)`, c => (c.message_count / maxC) * 100, false, c => `data-jump-chat="${esc(c.chat_id)}" data-jump-type="contact"`);
+          _bindStatsClicks(cCard);
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        _setCardError(body.querySelector('#gs-group-users'), t('stats.most_active_group_users'), loadUsers);
+      }
+    };
+
+    const loadStorage = async () => {
+      try {
+        const res = await fetch(API + '/global-stats/storage' + qs);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+
+        _globalActivityData = Object.assign(_globalActivityData || {}, { _heaviest_chats: d.heaviest_chats || [] });
+        const metricSel = body.querySelector('#gs-chat-metric-select');
+        if (metricSel && metricSel.value === 'storage') _renderGlobalTopChatsCard();
+
+        const kpis = body.querySelector('#gs-kpis');
+        if (kpis && kpis.children[1]) {
+          const dd = d.dedup || {};
+          const shownBytes = dd.unique_bytes || (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
+          const subText = dd.saved_bytes > 0 ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}` : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`;
+          kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(shownBytes)}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
+        }
+        const mtCard = body.querySelector('#gs-media-types');
+        if (mtCard) {
+          const types = d.by_media_type || [];
+          const maxB = types.length ? Math.max(...types.map(x => x.logical_bytes)) || 1 : 1;
+          mtCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.storage_by_type'))}</h3></div>` +
+            _renderRankedList(types, x => `${esc(_fmtMediaLabel(x.media_type))} <span class="stats-row-muted">(${x.count.toLocaleString()})</span>`, x => _fmtBytes(x.logical_bytes), x => (x.logical_bytes / maxB) * 100, false, null);
+        }
+        const hfCard = body.querySelector('#gs-heaviest-files');
+        if (hfCard) {
+          const files = d.heaviest_files || [];
+          const maxF = files.length ? Math.max(...files.map(f => f.bytes)) || 1 : 1;
+          hfCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.heaviest_files'))}</h3></div>` +
+            _renderRankedList(files, f => `${esc(f.filename)} <span class="stats-row-muted">(${esc(f.chat_name)})</span>`, f => _fmtBytes(f.bytes), f => (f.bytes / maxF) * 100, false, f => `data-jump-chat="${esc(f.chat_id)}" data-jump-type="${esc(f.chat_type)}" data-jump-ts="${esc(f.timestamp_ms)}"`);
+          _bindStatsClicks(hfCard);
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        _setCardError(body.querySelector('#gs-media-types'), t('stats.storage_by_type'), loadStorage);
+      }
+    };
+
+    loadOverview(); loadActivity(); loadUsers(); loadStorage();
+  }
+
+  // ---- Per-Chat Statistics --------------------------------------------------
+
+  function _renderHeatmapHtml(grid) {
+    const days = [t('stats.mon'), t('stats.tue'), t('stats.wed'), t('stats.thu'), t('stats.fri'), t('stats.sat'), t('stats.sun')];
+    let maxVal = 0;
+    (grid || []).forEach(row => row.forEach(v => { if (v > maxVal) maxVal = v; }));
+    if (maxVal === 0) return `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+    const rowsHtml = days.map((dLabel, dIdx) => {
+      const row = (grid && grid[dIdx]) ? grid[dIdx] : [];
+      const cells = Array.from({ length: 24 }, (_, h) => {
+        const val = row[h] || 0;
+        const alpha = val === 0 ? 0.08 : (0.2 + 0.8 * (val / maxVal)).toFixed(2);
+        return `<div class="stats-hm-cell" style="opacity:${alpha}" title="${esc(dLabel)} ${String(h).padStart(2, '0')}:00 — ${val.toLocaleString()}"></div>`;
+      }).join('');
+      return `<div class="stats-hm-row"><span class="stats-hm-day">${esc(dLabel)}</span><div class="stats-hm-cells">${cells}</div></div>`;
+    }).join('');
+    return `<div class="stats-heatmap-scroll"><div class="stats-heatmap-grid">${rowsHtml}<div class="stats-hm-axis"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div></div></div>`;
+  }
+
+  async function openChatStats() {
+    if (!currentChat) return;
+    const pane = document.getElementById('pane-chat-stats');
+    const body = document.getElementById('chat-stats-body');
+    const title = document.getElementById('chat-stats-title');
+    const sub = document.getElementById('chat-stats-subtitle');
+    if (!pane || !body) return;
+
+    _hideChatSurfaceForStats();
+    closeGlobalStats();
+    pane.style.display = 'flex';
+    if (title) title.textContent = currentChat.display_name || t('chat.chat_statistics');
+    if (sub) sub.textContent = t('chat.chat_statistics');
+
+    const isGroup = currentChat.type === 'group';
+    body.innerHTML = `
+      <div id="cs-kpis" class="stats-kpi-grid">
+        <div class="stats-card">${_cardSkeleton(t('stats.total_messages'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(isGroup ? t('stats.active_members') : t('stats.longest_streak'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(t('stats.chat_storage'), 2)}</div>
+        <div class="stats-card">${_cardSkeleton(t('stats.calls_summary'), 2)}</div>
+      </div>
+      ${isGroup ? '' : `<div id="cs-balance" class="stats-card">${_cardSkeleton(t('stats.conversation_balance'), 2)}</div>`}
+      <div class="stats-grid-2">
+        <div id="cs-timeline" class="stats-card">${_cardSkeleton(t('stats.activity_over_time'), 4)}</div>
+        <div id="cs-heatmap" class="stats-card">${_cardSkeleton(t('stats.activity_heatmap'), 4)}</div>
+      </div>
+      <div class="stats-grid-2">
+        <div id="cs-left-bottom" class="stats-card">${_cardSkeleton(isGroup ? t('stats.most_active_users') : t('stats.calls_summary'), 4)}</div>
+        <div id="cs-right-bottom" class="stats-card">${_cardSkeleton(t('stats.media_mix'), 4)}</div>
+      </div>`;
+
+    const gen = ++_statsRequestGen;
+    const chatIdEnc = encodeURIComponent(currentChat.id);
+    const qs = '?chat_type=' + encodeURIComponent(currentChat.type);
+
+    const loadOverview = async () => {
+      try {
+        const res = await fetch(`${API}/chat-stats/${chatIdEnc}/overview${qs}`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+
+        if (sub && d.first_ts_ms && d.last_ts_ms) sub.textContent = _fmtDateRange(d.first_ts_ms, d.last_ts_ms);
+        const kpis = body.querySelector('#cs-kpis');
+        if (kpis) {
+          const cards = kpis.querySelectorAll('.stats-card');
+          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${(d.total_messages || 0).toLocaleString()}</div><div class="stats-kpi-sub">${(d.active_days || 0).toLocaleString()} ${esc(t('stats.active_days_short'))}</div>`;
+          if (isGroup && d.participation) {
+            const pct = d.participation.total_members ? Math.round((d.participation.active_members / d.participation.total_members) * 100) : 0;
+            cards[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.active_members'))}</div><div class="stats-kpi-value">${d.participation.active_members} / ${d.participation.total_members}</div><div class="stats-kpi-sub">${pct}% ${esc(t('stats.participation'))}</div>`;
+          }
+          const c = d.calls || {};
+          cards[3].innerHTML = c.available
+            ? `<div class="stats-kpi-label">${esc(t('stats.calls_summary'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
+            : `<div class="stats-kpi-label">${esc(t('stats.deleted_preserved'))}</div><div class="stats-kpi-value">${(d.deleted_count || 0).toLocaleString()}</div><div class="stats-kpi-sub">${(d.preserved_count || 0).toLocaleString()} ${esc(t('stats.preserved_word'))}</div>`;
+        }
+        if (!isGroup && d.balance) {
+          const bCard = body.querySelector('#cs-balance');
+          const b = d.balance;
+          const youPct = Math.round((b.you_count / ((b.you_count + b.them_count) || 1)) * 100);
+          if (bCard) {
+            bCard.innerHTML = `
+              <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.conversation_balance'))}</h3><span id="cs-starters-meta" class="stats-card-meta"></span></div>
+              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them" style="width:${100 - youPct}%"></div></div>
+              <div class="stats-row-top"><span>${esc(t('common.you'))}: ${b.you_count.toLocaleString()} (${youPct}%) • ${b.you_avg_words} ${esc(t('stats.words_per_msg'))}</span><span>${esc(currentChat.display_name || '')}: ${b.them_count.toLocaleString()} (${100 - youPct}%) • ${b.them_avg_words} ${esc(t('stats.words_per_msg'))}</span></div>`;
+          }
+        }
+        const lbCard = body.querySelector('#cs-left-bottom');
+        if (lbCard) {
+          if (isGroup) {
+            const users = d.most_active_users || [];
+            const maxU = users.length ? Math.max(...users.map(u => u.count)) || 1 : 1;
+            lbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_users'))}</h3></div>` +
+              _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.name)}`, u => `${u.count.toLocaleString()} (${u.pct}%)`, u => (u.count / maxU) * 100, false, null);
+          } else {
+            const c = d.calls || {};
+            lbCard.innerHTML = `
+              <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.calls_and_voice'))}</h3></div>
+              <div class="stats-list">
+                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.voice_notes_dur'))}</span><span class="stats-row-value">${_fmtDuration(d.voice_duration_s || 0)}</span></div></div>
+                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.voice_calls'))}</span><span class="stats-row-value">${(c.voice_count || 0).toLocaleString()}</span></div></div>
+                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.video_calls'))}</span><span class="stats-row-value">${(c.video_count || 0).toLocaleString()}</span></div></div>
+                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.deleted_preserved'))}</span><span class="stats-row-value">${(d.deleted_count || 0).toLocaleString()} / ${(d.preserved_count || 0).toLocaleString()}</span></div></div>
+              </div>`;
+          }
+        }
+        const rbCard = body.querySelector('#cs-right-bottom');
+        if (rbCard) {
+          const mix = d.media_mix || [];
+          const maxM = mix.length ? Math.max(...mix.map(m => m.count)) || 1 : 1;
+          rbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.media_mix'))}</h3></div>` +
+            _renderRankedList(mix, m => esc(_fmtMediaLabel(m.media_type)), m => m.count.toLocaleString(), m => (m.count / maxM) * 100, true, null);
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#cs-kpis');
+        if (kpis) _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+      }
+    };
+
+    const loadTimeline = async () => {
+      try {
+        const res = await fetch(`${API}/chat-stats/${chatIdEnc}/timeline${qs}`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+
+        if (!isGroup) {
+          const kpis = body.querySelector('#cs-kpis');
+          if (kpis && kpis.children[1]) {
+            const pk = d.peak_day ? `${d.peak_day.date} (${d.peak_day.count})` : '—';
+            kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.longest_streak'))}</div><div class="stats-kpi-value">${(d.longest_streak_days || 0)} ${esc(t('stats.days_word'))}</div><div class="stats-kpi-sub">${esc(t('stats.peak_day'))}: ${esc(pk)}</div>`;
+          }
+          const sm = body.querySelector('#cs-starters-meta');
+          if (sm && d.starters) {
+            const totS = (d.starters.you_starts + d.starters.them_starts) || 1;
+            const yPct = Math.round((d.starters.you_starts / totS) * 100);
+            sm.textContent = `${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${100 - yPct}%`;
+          }
+        }
+        const tlCard = body.querySelector('#cs-timeline');
+        if (tlCard) {
+          const months = (d.monthly || []).slice(-18);
+          const maxM = months.length ? Math.max(...months.map(m => m.count)) || 1 : 1;
+          const pkMeta = d.peak_day ? `${t('stats.peak_day')}: ${d.peak_day.date} (${d.peak_day.count})` : '';
+          const barsHtml = months.length
+            ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${months.map(m => `<div class="stats-vcol" title="${esc(m.month)}: ${m.count.toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-dm" style="height:${Math.round((m.count / maxM) * 105)}px"></div></div><span class="stats-vlabel">${esc(m.month.slice(2))}</span></div>`).join('')}</div></div>`
+            : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+          tlCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_over_time'))}</h3><span class="stats-card-meta">${esc(pkMeta)}</span></div>${barsHtml}`;
+        }
+        const hmCard = body.querySelector('#cs-heatmap');
+        if (hmCard) hmCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_heatmap'))}</h3></div>${_renderHeatmapHtml(d.heatmap)}`;
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        _setCardError(body.querySelector('#cs-timeline'), t('stats.activity_over_time'), loadTimeline);
+      }
+    };
+
+    const loadStorage = async () => {
+      try {
+        const res = await fetch(`${API}/chat-stats/${chatIdEnc}/storage${qs}`);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#cs-kpis');
+        if (kpis && kpis.children[2]) {
+          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(d.total_bytes)}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}</div>`;
+        }
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#cs-kpis');
+        if (kpis && kpis.children[2]) _setCardError(kpis.children[2], t('stats.chat_storage'), loadStorage);
+      }
+    };
+
+    loadOverview(); loadTimeline(); loadStorage();
+  }
+
+  document.getElementById('global-stats-btn')?.addEventListener('click', openGlobalStats);
+  document.getElementById('global-stats-close-btn')?.addEventListener('click', closeGlobalStats);
+  document.getElementById('global-stats-back-btn')?.addEventListener('click', closeGlobalStats);
+  document.getElementById('global-stats-archived-toggle')?.addEventListener('change', () => {
+    const pane = document.getElementById('pane-global-stats');
+    if (pane && pane.style.display === 'flex') {
+      pane.style.display = 'none';
+      openGlobalStats();
+    }
+  });
+  document.getElementById('chat-stats-btn')?.addEventListener('click', openChatStats);
+  document.getElementById('chat-stats-close-btn')?.addEventListener('click', closeChatStats);
+  document.getElementById('chat-stats-back-btn')?.addEventListener('click', closeChatStats);

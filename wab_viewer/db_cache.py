@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS stats_cache (
+    cache_key    TEXT PRIMARY KEY,
+    fingerprint  TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
 """
 
 
@@ -338,8 +345,8 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA cache_size = -8000")
         conn.executescript(CACHE_SCHEMA)
         conn.execute("SELECT 1 FROM message_index_fts LIMIT 0")
-        if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
-            conn.execute("PRAGMA user_version = 1")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
+            conn.execute("PRAGMA user_version = 2")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(
