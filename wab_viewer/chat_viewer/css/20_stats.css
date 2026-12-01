@@ -115,7 +115,11 @@
 
 .stats-toggle-label input {
   margin: 0;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
   accent-color: var(--accent);
+  cursor: pointer;
 }
 
 .stats-close-btn,
