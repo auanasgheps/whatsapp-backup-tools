@@ -82,6 +82,20 @@ add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
 
 ## Docker Compose
 
+A ready-to-use Compose file and environment template are available in [`docker/docker-compose.yml`](../docker/docker-compose.yml) and [`docker/env.example`](../docker/env.example):
+
+```bash
+cd docker
+cp env.example .env
+# Edit .env with your host paths and optional settings
+docker compose up -d
+```
+
+Run the archiver on demand or from cron with
+`docker compose run --rm archiver`.
+
+Or, if you prefer to paste a self-contained Compose configuration directly (e.g. into Portainer or Dockge) without an `.env` file:
+
 ```yaml
 services:
   viewer:
@@ -107,9 +121,6 @@ services:
       - /path/to/config:/config
     profiles: ["archive"]
 ```
-
-Run the archiver on demand or from cron with
-`docker compose run --rm archiver`.
 
 ### Scheduled Archiving with a Sidecar (Ofelia)
 

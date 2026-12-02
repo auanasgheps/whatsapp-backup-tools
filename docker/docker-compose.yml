@@ -1,0 +1,24 @@
+services:
+  viewer:
+    image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    environment:
+      WAB_MODE: viewer
+      WAB_PORT: ${WAB_PORT:-5000}
+      WAB_ARCHIVE_DIR: ${WAB_ARCHIVE_DIR:-/archive}
+      WAB_BASE_PATH: ${WAB_BASE_PATH:-}
+    ports:
+      - "${WAB_HOST_PORT:-5000}:${WAB_PORT:-5000}"
+    volumes:
+      - "${WAB_ARCHIVE_HOST_PATH:-./archive}:${WAB_ARCHIVE_DIR:-/archive}"
+    restart: unless-stopped
+
+  archiver:
+    image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    environment:
+      WAB_MODE: archiver
+      WAB_CONFIG: ${WAB_CONFIG:-/config/config.toml}
+    volumes:
+      - "${WAB_SOURCE_HOST_PATH:-./WhatsApp}:/source/WhatsApp:ro"
+      - "${WAB_ARCHIVE_HOST_PATH:-./archive}:/archive"
+      - "${WAB_CONFIG_HOST_PATH:-./config}:/config"
+    profiles: ["archive"]
