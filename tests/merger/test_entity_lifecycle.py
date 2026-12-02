@@ -1759,3 +1759,60 @@ def test_apply_entity_deletions_missing_table_returns_zero(mock_db, tmp_path):
     )
     assert count == 0
     conn.close()
+
+
+def test_apply_entity_modifications_chat_priority3_account_jid_match(tmp_path):
+    """Verify Priority 3 chat match via account_jid_row_id updates existing chat instead of duplicating."""
+    db_path = tmp_path / "chat_p3.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, subject TEXT, hidden INTEGER DEFAULT 0);
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (10, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (20, '9990001', 'lid', '9990001@lid');
+        INSERT INTO chat (_id, jid_row_id, account_jid_row_id, subject, hidden) VALUES (1, 10, 20, 'Old Subject', 0);
+    """)
+    conn.commit()
+
+    mod_json = tmp_path / "chat_mod.json"
+    mod_json.write_text(
+        json.dumps(
+            [
+                {
+                    "jid_row_id": 999,
+                    "account_jid_row_id": 200,
+                    "subject": "Updated via account_jid",
+                    "hidden": 0,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    jid_id_map = {999: 999, 200: 20}
+    count = increment_merger.apply_entity_modifications(
+        conn, "chat", str(mod_json), logger, jid_id_map
+    )
+    conn.commit()
+    assert count == 1
+    rows = conn.execute("SELECT _id, subject FROM chat").fetchall()
+    assert rows == [(1, "Updated via account_jid")]
+    conn.close()
+
+
+def test_resolve_or_create_chat_unhides_existing_hidden_chat(tmp_path):
+    """Verify resolve_or_create_chat resolves existing chat and unhides it when hidden=1."""
+    db_path = tmp_path / "chat_unhide.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, subject TEXT, hidden INTEGER DEFAULT 1, created_timestamp INTEGER);
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (5, '15550199-1000', 'g.us', '15550199-1000@g.us');
+        INSERT INTO chat (_id, jid_row_id, subject, hidden) VALUES (3, 5, NULL, 1);
+    """)
+    conn.commit()
+
+    chat_cache = {}
+    chat_id = increment_merger.resolve_or_create_chat(conn, 5, logger, chat_cache)
+    assert chat_id == 3
+    assert chat_cache[5] == 3
+    conn.close()
