@@ -1049,3 +1049,182 @@ def test_preservation_retains_waveform(tmp_path: Path) -> None:
         assert bytes(row[1]) == dummy_wave
     finally:
         pres_conn.close()
+
+
+def test_diff_android_reactions_polls_pins_and_admin_revoke(tmp_path: Path) -> None:
+    """Verify reactions, interactive poll votes, pin-in-chat, and admin-revoke fallback."""
+    old_db = tmp_path / "old_msgstore.db"
+    new_db = tmp_path / "new_msgstore.db"
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    with sqlite3.connect(old_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL, subject TEXT);
+            CREATE TABLE message (
+                _id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL,
+                key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER,
+                message_type INTEGER, text_data TEXT, pinned INTEGER DEFAULT 0
+            );
+            CREATE TABLE message_media (
+                message_row_id INTEGER PRIMARY KEY, file_path TEXT, file_size INTEGER
+            );
+            CREATE TABLE message_add_on (
+                _id INTEGER PRIMARY KEY, parent_message_row_id INTEGER NOT NULL,
+                message_add_on_type INTEGER NOT NULL, expiry_timestamp INTEGER
+            );
+            CREATE TABLE message_add_on_reaction (
+                message_add_on_row_id INTEGER PRIMARY KEY, reaction TEXT
+            );
+            CREATE TABLE message_add_on_pin_in_chat (
+                message_add_on_row_id INTEGER PRIMARY KEY, pin_in_chat_state INTEGER
+            );
+            CREATE TABLE message_poll (
+                message_row_id INTEGER PRIMARY KEY, selectable_options_count INTEGER
+            );
+            CREATE TABLE message_poll_option (
+                _id INTEGER PRIMARY KEY, message_row_id INTEGER NOT NULL,
+                option_name TEXT, vote_total INTEGER
+            );
+            CREATE TABLE message_add_on_poll_vote_selected_option (
+                message_add_on_row_id INTEGER NOT NULL, message_poll_option_id INTEGER NOT NULL
+            );
+            CREATE TABLE group_participants (
+                gjid INTEGER NOT NULL, jid_row_id INTEGER NOT NULL, admin INTEGER DEFAULT 0
+            );
+            INSERT INTO jid VALUES (1, '15550101', 's.whatsapp.net');
+            INSERT INTO jid VALUES (2, '120363000000000001', 'g.us');
+            INSERT INTO jid VALUES (3, '15550102', 's.whatsapp.net');
+            INSERT INTO chat VALUES (1, 1, NULL);
+            INSERT INTO chat VALUES (2, 2, 'Old Group');
+            INSERT INTO group_participants VALUES (2, 1, 1), (2, 3, 0);
+
+            -- Msg 1: deleted text with reaction + pin
+            INSERT INTO message VALUES (1, 1, 0, 'K_RX_PIN', 1, 1000, 0, 'Pinned with rx', 0);
+            INSERT INTO message_add_on VALUES (10, 1, 56, NULL);
+            INSERT INTO message_add_on_reaction VALUES (10, '🔥');
+            INSERT INTO message_add_on VALUES (11, 1, 79, 999999);
+            INSERT INTO message_add_on_pin_in_chat VALUES (11, 1);
+
+            -- Msg 2: deleted poll with add-on votes
+            INSERT INTO message VALUES (2, 1, 0, 'K_POLL', 1, 2000, 66, 'Lunch?', 0);
+            INSERT INTO message_poll VALUES (2, 1);
+            INSERT INTO message_poll_option VALUES (100, 2, 'Pizza', 0);
+            INSERT INTO message_poll_option VALUES (101, 2, 'Tacos', 1);
+            INSERT INTO message_add_on VALUES (12, 2, 67, NULL);
+            INSERT INTO message_add_on_poll_vote_selected_option VALUES (12, 100);
+            INSERT INTO message_add_on VALUES (13, 2, 67, NULL);
+            INSERT INTO message_add_on_poll_vote_selected_option VALUES (13, 100);
+
+            -- Msg 3: admin revoked (no contact in arch.contacts -> +phone fallback)
+            INSERT INTO message VALUES (3, 1, 0, 'K_ADM_REV', 1, 3000, 0, 'Secret', 0);
+            -- Msg 4: revoked empty stub (should be skipped by _has_preserved_content)
+            INSERT INTO message VALUES (4, 1, 0, 'K_EMPTY_REV', 1, 4000, 0, '', 0);
+            -- Msg 5: deleted group chat message with media file_size
+            INSERT INTO message VALUES (5, 2, 0, 'K_GRP_DEL', 3, 5000, 1, 'Bye group', 0);
+            INSERT INTO message_media VALUES (5, 'Media/img.jpg', 2048);
+            """
+        )
+
+    with sqlite3.connect(new_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL, subject TEXT);
+            CREATE TABLE message (
+                _id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL,
+                key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER,
+                message_type INTEGER, text_data TEXT, pinned INTEGER DEFAULT 0
+            );
+            CREATE TABLE message_revoked (
+                message_row_id INTEGER PRIMARY KEY, admin_jid_row_id INTEGER, revoke_timestamp INTEGER
+            );
+            INSERT INTO jid VALUES (1, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+            INSERT INTO jid VALUES (3, '15550102', 's.whatsapp.net', '15550102@s.whatsapp.net');
+            INSERT INTO chat VALUES (1, 1, NULL);
+            INSERT INTO message VALUES (3, 1, 0, 'K_ADM_REV', 1, 3000, 64, '', 0);
+            INSERT INTO message_revoked VALUES (3, 3, 3500);
+            INSERT INTO message VALUES (4, 1, 0, 'K_EMPTY_REV', 1, 4000, 15, '', 0);
+            """
+        )
+
+    extracted = preservation.diff_and_extract_android(
+        str(old_db), str(new_db), str(arch_db), _TEST_LOGGER
+    )
+    by_key = {r["stanza_id"]: r for r in extracted}
+    assert "K_EMPTY_REV" not in by_key
+
+    assert by_key["K_RX_PIN"]["reactions"] == "🔥"
+    assert by_key["K_RX_PIN"]["is_pinned"] == 1
+    assert by_key["K_RX_PIN"]["pin_expiry_ts"] == 999999
+
+    poll_meta = json.loads(by_key["K_POLL"]["poll_data"])
+    assert poll_meta["total_votes"] == 3
+    assert poll_meta["options"] == [
+        {"name": "Pizza", "votes": 2},
+        {"name": "Tacos", "votes": 1},
+    ]
+
+    adm_meta = json.loads(by_key["K_ADM_REV"]["service_metadata"])
+    assert adm_meta["revoked_by"] == "admin"
+    assert adm_meta["admin_name"] == "+15550102"
+
+    grp_members = json.loads(by_key["K_GRP_DEL"]["_chat_members_json"])
+    assert len(grp_members) == 2
+    assert by_key["K_GRP_DEL"]["media_size"] == 2048
+
+
+def test_diff_android_calls_schema_variants_and_empty(tmp_path: Path) -> None:
+    """Verify diff_and_extract_android_calls handles missing call_id, minimal jid, and empty diff."""
+    old_db = tmp_path / "old_calls.db"
+    new_db = tmp_path / "new_calls.db"
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    # 1. call_log without call_id -> []
+    with sqlite3.connect(old_db) as conn:
+        conn.execute("CREATE TABLE call_log (_id INTEGER PRIMARY KEY, timestamp INTEGER)")
+    with sqlite3.connect(new_db) as conn:
+        conn.execute("CREATE TABLE call_log (_id INTEGER PRIMARY KEY, timestamp INTEGER)")
+    assert (
+        preservation.diff_and_extract_android_calls(
+            str(old_db), str(new_db), str(arch_db), _TEST_LOGGER
+        )
+        == []
+    )
+
+    # 2. jid with only raw_string (no server) and matching call_log -> []
+    old_db2 = tmp_path / "old_calls2.db"
+    new_db2 = tmp_path / "new_calls2.db"
+    with sqlite3.connect(old_db2) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, raw_string TEXT);
+            CREATE TABLE call_log (
+                _id INTEGER PRIMARY KEY, call_id TEXT, jid_row_id INTEGER,
+                from_me INTEGER, timestamp INTEGER
+            );
+            INSERT INTO jid VALUES (1, '15550101', '15550101@s.whatsapp.net');
+            INSERT INTO call_log VALUES (1, 'C1', 1, 0, 1000);
+            """
+        )
+    with sqlite3.connect(new_db2) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, raw_string TEXT);
+            CREATE TABLE call_log (
+                _id INTEGER PRIMARY KEY, call_id TEXT, jid_row_id INTEGER,
+                from_me INTEGER, timestamp INTEGER
+            );
+            INSERT INTO jid VALUES (1, '15550101', '15550101@s.whatsapp.net');
+            INSERT INTO call_log VALUES (1, 'C1', 1, 0, 1000);
+            """
+        )
+    assert (
+        preservation.diff_and_extract_android_calls(
+            str(old_db2), str(new_db2), str(arch_db), _TEST_LOGGER
+        )
+        == []
+    )

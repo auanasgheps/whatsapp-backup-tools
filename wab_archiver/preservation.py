@@ -1889,7 +1889,7 @@ def diff_and_extract_android(
                         for pr in conn.execute(pin_sql, chunk).fetchall():
                             mid, pin_state, exp_ts = pr[0], pr[1], pr[2]
                             for r in extracted_rows:
-                                if r["msg_id"] == mid and r.get("is_pinned") == 0:
+                                if r["msg_id"] == mid and r.get("is_pinned", 0) == 0:
                                     r["is_pinned"] = 1 if pin_state == 1 else 0
                                     r["pin_expiry_ts"] = exp_ts
 

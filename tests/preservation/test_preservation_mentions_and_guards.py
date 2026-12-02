@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from pathlib import Path
 
 from wab_archiver import preservation
 
@@ -553,3 +554,40 @@ class TestPreserveIncrementalDeletions:
         res = preservation.preserve_incremental_deletions(conn, [], "/tmp", logger)
         assert res == 0
         conn.close()
+
+
+class TestGuardAndHelperEdgeCases:
+    """Tests for verify_account_match, zmetadata mentions, and empty-input guards."""
+
+    def test_verify_account_match_missing_jid_and_corrupt_db(self, tmp_path: Path) -> None:
+        db1 = tmp_path / "db1.db"
+        db2 = tmp_path / "db2.db"
+        with sqlite3.connect(db1) as c1, sqlite3.connect(db2) as c2:
+            c1.execute("CREATE TABLE other (id INTEGER)")
+            c2.execute("CREATE TABLE other (id INTEGER)")
+        assert preservation.verify_account_match(str(db1), str(db2), "android", logger) is True
+
+        corrupt = tmp_path / "not_a_db.db"
+        corrupt.write_bytes(b"not sqlite")
+        assert preservation.verify_account_match(str(corrupt), str(db2), "android", logger) is True
+
+    def test_empty_candidate_guards(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        preservation.hydrate_android_link_previews(conn, [], "", True, True)
+        preservation.hydrate_android_mentions_for_preservation(conn, [], "", {})
+        preservation.hydrate_ios_mentions_for_preservation(conn, [], set(), set(), {})
+        conn.close()
+
+    def test_extract_zmetadata_mentions_wire_types_and_truncation(self) -> None:
+        from tests.fixtures.protobuf_factory import build_field, encode_varint
+
+        # Wire type 1 (64-bit), wire type 5 (32-bit), and truncated length
+        blob = (
+            build_field(1, 0, 1)
+            + build_field(2, 1, b"\x00" * 8)
+            + build_field(3, 5, b"\x00" * 4)
+            + encode_varint((20 << 3) | 2)
+            + encode_varint(999)
+            + b"\x01"
+        )
+        assert preservation._extract_zmetadata_mentions(blob) == []
