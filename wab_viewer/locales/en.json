@@ -595,6 +595,13 @@
     "group_auto": "Auto",
     "group_month": "Months",
     "group_quarter": "Quarters",
-    "group_year": "Years"
+    "group_year": "Years",
+    "range_12m": "12M",
+    "range_3m": "3M",
+    "range_1m": "1M",
+    "window_all_time": "All time",
+    "window_12m": "Last 12 months",
+    "window_3m": "Last 3 months",
+    "window_1m": "Last month"
   }
 }

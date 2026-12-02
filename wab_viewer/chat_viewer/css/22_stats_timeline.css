@@ -8,14 +8,20 @@
   gap: 8px;
 }
 
-.stats-tl-pills {
+.stats-tl-pills,
+.stats-kpi-pills {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
 }
 
-.stats-tl-pills .stats-tl-pill {
+.stats-kpi-pills {
+  margin-top: 2px;
+}
+
+.stats-tl-pills .stats-tl-pill,
+.stats-kpi-pills .stats-kpi-pill {
   background: var(--bg);
   color: var(--text-muted);
   border: 1px solid var(--border);
@@ -33,15 +39,29 @@
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
-.stats-tl-pills .stats-tl-pill:hover {
+.stats-kpi-pills .stats-kpi-pill {
+  border-radius: 5px;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+}
+
+.stats-tl-pills .stats-tl-pill:hover,
+.stats-kpi-pills .stats-kpi-pill:hover {
   color: var(--text);
   border-color: var(--accent);
 }
 
-.stats-tl-pills .stats-tl-pill.active {
+.stats-tl-pills .stats-tl-pill.active,
+.stats-kpi-pills .stats-kpi-pill.active {
   background: var(--accent);
   color: var(--stats-bar-divider);
   border-color: var(--accent);
+}
+
+.stats-kpi-pills .stats-kpi-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .stats-tl-right {

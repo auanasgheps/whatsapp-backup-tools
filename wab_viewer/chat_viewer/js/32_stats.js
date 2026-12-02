@@ -478,8 +478,31 @@
           const cards = kpis.querySelectorAll('.stats-card');
           cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${(d.total_messages || 0).toLocaleString()}</div><div class="stats-kpi-sub">${(d.active_days || 0).toLocaleString()} ${esc(t('stats.active_days_short'))}</div>`;
           if (isGroup && d.participation) {
-            const pct = d.participation.total_members ? Math.round((d.participation.active_members / d.participation.total_members) * 100) : 0;
-            cards[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.active_members'))}</div><div class="stats-kpi-value">${d.participation.active_members} / ${d.participation.total_members}</div><div class="stats-kpi-sub">${pct}% ${esc(t('stats.participation'))}</div>`;
+            const p = d.participation;
+            const winMap = p.windows || { all: p.active_members };
+            const totalMembers = p.total_members || 0;
+            const winDefs = [
+              { k: 'all', label: t('stats.range_all'), title: t('stats.window_all_time') },
+              { k: '12m', label: t('stats.range_12m'), title: t('stats.window_12m') },
+              { k: '3m', label: t('stats.range_3m'), title: t('stats.window_3m') },
+              { k: '1m', label: t('stats.range_1m'), title: t('stats.window_1m') },
+            ].filter(w => Object.prototype.hasOwnProperty.call(winMap, w.k));
+            let activeWin = 'all';
+            const renderParticipation = () => {
+              const activeCnt = winMap[activeWin] ?? p.active_members ?? 0;
+              const pct = totalMembers ? Math.round((activeCnt / totalMembers) * 100) : 0;
+              const pillsHtml = winDefs.length > 1
+                ? `<div class="stats-kpi-pills" role="group" aria-label="${esc(t('stats.active_members'))}">${winDefs.map(w => `<button type="button" class="stats-kpi-pill${activeWin === w.k ? ' active' : ''}" data-part-win="${w.k}" title="${esc(w.title)}" aria-pressed="${activeWin === w.k ? 'true' : 'false'}">${esc(w.label)}</button>`).join('')}</div>`
+                : '';
+              cards[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.active_members'))}</div><div class="stats-kpi-value">${activeCnt} / ${totalMembers}</div><div class="stats-kpi-sub">${pct}% ${esc(t('stats.participation'))}</div>${pillsHtml}`;
+              cards[1].querySelectorAll('[data-part-win]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                  activeWin = btn.getAttribute('data-part-win') || 'all';
+                  renderParticipation();
+                });
+              });
+            };
+            renderParticipation();
           }
           const c = d.calls || {};
           cards[3].innerHTML = c.available

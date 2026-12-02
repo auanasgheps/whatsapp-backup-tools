@@ -126,6 +126,7 @@ class TestStatsRoutes:
             assert grp_ov["total_messages"] == 2
             assert any(u["name"] == "Bob" for u in grp_ov["most_active_users"])
             assert grp_ov["participation"]["active_members"] == 2
+            assert grp_ov["participation"]["total_members"] == 2
 
             grp_stg = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
             assert grp_stg["total_bytes"] == 2048000
@@ -367,3 +368,198 @@ class TestStatsRoutes:
             assert act["largest_groups"][0]["is_community"] is True
             assert [g["chat_id"] for g in act["largest_groups_no_communities"]] == ["20"]
             assert act["largest_groups_no_communities"][0]["is_community"] is False
+
+    def test_android_group_participation_excludes_former_members(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute(
+            "CREATE TABLE group_participant_user ("
+            "group_jid_row_id INTEGER, user_jid_row_id INTEGER)"
+        )
+        # Current members of group 20 (jid_row_id=2): Bob (jid=3) and silent Alice (jid=1).
+        wa_conn.execute(
+            "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id) VALUES (2, 3)"
+        )
+        wa_conn.execute(
+            "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id) VALUES (2, 1)"
+        )
+        # Former members (jid=40, 41) who sent messages in the past but left the group.
+        wa_conn.execute(
+            "INSERT INTO jid (_id, user, raw_string) VALUES (40, '15550100040', '15550100040@s.whatsapp.net')"
+        )
+        wa_conn.execute(
+            "INSERT INTO jid (_id, user, raw_string) VALUES (41, '15550100041', '15550100041@s.whatsapp.net')"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (20, 20, 0, 40, 1700086570000, 'Old msg 1', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (21, 20, 0, 41, 1700086580000, 'Old msg 2', 0)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            grp_ov = client.get("/api/chat-stats/20/overview?chat_type=group").get_json()
+            # Only 1 of 2 current members (Bob) sent messages; former members must not push active > total.
+            assert grp_ov["participation"]["active_members"] == 1
+            assert grp_ov["participation"]["total_members"] == 2
+
+            act = client.get("/api/global-stats/activity").get_json()
+            grp_entry = next(g for g in act["largest_groups"] if g["chat_id"] == "20")
+            assert grp_entry["participant_count"] == 2
+            assert grp_entry["active_count"] == 1
+
+    def test_ios_group_participation_excludes_inactive_and_merges_lids(self, tmp_path):
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_ios_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute(
+            "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZGROUPINFO) "
+            "VALUES (10, '120363000000010@g.us', 'Book Club', 1)"
+        )
+        # 2 active members: Alice (Z_PK=1) and Bob (Z_PK=2), plus 2 former members (ZISACTIVE=0).
+        wa_conn.execute(
+            "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZCONTACTNAME, ZISACTIVE) "
+            "VALUES (1, 10, '15550100001@s.whatsapp.net', 'Alice', 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZCONTACTNAME, ZISACTIVE) "
+            "VALUES (2, 10, '15550100002@s.whatsapp.net', 'Bob', 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZCONTACTNAME, ZISACTIVE) "
+            "VALUES (3, 10, '15550100003@s.whatsapp.net', 'Former 1', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZCONTACTNAME, ZISACTIVE) "
+            "VALUES (4, 10, '15550100004@s.whatsapp.net', 'Former 2', 0)"
+        )
+        # Alice sent messages via both ZGROUPMEMBER=1 and ZFROMJID; Former 1 & 2 also sent messages.
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZFROMJID, ZGROUPMEMBER, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE) "
+            "VALUES (100, 10, 0, '15550100001@s.whatsapp.net', 1, 700000000, 'Hi', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZFROMJID, ZGROUPMEMBER, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE) "
+            "VALUES (101, 10, 0, '120363000000010@g.us', 1, 700000010, 'Another from Alice', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZFROMJID, ZGROUPMEMBER, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE) "
+            "VALUES (102, 10, 0, '15550100003@s.whatsapp.net', 3, 700000020, 'Bye', 0)"
+        )
+        wa_conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZFROMJID, ZGROUPMEMBER, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE) "
+            "VALUES (103, 10, 0, '15550100004@s.whatsapp.net', 4, 700000030, 'Cya', 0)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            grp_ov = client.get("/api/chat-stats/10/overview?chat_type=group").get_json()
+            # Only Alice (1 of 2 active members) has sent messages; former members excluded.
+            assert grp_ov["participation"]["active_members"] == 1
+            assert grp_ov["participation"]["total_members"] == 2
+
+            act = client.get("/api/global-stats/activity").get_json()
+            assert act["largest_groups"][0]["participant_count"] == 2
+            assert act["largest_groups"][0]["active_count"] == 1
+
+    def test_android_group_participation_time_windows(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute(
+            "CREATE TABLE group_participant_user ("
+            "group_jid_row_id INTEGER, user_jid_row_id INTEGER)"
+        )
+        # 4 current members: jid=1 (400d ago), jid=3 (120d ago), jid=50 (45d ago), jid=51 (5d ago)
+        day_ms = 86400 * 1000
+        ref_ms = 1750000000000
+        for uid, phone in ((50, "15550100050"), (51, "15550100051")):
+            wa_conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (?, ?, ?)",
+                (uid, phone, f"{phone}@s.whatsapp.net"),
+            )
+        for uid in (1, 3, 50, 51):
+            wa_conn.execute(
+                "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id) VALUES (2, ?)",
+                (uid,),
+            )
+        # Update Bob's message (id=10) to 120 days ago, and add messages for 1 (400d), 50 (45d), 51 (5d)
+        wa_conn.execute(
+            "UPDATE message SET timestamp = ? WHERE _id = 10",
+            (ref_ms - 120 * day_ms,),
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (30, 20, 0, 1, ?, '400d ago', 0)",
+            (ref_ms - 400 * day_ms,),
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (31, 20, 0, 50, ?, '45d ago', 0)",
+            (ref_ms - 45 * day_ms,),
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (32, 20, 0, 51, ?, '5d ago', 0)",
+            (ref_ms,),
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            part = client.get("/api/chat-stats/20/overview?chat_type=group").get_json()[
+                "participation"
+            ]
+            assert part["total_members"] == 4
+            assert part["windows"] == {"all": 4, "12m": 3, "3m": 2, "1m": 1}
+
+    def test_ios_group_participation_time_windows(self, tmp_path):
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_ios_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute(
+            "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZGROUPINFO) "
+            "VALUES (10, '120363000000010@g.us', 'Book Club', 1)"
+        )
+        day_s = 86400
+        ref_s = 750000000
+        for idx, name in ((1, "Alice"), (2, "Bob"), (3, "Carol"), (4, "Dave")):
+            wa_conn.execute(
+                "INSERT INTO ZWAGROUPMEMBER (Z_PK, ZCHATSESSION, ZMEMBERJID, ZCONTACTNAME, ZISACTIVE) "
+                "VALUES (?, 10, ?, ?, 1)",
+                (idx, f"1555010000{idx}@s.whatsapp.net", name),
+            )
+        offsets = ((1, 400), (2, 120), (3, 45), (4, 0))
+        for msg_id, (gm_pk, days_ago) in enumerate(offsets, start=100):
+            wa_conn.execute(
+                "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZFROMJID, ZGROUPMEMBER, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE) "
+                "VALUES (?, 10, 0, ?, ?, ?, 'msg', 0)",
+                (msg_id, f"1555010000{gm_pk}@s.whatsapp.net", gm_pk, ref_s - days_ago * day_s),
+            )
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            part = client.get("/api/chat-stats/10/overview?chat_type=group").get_json()[
+                "participation"
+            ]
+            assert part["total_members"] == 4
+            assert part["windows"] == {"all": 4, "12m": 3, "3m": 2, "1m": 1}

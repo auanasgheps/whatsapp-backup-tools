@@ -595,6 +595,13 @@
     "group_auto": "Auto",
     "group_month": "Mesi",
     "group_quarter": "Trimestri",
-    "group_year": "Anni"
+    "group_year": "Anni",
+    "range_12m": "12M",
+    "range_3m": "3M",
+    "range_1m": "1M",
+    "window_all_time": "Tutto il periodo",
+    "window_12m": "Ultimi 12 mesi",
+    "window_3m": "Ultimi 3 mesi",
+    "window_1m": "Ultimo mese"
   }
 }
