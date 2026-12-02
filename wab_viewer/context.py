@@ -231,7 +231,21 @@ class ViewerContext:
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()
         self.stats_inflight: dict[tuple[str, str], dict] = {}
+        self.contacts_generation: int = 0
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
+
+    def invalidate_contacts_cache(self) -> None:
+        """Invalidate contact, chat, and stats caches after a Contact Management update."""
+        self.contacts_generation += 1
+        self.android_contact_chats_cache = None
+        self.ios_contact_chats_cache = None
+        with self.stats_cache_lock:
+            self.stats_lru_cache.clear()
+        try:
+            self.cache_conn.execute("DELETE FROM stats_cache")
+            self.cache_conn.commit()
+        except sqlite3.OperationalError:
+            pass
 
     def get_source_fingerprint(self) -> str:
         """Return a stable fingerprint of source, archive, and preserved DB mtimes and sizes."""
@@ -252,6 +266,16 @@ class ViewerContext:
         if self.source_type is None:
             return None
         conn = getattr(self.wa_local, "conn", None)
+        if (
+            conn is not None
+            and getattr(self.wa_local, "contacts_gen", 0) != self.contacts_generation
+        ):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+            self.wa_local.conn = None
         if conn is None:
             conn = sqlite3.connect(self.wa_db_path, check_same_thread=False)
             conn.row_factory = sqlite3.Row
@@ -264,6 +288,7 @@ class ViewerContext:
             if self.source_type == "ios":
                 self._init_ios_connection(conn)
             self.wa_local.conn = conn
+            self.wa_local.contacts_gen = self.contacts_generation
         return conn
 
     def _init_ios_connection(self, conn: sqlite3.Connection) -> None:

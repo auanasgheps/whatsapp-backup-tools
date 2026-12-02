@@ -874,9 +874,11 @@ def open_and_migrate_archive_db(
     archive_conn.row_factory = sqlite3.Row
     archive_conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
-            number TEXT PRIMARY KEY,
-            folder TEXT NOT NULL DEFAULT '',
-            display_name TEXT NOT NULL DEFAULT ''
+            number          TEXT PRIMARY KEY,
+            folder          TEXT NOT NULL DEFAULT '',
+            display_name    TEXT NOT NULL DEFAULT '',
+            is_user_locked  INTEGER NOT NULL DEFAULT 0,
+            updated_at      INTEGER
         );
         CREATE TABLE IF NOT EXISTS groups (
             chat_row_id TEXT PRIMARY KEY,
@@ -934,6 +936,14 @@ def open_and_migrate_archive_db(
             PRIMARY KEY (chat_id, msg_id)
         );
     """)
+    contact_cols = {r[1] for r in archive_conn.execute("PRAGMA table_info(contacts)").fetchall()}
+    if "is_user_locked" not in contact_cols:
+        archive_conn.execute(
+            "ALTER TABLE contacts ADD COLUMN is_user_locked INTEGER NOT NULL DEFAULT 0"
+        )
+    if "updated_at" not in contact_cols:
+        archive_conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
+
     copy_cols = [r[1] for r in archive_conn.execute("PRAGMA table_info(archive_copies)").fetchall()]
     if "is_hardlink" not in copy_cols:
         archive_conn.execute(
@@ -976,8 +986,8 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 7:
-        archive_conn.execute("PRAGMA user_version = 7")
+    if arch_user_ver < 8:
+        archive_conn.execute("PRAGMA user_version = 8")
     try:
         archive_conn.execute(
             """UPDATE recent_messages

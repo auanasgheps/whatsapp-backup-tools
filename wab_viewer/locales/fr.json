@@ -51,7 +51,8 @@
     "archived": "Archivées",
     "archived_empty_title": "Aucune discussion archivée dans cette sauvegarde",
     "settings": "Paramètres",
-    "statistics": "Statistiques"
+    "statistics": "Statistiques",
+    "contacts": "Contacts"
   },
   "sidebar": {
     "search_chats_placeholder": "Rechercher des messages et discussions…",

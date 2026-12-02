@@ -3245,6 +3245,19 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
         try:
             archive_db.check_db_health(archive_conn, logger)
             folder_index = archive_db.load_contacts_from_db(archive_conn)
+            locked_numbers = archive_db.load_locked_contacts(archive_conn)
+            if locked_numbers:
+                for num in locked_numbers:
+                    if num in folder_index and folder_index[num][1]:
+                        contacts[num] = folder_index[num][1]
+                for alias, canonical in number_map.items():
+                    if (
+                        canonical in locked_numbers
+                        and canonical in folder_index
+                        and folder_index[canonical][1]
+                    ):
+                        contacts[alias] = folder_index[canonical][1]
+                logger.info(f"Preserving {len(locked_numbers)} user-locked contact(s).")
             logger.info(f"Contact index loaded: {len(folder_index)} known contact(s).")
 
             group_index = archive_db.load_groups_from_db(archive_conn)

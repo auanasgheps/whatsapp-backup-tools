@@ -25,9 +25,11 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
-            number        TEXT PRIMARY KEY,
-            folder        TEXT NOT NULL,
-            display_name  TEXT NOT NULL DEFAULT ''
+            number          TEXT PRIMARY KEY,
+            folder          TEXT NOT NULL,
+            display_name    TEXT NOT NULL DEFAULT '',
+            is_user_locked  INTEGER NOT NULL DEFAULT 0,
+            updated_at      INTEGER
         );
         CREATE TABLE IF NOT EXISTS groups (
             chat_row_id  TEXT PRIMARY KEY,
@@ -110,8 +112,16 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
         conn.execute(
             "ALTER TABLE recent_messages ADD COLUMN is_view_once INTEGER NOT NULL DEFAULT 0"
         )
-    if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
-        conn.execute("PRAGMA user_version = 3")
+    existing_contacts = {r[1] for r in conn.execute("PRAGMA table_info(contacts)")}
+    if existing_contacts:
+        if "is_user_locked" not in existing_contacts:
+            conn.execute(
+                "ALTER TABLE contacts ADD COLUMN is_user_locked INTEGER NOT NULL DEFAULT 0"
+            )
+        if "updated_at" not in existing_contacts:
+            conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+        conn.execute("PRAGMA user_version = 4")
     conn.commit()
     return conn
 
@@ -147,9 +157,26 @@ def load_contacts_from_db(conn: sqlite3.Connection) -> dict:
     }
 
 
+def load_locked_contacts(conn: sqlite3.Connection) -> set[str]:
+    """Return canonical contact numbers locked by user edits in Contact Management."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(contacts)")}
+    if "is_user_locked" not in cols:
+        return set()
+    return {
+        str(row[0]) for row in conn.execute("SELECT number FROM contacts WHERE is_user_locked = 1")
+    }
+
+
 def save_contacts_to_db(conn: sqlite3.Connection, index: dict):
     conn.executemany(
-        "INSERT OR REPLACE INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        """
+        INSERT INTO contacts (number, folder, display_name)
+        VALUES (?, ?, ?)
+        ON CONFLICT(number) DO UPDATE SET
+            folder = excluded.folder,
+            display_name = excluded.display_name
+        WHERE COALESCE(contacts.is_user_locked, 0) = 0
+        """,
         ((number, folder, display_name) for number, (folder, display_name) in index.items()),
     )
 
