@@ -549,6 +549,7 @@
     closeChatStarred();
     closeChatMenu();
     closeMediaGallery();
+    if (typeof closeContactsPane === 'function') closeContactsPane();
     if (typeof closeGlobalStats === 'function') closeGlobalStats();
     if (typeof closeChatStats === 'function') closeChatStats();
     currentChat = chat;

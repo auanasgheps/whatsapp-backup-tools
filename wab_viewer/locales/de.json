@@ -51,7 +51,8 @@
     "archived": "Archiviert",
     "archived_empty_title": "Keine archivierten Chats in diesem Backup",
     "settings": "Einstellungen",
-    "statistics": "Statistiken"
+    "statistics": "Statistiken",
+    "contacts": "Kontakte"
   },
   "sidebar": {
     "search_chats_placeholder": "Nachrichten & Chats durchsuchen…",

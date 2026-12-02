@@ -41,6 +41,7 @@ MODULE_ORDER = [
     "30_bootstrap.js",
     "31_communities.js",
     "32_stats.js",
+    "33_contacts.js",
 ]
 
 CSS_MODULE_ORDER = [
@@ -67,6 +68,7 @@ CSS_MODULE_ORDER = [
     "20_stats.css",
     "21_stats_voice.css",
     "22_stats_timeline.css",
+    "23_contacts.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

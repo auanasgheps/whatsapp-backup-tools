@@ -241,6 +241,7 @@
       return;
     }
 
+    if (typeof closeContactsPane === 'function') closeContactsPane();
     closeChatStats();
     _hideChatSurfaceForStats();
     showDetailPane();

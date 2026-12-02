@@ -238,6 +238,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
 
     from .routes import chats as chats_routes
     from .routes import collections as collections_routes
+    from .routes import contacts as contacts_routes
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
@@ -245,6 +246,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
+    app.register_blueprint(contacts_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)

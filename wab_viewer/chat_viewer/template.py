@@ -50,6 +50,10 @@ HTML_TEMPLATE = (
       <span class="subtitle">{{ output_root }}{% if platform_name %} • <span class="platform-badge">{{ platform_name }}</span>{% endif %}</span>
     </div>
     <div id="header-actions">
+      <button id="contacts-mgmt-btn" title="Contacts" aria-label="Contacts" data-i18n-title="nav.contacts" data-i18n-aria="nav.contacts">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span class="contacts-btn-label" data-i18n="nav.contacts">Contacts</span>
+      </button>
       <button id="global-stats-btn" title="Statistics" aria-label="Statistics" data-i18n-title="nav.statistics" data-i18n-aria="nav.statistics">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span class="stats-btn-label" data-i18n="nav.statistics">Statistics</span>
@@ -319,6 +323,24 @@ HTML_TEMPLATE = (
         <div id="chat-stats-body" class="stats-pane-body"></div>
       </section>
 
+      <!-- Contact Management Pane -->
+      <section id="pane-contacts" class="stats-pane" style="display:none;" role="region" aria-label="Contacts" data-i18n-aria="nav.contacts">
+        <div class="stats-pane-header">
+          <div class="stats-pane-header-left">
+            <button id="contacts-back-btn" class="pane-back-btn stats-back-btn" type="button" title="Back" aria-label="Back" data-i18n-title="common.back" data-i18n-aria="common.back"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <div>
+              <h2 class="stats-pane-title" data-i18n="nav.contacts">Contacts</h2>
+              <div id="contacts-pane-subtitle" class="stats-pane-subtitle"></div>
+            </div>
+          </div>
+          <div class="stats-pane-actions">
+            <button id="contacts-open-import-btn" type="button" class="contacts-btn is-primary">Import (.vcf / .csv)</button>
+            <button id="contacts-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+          </div>
+        </div>
+        <div id="contacts-pane-body" class="stats-pane-body"></div>
+      </section>
+
       <!-- In-Chat Starred Messages Flyout Drawer -->
       <aside id="chat-starred-drawer" class="chat-drawer" role="region" aria-label="Starred messages" data-i18n-aria="chat.starred_messages" style="display:none;">
         <div class="chat-drawer-header">
@@ -512,6 +534,34 @@ HTML_TEMPLATE = (
           <span id="map-copy-coords-text" data-i18n="maps.copy_coords">Copy Coordinates</span>
         </button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div id="contacts-confirm-modal" class="contacts-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="contacts-confirm-title">
+  <div class="contacts-modal-panel">
+    <div class="contacts-modal-header">
+      <h3 id="contacts-confirm-title">Confirm Contact &amp; Archive Update</h3>
+      <button id="contacts-confirm-close" type="button" class="stats-close-btn" aria-label="Close">&#10005;</button>
+    </div>
+    <div id="contacts-confirm-body" class="contacts-modal-body"></div>
+    <div class="contacts-modal-footer">
+      <button id="contacts-confirm-cancel" type="button" class="contacts-btn">Cancel</button>
+      <button id="contacts-confirm-apply" type="button" class="contacts-btn is-primary">Confirm &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
+<div id="contacts-import-modal" class="contacts-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="contacts-import-title">
+  <div class="contacts-modal-panel">
+    <div class="contacts-modal-header">
+      <h3 id="contacts-import-title">Import Contact Book (.vcf / .csv)</h3>
+      <button id="contacts-import-close" type="button" class="stats-close-btn" aria-label="Close">&#10005;</button>
+    </div>
+    <div id="contacts-import-body" class="contacts-modal-body"></div>
+    <div class="contacts-modal-footer">
+      <button id="contacts-import-cancel" type="button" class="contacts-btn">Cancel</button>
+      <button id="contacts-import-review-btn" type="button" class="contacts-btn is-primary" style="display:none;">Review &amp; Apply Selected</button>
     </div>
   </div>
 </div>

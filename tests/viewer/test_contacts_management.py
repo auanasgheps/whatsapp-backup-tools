@@ -1,0 +1,303 @@
+"""Unit and integration tests for Contact Management across archiver, viewer, and sweeper."""
+
+from __future__ import annotations
+
+import io
+import sqlite3
+from unittest.mock import patch
+
+from wab_archiver import archive_db
+from wab_viewer.contacts_io import match_imported_contacts, parse_contact_file
+from wab_viewer.main import create_app
+
+
+def _create_android_msgstore(db_path) -> None:
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE jid (
+            _id INTEGER PRIMARY KEY,
+            user TEXT NOT NULL,
+            server TEXT NOT NULL,
+            raw_string TEXT
+        );
+        CREATE TABLE chat (
+            _id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER NOT NULL,
+            subject TEXT,
+            archived INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE message (
+            _id INTEGER PRIMARY KEY,
+            chat_row_id INTEGER NOT NULL,
+            from_me INTEGER NOT NULL DEFAULT 0,
+            timestamp INTEGER NOT NULL DEFAULT 0,
+            message_type INTEGER NOT NULL DEFAULT 0,
+            text_data TEXT,
+            key_id TEXT
+        );
+        INSERT INTO jid (_id, user, server, raw_string) VALUES
+            (1, '15550148291', 's.whatsapp.net', '15550148291@s.whatsapp.net'),
+            (2, '15550193304', 's.whatsapp.net', '15550193304@s.whatsapp.net'),
+            (3, '15550127740', 's.whatsapp.net', '15550127740@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, archived) VALUES
+            (10, 1, NULL, 0),
+            (11, 2, NULL, 0),
+            (12, 3, NULL, 0);
+        INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, text_data, key_id) VALUES
+            (100, 10, 0, 1700000001000, 0, 'Hi from unsaved', 'k1'),
+            (101, 11, 0, 1700000002000, 0, 'Second unsaved', 'k2'),
+            (102, 12, 0, 1700000003000, 0, 'Hello Carol', 'k3');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+def _setup_archive_env(tmp_path):
+    output_root = tmp_path / "archive"
+    db_dir = output_root / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+    msgstore = db_dir / "msgstore.db"
+    _create_android_msgstore(msgstore)
+
+    conn = archive_db.open_archive_db(str(output_root))
+    conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550127740", "Carol D. (0015550127740)", "Carol D."),
+    )
+    conn.execute(
+        "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+        ("Media/WhatsApp Images/IMG-001.jpg", b"\x01" * 16, 1234),
+    )
+    conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path, is_hardlink, timestamp_ms) VALUES (?, ?, 0, ?)",
+        (
+            "Media/WhatsApp Images/IMG-001.jpg",
+            "Contacts/Carol D. (0015550127740)/2024/Received/IMG-001.jpg",
+            1700000003000,
+        ),
+    )
+    conn.execute(
+        """
+        INSERT INTO recent_messages (chat_id, chat_type, msg_id, timestamp_ms, sender, from_me, archive_path, text_body)
+        VALUES ('15550127740', 'contact', 102, 1700000003000, 'Carol D.', 0, 'Contacts/Carol D. (0015550127740)/2024/Received/IMG-001.jpg', 'Hello')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    media_dir = output_root / "Contacts" / "Carol D. (0015550127740)" / "2024" / "Received"
+    media_dir.mkdir(parents=True)
+    (media_dir / "IMG-001.jpg").write_bytes(b"fake-img")
+
+    pres_conn = sqlite3.connect(str(output_root / "preserved_messages.db"))
+    pres_conn.execute(
+        """
+        CREATE TABLE preserved_messages (
+            chat_id TEXT NOT NULL,
+            chat_type TEXT NOT NULL,
+            msg_id INTEGER NOT NULL,
+            archive_path TEXT
+        )
+        """
+    )
+    pres_conn.execute(
+        "INSERT INTO preserved_messages VALUES ('15550127740', 'contact', 999, 'Contacts/Carol D. (0015550127740)/2024/Received/IMG-001.jpg')"
+    )
+    pres_conn.commit()
+    pres_conn.close()
+
+    swp_conn = sqlite3.connect(str(output_root / ".wab-sweeper.db"))
+    swp_conn.execute(
+        "CREATE TABLE adb_sweep_state (sweep_id TEXT, remote_path TEXT, device_serial TEXT, archive_path TEXT)"
+    )
+    swp_conn.execute(
+        "INSERT INTO adb_sweep_state VALUES ('sw1', '/sdcard/WhatsApp/Media/WhatsApp Images/IMG-001.jpg', 'dev1', 'Contacts/Carol D. (0015550127740)/2024/Received/IMG-001.jpg')"
+    )
+    swp_conn.commit()
+    swp_conn.close()
+
+    return output_root
+
+
+def test_archive_db_lock_preservation(tmp_path):
+    conn = archive_db.open_archive_db(str(tmp_path))
+    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 4
+
+    conn.execute(
+        "INSERT INTO contacts (number, folder, display_name, is_user_locked) VALUES (?, ?, ?, 1)",
+        ("15550127740", "Carol Custom (0015550127740)", "Carol Custom"),
+    )
+    conn.commit()
+
+    assert archive_db.load_locked_contacts(conn) == {"15550127740"}
+
+    # Device sync attempts to overwrite locked contact -> must be ignored
+    archive_db.save_contacts_to_db(
+        conn,
+        {
+            "15550127740": ("Carol Device (0015550127740)", "Carol Device"),
+            "15550148291": ("Alice (0015550148291)", "Alice"),
+        },
+    )
+    conn.commit()
+
+    loaded = archive_db.load_contacts_from_db(conn)
+    assert loaded["15550127740"] == ("Carol Custom (0015550127740)", "Carol Custom")
+    assert loaded["15550148291"] == ("Alice (0015550148291)", "Alice")
+    conn.close()
+
+
+def test_vcf_and_csv_parsing_with_conflicts():
+    vcf = (
+        b"BEGIN:VCARD\r\n"
+        b"VERSION:3.0\r\n"
+        b"FN:Alice Carter\r\n"
+        b"item1.TEL;type=CELL:+1 555-014-8291\r\n"
+        b"END:VCARD\r\n"
+        b"BEGIN:VCARD\r\n"
+        b"VERSION:3.0\r\n"
+        b"N:Miller;Bob;;;\r\n"
+        b"TEL:+15550193304\r\n"
+        b"END:VCARD\r\n"
+        b"BEGIN:VCARD\r\n"
+        b"VERSION:3.0\r\n"
+        b"FN:Robert Miller\r\n"
+        b"TEL:0015550193304\r\n"
+        b"END:VCARD\r\n"
+    )
+
+    entries = parse_contact_file("contacts.vcf", vcf)
+    assert len(entries) == 3
+
+    matched = match_imported_contacts(
+        entries,
+        [
+            {"number": "15550148291", "display_name": "", "folder": None, "is_user_locked": False},
+            {"number": "15550193304", "display_name": "", "folder": None, "is_user_locked": False},
+        ],
+    )
+    assert len(matched["unsaved_matches"]) == 1
+    assert matched["unsaved_matches"][0]["proposed_name"] == "Alice Carter"
+    assert len(matched["conflicts"]) == 1
+    assert set(matched["conflicts"][0]["candidate_names"]) == {"Bob Miller", "Robert Miller"}
+
+    csv_data = b"First Name,Last Name,Mobile Phone\nCarol,Dawson,+1 (555) 012-7740\n"
+    csv_entries = parse_contact_file("outlook.csv", csv_data)
+    assert len(csv_entries) == 1
+    assert csv_entries[0].name == "Carol Dawson"
+    assert csv_entries[0].digits == "15550127740"
+
+
+def test_contacts_api_end_to_end(tmp_path):
+    output_root = _setup_archive_env(tmp_path)
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+
+    # 1. List contacts
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["summary"]["unsaved_1on1"] == 2
+    assert data["has_sweeper_db"] is True
+
+    # 2. Empty name rejected (Option A)
+    bad = client.post(
+        "/api/contacts/preview-update",
+        json={"updates": [{"number": "15550127740", "new_display_name": "   "}]},
+    )
+    assert bad.status_code == 400
+
+    # 3. Preview update
+    prev = client.post(
+        "/api/contacts/preview-update",
+        json={"updates": [{"number": "15550127740", "new_display_name": "Carol Dawson"}]},
+    )
+    assert prev.status_code == 200
+    prev_data = prev.get_json()
+    assert prev_data["previews"][0]["affected_archive_copies"] == 1
+    assert prev_data["previews"][0]["new_folder"] == "Carol Dawson (0015550127740)"
+
+    # 4. Unconfirmed apply rejected
+    unconf = client.post(
+        "/api/contacts/apply",
+        json={
+            "updates": [{"number": "15550127740", "new_display_name": "Carol Dawson"}],
+            "confirmed": False,
+        },
+    )
+    assert unconf.status_code == 400
+
+    # 5. Confirmed apply renames folder & aligns all DBs
+    ok = client.post(
+        "/api/contacts/apply",
+        json={
+            "updates": [{"number": "15550127740", "new_display_name": "Carol Dawson"}],
+            "confirmed": True,
+        },
+    )
+    assert ok.status_code == 200
+    assert (
+        output_root
+        / "Contacts"
+        / "Carol Dawson (0015550127740)"
+        / "2024"
+        / "Received"
+        / "IMG-001.jpg"
+    ).is_file()
+    assert not (output_root / "Contacts" / "Carol D. (0015550127740)").exists()
+
+    pres_conn = sqlite3.connect(str(output_root / "preserved_messages.db"))
+    pres_path = pres_conn.execute("SELECT archive_path FROM preserved_messages").fetchone()[0]
+    pres_conn.close()
+    assert pres_path.startswith("Contacts/Carol Dawson (0015550127740)/")
+
+    swp_conn = sqlite3.connect(str(output_root / ".wab-sweeper.db"))
+    swp_path = swp_conn.execute("SELECT archive_path FROM adb_sweep_state").fetchone()[0]
+    swp_conn.close()
+    assert swp_path.startswith("Contacts/Carol Dawson (0015550127740)/")
+
+    # 6. Unlock contact
+    unl = client.post("/api/contacts/unlock", json={"number": "15550127740"})
+    assert unl.status_code == 200
+    arch_conn = sqlite3.connect(str(output_root / ".wa_media_archiver.db"))
+    locked_val = arch_conn.execute(
+        "SELECT is_user_locked FROM contacts WHERE number = '15550127740'"
+    ).fetchone()[0]
+    arch_conn.close()
+    assert locked_val == 0
+
+    # 7. Import parse upload
+    vcf_bytes = b"BEGIN:VCARD\nVERSION:3.0\nFN:Alice Carter\nTEL:+15550148291\nEND:VCARD\n"
+    imp = client.post(
+        "/api/contacts/import/parse",
+        data={"file": (io.BytesIO(vcf_bytes), "google.vcf")},
+        content_type="multipart/form-data",
+    )
+    assert imp.status_code == 200
+    assert imp.get_json()["unsaved_matches"][0]["proposed_name"] == "Alice Carter"
+
+
+def test_contacts_apply_rollback_on_permission_error(tmp_path):
+    output_root = _setup_archive_env(tmp_path)
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+
+    with patch("wab_viewer.routes.contacts.os.rename", side_effect=PermissionError("File in use")):
+        res = client.post(
+            "/api/contacts/apply",
+            json={
+                "updates": [{"number": "15550127740", "new_display_name": "Carol Dawson"}],
+                "confirmed": True,
+            },
+        )
+    assert res.status_code == 409
+
+    # DB must remain unchanged
+    arch_conn = sqlite3.connect(str(output_root / ".wa_media_archiver.db"))
+    row = arch_conn.execute(
+        "SELECT display_name, is_user_locked FROM contacts WHERE number = '15550127740'"
+    ).fetchone()
+    arch_conn.close()
+    assert row == ("Carol D.", 0)

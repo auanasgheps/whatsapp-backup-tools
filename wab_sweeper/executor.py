@@ -516,13 +516,15 @@ def execute_undo_last(
             JOIN archive_copies ac ON ac.original_path = f.original_path
             """
         ).fetchall()
-        md5_by_archive = {
-            str(r["archive_path"]).replace("\\", "/"): (
-                bytes(r["md5"]) if r["md5"] is not None else b"",
-                r["timestamp_ms"],
-            )
-            for r in catalog_rows
-        }
+        md5_by_archive = {}
+        by_original_path = {}
+        for r in catalog_rows:
+            arc_p = str(r["archive_path"]).replace("\\", "/")
+            md5_b = bytes(r["md5"]) if r["md5"] is not None else b""
+            ts_val = r["timestamp_ms"]
+            md5_by_archive[arc_p] = (md5_b, ts_val)
+            orig_p = str(r["original_path"]).replace("\\", "/")
+            by_original_path[orig_p] = (arc_p, md5_b, ts_val)
     finally:
         arc_conn.close()
 
@@ -555,6 +557,20 @@ def execute_undo_last(
             arc_rel = str(row["archive_path"]).replace("\\", "/")
             abs_arc = os.path.join(archive_dir, *arc_rel.split("/"))
             expected_md5, ts_ms = md5_by_archive.get(arc_rel, (b"", None))
+            if not os.path.isfile(abs_arc):
+                remote_norm = str(row["remote_path"]).replace("\\", "/")
+                media_idx = remote_norm.find("Media/")
+                if media_idx != -1:
+                    orig_rel = remote_norm[media_idx:]
+                    fallback = by_original_path.get(orig_rel)
+                    if fallback is not None:
+                        fb_arc, fb_md5, fb_ts = fallback
+                        fb_abs = os.path.join(archive_dir, *fb_arc.split("/"))
+                        if os.path.isfile(fb_abs):
+                            arc_rel = fb_arc
+                            abs_arc = fb_abs
+                            expected_md5 = fb_md5
+                            ts_ms = fb_ts
             if not expected_md5 and os.path.isfile(abs_arc):
                 expected_md5 = hashing.file_md5(abs_arc)
             items.append(

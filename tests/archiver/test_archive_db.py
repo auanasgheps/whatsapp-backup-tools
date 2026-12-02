@@ -75,7 +75,7 @@ class TestCheckDbHealth:
     def test_archive_db_user_version_and_reactions_cache(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert user_version == 3
+        assert user_version == 4
         auto_vacuum = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
         assert auto_vacuum == 2  # INCREMENTAL
         tables = {
@@ -141,7 +141,7 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated_conn = arc.open_archive_db(str(tmp_path))
-        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in migrated_conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {
@@ -157,7 +157,7 @@ class TestArchiveDbMigrationV2:
 
     def test_fresh_db_is_v3_with_is_hardlink_and_view_once(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
@@ -208,7 +208,7 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated = arc.open_archive_db(str(tmp_path))
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert "is_view_once" in cols
         row = migrated.execute(
