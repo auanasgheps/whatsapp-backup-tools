@@ -539,6 +539,17 @@ def query_global_activity(
                         FROM message m2
                         LEFT JOIN _jid_map_resolved jm2 ON jm2.lid_row_id = m2.sender_jid_row_id
                         WHERE m2.chat_row_id = c._id AND m2.message_type != 7
+                          AND EXISTS (
+                              SELECT 1
+                              FROM group_participant_user gpu2
+                              LEFT JOIN _jid_map_resolved jm_g ON jm_g.lid_row_id = gpu2.user_jid_row_id
+                              LEFT JOIN jid j_g ON j_g._id = gpu2.user_jid_row_id
+                              WHERE gpu2.group_jid_row_id = c.jid_row_id
+                                AND (
+                                    (j_g.raw_string = 'lid_me' AND m2.from_me = 1)
+                                    OR COALESCE(jm_g.jid_row_id, gpu2.user_jid_row_id) = COALESCE(jm2.jid_row_id, m2.sender_jid_row_id)
+                                )
+                          )
                     ) AS active_count
                 FROM chat c
                 JOIN group_participant_user gpu ON gpu.group_jid_row_id = c.jid_row_id
@@ -618,16 +629,22 @@ def query_global_activity(
         largest_groups = []
         largest_groups_no_communities = []
         if _table_exists(conn, "ZWAGROUPMEMBER"):
+            gm_cols = _table_columns(conn, "ZWAGROUPMEMBER")
+            active_gm_pred = "gm.ZISACTIVE = 1" if "ZISACTIVE" in gm_cols else "1=1"
             grp_rows = conn.execute(
                 f"""
                 SELECT
                     CAST(cs.Z_PK AS TEXT) AS chat_id,
                     COALESCE(NULLIF(cs.ZPARTNERNAME, ''), cs.ZCONTACTJID) AS name,
                     COUNT(DISTINCT gm.ZMEMBERJID) AS participant_count,
-                    COUNT(DISTINCT m.ZFROMJID) AS active_count
+                    COUNT(DISTINCT CASE WHEN EXISTS (
+                        SELECT 1 FROM ZWAMESSAGE m
+                        WHERE m.ZCHATSESSION = cs.Z_PK
+                          AND m.ZMESSAGETYPE != 6
+                          AND (m.ZGROUPMEMBER = gm.Z_PK OR m.ZFROMJID = gm.ZMEMBERJID)
+                    ) THEN gm.ZMEMBERJID END) AS active_count
                 FROM ZWACHATSESSION cs
-                JOIN ZWAGROUPMEMBER gm ON gm.ZCHATSESSION = cs.Z_PK
-                LEFT JOIN ZWAMESSAGE m ON m.ZCHATSESSION = cs.Z_PK AND m.ZMESSAGETYPE != 6
+                JOIN ZWAGROUPMEMBER gm ON gm.ZCHATSESSION = cs.Z_PK AND {active_gm_pred}
                 WHERE ({is_grp_expr}) AND {arch_pred}
                 GROUP BY cs.Z_PK
                 ORDER BY participant_count DESC
@@ -1121,6 +1138,263 @@ def query_global_storage(
     }
 
 
+_PARTICIPATION_WINDOWS: tuple[tuple[str, int | None], ...] = (
+    ("all", None),
+    ("12m", 365 * 86400 * 1000),
+    ("3m", 90 * 86400 * 1000),
+    ("1m", 30 * 86400 * 1000),
+)
+
+
+def _android_group_participation(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    chat_pred: str,
+    chat_params: list[Any],
+    members: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute active vs total current members across time windows for an Android group chat."""
+    ref_row = conn.execute(
+        "SELECT MAX(timestamp) AS max_ts FROM message WHERE timestamp > 0"
+    ).fetchone()
+    ref_ts_ms = int(ref_row["max_ts"] or 0) if ref_row else 0
+
+    sender_rows = conn.execute(
+        f"""
+        SELECT
+            CASE WHEN m.from_me = 1 THEN '__me__'
+                 ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT))
+            END AS sender_key,
+            MAX(COALESCE(m.timestamp, 0)) AS last_ts_ms
+        FROM message m
+        LEFT JOIN jid j ON j._id = m.sender_jid_row_id
+        LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+        LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
+        WHERE {chat_pred} AND m.message_type != 7
+          AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
+        GROUP BY sender_key
+        """,
+        chat_params,
+    ).fetchall()
+    sender_last_ts = {
+        r["sender_key"]: int(r["last_ts_ms"] or 0) for r in sender_rows if r["sender_key"]
+    }
+
+    jid_cols = _table_columns(conn, "jid") if _table_exists(conn, "jid") else set()
+    has_raw_string = "raw_string" in jid_cols
+    roster_keys: set[str] = set()
+
+    if _table_exists(conn, "group_participant_user"):
+        try:
+            me_expr = "j_user.raw_string = 'lid_me'" if has_raw_string else "0"
+            gpu_rows = conn.execute(
+                f"""
+                SELECT DISTINCT
+                    CASE WHEN {me_expr} THEN '__me__'
+                         ELSE COALESCE(j_phone.user, j_user.user, CAST(gpu.user_jid_row_id AS TEXT))
+                    END AS member_key
+                FROM group_participant_user gpu
+                JOIN chat c ON c._id = CAST(? AS INTEGER)
+                JOIN jid j_user ON j_user._id = gpu.user_jid_row_id
+                LEFT JOIN _jid_map_resolved jm_phone ON jm_phone.lid_row_id = gpu.user_jid_row_id
+                LEFT JOIN jid j_phone ON j_phone._id = jm_phone.jid_row_id
+                WHERE gpu.group_jid_row_id = c.jid_row_id
+                """,
+                (chat_id,),
+            ).fetchall()
+            roster_keys = {r["member_key"] for r in gpu_rows if r["member_key"]}
+        except sqlite3.OperationalError as e:
+            if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
+                raise
+
+    if not roster_keys and _table_exists(conn, "group_participants"):
+        try:
+            join_gp_jid = (
+                "j_gp.raw_string = gp.jid"
+                if has_raw_string
+                else "j_gp.user = NULLIF(SUBSTR(gp.jid, 1, INSTR(gp.jid || '@', '@') - 1), '')"
+            )
+            gjid_pred = (
+                "gp.gjid = (SELECT j.raw_string FROM jid j WHERE j._id = c.jid_row_id)"
+                if has_raw_string
+                else "1=1"
+            )
+            gp_rows = conn.execute(
+                f"""
+                SELECT DISTINCT
+                    COALESCE(
+                        j_phone.user,
+                        NULLIF(SUBSTR(gp.jid, 1, INSTR(gp.jid || '@', '@') - 1), ''),
+                        gp.jid
+                    ) AS member_key
+                FROM group_participants gp
+                JOIN chat c ON c._id = CAST(? AS INTEGER)
+                LEFT JOIN jid j_gp ON {join_gp_jid}
+                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = j_gp._id
+                LEFT JOIN jid j_phone ON j_phone._id = jm.jid_row_id
+                WHERE {gjid_pred} AND gp.jid != ''
+                """,
+                (chat_id,),
+            ).fetchall()
+            roster_keys = {r["member_key"] for r in gp_rows if r["member_key"]}
+        except sqlite3.OperationalError as e:
+            if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
+                raise
+
+    total = (len(members) if members else len(roster_keys)) if roster_keys else len(sender_last_ts)
+    windows: dict[str, int] = {}
+    for key, delta_ms in _PARTICIPATION_WINDOWS:
+        if delta_ms is None:
+            active_keys = set(sender_last_ts.keys())
+        elif ref_ts_ms <= 0:
+            active_keys = set()
+        else:
+            cutoff_ms = ref_ts_ms - delta_ms
+            active_keys = {k for k, ts in sender_last_ts.items() if ts >= cutoff_ms}
+        matched = len(active_keys & roster_keys) if roster_keys else len(active_keys)
+        windows[key] = min(matched, total)
+
+    return {
+        "active_members": windows["all"],
+        "total_members": total,
+        "windows": windows,
+    }
+
+
+def _ios_group_participation(
+    conn: sqlite3.Connection,
+    chat_id: str,
+    chat_pred: str,
+    chat_params: list[Any],
+    members: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute active vs total current members across time windows for an iOS group chat."""
+    ref_row = conn.execute(
+        f"SELECT CAST(MAX((ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000) AS INTEGER) AS max_ts "
+        "FROM ZWAMESSAGE WHERE ZMESSAGEDATE > 0"
+    ).fetchone()
+    ref_ts_ms = int(ref_row["max_ts"] or 0) if ref_row else 0
+
+    roster_rows: list[sqlite3.Row] = []
+    if _table_exists(conn, "ZWAGROUPMEMBER"):
+        gm_cols = _table_columns(conn, "ZWAGROUPMEMBER")
+        has_active = "ZISACTIVE" in gm_cols
+        roster_sql = """
+            SELECT
+                gm.Z_PK AS pk,
+                gm.ZMEMBERJID AS member_jid,
+                COALESCE(
+                    NULLIF(ic.phone_number, ''),
+                    NULLIF(SUBSTR(gm.ZMEMBERJID, 1, INSTR(gm.ZMEMBERJID || '@', '@') - 1), ''),
+                    gm.ZMEMBERJID
+                ) AS canonical_key
+            FROM ZWAGROUPMEMBER gm
+            LEFT JOIN _ios_contacts ic ON ic.jid = gm.ZMEMBERJID
+            WHERE gm.ZCHATSESSION = CAST(? AS INTEGER)
+              {active_filter}
+              AND gm.ZMEMBERJID IS NOT NULL
+              AND gm.ZMEMBERJID != ''
+        """
+        if has_active:
+            roster_rows = conn.execute(
+                roster_sql.format(active_filter="AND gm.ZISACTIVE = 1"), (chat_id,)
+            ).fetchall()
+        if not roster_rows:
+            roster_rows = conn.execute(roster_sql.format(active_filter=""), (chat_id,)).fetchall()
+
+    sender_jid_expr = (
+        "COALESCE(gm.ZMEMBERJID, CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END)"
+    )
+    msg_rows = conn.execute(
+        f"""
+        SELECT
+            m.ZISFROMME AS is_from_me,
+            m.ZGROUPMEMBER AS gm_pk,
+            {sender_jid_expr} AS sender_jid,
+            COALESCE(
+                NULLIF(ic.phone_number, ''),
+                NULLIF(SUBSTR({sender_jid_expr}, 1, INSTR({sender_jid_expr} || '@', '@') - 1), ''),
+                {sender_jid_expr}
+            ) AS canonical_key,
+            CAST(MAX(CASE WHEN m.ZMESSAGEDATE > 0 THEN (m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000 ELSE 0 END) AS INTEGER) AS last_ts_ms
+        FROM ZWAMESSAGE m
+        LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
+        LEFT JOIN _ios_contacts ic ON ic.jid = {sender_jid_expr}
+        WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
+          AND (m.ZISFROMME = 1 OR m.ZGROUPMEMBER IS NOT NULL OR (m.ZFROMJID IS NOT NULL AND m.ZFROMJID NOT LIKE '%@g.us'))
+        GROUP BY m.ZISFROMME, m.ZGROUPMEMBER, sender_jid, canonical_key
+        """,
+        chat_params,
+    ).fetchall()
+
+    if roster_rows:
+        seen_roster_keys = {
+            (r["canonical_key"] or r["member_jid"])
+            for r in roster_rows
+            if (r["canonical_key"] or r["member_jid"])
+        }
+        total = len(members) if members else len(seen_roster_keys)
+        windows: dict[str, int] = {}
+        for key, delta_ms in _PARTICIPATION_WINDOWS:
+            if delta_ms is None:
+                filtered_msgs = msg_rows
+            elif ref_ts_ms <= 0:
+                filtered_msgs = []
+            else:
+                cutoff_ms = ref_ts_ms - delta_ms
+                filtered_msgs = [r for r in msg_rows if int(r["last_ts_ms"] or 0) >= cutoff_ms]
+
+            active_gm_pks = {r["gm_pk"] for r in filtered_msgs if r["gm_pk"] is not None}
+            active_sender_jids = {r["sender_jid"] for r in filtered_msgs if r["sender_jid"]}
+            active_canonical_keys = {
+                r["canonical_key"] for r in filtered_msgs if r["canonical_key"]
+            }
+
+            active_roster_keys = {
+                (r["canonical_key"] or r["member_jid"])
+                for r in roster_rows
+                if (r["canonical_key"] or r["member_jid"])
+                and (
+                    r["pk"] in active_gm_pks
+                    or r["member_jid"] in active_sender_jids
+                    or r["canonical_key"] in active_canonical_keys
+                )
+            }
+            windows[key] = min(len(active_roster_keys), total)
+
+        return {
+            "active_members": windows["all"],
+            "total_members": total,
+            "windows": windows,
+        }
+
+    sender_last_ts: dict[str, int] = {}
+    for r in msg_rows:
+        s_key = "__me__" if int(r["is_from_me"] or 0) == 1 else r["canonical_key"]
+        if not s_key:
+            continue
+        ts = int(r["last_ts_ms"] or 0)
+        if ts >= sender_last_ts.get(s_key, 0):
+            sender_last_ts[s_key] = ts
+
+    total = len(sender_last_ts)
+    windows = {}
+    for key, delta_ms in _PARTICIPATION_WINDOWS:
+        if delta_ms is None:
+            windows[key] = total
+        elif ref_ts_ms <= 0:
+            windows[key] = 0
+        else:
+            cutoff_ms = ref_ts_ms - delta_ms
+            windows[key] = sum(1 for ts in sender_last_ts.values() if ts >= cutoff_ms)
+
+    return {
+        "active_members": windows["all"],
+        "total_members": total,
+        "windows": windows,
+    }
+
+
 def query_chat_overview(
     ctx: Any, conn: sqlite3.Connection, chat_id: str, chat_type: str
 ) -> dict[str, Any]:
@@ -1250,24 +1524,9 @@ def query_chat_overview(
                 for r in top_rows
             ]
             members = _group_members_android(conn, chat_id)
-            active_cnt_row = conn.execute(
-                f"""
-                SELECT COUNT(DISTINCT CASE WHEN m.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) END) AS active_cnt
-                FROM message m
-                LEFT JOIN jid j ON j._id = m.sender_jid_row_id
-                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
-                LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
-                WHERE {chat_pred} AND m.message_type != 7
-                  AND (m.from_me = 1 OR m.sender_jid_row_id IS NOT NULL)
-                """,
-                chat_params,
-            ).fetchone()
-            participation = {
-                "active_members": int(active_cnt_row["active_cnt"] or 0),
-                "total_members": len(members)
-                if members
-                else int(active_cnt_row["active_cnt"] or 0),
-            }
+            participation = _android_group_participation(
+                conn, chat_id, chat_pred, chat_params, members
+            )
             if _table_exists(conn, "message_quoted"):
                 rep_rows = conn.execute(
                     f"""
@@ -1394,14 +1653,22 @@ def query_chat_overview(
                 SELECT
                     CASE
                         WHEN m.ZISFROMME = 1 THEN 'You'
-                        ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
+                        ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), gm.ZMEMBERJID, m.ZFROMJID, 'Unknown')
                     END AS name,
                     COUNT(*) AS cnt
                 FROM ZWAMESSAGE m
-                LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
+                LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
+                LEFT JOIN _ios_contacts ic ON ic.jid = COALESCE(gm.ZMEMBERJID, CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END)
                 WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
-                  AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
-                GROUP BY CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE COALESCE(m.ZFROMJID, 'unknown') END
+                  AND (m.ZISFROMME = 1 OR m.ZGROUPMEMBER IS NOT NULL OR (m.ZFROMJID IS NOT NULL AND m.ZFROMJID NOT LIKE '%@g.us'))
+                GROUP BY CASE
+                    WHEN m.ZISFROMME = 1 THEN '__me__'
+                    ELSE COALESCE(
+                        NULLIF(ic.phone_number, ''),
+                        NULLIF(SUBSTR(COALESCE(gm.ZMEMBERJID, CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END), 1, INSTR(COALESCE(gm.ZMEMBERJID, CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END) || '@', '@') - 1), ''),
+                        COALESCE(gm.ZMEMBERJID, m.ZFROMJID, 'unknown')
+                    )
+                END
                 ORDER BY cnt DESC
                 LIMIT 15
                 """,
@@ -1418,21 +1685,7 @@ def query_chat_overview(
                 for r in top_rows
             ]
             members = _group_members_ios(conn, chat_id)
-            active_cnt_row = conn.execute(
-                f"""
-                SELECT COUNT(DISTINCT CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE m.ZFROMJID END) AS active_cnt
-                FROM ZWAMESSAGE m
-                WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
-                  AND (m.ZISFROMME = 1 OR m.ZFROMJID IS NOT NULL)
-                """,
-                chat_params,
-            ).fetchone()
-            participation = {
-                "active_members": int(active_cnt_row["active_cnt"] or 0),
-                "total_members": len(members)
-                if members
-                else int(active_cnt_row["active_cnt"] or 0),
-            }
+            participation = _ios_group_participation(conn, chat_id, chat_pred, chat_params, members)
             polls_row = conn.execute(
                 f"SELECT COUNT(*) AS cnt FROM ZWAMESSAGE m WHERE {chat_pred} AND m.ZMESSAGETYPE = 46",
                 chat_params,
