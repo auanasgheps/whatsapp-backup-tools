@@ -569,6 +569,7 @@
     "msgs_short": "msj.",
     "missing_word": "faltantes",
     "members_active_senders": "Miembros (remitentes activos)",
-    "include_communities": "Incluir comunidades"
+    "include_communities": "Incluir comunidades",
+    "expected_word": "esperado"
   }
 }

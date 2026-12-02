@@ -828,6 +828,7 @@ def query_global_storage(
         ).fetchall()
 
         missing_files = 0
+        archived_bytes: int | None = None
         has_arch_copies = (
             conn.execute(
                 "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
@@ -837,22 +838,30 @@ def query_global_storage(
         if has_arch_copies and "file_path" in mm_cols:
             m_row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS missing_files
+                SELECT
+                    COALESCE(SUM(CASE WHEN (
+                        mm.file_path IS NULL
+                        OR mm.file_path = ''
+                        OR NOT EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                        )
+                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN (
+                        mm.file_path IS NOT NULL
+                        AND mm.file_path != ''
+                        AND EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                        )
+                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM message m
                 JOIN chat c ON c._id = m.chat_row_id
                 LEFT JOIN message_media mm ON mm.message_row_id = m._id
                 WHERE {hidden_pred} AND {arch_pred}
                   AND m.message_type IN (1, 2, 3, 9, 13, 20)
-                  AND (
-                      mm.file_path IS NULL
-                      OR mm.file_path = ''
-                      OR NOT EXISTS (
-                          SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                      )
-                  )
                 """
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
+            archived_bytes = int(m_row["archived_bytes"] or 0)
     else:
         arch_pred = _ios_archived_predicate(conn, include_archived)
         cs_cols = _table_columns(conn, "ZWACHATSESSION")
@@ -927,6 +936,7 @@ def query_global_storage(
         ).fetchall()
 
         missing_files = 0
+        archived_bytes = None
         has_arch_copies = (
             conn.execute(
                 "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
@@ -936,23 +946,32 @@ def query_global_storage(
         if has_arch_copies and "ZMEDIALOCALPATH" in mi_cols:
             m_row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS missing_files
+                SELECT
+                    COALESCE(SUM(CASE WHEN (
+                        mi.ZMEDIALOCALPATH IS NULL
+                        OR mi.ZMEDIALOCALPATH = ''
+                        OR NOT EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac
+                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                        )
+                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN (
+                        mi.ZMEDIALOCALPATH IS NOT NULL
+                        AND mi.ZMEDIALOCALPATH != ''
+                        AND EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac
+                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                        )
+                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM ZWAMESSAGE m
                 JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
                 LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
                 WHERE {arch_pred}
                   AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
-                  AND (
-                      mi.ZMEDIALOCALPATH IS NULL
-                      OR mi.ZMEDIALOCALPATH = ''
-                      OR NOT EXISTS (
-                          SELECT 1 FROM arch.archive_copies ac
-                          WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
-                      )
-                  )
                 """
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
+            archived_bytes = int(m_row["archived_bytes"] or 0)
 
     dedup = {
         "logical_bytes": 0,
@@ -1032,6 +1051,8 @@ def query_global_storage(
         ],
         "dedup": dedup,
         "missing_files": missing_files,
+        "archived_bytes": archived_bytes,
+        "expected_bytes": sum(int(r["logical_bytes"] or 0) for r in type_rows),
     }
 
 
@@ -1500,6 +1521,8 @@ def query_chat_storage(
         if not row_ids or not _table_exists(conn, "message_media"):
             return {
                 "total_bytes": 0,
+                "expected_bytes": 0,
+                "archived_bytes": None,
                 "total_files": 0,
                 "missing_files": 0,
                 "by_media_type": [],
@@ -1519,6 +1542,7 @@ def query_chat_storage(
             chat_params,
         ).fetchall()
         missing_files = 0
+        archived_bytes: int | None = None
         has_arch_copies = (
             conn.execute(
                 "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
@@ -1528,21 +1552,29 @@ def query_chat_storage(
         if has_arch_copies and "file_path" in mm_cols:
             m_row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS missing_files
+                SELECT
+                    COALESCE(SUM(CASE WHEN (
+                        mm.file_path IS NULL
+                        OR mm.file_path = ''
+                        OR NOT EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                        )
+                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN (
+                        mm.file_path IS NOT NULL
+                        AND mm.file_path != ''
+                        AND EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
+                        )
+                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM message m
                 LEFT JOIN message_media mm ON mm.message_row_id = m._id
                 WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
-                  AND (
-                      mm.file_path IS NULL
-                      OR mm.file_path = ''
-                      OR NOT EXISTS (
-                          SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                      )
-                  )
                 """,
                 chat_params,
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
+            archived_bytes = int(m_row["archived_bytes"] or 0)
         top_contributors: list[dict[str, Any]] = []
         if chat_type == "group":
             sender_expr = _android_sender_name_expr()
@@ -1578,6 +1610,8 @@ def query_chat_storage(
         if not _table_exists(conn, "ZWAMEDIAITEM"):
             return {
                 "total_bytes": 0,
+                "expected_bytes": 0,
+                "archived_bytes": None,
                 "total_files": 0,
                 "missing_files": 0,
                 "by_media_type": [],
@@ -1597,6 +1631,7 @@ def query_chat_storage(
             chat_params,
         ).fetchall()
         missing_files = 0
+        archived_bytes = None
         has_arch_copies = (
             conn.execute(
                 "SELECT 1 FROM arch.sqlite_master WHERE type='table' AND name='archive_copies'"
@@ -1606,22 +1641,31 @@ def query_chat_storage(
         if has_arch_copies and "ZMEDIALOCALPATH" in mi_cols:
             m_row = conn.execute(
                 f"""
-                SELECT COUNT(*) AS missing_files
+                SELECT
+                    COALESCE(SUM(CASE WHEN (
+                        mi.ZMEDIALOCALPATH IS NULL
+                        OR mi.ZMEDIALOCALPATH = ''
+                        OR NOT EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac
+                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                        )
+                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN (
+                        mi.ZMEDIALOCALPATH IS NOT NULL
+                        AND mi.ZMEDIALOCALPATH != ''
+                        AND EXISTS (
+                            SELECT 1 FROM arch.archive_copies ac
+                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                        )
+                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM ZWAMESSAGE m
                 LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
                 WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
-                  AND (
-                      mi.ZMEDIALOCALPATH IS NULL
-                      OR mi.ZMEDIALOCALPATH = ''
-                      OR NOT EXISTS (
-                          SELECT 1 FROM arch.archive_copies ac
-                          WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
-                      )
-                  )
                 """,
                 chat_params,
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
+            archived_bytes = int(m_row["archived_bytes"] or 0)
         top_contributors = []
         if chat_type == "group":
             contrib_rows = conn.execute(
@@ -1656,6 +1700,8 @@ def query_chat_storage(
     total_files = sum(int(r["cnt"] or 0) for r in type_rows)
     return {
         "total_bytes": total_bytes,
+        "expected_bytes": total_bytes,
+        "archived_bytes": archived_bytes,
         "total_files": total_files,
         "missing_files": missing_files,
         "by_media_type": [

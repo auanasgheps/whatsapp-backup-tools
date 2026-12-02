@@ -569,6 +569,7 @@
     "msgs_short": "Nachr.",
     "missing_word": "fehlend",
     "members_active_senders": "Mitglieder (aktive Absender)",
-    "include_communities": "Communities einschließen"
+    "include_communities": "Communities einschließen",
+    "expected_word": "erwartet"
   }
 }

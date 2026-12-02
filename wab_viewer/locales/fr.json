@@ -569,6 +569,7 @@
     "msgs_short": "msgs",
     "missing_word": "manquants",
     "members_active_senders": "Membres (expéditeurs actifs)",
-    "include_communities": "Inclure les communautés"
+    "include_communities": "Inclure les communautés",
+    "expected_word": "attendu"
   }
 }

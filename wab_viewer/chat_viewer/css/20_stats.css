@@ -212,6 +212,13 @@
   line-height: 1.2;
 }
 
+.stats-kpi-of {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .stats-kpi-sub {
   font-size: 12px;
   color: var(--text-muted);
@@ -369,6 +376,10 @@
   height: 100%;
 }
 
+.stats-balance-them.has-divider {
+  border-left: 2px solid var(--stats-bar-divider);
+}
+
 /* Vertical column chart (yearly / monthly) */
 .stats-vchart-scroll {
   overflow-x: auto;
@@ -413,6 +424,10 @@
 .stats-vbar-dm {
   background: var(--accent);
   width: 100%;
+}
+
+.stats-vbar-dm.has-divider {
+  border-top: 2px solid var(--stats-bar-divider);
 }
 
 .stats-vlabel {
