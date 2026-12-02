@@ -570,6 +570,24 @@
     "missing_word": "missing",
     "members_active_senders": "Members (active senders)",
     "include_communities": "Include communities",
-    "expected_word": "expected"
+    "expected_word": "expected",
+    "dm_chats_label": "1:1 chats",
+    "avg_short": "avg",
+    "median_short": "median",
+    "voice_notes_title": "Voice Notes",
+    "sent_word": "sent",
+    "received_word": "received",
+    "avg_label": "Average",
+    "median_label": "Median",
+    "calls_and_deleted": "Calls & Deleted Messages",
+    "range_6m": "6M",
+    "range_1y": "1Y",
+    "range_2y": "2Y",
+    "range_5y": "5Y",
+    "range_all": "All",
+    "group_auto": "Auto",
+    "group_month": "Months",
+    "group_quarter": "Quarters",
+    "group_year": "Years"
   }
 }

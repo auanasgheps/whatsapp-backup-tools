@@ -570,6 +570,24 @@
     "missing_word": "mancanti",
     "members_active_senders": "Membri (mittenti attivi)",
     "include_communities": "Includi community",
-    "expected_word": "previsto"
+    "expected_word": "previsto",
+    "dm_chats_label": "chat 1:1",
+    "avg_short": "media",
+    "median_short": "mediana",
+    "voice_notes_title": "Messaggi vocali",
+    "sent_word": "inviati",
+    "received_word": "ricevuti",
+    "avg_label": "Media",
+    "median_label": "Mediana",
+    "calls_and_deleted": "Chiamate e Messaggi Eliminati",
+    "range_6m": "6M",
+    "range_1y": "1A",
+    "range_2y": "2A",
+    "range_5y": "5A",
+    "range_all": "Tutto",
+    "group_auto": "Auto",
+    "group_month": "Mesi",
+    "group_quarter": "Trimestri",
+    "group_year": "Anni"
   }
 }

@@ -169,6 +169,77 @@ class TestStatsRoutes:
             assert cht["total_bytes"] == 7048000
             assert cht["missing_files"] == 1
 
+    def test_chat_voice_duration_avg_and_median(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute("ALTER TABLE message_media ADD COLUMN media_duration INTEGER")
+        samples = [
+            (100, 1, None, 10),
+            (101, 1, None, 20),
+            (102, 1, None, 90),
+            (103, 0, 1, 30),
+            (104, 0, 1, 50),
+        ]
+        for idx, from_me, sender_id, dur in samples:
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+                "VALUES (?, 10, ?, ?, ?, NULL, 2)",
+                (idx, from_me, sender_id, 1700090000000 + idx * 1000),
+            )
+            wa_conn.execute(
+                "INSERT INTO message_media (message_row_id, file_path, file_size, media_duration) "
+                "VALUES (?, ?, 1024, ?)",
+                (idx, f"Media/WhatsApp Voice Notes/PTT-{idx}.opus", dur),
+            )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            ov = client.get("/api/chat-stats/10/overview?chat_type=contact").get_json()
+            assert ov["voice_duration_s"] == 200
+            assert ov["voice_avg_s"] == 40
+            assert ov["voice_median_s"] == 30
+            vb = ov["voice_breakdown"]
+            assert vb["you"] == {"count": 3, "total_s": 120, "avg_s": 40, "median_s": 20}
+            assert vb["them"] == {"count": 2, "total_s": 80, "avg_s": 40, "median_s": 40}
+
+    def test_chat_calls_avg_and_median_duration(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute(
+            "CREATE TABLE IF NOT EXISTS call_log "
+            "(_id INTEGER PRIMARY KEY, jid_row_id INTEGER, video_call INTEGER, duration INTEGER, call_result INTEGER)"
+        )
+        rows = [
+            (1, 1, 0, 60, 5),
+            (2, 1, 0, 120, 5),
+            (3, 1, 0, 300, 5),
+            (4, 1, 0, 0, 2),
+            (5, 1, 1, 180, 5),
+            (6, 1, 1, 420, 5),
+        ]
+        wa_conn.executemany(
+            "INSERT INTO call_log (_id, jid_row_id, video_call, duration, call_result) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            c = client.get("/api/chat-stats/10/overview?chat_type=contact").get_json()["calls"]
+            assert c["voice_count"] == 4
+            assert c["voice_duration_s"] == 480
+            assert c["voice_avg_s"] == 160
+            assert c["voice_median_s"] == 120
+            assert c["video_count"] == 2
+            assert c["video_duration_s"] == 600
+            assert c["video_avg_s"] == 300
+            assert c["video_median_s"] == 300
+
     def test_ios_stats_endpoints(self, tmp_path):
         wa_path = tmp_path / "ChatStorage.sqlite"
         archive_path = tmp_path / ".wa_media_archiver.db"

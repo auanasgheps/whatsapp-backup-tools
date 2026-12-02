@@ -65,6 +65,8 @@ CSS_MODULE_ORDER = [
     "18_phone_layout.css",
     "19_communities.css",
     "20_stats.css",
+    "21_stats_voice.css",
+    "22_stats_timeline.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

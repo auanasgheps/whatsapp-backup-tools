@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import statistics
 from datetime import datetime
 from typing import Any
 
@@ -114,6 +115,14 @@ def _count_words(text: str | None) -> int:
     return len(text.split())
 
 
+def _duration_summary(durs: list[int]) -> dict[str, int]:
+    return {
+        "duration_s": sum(durs),
+        "avg_s": round(sum(durs) / len(durs)) if durs else 0,
+        "median_s": round(statistics.median(durs)) if durs else 0,
+    }
+
+
 def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str, Any]:
     """Query global or per-chat call summary from CallHistory.sqlite if available."""
     empty = {
@@ -123,6 +132,12 @@ def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str,
         "video_count": 0,
         "total_duration_s": 0,
         "missed_count": 0,
+        "voice_duration_s": 0,
+        "voice_avg_s": 0,
+        "voice_median_s": 0,
+        "video_duration_s": 0,
+        "video_avg_s": 0,
+        "video_median_s": 0,
     }
     if not ctx.wa_db_path:
         return empty
@@ -162,6 +177,24 @@ def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str,
             """,
             params,
         ).fetchone()
+        voice_durs: list[int] = []
+        video_durs: list[int] = []
+        if (
+            chat_jids is not None
+            and int(row["total_duration_s"] or 0) > 0
+            and "ZTOTALDURATION" in cols
+        ):
+            dur_where = f"{where_sql} AND {dur_expr} > 0" if where_sql else f"WHERE {dur_expr} > 0"
+            for dr in c_conn.execute(
+                f"SELECT {vid_expr} AS is_vid, {dur_expr} AS dur FROM ZWAAGGREGATECALLEVENT {dur_where}",
+                params,
+            ).fetchall():
+                if int(dr["is_vid"] or 0) == 0:
+                    voice_durs.append(int(dr["dur"]))
+                else:
+                    video_durs.append(int(dr["dur"]))
+        vs = _duration_summary(voice_durs)
+        vds = _duration_summary(video_durs)
         return {
             "available": True,
             "total": int(row["total"] or 0),
@@ -169,6 +202,12 @@ def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str,
             "video_count": int(row["video_count"] or 0),
             "total_duration_s": int(row["total_duration_s"] or 0),
             "missed_count": int(row["missed_count"] or 0),
+            "voice_duration_s": vs["duration_s"],
+            "voice_avg_s": vs["avg_s"],
+            "voice_median_s": vs["median_s"],
+            "video_duration_s": vds["duration_s"],
+            "video_avg_s": vds["avg_s"],
+            "video_median_s": vds["median_s"],
         }
     except sqlite3.OperationalError:
         return empty
@@ -187,6 +226,12 @@ def _query_android_calls_summary(
         "video_count": 0,
         "total_duration_s": 0,
         "missed_count": 0,
+        "voice_duration_s": 0,
+        "voice_avg_s": 0,
+        "voice_median_s": 0,
+        "video_duration_s": 0,
+        "video_avg_s": 0,
+        "video_median_s": 0,
     }
     if not _table_exists(conn, "call_log"):
         return empty
@@ -221,6 +266,20 @@ def _query_android_calls_summary(
         """,
         params,
     ).fetchone()
+    voice_durs: list[int] = []
+    video_durs: list[int] = []
+    if chat_row_ids is not None and int(row["total_duration_s"] or 0) > 0 and "duration" in cols:
+        dur_where = f"{where_sql} AND {dur_expr} > 0" if where_sql else f"WHERE {dur_expr} > 0"
+        for dr in conn.execute(
+            f"SELECT {vid_expr} AS is_vid, {dur_expr} AS dur FROM call_log cl {dur_where}",
+            params,
+        ).fetchall():
+            if int(dr["is_vid"] or 0) == 0:
+                voice_durs.append(int(dr["dur"]))
+            else:
+                video_durs.append(int(dr["dur"]))
+    vs = _duration_summary(voice_durs)
+    vds = _duration_summary(video_durs)
     return {
         "available": True,
         "total": int(row["total"] or 0),
@@ -228,6 +287,12 @@ def _query_android_calls_summary(
         "video_count": int(row["video_count"] or 0),
         "total_duration_s": int(row["total_duration_s"] or 0),
         "missed_count": int(row["missed_count"] or 0),
+        "voice_duration_s": vs["duration_s"],
+        "voice_avg_s": vs["avg_s"],
+        "voice_median_s": vs["median_s"],
+        "video_duration_s": vds["duration_s"],
+        "video_avg_s": vds["avg_s"],
+        "video_median_s": vds["median_s"],
     }
 
 
@@ -1103,6 +1168,26 @@ def query_chat_overview(
 
         calls = _query_android_calls_summary(conn, row_ids)
 
+        voice_durs: list[int] = []
+        you_voice_durs: list[int] = []
+        them_voice_durs: list[int] = []
+        if "media_duration" in mm_cols and int(agg["voice_duration_s"] or 0) > 0:
+            for r in conn.execute(
+                f"""
+                SELECT m.from_me, mm.media_duration
+                FROM message m
+                JOIN message_media mm ON mm.message_row_id = m._id
+                WHERE {chat_pred} AND m.message_type = 2 AND mm.media_duration > 0
+                """,
+                chat_params,
+            ).fetchall():
+                dur = int(r[1])
+                voice_durs.append(dur)
+                if int(r[0] or 0) == 1:
+                    you_voice_durs.append(dur)
+                else:
+                    them_voice_durs.append(dur)
+
         balance = None
         most_active_users: list[dict[str, Any]] = []
         participation = None
@@ -1256,6 +1341,26 @@ def query_chat_overview(
         chat_jids = [jid_row["ZCONTACTJID"]] if jid_row and jid_row["ZCONTACTJID"] else []
         calls = _query_ios_calls_summary(ctx, chat_jids)
 
+        voice_durs = []
+        you_voice_durs = []
+        them_voice_durs = []
+        if "ZMOVIEDURATION" in mi_cols and int(agg["voice_duration_s"] or 0) > 0:
+            for r in conn.execute(
+                f"""
+                SELECT m.ZISFROMME, mi.ZMOVIEDURATION
+                FROM ZWAMESSAGE m
+                JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                WHERE {chat_pred} AND m.ZMESSAGETYPE = 3 AND mi.ZMOVIEDURATION > 0
+                """,
+                chat_params,
+            ).fetchall():
+                dur = int(r[1])
+                voice_durs.append(dur)
+                if int(r[0] or 0) == 1:
+                    you_voice_durs.append(dur)
+                else:
+                    them_voice_durs.append(dur)
+
         balance = None
         most_active_users = []
         participation = None
@@ -1383,6 +1488,23 @@ def query_chat_overview(
     revoked_in_db = int(agg["deleted_count"] or 0)
     deleted_total = max(revoked_in_db + non_revoked_preserved, preserved_count)
 
+    voice_avg_s = round(sum(voice_durs) / len(voice_durs)) if voice_durs else 0
+    voice_median_s = round(statistics.median(voice_durs)) if voice_durs else 0
+
+    def _voice_side(durs: list[int]) -> dict[str, int]:
+        return {
+            "count": len(durs),
+            "total_s": sum(durs),
+            "avg_s": round(sum(durs) / len(durs)) if durs else 0,
+            "median_s": round(statistics.median(durs)) if durs else 0,
+        }
+
+    voice_breakdown = (
+        {"you": _voice_side(you_voice_durs), "them": _voice_side(them_voice_durs)}
+        if chat_type == "contact" and voice_durs
+        else None
+    )
+
     return {
         "total_messages": int(agg["total_messages"] or 0),
         "active_days": int(agg["active_days"] or 0),
@@ -1391,6 +1513,9 @@ def query_chat_overview(
         "deleted_count": deleted_total,
         "preserved_count": preserved_count,
         "voice_duration_s": int(agg["voice_duration_s"] or 0),
+        "voice_avg_s": voice_avg_s,
+        "voice_median_s": voice_median_s,
+        "voice_breakdown": voice_breakdown,
         "media_mix": [
             {"media_type": r["media_type"], "count": int(r["cnt"] or 0)} for r in mix_rows
         ],

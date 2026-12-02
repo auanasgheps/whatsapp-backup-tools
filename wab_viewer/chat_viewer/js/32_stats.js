@@ -273,14 +273,14 @@
         if (gen !== _statsRequestGen) return;
         if (sub) {
           const span = _fmtDateRange(d.min_ts_ms, d.max_ts_ms);
-          sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label') + ` (${d.dm_chats.toLocaleString()} 1:1 • ${d.group_chats.toLocaleString()} ${t('stats.groups_label')})`;
+          sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label') + ` (${d.dm_chats.toLocaleString()} ${t('stats.dm_chats_label')} • ${d.group_chats.toLocaleString()} ${t('stats.groups_label')})`;
         }
         const kpis = body.querySelector('#gs-kpis');
         if (kpis) {
           const cards = kpis.querySelectorAll('.stats-card');
           const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
           const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
-          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% 1:1 • ${100 - dmPct}% ${esc(t('stats.group_tag'))}</div>`;
+          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${100 - dmPct}% ${esc(t('stats.groups_label'))}</div>`;
           mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
           cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
           _updateMediaCardSub();
@@ -316,7 +316,7 @@
                 return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()} (1:1: ${y.dm_count.toLocaleString()}, ${esc(t('stats.group_tag'))}: ${y.group_count.toLocaleString()})"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm${hasDivider ? ' has-divider' : ''}" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
               }).join('')}</div></div>`
             : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
-          yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>1:1</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
+          yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>${esc(t('stats.dm_chats_label'))}</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
         }
         _renderGlobalTopChatsCard();
         _renderGlobalLargestGroupsCard();
@@ -458,7 +458,8 @@
       <div class="stats-grid-2">
         <div id="cs-left-bottom" class="stats-card">${_cardSkeleton(isGroup ? t('stats.most_active_users') : t('stats.calls_summary'), 4)}</div>
         <div id="cs-right-bottom" class="stats-card">${_cardSkeleton(t('stats.media_mix'), 4)}</div>
-      </div>`;
+      </div>
+      ${isGroup ? '' : '<div id="cs-voice" class="stats-card" style="display:none"></div>'}`;
 
     const gen = ++_statsRequestGen;
     const chatIdEnc = encodeURIComponent(currentChat.id);
@@ -506,12 +507,18 @@
               _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.name)}`, u => `${u.count.toLocaleString()} (${u.pct}%)`, u => (u.count / maxU) * 100, false, null);
           } else {
             const c = d.calls || {};
+            const _callRow = (label, count, durS, avgS, medS) => {
+              const metaParts = [];
+              if (durS > 0) metaParts.push(_fmtDuration(durS));
+              if (avgS > 0 || medS > 0) metaParts.push(`${t('stats.avg_short')} ${_fmtDuration(avgS || 0)} • ${t('stats.median_short')} ${_fmtDuration(medS || 0)}`);
+              const metaHtml = metaParts.length ? ` <span class="stats-row-muted">(${esc(metaParts.join(' • '))})</span>` : '';
+              return `<div class="stats-row"><div class="stats-row-top"><span>${esc(label)}${metaHtml}</span><span class="stats-row-value">${(count || 0).toLocaleString()}</span></div></div>`;
+            };
             lbCard.innerHTML = `
-              <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.calls_and_voice'))}</h3></div>
+              <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.calls_and_deleted'))}</h3></div>
               <div class="stats-list">
-                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.voice_notes_dur'))}</span><span class="stats-row-value">${_fmtDuration(d.voice_duration_s || 0)}</span></div></div>
-                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.voice_calls'))}</span><span class="stats-row-value">${(c.voice_count || 0).toLocaleString()}</span></div></div>
-                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.video_calls'))}</span><span class="stats-row-value">${(c.video_count || 0).toLocaleString()}</span></div></div>
+                ${_callRow(t('stats.voice_calls'), c.voice_count, c.voice_duration_s, c.voice_avg_s, c.voice_median_s)}
+                ${_callRow(t('stats.video_calls'), c.video_count, c.video_duration_s, c.video_avg_s, c.video_median_s)}
                 <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.deleted_preserved'))}</span><span class="stats-row-value">${(d.deleted_count || 0).toLocaleString()} / ${(d.preserved_count || 0).toLocaleString()}</span></div></div>
               </div>`;
           }
@@ -522,6 +529,49 @@
           const maxM = mix.length ? Math.max(...mix.map(m => m.count)) || 1 : 1;
           rbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.media_mix'))}</h3></div>` +
             _renderRankedList(mix, m => esc(_fmtMediaLabel(m.media_type)), m => m.count.toLocaleString(), m => (m.count / maxM) * 100, true, null);
+        }
+        if (!isGroup && d.voice_breakdown) {
+          const vcCard = body.querySelector('#cs-voice');
+          const vb = d.voice_breakdown;
+          const you = vb.you || { count: 0, total_s: 0, avg_s: 0, median_s: 0 };
+          const them = vb.them || { count: 0, total_s: 0, avg_s: 0, median_s: 0 };
+          const totCnt = you.count + them.count;
+          if (vcCard && totCnt > 0) {
+            const themName = currentChat.display_name || '';
+            const youPct = Math.round((you.count / totCnt) * 100);
+            const hasDiv = youPct > 0 && youPct < 100;
+            const maxAvg = Math.max(you.avg_s, them.avg_s) || 1;
+            const maxMed = Math.max(you.median_s, them.median_s) || 1;
+            const cmpRow = (label, youVal, themVal, maxVal) => `
+              <div class="stats-voice-cmp-row">
+                <div class="stats-voice-cmp-label">${esc(label)}</div>
+                <div class="stats-voice-cmp-bars">
+                  <div class="stats-voice-cmp-line"><span class="stats-voice-cmp-who">${esc(t('common.you'))}</span><div class="stats-voice-cmp-track"><div class="stats-bar-fill" style="width:${Math.round((youVal / maxVal) * 100)}%"></div></div><span class="stats-voice-cmp-val">${_fmtDuration(youVal)}</span></div>
+                  <div class="stats-voice-cmp-line"><span class="stats-voice-cmp-who">${esc(themName)}</span><div class="stats-voice-cmp-track"><div class="stats-bar-fill is-alt" style="width:${Math.round((themVal / maxVal) * 100)}%"></div></div><span class="stats-voice-cmp-val">${_fmtDuration(themVal)}</span></div>
+                </div>
+              </div>`;
+            vcCard.style.display = 'flex';
+            vcCard.innerHTML = `
+              <div class="stats-card-header">
+                <h3 class="stats-card-title">${esc(t('stats.voice_notes_title'))}</h3>
+                <span class="stats-card-meta">${totCnt.toLocaleString()} • ${_fmtDuration(you.total_s + them.total_s)}</span>
+              </div>
+              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them${hasDiv ? ' has-divider' : ''}" style="width:${100 - youPct}%"></div></div>
+              <div class="stats-row-top"><span>${esc(t('common.you'))}: ${you.count.toLocaleString()} (${youPct}%)</span><span>${esc(themName)}: ${them.count.toLocaleString()} (${100 - youPct}%)</span></div>
+              <div class="stats-voice-cols">
+                <div class="stats-voice-side">
+                  <div class="stats-voice-side-hdr"><span class="stats-legend-swatch is-dm"></span><span>${esc(t('common.you'))}</span></div>
+                  <div class="stats-voice-side-count">${you.count.toLocaleString()} ${esc(t('stats.sent_word'))}</div>
+                  <div class="stats-voice-side-meta">${_fmtDuration(you.total_s)} • ${esc(t('stats.avg_short'))} ${_fmtDuration(you.avg_s)} • ${esc(t('stats.median_short'))} ${_fmtDuration(you.median_s)}</div>
+                </div>
+                <div class="stats-voice-side">
+                  <div class="stats-voice-side-hdr"><span class="stats-legend-swatch is-grp"></span><span>${esc(themName)}</span></div>
+                  <div class="stats-voice-side-count">${them.count.toLocaleString()} ${esc(t('stats.received_word'))}</div>
+                  <div class="stats-voice-side-meta">${_fmtDuration(them.total_s)} • ${esc(t('stats.avg_short'))} ${_fmtDuration(them.avg_s)} • ${esc(t('stats.median_short'))} ${_fmtDuration(them.median_s)}</div>
+                </div>
+              </div>
+              <div class="stats-voice-compare">${cmpRow(t('stats.avg_label'), you.avg_s, them.avg_s, maxAvg)}${cmpRow(t('stats.median_label'), you.median_s, them.median_s, maxMed)}</div>`;
+          }
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
@@ -553,13 +603,123 @@
         }
         const tlCard = body.querySelector('#cs-timeline');
         if (tlCard) {
-          const months = (d.monthly || []).slice(-18);
-          const maxM = months.length ? Math.max(...months.map(m => m.count)) || 1 : 1;
+          const rawMonths = d.monthly || [];
           const pkMeta = d.peak_day ? `${t('stats.peak_day')}: ${d.peak_day.date} (${d.peak_day.count})` : '';
-          const barsHtml = months.length
-            ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${months.map(m => `<div class="stats-vcol" title="${esc(m.month)}: ${m.count.toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-dm" style="height:${Math.round((m.count / maxM) * 105)}px"></div></div><span class="stats-vlabel">${esc(m.month.slice(2))}</span></div>`).join('')}</div></div>`
-            : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
-          tlCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_over_time'))}</h3><span class="stats-card-meta">${esc(pkMeta)}</span></div>${barsHtml}`;
+          if (!rawMonths.length) {
+            tlCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_over_time'))}</h3><span class="stats-card-meta">${esc(pkMeta)}</span></div><div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+          } else {
+            const countsMap = new Map(rawMonths.map(m => [m.month, Number(m.count || 0)]));
+            const firstYm = rawMonths[0].month;
+            const lastYm = rawMonths[rawMonths.length - 1].month;
+            const allMonths = [];
+            let [cy, cm] = firstYm.split('-').map(Number);
+            const [ey, em] = lastYm.split('-').map(Number);
+            while (cy < ey || (cy === ey && cm <= em)) {
+              const ym = `${cy}-${String(cm).padStart(2, '0')}`;
+              allMonths.push({ month: ym, count: countsMap.get(ym) || 0 });
+              cm += 1;
+              if (cm > 12) { cm = 1; cy += 1; }
+            }
+            const fmtMonthShort = new Intl.DateTimeFormat(undefined, { month: 'short', year: '2-digit' });
+            const fmtMonthLong = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+            let rangeKey = 'all';
+            let groupMode = 'auto';
+            let fromYm = firstYm;
+            let toYm = lastYm;
+
+            const _shiftYm = (ym, deltaMonths) => {
+              const [y, m] = ym.split('-').map(Number);
+              const total = y * 12 + (m - 1) + deltaMonths;
+              const ny = Math.floor(total / 12);
+              const nm = (total % 12) + 1;
+              return `${ny}-${String(nm).padStart(2, '0')}`;
+            };
+
+            const _renderTl = () => {
+              const slice = allMonths.filter(m => m.month >= fromYm && m.month <= toYm);
+              const effGroup = groupMode === 'auto'
+                ? (slice.length <= 24 ? 'month' : (slice.length <= 48 ? 'quarter' : 'year'))
+                : groupMode;
+              let buckets = [];
+              if (effGroup === 'month') {
+                buckets = slice.map(m => {
+                  const [y, mo] = m.month.split('-').map(Number);
+                  const dt = new Date(y, mo - 1, 1);
+                  return { label: fmtMonthShort.format(dt), title: fmtMonthLong.format(dt), count: m.count, wide: true };
+                });
+              } else if (effGroup === 'quarter') {
+                const qMap = new Map();
+                slice.forEach(m => {
+                  const [y, mo] = m.month.split('-').map(Number);
+                  const q = Math.floor((mo - 1) / 3) + 1;
+                  const k = `${y}-Q${q}`;
+                  if (!qMap.has(k)) qMap.set(k, { label: `Q${q} '${String(y).slice(2)}`, title: `Q${q} ${y}`, count: 0, wide: true });
+                  qMap.get(k).count += m.count;
+                });
+                buckets = Array.from(qMap.values());
+              } else {
+                const yMap = new Map();
+                slice.forEach(m => {
+                  const y = m.month.slice(0, 4);
+                  if (!yMap.has(y)) yMap.set(y, { label: y, title: y, count: 0, wide: false });
+                  yMap.get(y).count += m.count;
+                });
+                buckets = Array.from(yMap.values());
+              }
+              const maxB = buckets.length ? Math.max(...buckets.map(b => b.count)) || 1 : 1;
+              const barsHtml = buckets.length
+                ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${buckets.map(b => `<div class="stats-vcol${b.wide ? ' is-wide' : ''}" title="${esc(b.title)}: ${b.count.toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-dm" style="height:${Math.round((b.count / maxB) * 105)}px"></div></div><span class="stats-vlabel">${esc(b.label)}</span></div>`).join('')}</div></div>`
+                : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
+              const presets = [
+                { k: '6m', label: t('stats.range_6m'), minLen: 7 },
+                { k: '1y', label: t('stats.range_1y'), minLen: 13 },
+                { k: '2y', label: t('stats.range_2y'), minLen: 25 },
+                { k: '5y', label: t('stats.range_5y'), minLen: 61 },
+                { k: 'all', label: t('stats.range_all'), minLen: 0 },
+              ].filter(p => allMonths.length >= p.minLen);
+              const pillsHtml = presets.map(p => `<button type="button" class="stats-tl-pill${rangeKey === p.k ? ' active' : ''}" data-tl-range="${p.k}">${esc(p.label)}</button>`).join('');
+              tlCard.innerHTML = `
+                <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_over_time'))}</h3><span class="stats-card-meta">${esc(pkMeta)}</span></div>
+                <div class="stats-tl-controls">
+                  <div class="stats-tl-pills">${pillsHtml}</div>
+                  <div class="stats-tl-right">
+                    <input type="month" class="stats-tl-date" id="cs-tl-from" value="${esc(fromYm)}" min="${esc(firstYm)}" max="${esc(toYm)}" aria-label="From">
+                    <input type="month" class="stats-tl-date" id="cs-tl-to" value="${esc(toYm)}" min="${esc(fromYm)}" max="${esc(lastYm)}" aria-label="To">
+                    <select id="cs-tl-group" class="stats-select" aria-label="Group by">
+                      <option value="auto"${groupMode === 'auto' ? ' selected' : ''}>${esc(t('stats.group_auto'))}</option>
+                      <option value="month"${groupMode === 'month' ? ' selected' : ''}>${esc(t('stats.group_month'))}</option>
+                      <option value="quarter"${groupMode === 'quarter' ? ' selected' : ''}>${esc(t('stats.group_quarter'))}</option>
+                      <option value="year"${groupMode === 'year' ? ' selected' : ''}>${esc(t('stats.group_year'))}</option>
+                    </select>
+                  </div>
+                </div>${barsHtml}`;
+              tlCard.querySelectorAll('[data-tl-range]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                  rangeKey = btn.getAttribute('data-tl-range');
+                  toYm = lastYm;
+                  const backMap = { '6m': -5, '1y': -11, '2y': -23, '5y': -59 };
+                  if (rangeKey === 'all') {
+                    fromYm = firstYm;
+                  } else {
+                    const cand = _shiftYm(lastYm, backMap[rangeKey] || 0);
+                    fromYm = cand < firstYm ? firstYm : cand;
+                  }
+                  _renderTl();
+                });
+              });
+              tlCard.querySelector('#cs-tl-from')?.addEventListener('change', e => {
+                if (e.target.value) { fromYm = e.target.value; rangeKey = 'custom'; _renderTl(); }
+              });
+              tlCard.querySelector('#cs-tl-to')?.addEventListener('change', e => {
+                if (e.target.value) { toYm = e.target.value; rangeKey = 'custom'; _renderTl(); }
+              });
+              tlCard.querySelector('#cs-tl-group')?.addEventListener('change', e => {
+                groupMode = e.target.value;
+                _renderTl();
+              });
+            };
+            _renderTl();
+          }
         }
         const hmCard = body.querySelector('#cs-heatmap');
         if (hmCard) hmCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_heatmap'))}</h3></div>${_renderHeatmapHtml(d.heatmap)}`;

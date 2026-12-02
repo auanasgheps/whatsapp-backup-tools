@@ -570,6 +570,24 @@
     "missing_word": "fehlend",
     "members_active_senders": "Mitglieder (aktive Absender)",
     "include_communities": "Communities einschließen",
-    "expected_word": "erwartet"
+    "expected_word": "erwartet",
+    "dm_chats_label": "1:1-Chats",
+    "avg_short": "Ø",
+    "median_short": "Median",
+    "voice_notes_title": "Sprachnachrichten",
+    "sent_word": "gesendet",
+    "received_word": "empfangen",
+    "avg_label": "Durchschnitt",
+    "median_label": "Median",
+    "calls_and_deleted": "Anrufe & Gelöschte Nachrichten",
+    "range_6m": "6M",
+    "range_1y": "1J",
+    "range_2y": "2J",
+    "range_5y": "5J",
+    "range_all": "Alle",
+    "group_auto": "Auto",
+    "group_month": "Monate",
+    "group_quarter": "Quartale",
+    "group_year": "Jahre"
   }
 }

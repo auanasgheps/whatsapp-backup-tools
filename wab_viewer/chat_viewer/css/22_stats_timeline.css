@@ -1,0 +1,82 @@
+/* ---- activity over time stock-style controls ---- */
+
+.stats-tl-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats-tl-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.stats-tl-pills .stats-tl-pill {
+  background: var(--bg);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  margin: 0;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.stats-tl-pills .stats-tl-pill:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.stats-tl-pills .stats-tl-pill.active {
+  background: var(--accent);
+  color: var(--stats-bar-divider);
+  border-color: var(--accent);
+}
+
+.stats-tl-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stats-tl-right input.stats-tl-date {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1;
+  margin: 0;
+  width: auto;
+}
+
+.stats-tl-right select.stats-select {
+  height: 28px;
+  padding: 0 28px 0 10px;
+  font-size: 12px;
+  line-height: 1;
+  margin: 0;
+}
+
+.stats-tl-date:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.stats-vcol.is-wide {
+  flex: 1 0 38px;
+}

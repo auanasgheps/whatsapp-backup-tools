@@ -570,6 +570,24 @@
     "missing_word": "manquants",
     "members_active_senders": "Membres (expéditeurs actifs)",
     "include_communities": "Inclure les communautés",
-    "expected_word": "attendu"
+    "expected_word": "attendu",
+    "dm_chats_label": "discussions 1:1",
+    "avg_short": "moy.",
+    "median_short": "médiane",
+    "voice_notes_title": "Messages vocaux",
+    "sent_word": "envoyés",
+    "received_word": "reçus",
+    "avg_label": "Moyenne",
+    "median_label": "Médiane",
+    "calls_and_deleted": "Appels & Messages Supprimés",
+    "range_6m": "6M",
+    "range_1y": "1A",
+    "range_2y": "2A",
+    "range_5y": "5A",
+    "range_all": "Tout",
+    "group_auto": "Auto",
+    "group_month": "Mois",
+    "group_quarter": "Trimestres",
+    "group_year": "Ans"
   }
 }
