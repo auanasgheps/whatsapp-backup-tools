@@ -373,17 +373,13 @@
             : (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
           const hasArchived = typeof d.archived_bytes === 'number';
           const shownBytes = dd.unique_bytes || (hasArchived ? d.archived_bytes : expectedBytes);
-          const parts = [];
-          if (dd.saved_bytes > 0) {
-            parts.push(`${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}`);
-          } else {
-            parts.push(`${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`);
-          }
-          if (hasArchived && expectedBytes > 0) {
-            parts.push(`${_fmtBytes(d.archived_bytes)} / ${_fmtBytes(expectedBytes)} ${t('stats.expected_word')}`);
-          }
-          const subText = parts.join(' • ');
-          kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(shownBytes)}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
+          const valueHtml = (hasArchived && expectedBytes > 0)
+            ? `${_fmtBytes(shownBytes)} <span class="stats-kpi-of">/ ${_fmtBytes(expectedBytes)} ${esc(t('stats.expected_word'))}</span>`
+            : _fmtBytes(shownBytes);
+          const subText = dd.saved_bytes > 0
+            ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}`
+            : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`;
+          kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
         }
         if (typeof d.missing_files === 'number') {
           missingFiles = d.missing_files;
