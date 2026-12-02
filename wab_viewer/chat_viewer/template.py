@@ -276,6 +276,16 @@ HTML_TEMPLATE = (
               <input type="checkbox" id="global-stats-archived-toggle" checked>
               <span data-i18n="stats.include_archived">Include archived</span>
             </label>
+            <label class="stats-palette-control">
+              <span class="stats-palette-label" data-i18n="settings.stats_palette">Statistics colors</span>
+              <select id="global-stats-palette-select" class="stats-select stats-palette-select">
+                <option value="default" data-i18n="settings.palette_default">Default</option>
+                <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
+                <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
+                <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
+                <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
+              </select>
+            </label>
             <button id="global-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
           </div>
         </div>
@@ -292,7 +302,19 @@ HTML_TEMPLATE = (
               <div id="chat-stats-subtitle" class="stats-pane-subtitle"></div>
             </div>
           </div>
-          <button id="chat-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+          <div class="stats-pane-actions">
+            <label class="stats-palette-control">
+              <span class="stats-palette-label" data-i18n="settings.stats_palette">Statistics colors</span>
+              <select id="chat-stats-palette-select" class="stats-select stats-palette-select">
+                <option value="default" data-i18n="settings.palette_default">Default</option>
+                <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
+                <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
+                <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
+                <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
+              </select>
+            </label>
+            <button id="chat-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+          </div>
         </div>
         <div id="chat-stats-body" class="stats-pane-body"></div>
       </section>
@@ -412,6 +434,17 @@ HTML_TEMPLATE = (
           <button class="pref-btn" data-pref="font_size" data-value="small" data-i18n="settings.scale_small">Small</button>
           <button class="pref-btn" data-pref="font_size" data-value="medium" data-i18n="settings.scale_medium">Medium</button>
           <button class="pref-btn" data-pref="font_size" data-value="large" data-i18n="settings.scale_large">Large</button>
+        </div>
+      </div>
+      <div class="settings-section">
+        <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
+        <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
+        <div class="settings-row">
+          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="default"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_default">Default</span></button>
+          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="blue_orange"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_blue_orange">Blue &amp; Orange</span></button>
+          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="teal_magenta"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</span></button>
+          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="violet_gold"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_violet_gold">Violet &amp; Gold</span></button>
+          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="high_contrast"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_high_contrast">High Contrast</span></button>
         </div>
       </div>
       <div class="settings-section">

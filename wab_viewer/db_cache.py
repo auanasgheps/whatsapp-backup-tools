@@ -86,6 +86,7 @@ VALID_PREF_VALUES = {
     "date_format": {"DD/MM/YYYY", "MM/DD/YYYY", "YYYY/MM/DD"},
     "font_size": {"small", "medium", "large"},
     "language": {"auto", "en", "de", "fr", "it", "es"},
+    "stats_palette": {"default", "blue_orange", "teal_magenta", "violet_gold", "high_contrast"},
 }
 
 
