@@ -122,6 +122,10 @@
   cursor: pointer;
 }
 
+.stats-palette-control { display: inline-flex; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
+.stats-palette-label { font-size: 12px; color: var(--text-muted); white-space: nowrap; user-select: none; }
+.stats-palette-control select.stats-select { height: 28px; padding: 0 28px 0 10px; font-size: 12px; line-height: 1; margin: 0; box-shadow: none; }
+
 .stats-close-btn,
 .stats-chat-back-btn {
   display: inline-flex;
@@ -278,11 +282,11 @@
 }
 
 .stats-legend-swatch.is-dm {
-  background: var(--accent);
+  background: var(--stats-color-1);
 }
 
 .stats-legend-swatch.is-grp {
-  background: var(--bubble-action);
+  background: var(--stats-color-2);
 }
 
 /* Ranked lists & progress bars */
@@ -350,11 +354,11 @@
 .stats-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--stats-color-1);
 }
 
 .stats-bar-fill.is-alt {
-  background: var(--bubble-action);
+  background: var(--stats-color-2);
 }
 
 /* Segmented balance bar */
@@ -367,12 +371,12 @@
 }
 
 .stats-balance-you {
-  background: var(--accent);
+  background: var(--stats-color-1);
   height: 100%;
 }
 
 .stats-balance-them {
-  background: var(--bubble-action);
+  background: var(--stats-color-2);
   height: 100%;
 }
 
@@ -417,12 +421,12 @@
 }
 
 .stats-vbar-grp {
-  background: var(--bubble-action);
+  background: var(--stats-color-2);
   width: 100%;
 }
 
 .stats-vbar-dm {
-  background: var(--accent);
+  background: var(--stats-color-1);
   width: 100%;
 }
 
@@ -477,7 +481,7 @@
 .stats-hm-cell {
   height: 14px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--stats-color-1);
 }
 
 .stats-hm-axis {

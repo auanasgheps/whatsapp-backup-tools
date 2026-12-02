@@ -65,6 +65,19 @@
     });
   });
 
+  document.querySelectorAll('.stats-palette-select').forEach(sel => {
+    sel.addEventListener('change', () => {
+      const prefVal = sel.value || 'default';
+      prefs.stats_palette = prefVal;
+      applyPrefs();
+      fetch(API + '/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: 'stats_palette', value: prefVal })
+      });
+    });
+  });
+
   const langSelect = document.getElementById('pref-language');
   if (langSelect) {
     langSelect.addEventListener('change', async () => {
