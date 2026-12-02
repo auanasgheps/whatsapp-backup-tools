@@ -312,7 +312,8 @@
             ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${yrs.map(y => {
                 const dmH = Math.round((y.dm_count / maxY) * 105);
                 const grpH = Math.round((y.group_count / maxY) * 105);
-                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()} (1:1: ${y.dm_count.toLocaleString()}, ${esc(t('stats.group_tag'))}: ${y.group_count.toLocaleString()})"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
+                const hasDivider = grpH > 0 && dmH > 0;
+                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()} (1:1: ${y.dm_count.toLocaleString()}, ${esc(t('stats.group_tag'))}: ${y.group_count.toLocaleString()})"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm${hasDivider ? ' has-divider' : ''}" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
               }).join('')}</div></div>`
             : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
           yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>1:1</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
@@ -367,8 +368,21 @@
         const kpis = body.querySelector('#gs-kpis');
         if (kpis && kpis.children[1]) {
           const dd = d.dedup || {};
-          const shownBytes = dd.unique_bytes || (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
-          const subText = dd.saved_bytes > 0 ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}` : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`;
+          const expectedBytes = typeof d.expected_bytes === 'number'
+            ? d.expected_bytes
+            : (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
+          const hasArchived = typeof d.archived_bytes === 'number';
+          const shownBytes = dd.unique_bytes || (hasArchived ? d.archived_bytes : expectedBytes);
+          const parts = [];
+          if (dd.saved_bytes > 0) {
+            parts.push(`${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}`);
+          } else {
+            parts.push(`${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`);
+          }
+          if (hasArchived && expectedBytes > 0) {
+            parts.push(`${_fmtBytes(d.archived_bytes)} / ${_fmtBytes(expectedBytes)} ${t('stats.expected_word')}`);
+          }
+          const subText = parts.join(' • ');
           kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(shownBytes)}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
         }
         if (typeof d.missing_files === 'number') {
@@ -480,9 +494,10 @@
           const b = d.balance;
           const youPct = Math.round((b.you_count / ((b.you_count + b.them_count) || 1)) * 100);
           if (bCard) {
+            const hasDivider = youPct > 0 && youPct < 100;
             bCard.innerHTML = `
               <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.conversation_balance'))}</h3><span id="cs-starters-meta" class="stats-card-meta"></span></div>
-              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them" style="width:${100 - youPct}%"></div></div>
+              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them${hasDivider ? ' has-divider' : ''}" style="width:${100 - youPct}%"></div></div>
               <div class="stats-row-top"><span>${esc(t('common.you'))}: ${b.you_count.toLocaleString()} (${youPct}%) • ${b.you_avg_words} ${esc(t('stats.words_per_msg'))}</span><span>${esc(currentChat.display_name || '')}: ${b.them_count.toLocaleString()} (${100 - youPct}%) • ${b.them_avg_words} ${esc(t('stats.words_per_msg'))}</span></div>`;
           }
         }
@@ -566,8 +581,13 @@
         if (gen !== _statsRequestGen) return;
         const kpis = body.querySelector('#cs-kpis');
         if (kpis && kpis.children[2]) {
+          const expectedBytes = typeof d.expected_bytes === 'number' ? d.expected_bytes : (d.total_bytes || 0);
+          const hasArchived = typeof d.archived_bytes === 'number' && expectedBytes > 0;
+          const valueHtml = hasArchived
+            ? `${_fmtBytes(d.archived_bytes)} <span class="stats-kpi-of">/ ${_fmtBytes(expectedBytes)}</span>`
+            : _fmtBytes(expectedBytes);
           const missingPart = typeof d.missing_files === 'number' ? ` • ${d.missing_files.toLocaleString()} ${esc(t('stats.missing_word'))}` : '';
-          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${_fmtBytes(d.total_bytes)}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}${missingPart}</div>`;
+          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}${missingPart}</div>`;
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;

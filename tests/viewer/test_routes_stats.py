@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sqlite3
+
 from tests.conftest import make_android_db, make_archive_db, make_ios_db, seed_android_db
 from wab_viewer import main as viewer
 
@@ -91,6 +93,8 @@ class TestStatsRoutes:
             assert len(stg["heaviest_files"]) == 1
             assert stg["heaviest_files"][0]["filename"] == "IMG-001.jpg"
             assert stg["missing_files"] >= 1
+            assert stg["expected_bytes"] == 2048000
+            assert stg["archived_bytes"] == 0
 
         # Verify stats_cache persisted in .wa_viewer.db
         ctx = app.extensions["viewer"]
@@ -125,8 +129,45 @@ class TestStatsRoutes:
 
             grp_stg = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
             assert grp_stg["total_bytes"] == 2048000
+            assert grp_stg["expected_bytes"] == 2048000
+            assert grp_stg["archived_bytes"] == 0
             assert grp_stg["total_files"] == 1
             assert grp_stg["missing_files"] == 1
+
+    def test_storage_archived_vs_expected_bytes(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        archive_conn = sqlite3.connect(str(tmp_path / ".wa_media_archiver.db"))
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (12, 20, 1, NULL, 1700086600000, NULL, 3)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, file_size, media_name) "
+            "VALUES (12, 'Media/WhatsApp Video/VID-001.mp4', 5000000, 'VID-001.mp4')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) "
+            "VALUES ('Media/WhatsApp Video/VID-001.mp4', 'Groups/Baking Club/VID-001.mp4')"
+        )
+        wa_conn.commit()
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            glb = client.get("/api/global-stats/storage").get_json()
+            assert glb["archived_bytes"] == 5000000
+            assert glb["expected_bytes"] == 7048000
+            assert glb["missing_files"] >= 1
+
+            cht = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
+            assert cht["archived_bytes"] == 5000000
+            assert cht["expected_bytes"] == 7048000
+            assert cht["total_bytes"] == 7048000
+            assert cht["missing_files"] == 1
 
     def test_ios_stats_endpoints(self, tmp_path):
         wa_path = tmp_path / "ChatStorage.sqlite"

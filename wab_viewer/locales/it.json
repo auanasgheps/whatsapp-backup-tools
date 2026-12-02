@@ -569,6 +569,7 @@
     "msgs_short": "msg",
     "missing_word": "mancanti",
     "members_active_senders": "Membri (mittenti attivi)",
-    "include_communities": "Includi community"
+    "include_communities": "Includi community",
+    "expected_word": "previsto"
   }
 }
