@@ -50,19 +50,21 @@
 .stats-pane {
   display: none;
   flex-direction: column;
-  height: 100%;
-  width: 100%;
+  position: absolute;
+  inset: 0;
+  margin: 0;
   min-width: 0;
   background: var(--bg);
   overflow: hidden;
-  z-index: 6;
+  z-index: 16;
 }
 
 .stats-pane-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 8px 16px;
   min-height: 56px;
   background: var(--surface);
@@ -70,12 +72,8 @@
   flex-shrink: 0;
 }
 
-.stats-pane-header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
+.stats-pane-header-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 260px; }
+.stats-pane-header-left > div { min-width: 0; flex: 1; }
 
 .stats-pane-title {
   margin: 0;
@@ -95,12 +93,7 @@
   text-overflow: ellipsis;
 }
 
-.stats-pane-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
+.stats-pane-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; flex: 0 1 auto; margin-left: auto; max-width: 100%; }
 
 .stats-toggle-label {
   display: inline-flex;
@@ -108,6 +101,7 @@
   gap: 6px;
   font-size: 12px;
   color: var(--text-muted);
+  white-space: nowrap;
   cursor: pointer;
   margin: 0;
   user-select: none;
@@ -546,9 +540,9 @@
     display: none;
   }
 
-  .stats-pane-header {
-    padding: 10px 12px;
-  }
+  .stats-pane-header { padding: 10px 12px; }
+  .stats-pane-subtitle { white-space: normal; }
+  .stats-pane-actions { width: 100%; justify-content: space-between; margin-left: 0; }
 
   .stats-pane-body {
     padding: 12px 12px 24px;

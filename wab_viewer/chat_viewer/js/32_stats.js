@@ -306,8 +306,13 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        if (sub) sub.textContent = '';
         const kpis = body.querySelector('#gs-kpis');
-        if (kpis) _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+        if (kpis) {
+          _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+          _setCardError(kpis.children[2], t('stats.media_files'), loadOverview);
+          _setCardError(kpis.children[3], t('stats.total_calls'), loadOverview);
+        }
       }
     };
 
@@ -338,6 +343,8 @@
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         _setCardError(body.querySelector('#gs-yearly'), t('stats.yearly_volume'), loadActivity);
+        _setCardError(body.querySelector('#gs-top-chats'), t('stats.top_chats'), loadActivity);
+        _setCardError(body.querySelector('#gs-largest-groups'), t('stats.largest_groups'), loadActivity);
       }
     };
 
@@ -366,6 +373,7 @@
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         _setCardError(body.querySelector('#gs-group-users'), t('stats.most_active_group_users'), loadUsers);
+        _setCardError(body.querySelector('#gs-top-contacts'), t('stats.most_active_contacts'), loadUsers);
       }
     };
 
@@ -432,7 +440,10 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#gs-kpis');
+        if (kpis && kpis.children[1]) _setCardError(kpis.children[1], t('stats.unique_storage'), loadStorage);
         _setCardError(body.querySelector('#gs-media-types'), t('stats.storage_by_type'), loadStorage);
+        _setCardError(body.querySelector('#gs-heaviest-files'), t('stats.heaviest_files'), loadStorage);
       }
     };
 
