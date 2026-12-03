@@ -377,6 +377,11 @@ def test_contacts_totals_exclude_hidden_service_only_and_duplicate_lids_android(
         "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
         ("15550100006", "Alice (0015550100006)", "Alice"),
     )
+    # Redundant local-format alias (without country code) alongside E.164 entry -> collapsed
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("5550100006", "Alice (005550100006)", "Alice"),
+    )
     arch_conn.execute(
         "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
         ("15550100004", "Unknown (0015550100004)", ""),

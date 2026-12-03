@@ -70,21 +70,25 @@
     return parts.join(' ');
   }
 
-  function formatPhoneNumber(num) {
+  function formatPhoneNumber(num, isE164) {
     if (!num) return '';
     const clean = String(num).trim();
     if (!clean) return '';
     if (clean === '0') return t('common.whatsapp');
     let digits = clean.replace(/\D/g, '');
     if (!digits) return clean;
+    const hasPrefix = clean.startsWith('+') || (digits.startsWith('00') && digits.length > 4);
     if (digits.startsWith('00') && digits.length > 4) {
       digits = digits.slice(2);
     }
     if (digits.length === 11 && digits.startsWith('1')) {
       return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
     }
-    if (!clean.startsWith('+') && digits.length === 10) {
-      return `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    if (isE164 === false && !hasPrefix && digits.length <= 10) {
+      return _groupPhoneDigits(digits);
+    }
+    if (!hasPrefix && digits.length <= 10) {
+      return _groupPhoneDigits(digits);
     }
     if (digits.length >= 7 && digits.length <= 15) {
       let ccLen = 0;
@@ -101,7 +105,7 @@
         return `+${cc} ${_groupPhoneDigits(rest)}`;
       }
     }
-    return `+${digits}`;
+    return hasPrefix || isE164 ? `+${digits}` : _groupPhoneDigits(digits);
   }
 
   function fmtTime(ts) {

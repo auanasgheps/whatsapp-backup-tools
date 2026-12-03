@@ -338,6 +338,14 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             continue
 
         chat_info = chat_counts.get(canonical)
+        has_chat = chat_info is not None
+        is_e164 = (
+            has_chat
+            or canonical in ios_ab_names
+            or raw_num.startswith("+")
+            or raw_num.startswith("00")
+            or len(canonical) >= 11
+        )
         contacts_by_num[canonical] = {
             "number": canonical,
             "db_number": raw_num,
@@ -345,7 +353,8 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             "folder": folder if folder else None,
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(folder, 0) if folder else 0,
-            "has_1on1_chat": chat_info is not None,
+            "has_1on1_chat": has_chat,
+            "is_e164": is_e164,
             "chat_id": chat_info[0] if chat_info is not None else canonical,
             "message_count": chat_info[1] if chat_info is not None else 0,
             "is_user_locked": is_locked,
@@ -371,11 +380,45 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(default_folder, 0) if has_folder else 0,
             "has_1on1_chat": True,
+            "is_e164": True,
             "chat_id": chat_id,
             "message_count": msg_count,
             "is_user_locked": False,
             "updated_at": None,
         }
+
+    # Collapse redundant local-format aliases (e.g. Android data1 '3913682724' alongside E.164 '393913682724')
+    named_e164_by_name: dict[str, list[str]] = {}
+    for c in contacts_by_num.values():
+        if c["display_name"]:
+            named_e164_by_name.setdefault(c["display_name"].lower(), []).append(c["number"])
+
+    redundant_locals: list[str] = []
+    for num, c in contacts_by_num.items():
+        if (
+            c["has_1on1_chat"]
+            or c["has_folder_on_disk"]
+            or c["is_user_locked"]
+            or not c["display_name"]
+        ):
+            continue
+        if len(num) == 11 and num.startswith("1"):
+            continue
+        core = num.lstrip("0")
+        if len(core) < 6:
+            continue
+        siblings = named_e164_by_name.get(c["display_name"].lower(), [])
+        for sib in siblings:
+            if (
+                sib != num
+                and len(sib) > len(core)
+                and len(sib) - len(core) <= 3
+                and sib.endswith(core)
+            ):
+                redundant_locals.append(num)
+                break
+    for num in redundant_locals:
+        contacts_by_num.pop(num, None)
 
     items = list(contacts_by_num.values())
     items.sort(
