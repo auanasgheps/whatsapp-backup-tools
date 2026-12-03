@@ -5,10 +5,14 @@
       flex-direction: column;
       overflow: hidden;
       position: relative;
+    }
+    #chat-pane,
+    #chat-loading {
       background-color: var(--chat-bg-color, var(--bg));
       background-image: var(--chat-bg-grad, none);
     }
-    #chat-pane::before {
+    #chat-pane::before,
+    #chat-loading::before {
       content: '';
       position: absolute;
       inset: 0;

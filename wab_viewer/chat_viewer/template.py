@@ -409,95 +409,116 @@ HTML_TEMPLATE = (
       <button id="settings-close">&#10005;</button>
     </div>
     <div id="settings-body">
-      <div id="settings-app-info">
-        <img id="settings-app-logo" src="{{ base_path }}/static/favicon.svg" alt="" width="52" height="52">
-        <div id="settings-app-details">
-          <h2 id="settings-app-name" data-i18n="app.title">WhatsApp Backup Viewer</h2>
-          <p id="settings-app-subtitle" data-i18n="app.subtitle_tools">from WhatsApp Backup Tools</p>
-          <div id="settings-app-links">
-            <a id="settings-repo-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" data-i18n="app.repository">Repository</a>
-            <span id="settings-version">v{{ version }}</span>
-          </div>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.language">Language</div>
-        <div class="settings-hint" data-i18n="settings.language_hint">Auto detects your browser language</div>
-        <div class="settings-row">
-          <select id="pref-language" class="pref-select" data-pref="language" aria-label="Language" data-i18n-aria="settings.language">
-            <option value="auto" data-i18n="settings.language_auto">Auto (Browser)</option>
-            <option value="en">English</option>
-            <option value="de">Deutsch</option>
-            <option value="fr">Français</option>
-            <option value="it">Italiano</option>
-            <option value="es">Español</option>
-          </select>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.theme">Theme</div>
-        <div class="settings-row">
-          <button class="pref-btn" data-pref="theme" data-value="dark" data-i18n="settings.theme_dark">Dark</button>
-          <button class="pref-btn" data-pref="theme" data-value="light" data-i18n="settings.theme_light">Light</button>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.chat_bg">Chat background</div>
-        <div class="settings-hint" data-i18n="settings.chat_bg_hint">Pattern and tint behind chat messages</div>
-        <div class="settings-row">
-          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="tinted"><span class="chat-bg-swatch swatch-tinted" aria-hidden="true"></span><span data-i18n="settings.chat_bg_tinted">Teal / Sand</span></button>
-          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="doodles"><span class="chat-bg-swatch swatch-doodles" aria-hidden="true"></span><span data-i18n="settings.chat_bg_doodles">Doodles</span></button>
-          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="geometric"><span class="chat-bg-swatch swatch-geometric" aria-hidden="true"></span><span data-i18n="settings.chat_bg_geometric">Geometric</span></button>
-          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="botanical"><span class="chat-bg-swatch swatch-botanical" aria-hidden="true"></span><span data-i18n="settings.chat_bg_botanical">Botanical</span></button>
-          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="solid"><span class="chat-bg-swatch swatch-solid" aria-hidden="true"></span><span data-i18n="settings.chat_bg_solid">Solid</span></button>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.date_format">Date format</div>
-        <div class="settings-row">
-          <button class="pref-btn" data-pref="date_format" data-value="DD/MM/YYYY">DD/MM/YYYY &nbsp;<em>25/07/2026</em></button>
-          <button class="pref-btn" data-pref="date_format" data-value="MM/DD/YYYY">MM/DD/YYYY &nbsp;<em>07/25/2026</em></button>
-          <button class="pref-btn" data-pref="date_format" data-value="YYYY/MM/DD">YYYY/MM/DD &nbsp;<em>2026/07/25</em></button>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.display_scale">Display scale</div>
-        <div class="settings-hint" data-i18n="settings.display_scale_hint">Scales text, sidebar, and media</div>
-        <div class="settings-row">
-          <button class="pref-btn" data-pref="font_size" data-value="small" data-i18n="settings.scale_small">Small</button>
-          <button class="pref-btn" data-pref="font_size" data-value="medium" data-i18n="settings.scale_medium">Medium</button>
-          <button class="pref-btn" data-pref="font_size" data-value="large" data-i18n="settings.scale_large">Large</button>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
-        <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
-        <div class="settings-row stats-palette-settings-row">
-          <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
-          <select id="pref-stats-palette" class="pref-select stats-palette-select" data-pref="stats_palette" aria-label="Statistics colors" data-i18n-aria="settings.stats_palette">
-            <option value="default" data-i18n="settings.palette_default">Default</option>
-            <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
-            <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
-            <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
-            <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
-          </select>
-        </div>
-      </div>
-      <div class="settings-section">
-        <div class="settings-label" data-i18n="settings.database">Database</div>
-        <div class="settings-row" style="flex-direction:column;gap:8px;align-items:flex-start">
-          <button id="optimize-db-btn" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
-          <div id="optimize-db-status" class="index-progress-label" style="display:none"></div>
-          <button id="index-all-btn" class="pref-btn" data-i18n="settings.index_all">Index all chats for search</button>
-          <div id="index-all-progress" style="display:none;width:100%">
-            <div class="index-progress-bar-wrap">
-              <div id="index-progress-bar" class="index-progress-bar"></div>
+      <div class="settings-grid">
+        <div class="settings-col">
+          <div class="settings-group">
+            <div class="settings-group-title" data-i18n="settings.group_appearance">Appearance</div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.theme">Theme</div>
+              <div class="settings-row">
+                <button class="pref-btn" data-pref="theme" data-value="dark" data-i18n="settings.theme_dark">Dark</button>
+                <button class="pref-btn" data-pref="theme" data-value="light" data-i18n="settings.theme_light">Light</button>
+              </div>
             </div>
-            <div id="index-progress-label" class="index-progress-label"></div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.chat_bg">Chat background</div>
+              <div class="settings-hint" data-i18n="settings.chat_bg_hint">Pattern and tint behind chat messages</div>
+              <div class="settings-row">
+                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="tinted"><span class="chat-bg-swatch swatch-tinted" aria-hidden="true"></span><span data-i18n="settings.chat_bg_tinted">Teal / Sand</span></button>
+                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="doodles"><span class="chat-bg-swatch swatch-doodles" aria-hidden="true"></span><span data-i18n="settings.chat_bg_doodles">Doodles</span></button>
+                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="geometric"><span class="chat-bg-swatch swatch-geometric" aria-hidden="true"></span><span data-i18n="settings.chat_bg_geometric">Geometric</span></button>
+                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="botanical"><span class="chat-bg-swatch swatch-botanical" aria-hidden="true"></span><span data-i18n="settings.chat_bg_botanical">Botanical</span></button>
+                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="solid"><span class="chat-bg-swatch swatch-solid" aria-hidden="true"></span><span data-i18n="settings.chat_bg_solid">Solid</span></button>
+              </div>
+            </div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.display_scale">Display scale</div>
+              <div class="settings-hint" data-i18n="settings.display_scale_hint">Scales text, sidebar, and media</div>
+              <div class="settings-row">
+                <button class="pref-btn" data-pref="font_size" data-value="small" data-i18n="settings.scale_small">Small</button>
+                <button class="pref-btn" data-pref="font_size" data-value="medium" data-i18n="settings.scale_medium">Medium</button>
+                <button class="pref-btn" data-pref="font_size" data-value="large" data-i18n="settings.scale_large">Large</button>
+              </div>
+            </div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
+              <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
+              <div class="settings-row stats-palette-settings-row">
+                <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
+                <select id="pref-stats-palette" class="pref-select stats-palette-select" data-pref="stats_palette" aria-label="Statistics colors" data-i18n-aria="settings.stats_palette">
+                  <option value="default" data-i18n="settings.palette_default">Default</option>
+                  <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
+                  <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
+                  <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
+                  <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
+                </select>
+              </div>
+            </div>
           </div>
-          <button id="clear-index-btn" class="pref-btn" data-i18n="settings.clear_index">Clear search index</button>
+        </div>
+        <div class="settings-col">
+          <div class="settings-group">
+            <div class="settings-group-title" data-i18n="settings.group_regional">Language &amp; Format</div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.language">Language</div>
+              <div class="settings-hint" data-i18n="settings.language_hint">Auto detects your browser language</div>
+              <div class="settings-row">
+                <select id="pref-language" class="pref-select" data-pref="language" aria-label="Language" data-i18n-aria="settings.language">
+                  <option value="auto" data-i18n="settings.language_auto">Auto (Browser)</option>
+                  <option value="en">English</option>
+                  <option value="de">Deutsch</option>
+                  <option value="fr">Français</option>
+                  <option value="it">Italiano</option>
+                  <option value="es">Español</option>
+                </select>
+              </div>
+            </div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.date_format">Date format</div>
+              <div class="settings-row">
+                <button class="pref-btn" data-pref="date_format" data-value="DD/MM/YYYY">DD/MM/YYYY &nbsp;<em>25/07/2026</em></button>
+                <button class="pref-btn" data-pref="date_format" data-value="MM/DD/YYYY">MM/DD/YYYY &nbsp;<em>07/25/2026</em></button>
+                <button class="pref-btn" data-pref="date_format" data-value="YYYY/MM/DD">YYYY/MM/DD &nbsp;<em>2026/07/25</em></button>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="settings-group-title" data-i18n="settings.group_database">Search &amp; Database</div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.search_index">Full-text search index</div>
+              <div class="settings-hint" data-i18n="settings.search_index_hint">Pre-index all chats or reset cached index</div>
+              <div class="settings-row">
+                <button id="index-all-btn" class="pref-btn" data-i18n="settings.index_all">Index all chats for search</button>
+                <button id="clear-index-btn" class="pref-btn pref-btn-danger" data-i18n="settings.clear_index">Clear search index</button>
+              </div>
+              <div id="index-all-progress" style="display:none;width:100%;margin-top:8px">
+                <div class="index-progress-bar-wrap">
+                  <div id="index-progress-bar" class="index-progress-bar"></div>
+                </div>
+                <div id="index-progress-label" class="index-progress-label"></div>
+              </div>
+            </div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="settings.storage">Storage maintenance</div>
+              <div class="settings-row" style="flex-direction:column;gap:8px;align-items:flex-start">
+                <button id="optimize-db-btn" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
+                <div id="optimize-db-status" class="index-progress-label" style="display:none"></div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+    </div>
+    <div id="settings-footer">
+      <div id="settings-app-info">
+        <img id="settings-app-logo" src="{{ base_path }}/static/favicon.svg" alt="" width="24" height="24">
+        <span id="settings-app-name" data-i18n="app.title">WhatsApp Backup Viewer</span>
+        <span class="settings-footer-sep" aria-hidden="true">-</span>
+        <span id="settings-app-subtitle" data-i18n="app.subtitle_tools">from WhatsApp Backup Tools</span>
+        <span class="settings-footer-sep" aria-hidden="true">-</span>
+        <span id="settings-version">v{{ version }}</span>
+      </div>
+      <a id="settings-repo-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" data-i18n="app.repository">Info &amp; Repository</a>
     </div>
   </div>
 </div>
