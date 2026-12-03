@@ -26,6 +26,17 @@
     return fmt.format(new Date(minMs)) + ' – ' + fmt.format(new Date(maxMs));
   }
 
+  function _fmtShortDate(tsMs) {
+    if (!tsMs) return '';
+    return new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(tsMs));
+  }
+
+  function _infoTip(text, align) {
+    if (!text) return '';
+    const alignAttr = align ? ` data-tip-align="${esc(align)}"` : '';
+    return `<span class="stats-info-wrap"${alignAttr}><button type="button" class="stats-info-btn" aria-label="${esc(text)}">i</button><span class="stats-info-tooltip" role="tooltip">${esc(text)}</span></span>`;
+  }
+
   function _fmtMediaLabel(type) {
     const map = {
       text: t('stats.type_text'), image: t('stats.type_image'), video: t('stats.type_video'),
@@ -183,9 +194,12 @@
       false,
       r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
     );
+    const topTip = metric === 'span'
+      ? t('stats.tip_top_chats_span')
+      : (metric === 'storage' ? t('stats.tip_top_chats_storage') : t('stats.tip_top_chats_msgs'));
     card.innerHTML = `
       <div class="stats-card-header">
-        <h3 class="stats-card-title">${esc(t('stats.top_chats'))}</h3>
+        <div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.top_chats'))}</h3>${_infoTip(topTip, 'left')}</div>
         <select id="gs-chat-metric-select" class="stats-select" aria-label="${esc(t('stats.top_chats'))}">
           <option value="messages"${metric === 'messages' ? ' selected' : ''}>${esc(t('stats.metric_messages'))}</option>
           <option value="storage"${metric === 'storage' ? ' selected' : ''}>${esc(t('stats.metric_storage'))}</option>
@@ -208,7 +222,7 @@
     lgCard.innerHTML =
       `<div class="stats-card-header">` +
         `<div>` +
-          `<h3 class="stats-card-title">${esc(t('stats.largest_groups'))}</h3>` +
+          `<div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.largest_groups'))}</h3>${_infoTip(t('stats.tip_largest_groups'), 'left')}</div>` +
           `<span class="stats-card-meta">${esc(t('stats.members_active_senders'))}</span>` +
         `</div>` +
         `<label class="stats-toggle-label">` +
@@ -283,11 +297,11 @@
           const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
           cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${100 - dmPct}% ${esc(t('stats.groups_label'))}</div>`;
           mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
-          cards[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.media_files'))}</div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
+          cards[2].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.media_files'))}${_infoTip(t('stats.tip_media_files'), 'left')}</span></div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
           _updateMediaCardSub();
           const c = d.calls || {};
           cards[3].innerHTML = c.available
-            ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
+            ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${(c.voice_count || 0).toLocaleString()} ${esc(t('stats.voice_short'))} • ${(c.video_count || 0).toLocaleString()} ${esc(t('stats.video_short'))} • ${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
             : `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">—</div><div class="stats-kpi-sub">${esc(t('stats.no_call_history'))}</div>`;
         }
       } catch (_) {
@@ -373,14 +387,18 @@
             ? d.expected_bytes
             : (d.by_media_type || []).reduce((a, b) => a + b.logical_bytes, 0);
           const hasArchived = typeof d.archived_bytes === 'number';
-          const shownBytes = dd.unique_bytes || (hasArchived ? d.archived_bytes : expectedBytes);
+          const useDedup = includeArchived !== '0' && Boolean(dd.unique_bytes);
+          const shownBytes = useDedup ? dd.unique_bytes : (hasArchived ? d.archived_bytes : expectedBytes);
           const valueHtml = (hasArchived && expectedBytes > 0)
             ? `${_fmtBytes(shownBytes)} <span class="stats-kpi-of">/ ${_fmtBytes(expectedBytes)} ${esc(t('stats.expected_word'))}</span>`
             : _fmtBytes(shownBytes);
-          const subText = dd.saved_bytes > 0
-            ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}`
-            : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`;
-          kpis.children[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.unique_storage'))}</div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub${dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
+          const subText = useDedup
+            ? (dd.saved_bytes > 0
+                ? `${_fmtBytes(dd.saved_bytes)} ${t('stats.saved_hardlinks')}`
+                : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`)
+            : `${(d.missing_files || 0).toLocaleString()} ${t('stats.missing_word')}`;
+          const storageTip = useDedup ? t('stats.tip_disk_storage_dedup') : t('stats.tip_disk_storage_filtered');
+          kpis.children[1].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.unique_storage'))}${_infoTip(storageTip, 'left')}</span></div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub${useDedup && dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
         }
         if (typeof d.missing_files === 'number') {
           missingFiles = d.missing_files;
@@ -398,7 +416,18 @@
           const files = d.heaviest_files || [];
           const maxF = files.length ? Math.max(...files.map(f => f.bytes)) || 1 : 1;
           hfCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.heaviest_files'))}</h3></div>` +
-            _renderRankedList(files, f => `${esc(f.filename)} <span class="stats-row-muted">(${esc(f.chat_name)})</span>`, f => _fmtBytes(f.bytes), f => (f.bytes / maxF) * 100, false, f => `data-jump-chat="${esc(f.chat_id)}" data-jump-type="${esc(f.chat_type)}" data-jump-msg="${esc(f.msg_id)}" data-jump-name="${esc(f.chat_name)}"`);
+            _renderRankedList(
+              files,
+              f => {
+                const dateStr = _fmtShortDate(f.timestamp_ms);
+                const meta = [f.chat_name, _fmtMediaLabel(f.media_type), dateStr].filter(Boolean).join(' • ');
+                return `${esc(f.filename)} <span class="stats-row-muted">(${esc(meta)})</span>`;
+              },
+              f => _fmtBytes(f.bytes),
+              f => (f.bytes / maxF) * 100,
+              false,
+              f => `data-jump-chat="${esc(f.chat_id)}" data-jump-type="${esc(f.chat_type)}" data-jump-msg="${esc(f.msg_id)}" data-jump-name="${esc(f.chat_name)}"`
+            );
           _bindStatsClicks(hfCard);
         }
       } catch (_) {
@@ -460,7 +489,12 @@
         <div id="cs-left-bottom" class="stats-card">${_cardSkeleton(isGroup ? t('stats.most_active_users') : t('stats.calls_summary'), 4)}</div>
         <div id="cs-right-bottom" class="stats-card">${_cardSkeleton(t('stats.media_mix'), 4)}</div>
       </div>
-      ${isGroup ? '' : '<div id="cs-voice" class="stats-card" style="display:none"></div>'}`;
+      <div id="cs-storage-row" class="stats-grid-2" style="display:none">
+        <div id="cs-storage-types" class="stats-card"></div>
+        ${isGroup ? '<div id="cs-storage-contributors" class="stats-card"></div>' : ''}
+      </div>
+      ${isGroup ? '<div id="cs-replied" class="stats-card" style="display:none"></div>' : ''}
+      <div id="cs-voice" class="stats-card" style="display:none"></div>`;
 
     const gen = ++_statsRequestGen;
     const chatIdEnc = encodeURIComponent(currentChat.id);
@@ -495,7 +529,7 @@
               const pillsHtml = winDefs.length > 1
                 ? `<div class="stats-kpi-pills" role="group" aria-label="${esc(t('stats.active_members'))}">${winDefs.map(w => `<button type="button" class="stats-kpi-pill${activeWin === w.k ? ' active' : ''}" data-part-win="${w.k}" title="${esc(w.title)}" aria-pressed="${activeWin === w.k ? 'true' : 'false'}">${esc(w.label)}</button>`).join('')}</div>`
                 : '';
-              cards[1].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.active_members'))}</div><div class="stats-kpi-value">${activeCnt} / ${totalMembers}</div><div class="stats-kpi-sub">${pct}% ${esc(t('stats.participation'))}</div>${pillsHtml}`;
+              cards[1].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.active_members'))}${_infoTip(t('stats.tip_active_members'), 'left')}</span></div><div class="stats-kpi-value">${activeCnt} / ${totalMembers}</div><div class="stats-kpi-sub">${pct}% ${esc(t('stats.participation'))}</div>${pillsHtml}`;
               cards[1].querySelectorAll('[data-part-win]').forEach(btn => {
                 btn.addEventListener('click', () => {
                   activeWin = btn.getAttribute('data-part-win') || 'all';
@@ -508,7 +542,7 @@
           const c = d.calls || {};
           cards[3].innerHTML = c.available
             ? `<div class="stats-kpi-label">${esc(t('stats.calls_summary'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
-            : `<div class="stats-kpi-label">${esc(t('stats.deleted_preserved'))}</div><div class="stats-kpi-value">${(d.deleted_count || 0).toLocaleString()}</div><div class="stats-kpi-sub">${(d.preserved_count || 0).toLocaleString()} ${esc(t('stats.preserved_word'))}</div>`;
+            : `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.deleted_preserved'))}${_infoTip(t('stats.tip_deleted_preserved'), 'right')}</span></div><div class="stats-kpi-value">${(d.deleted_count || 0).toLocaleString()}</div><div class="stats-kpi-sub">${(d.preserved_count || 0).toLocaleString()} ${esc(t('stats.preserved_word'))}</div>`;
         }
         if (!isGroup && d.balance) {
           const bCard = body.querySelector('#cs-balance');
@@ -517,7 +551,7 @@
           if (bCard) {
             const hasDivider = youPct > 0 && youPct < 100;
             bCard.innerHTML = `
-              <div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.conversation_balance'))}</h3><span id="cs-starters-meta" class="stats-card-meta"></span></div>
+              <div class="stats-card-header"><div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.conversation_balance'))}</h3>${_infoTip(t('stats.tip_conversation_balance'), 'left')}</div><span id="cs-starters-meta" class="stats-card-meta"></span></div>
               <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them${hasDivider ? ' has-divider' : ''}" style="width:${100 - youPct}%"></div></div>
               <div class="stats-row-top"><span>${esc(t('common.you'))}: ${b.you_count.toLocaleString()} (${youPct}%) • ${b.you_avg_words} ${esc(t('stats.words_per_msg'))}</span><span>${esc(currentChat.display_name || '')}: ${b.them_count.toLocaleString()} (${100 - youPct}%) • ${b.them_avg_words} ${esc(t('stats.words_per_msg'))}</span></div>`;
           }
@@ -527,7 +561,10 @@
           if (isGroup) {
             const users = d.most_active_users || [];
             const maxU = users.length ? Math.max(...users.map(u => u.count)) || 1 : 1;
-            lbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_users'))}</h3></div>` +
+            const delMeta = (d.deleted_count || d.preserved_count)
+              ? `<span class="stats-card-meta">${(d.deleted_count || 0).toLocaleString()} ${esc(t('stats.type_deleted').toLowerCase())} • ${(d.preserved_count || 0).toLocaleString()} ${esc(t('stats.preserved_word'))}</span>`
+              : '';
+            lbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_active_users'))}</h3>${delMeta}</div>` +
               _renderRankedList(users, (u, i) => `${i + 1}. ${esc(u.name)}`, u => `${u.count.toLocaleString()} (${u.pct}%)`, u => (u.count / maxU) * 100, false, null);
           } else {
             const c = d.calls || {};
@@ -543,24 +580,61 @@
               <div class="stats-list">
                 ${_callRow(t('stats.voice_calls'), c.voice_count, c.voice_duration_s, c.voice_avg_s, c.voice_median_s)}
                 ${_callRow(t('stats.video_calls'), c.video_count, c.video_duration_s, c.video_avg_s, c.video_median_s)}
-                <div class="stats-row"><div class="stats-row-top"><span>${esc(t('stats.deleted_preserved'))}</span><span class="stats-row-value">${(d.deleted_count || 0).toLocaleString()} / ${(d.preserved_count || 0).toLocaleString()}</span></div></div>
+                <div class="stats-row"><div class="stats-row-top"><span class="stats-title-row">${esc(t('stats.deleted_preserved'))}${_infoTip(t('stats.tip_deleted_preserved'), 'left')}</span><span class="stats-row-value">${(d.deleted_count || 0).toLocaleString()} ${esc(t('stats.type_deleted').toLowerCase())} • ${(d.preserved_count || 0).toLocaleString()} ${esc(t('stats.preserved_word'))}</span></div></div>
               </div>`;
           }
         }
         const rbCard = body.querySelector('#cs-right-bottom');
         if (rbCard) {
-          const mix = d.media_mix || [];
-          const maxM = mix.length ? Math.max(...mix.map(m => m.count)) || 1 : 1;
-          rbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.media_mix'))}</h3></div>` +
-            _renderRankedList(mix, m => esc(_fmtMediaLabel(m.media_type)), m => m.count.toLocaleString(), m => (m.count / maxM) * 100, true, null);
+          const allMix = d.media_mix || [];
+          const hasText = allMix.some(m => m.media_type === 'text');
+          const hasNonText = allMix.some(m => m.media_type !== 'text');
+          let mediaOnly = false;
+          const renderMix = () => {
+            const mix = mediaOnly ? allMix.filter(m => m.media_type !== 'text') : allMix;
+            const totalCnt = mix.reduce((s, m) => s + (m.count || 0), 0) || 1;
+            const maxM = mix.length ? Math.max(...mix.map(m => m.count)) || 1 : 1;
+            const toggleHtml = (hasText && hasNonText)
+              ? `<div class="stats-kpi-pills" role="group" aria-label="${esc(t('stats.media_mix'))}">` +
+                `<button type="button" class="stats-kpi-pill${!mediaOnly ? ' active' : ''}" data-mix-mode="all">${esc(t('stats.range_all'))}</button>` +
+                `<button type="button" class="stats-kpi-pill${mediaOnly ? ' active' : ''}" data-mix-mode="media">${esc(t('stats.media_only'))}</button>` +
+                `</div>`
+              : '';
+            rbCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.media_mix'))}</h3>${toggleHtml}</div>` +
+              _renderRankedList(
+                mix,
+                m => esc(_fmtMediaLabel(m.media_type)),
+                m => `${m.count.toLocaleString()} (${Math.round((m.count / totalCnt) * 100)}%)`,
+                m => (m.count / maxM) * 100,
+                true,
+                null
+              );
+            rbCard.querySelectorAll('[data-mix-mode]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                mediaOnly = btn.getAttribute('data-mix-mode') === 'media';
+                renderMix();
+              });
+            });
+          };
+          renderMix();
         }
-        if (!isGroup && d.voice_breakdown) {
-          const vcCard = body.querySelector('#cs-voice');
+        if (isGroup && d.top_replied_users && d.top_replied_users.length > 0) {
+          const repCard = body.querySelector('#cs-replied');
+          if (repCard) {
+            const reps = d.top_replied_users;
+            const maxR = Math.max(...reps.map(u => u.count)) || 1;
+            repCard.style.display = 'flex';
+            repCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.most_replied_users'))}</h3></div>` +
+              _renderRankedList(reps, (u, i) => `${i + 1}. ${esc(u.name)}`, u => u.count.toLocaleString(), u => (u.count / maxR) * 100, true, null);
+          }
+        }
+        const vcCard = body.querySelector('#cs-voice');
+        if (vcCard && !isGroup && d.voice_breakdown) {
           const vb = d.voice_breakdown;
           const you = vb.you || { count: 0, total_s: 0, avg_s: 0, median_s: 0 };
           const them = vb.them || { count: 0, total_s: 0, avg_s: 0, median_s: 0 };
           const totCnt = you.count + them.count;
-          if (vcCard && totCnt > 0) {
+          if (totCnt > 0) {
             const themName = currentChat.display_name || '';
             const youPct = Math.round((you.count / totCnt) * 100);
             const hasDiv = youPct > 0 && youPct < 100;
@@ -596,6 +670,19 @@
               </div>
               <div class="stats-voice-compare">${cmpRow(t('stats.avg_label'), you.avg_s, them.avg_s, maxAvg)}${cmpRow(t('stats.median_label'), you.median_s, them.median_s, maxMed)}</div>`;
           }
+        } else if (vcCard && isGroup && (d.voice_duration_s || 0) > 0) {
+          const audioItem = (d.media_mix || []).find(m => m.media_type === 'audio');
+          const audioCnt = audioItem ? audioItem.count : 0;
+          vcCard.style.display = 'flex';
+          vcCard.innerHTML = `
+            <div class="stats-card-header">
+              <h3 class="stats-card-title">${esc(t('stats.voice_notes_title'))}</h3>
+              <span class="stats-card-meta">${audioCnt ? `${audioCnt.toLocaleString()} • ` : ''}${_fmtDuration(d.voice_duration_s)}</span>
+            </div>
+            <div class="stats-row-top">
+              <span>${esc(t('stats.avg_label'))}: ${_fmtDuration(d.voice_avg_s || 0)}</span>
+              <span>${esc(t('stats.median_label'))}: ${_fmtDuration(d.voice_median_s || 0)}</span>
+            </div>`;
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
@@ -622,13 +709,17 @@
             const totS = (d.starters.you_starts + d.starters.them_starts) || 1;
             const yPct = Math.round((d.starters.you_starts / totS) * 100);
             const themName = (currentChat && currentChat.display_name) ? `${currentChat.display_name} ` : '';
-            sm.textContent = `${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${themName}${100 - yPct}%`;
+            sm.innerHTML = `<span class="stats-title-row">${esc(`${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${themName}${100 - yPct}%`)}${_infoTip(t('stats.tip_starters'), 'right')}</span>`;
           }
         }
         const tlCard = body.querySelector('#cs-timeline');
         if (tlCard) {
           const rawMonths = d.monthly || [];
-          const pkMeta = d.peak_day ? `${t('stats.peak_day')}: ${d.peak_day.date} (${d.peak_day.count})` : '';
+          const streakMeta = (isGroup && d.longest_streak_days)
+            ? `${t('stats.longest_streak')}: ${d.longest_streak_days} ${t('stats.days_word')}`
+            : '';
+          const peakMeta = d.peak_day ? `${t('stats.peak_day')}: ${d.peak_day.date} (${d.peak_day.count})` : '';
+          const pkMeta = [streakMeta, peakMeta].filter(Boolean).join(' • ');
           if (!rawMonths.length) {
             tlCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_over_time'))}</h3><span class="stats-card-meta">${esc(pkMeta)}</span></div><div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
           } else {
@@ -707,8 +798,8 @@
                 <div class="stats-tl-controls">
                   <div class="stats-tl-pills">${pillsHtml}</div>
                   <div class="stats-tl-right">
-                    <input type="month" class="stats-tl-date" id="cs-tl-from" value="${esc(fromYm)}" min="${esc(firstYm)}" max="${esc(toYm)}" aria-label="From">
-                    <input type="month" class="stats-tl-date" id="cs-tl-to" value="${esc(toYm)}" min="${esc(fromYm)}" max="${esc(lastYm)}" aria-label="To">
+                    <input type="month" class="stats-tl-date" id="cs-tl-from" value="${esc(fromYm)}" min="${esc(firstYm)}" max="${esc(toYm)}" aria-label="${esc(t('stats.date_from'))}">
+                    <input type="month" class="stats-tl-date" id="cs-tl-to" value="${esc(toYm)}" min="${esc(fromYm)}" max="${esc(lastYm)}" aria-label="${esc(t('stats.date_to'))}">
                     <select id="cs-tl-group" class="stats-select" aria-label="Group by">
                       <option value="auto"${groupMode === 'auto' ? ' selected' : ''}>${esc(t('stats.group_auto'))}</option>
                       <option value="month"${groupMode === 'month' ? ' selected' : ''}>${esc(t('stats.group_month'))}</option>
@@ -746,7 +837,10 @@
           }
         }
         const hmCard = body.querySelector('#cs-heatmap');
-        if (hmCard) hmCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.activity_heatmap'))}</h3></div>${_renderHeatmapHtml(d.heatmap)}`;
+        if (hmCard) {
+          const hmLegend = `<span class="stats-hm-legend"><span>${esc(t('stats.less'))}</span><span class="stats-hm-legend-cell" style="opacity:0.08"></span><span class="stats-hm-legend-cell" style="opacity:0.35"></span><span class="stats-hm-legend-cell" style="opacity:0.65"></span><span class="stats-hm-legend-cell" style="opacity:1"></span><span>${esc(t('stats.more'))}</span></span>`;
+          hmCard.innerHTML = `<div class="stats-card-header"><div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.activity_heatmap'))}</h3>${_infoTip(t('stats.tip_heatmap'), 'left')}</div>${hmLegend}</div>${_renderHeatmapHtml(d.heatmap)}`;
+        }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         _setCardError(body.querySelector('#cs-timeline'), t('stats.activity_over_time'), loadTimeline);
@@ -767,7 +861,30 @@
             ? `${_fmtBytes(d.archived_bytes)} <span class="stats-kpi-of">/ ${_fmtBytes(expectedBytes)}</span>`
             : _fmtBytes(expectedBytes);
           const missingPart = typeof d.missing_files === 'number' ? ` • ${d.missing_files.toLocaleString()} ${esc(t('stats.missing_word'))}` : '';
-          kpis.children[2].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.chat_storage'))}</div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}${missingPart}</div>`;
+          kpis.children[2].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.chat_storage'))}${_infoTip(t('stats.tip_chat_storage'), 'left')}</span></div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub">${(d.total_files || 0).toLocaleString()} ${esc(t('stats.media_files_short'))}${missingPart}</div>`;
+        }
+        const stgRow = body.querySelector('#cs-storage-row');
+        const stgTypes = body.querySelector('#cs-storage-types');
+        const stgContrib = body.querySelector('#cs-storage-contributors');
+        const byType = d.by_media_type || [];
+        const contribs = d.top_contributors || [];
+        if (stgRow && (byType.length > 0 || (isGroup && contribs.length > 0))) {
+          stgRow.style.display = 'grid';
+          if (stgTypes) {
+            const maxB = byType.length ? Math.max(...byType.map(x => x.bytes)) || 1 : 1;
+            stgTypes.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.storage_by_type'))}</h3></div>` +
+              _renderRankedList(byType, x => `${esc(_fmtMediaLabel(x.media_type))} <span class="stats-row-muted">(${x.count.toLocaleString()})</span>`, x => _fmtBytes(x.bytes), x => (x.bytes / maxB) * 100, false, null);
+          }
+          if (stgContrib && isGroup) {
+            if (contribs.length > 0) {
+              const maxC = Math.max(...contribs.map(c => c.bytes)) || 1;
+              stgContrib.style.display = 'flex';
+              stgContrib.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.top_media_contributors'))}</h3></div>` +
+                _renderRankedList(contribs, (c, i) => `${i + 1}. ${esc(c.name)} <span class="stats-row-muted">(${c.file_count.toLocaleString()} ${esc(t('stats.files_short'))})</span>`, c => _fmtBytes(c.bytes), c => (c.bytes / maxC) * 100, true, null);
+            } else {
+              stgContrib.style.display = 'none';
+            }
+          }
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;

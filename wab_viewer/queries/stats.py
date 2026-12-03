@@ -23,7 +23,7 @@ _CONVERSATION_GAP_MS = 6 * 3600 * 1000  # 6 hours
 _ANDROID_MEDIA_CASE = """
 CASE
     WHEN m.message_type = 15 THEN 'deleted'
-    WHEN m.message_type IN (82, 83) THEN 'view_once'
+    WHEN m.message_type IN (42, 43, 82, 83) THEN 'view_once'
     WHEN m.message_type = 1 THEN 'image'
     WHEN m.message_type = 3 THEN 'video'
     WHEN m.message_type = 2 THEN 'audio'
@@ -40,6 +40,7 @@ END
 _IOS_MEDIA_CASE = """
 CASE
     WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
+    WHEN m.ZMESSAGETYPE IN (38, 39) THEN 'view_once'
     WHEN m.ZMESSAGETYPE = 1 THEN 'image'
     WHEN m.ZMESSAGETYPE = 2 THEN 'video'
     WHEN m.ZMESSAGETYPE = 3 THEN 'audio'
@@ -123,7 +124,9 @@ def _duration_summary(durs: list[int]) -> dict[str, int]:
     }
 
 
-def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str, Any]:
+def _query_ios_calls_summary(
+    ctx: Any, chat_jids: list[str] | None, excluded_jids: list[str] | None
+) -> dict[str, Any]:
     """Query global or per-chat call summary from CallHistory.sqlite if available."""
     empty = {
         "available": False,
@@ -163,6 +166,10 @@ def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str,
             placeholders = ",".join("?" for _ in chat_jids)
             where_sql = f"WHERE ZADDRESS IN ({placeholders})"
             params.extend(chat_jids)
+        elif excluded_jids and "ZADDRESS" in cols:
+            placeholders = ",".join("?" for _ in excluded_jids)
+            where_sql = f"WHERE (ZADDRESS IS NULL OR ZADDRESS NOT IN ({placeholders}))"
+            params.extend(excluded_jids)
 
         row = c_conn.execute(
             f"""
@@ -216,7 +223,7 @@ def _query_ios_calls_summary(ctx: Any, chat_jids: list[str] | None) -> dict[str,
 
 
 def _query_android_calls_summary(
-    conn: sqlite3.Connection, chat_row_ids: list[int] | None
+    conn: sqlite3.Connection, chat_row_ids: list[int] | None, include_archived: bool
 ) -> dict[str, Any]:
     """Query global or per-chat call summary from Android call_log table."""
     empty = {
@@ -252,6 +259,18 @@ def _query_android_calls_summary(
             )
         """
         params.extend(chat_row_ids)
+    elif (
+        not include_archived and "jid_row_id" in cols and "archived" in _table_columns(conn, "chat")
+    ):
+        where_sql = """
+            WHERE (
+                cl.jid_row_id IS NULL
+                OR cl.jid_row_id NOT IN (
+                    SELECT c.jid_row_id FROM chat c
+                    WHERE COALESCE(c.archived, 0) != 0 AND c.jid_row_id IS NOT NULL
+                )
+            )
+        """
 
     row = conn.execute(
         f"""
@@ -396,7 +415,7 @@ def query_global_overview(
               AND m.message_type IN (1, 2, 3, 9, 13, 20)
             """
         ).fetchone()
-        calls = _query_android_calls_summary(conn, None)
+        calls = _query_android_calls_summary(conn, None, include_archived)
     else:
         arch_pred = _ios_archived_predicate(conn, include_archived)
         cs_cols = _table_columns(conn, "ZWACHATSESSION")
@@ -439,7 +458,16 @@ def query_global_overview(
               AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
             """
         ).fetchone()
-        calls = _query_ios_calls_summary(ctx, None)
+        excluded_jids: list[str] | None = None
+        if not include_archived and "ZARCHIVED" in cs_cols:
+            excluded_jids = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT ZCONTACTJID FROM ZWACHATSESSION "
+                    "WHERE COALESCE(ZARCHIVED, 0) != 0 AND ZCONTACTJID IS NOT NULL"
+                ).fetchall()
+            ]
+        calls = _query_ios_calls_summary(ctx, None, excluded_jids)
 
     return {
         "total_messages": int(msg_row["total_messages"] or 0),
@@ -469,7 +497,7 @@ def query_global_activity(
         yearly_rows = conn.execute(
             f"""
             SELECT
-                strftime('%Y', m.timestamp / 1000, 'unixepoch') AS yr,
+                strftime('%Y', m.timestamp / 1000, 'unixepoch', 'localtime') AS yr,
                 COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_count,
                 COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_count
             FROM message m
@@ -480,12 +508,13 @@ def query_global_activity(
             """
         ).fetchall()
 
+        chat_group_key = f"CASE WHEN c.subject IS NOT NULL THEN 'g:' || c._id ELSE 'c:' || ({_android_chat_id_expr()}) END"
         top_msg_rows = conn.execute(
             f"""
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
-                {name_expr} AS name,
+                MAX({name_expr}) AS name,
                 COUNT(*) AS cnt
             FROM message m
             JOIN chat c ON c._id = m.chat_row_id
@@ -495,7 +524,7 @@ def query_global_activity(
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
             WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
-            GROUP BY c._id
+            GROUP BY {chat_group_key}
             ORDER BY cnt DESC
             LIMIT 10
             """
@@ -506,10 +535,10 @@ def query_global_activity(
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
-                {name_expr} AS name,
+                MAX({name_expr}) AS name,
                 MIN(m.timestamp) AS first_ts_ms,
                 MAX(m.timestamp) AS last_ts_ms,
-                COUNT(DISTINCT date(m.timestamp / 1000, 'unixepoch')) AS active_days
+                COUNT(DISTINCT date(m.timestamp / 1000, 'unixepoch', 'localtime')) AS active_days
             FROM message m
             JOIN chat c ON c._id = m.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
@@ -518,7 +547,7 @@ def query_global_activity(
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
             WHERE {hidden_pred} AND {arch_pred} AND m.timestamp > 0 AND m.message_type != 7
-            GROUP BY c._id
+            GROUP BY {chat_group_key}
             HAVING COUNT(*) >= 2
             ORDER BY (MAX(m.timestamp) - MIN(m.timestamp)) DESC
             LIMIT 10
@@ -578,7 +607,7 @@ def query_global_activity(
         yearly_rows = conn.execute(
             f"""
             SELECT
-                strftime('%Y', {ts_expr}, 'unixepoch') AS yr,
+                strftime('%Y', {ts_expr}, 'unixepoch', 'localtime') AS yr,
                 COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_count,
                 COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_count
             FROM ZWAMESSAGE m
@@ -614,7 +643,7 @@ def query_global_activity(
                 {name_expr} AS name,
                 CAST(MIN({ts_expr} * 1000) AS INTEGER) AS first_ts_ms,
                 CAST(MAX({ts_expr} * 1000) AS INTEGER) AS last_ts_ms,
-                COUNT(DISTINCT date({ts_expr}, 'unixepoch')) AS active_days
+                COUNT(DISTINCT date({ts_expr}, 'unixepoch', 'localtime')) AS active_days
             FROM ZWAMESSAGE m
             JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
             LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
@@ -746,7 +775,7 @@ def query_global_users(
             f"""
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
-                {_android_chat_name_expr()} AS name,
+                MAX({_android_chat_name_expr()}) AS name,
                 COUNT(*) AS message_count,
                 COALESCE(SUM(CASE WHEN m.from_me = 1 THEN 1 ELSE 0 END), 0) AS sent_count,
                 COALESCE(SUM(CASE WHEN m.from_me = 0 THEN 1 ELSE 0 END), 0) AS received_count
@@ -758,7 +787,7 @@ def query_global_users(
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
             WHERE c.subject IS NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
-            GROUP BY c._id
+            GROUP BY chat_id
             ORDER BY message_count DESC
             LIMIT 15
             """
@@ -771,18 +800,31 @@ def query_global_users(
             if "ZSESSIONTYPE" in cs_cols
             else "cs.ZCONTACTJID LIKE '%@g.us'"
         )
+        sender_jid_expr = (
+            "COALESCE(gm.ZMEMBERJID, CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END)"
+        )
+        canonical_sender_expr = f"""
+            COALESCE(
+                NULLIF(ic.phone_number, ''),
+                NULLIF(SUBSTR({sender_jid_expr}, 1, INSTR({sender_jid_expr} || '@', '@') - 1), ''),
+                {sender_jid_expr},
+                'unknown'
+            )
+        """
         group_user_rows = conn.execute(
             f"""
             SELECT
-                COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown') AS name,
-                COALESCE(m.ZFROMJID, 'unknown') AS canonical_id,
+                MAX(COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), {sender_jid_expr}, 'Unknown')) AS name,
+                {canonical_sender_expr} AS canonical_id,
                 COUNT(DISTINCT m.ZCHATSESSION) AS group_count,
                 COUNT(*) AS message_count
             FROM ZWAMESSAGE m
             JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
-            LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
+            LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
+            LEFT JOIN _ios_contacts ic ON ic.jid = {sender_jid_expr}
             WHERE ({is_grp_expr}) AND {arch_pred} AND m.ZMESSAGETYPE != 6
-              AND COALESCE(m.ZISFROMME, 0) = 0 AND m.ZFROMJID IS NOT NULL
+              AND COALESCE(m.ZISFROMME, 0) = 0
+              AND ({sender_jid_expr} IS NOT NULL)
             GROUP BY canonical_id
             ORDER BY message_count DESC
             LIMIT 15
@@ -918,22 +960,25 @@ def query_global_storage(
             is not None
         )
         if has_arch_copies and "file_path" in mm_cols:
+            norm_path = "REPLACE(mm.file_path, '\\', '/')"
+            path_exists_sql = f"""
+                EXISTS (
+                    SELECT 1 FROM arch.archive_copies ac
+                    WHERE ac.original_path IN (mm.file_path, {norm_path}, 'WhatsApp/' || {norm_path})
+                )
+            """
             m_row = conn.execute(
                 f"""
                 SELECT
                     COALESCE(SUM(CASE WHEN (
                         mm.file_path IS NULL
                         OR mm.file_path = ''
-                        OR NOT EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                        )
+                        OR NOT {path_exists_sql}
                     ) THEN 1 ELSE 0 END), 0) AS missing_files,
                     COALESCE(SUM(CASE WHEN (
                         mm.file_path IS NOT NULL
                         AND mm.file_path != ''
-                        AND EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                        )
+                        AND {path_exists_sql}
                     ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM message m
                 JOIN chat c ON c._id = m.chat_row_id
@@ -1417,7 +1462,7 @@ def query_chat_overview(
             f"""
             SELECT
                 COUNT(*) AS total_messages,
-                COUNT(DISTINCT CASE WHEN m.timestamp > 0 THEN date(m.timestamp / 1000, 'unixepoch') END) AS active_days,
+                COUNT(DISTINCT CASE WHEN m.timestamp > 0 THEN date(m.timestamp / 1000, 'unixepoch', 'localtime') END) AS active_days,
                 MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS first_ts_ms,
                 MAX(m.timestamp) AS last_ts_ms,
                 COALESCE(SUM(CASE WHEN m.message_type = 15 THEN 1 ELSE 0 END), 0) AS deleted_count,
@@ -1440,7 +1485,7 @@ def query_chat_overview(
             chat_params,
         ).fetchall()
 
-        calls = _query_android_calls_summary(conn, row_ids)
+        calls = _query_android_calls_summary(conn, row_ids, True)
 
         voice_durs: list[int] = []
         you_voice_durs: list[int] = []
@@ -1477,20 +1522,31 @@ def query_chat_overview(
                 """,
                 chat_params,
             ).fetchall()
-            you_cnt, them_cnt, you_words, them_words = 0, 0, 0, 0
+            you_cnt, them_cnt, you_text_cnt, them_text_cnt, you_words, them_words = (
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
             for r in bal_rows:
                 w = _count_words(r["text_data"])
                 if r["from_me"] == 1:
                     you_cnt += 1
-                    you_words += w
+                    if w > 0:
+                        you_text_cnt += 1
+                        you_words += w
                 else:
                     them_cnt += 1
-                    them_words += w
+                    if w > 0:
+                        them_text_cnt += 1
+                        them_words += w
             balance = {
                 "you_count": you_cnt,
                 "them_count": them_cnt,
-                "you_avg_words": round(you_words / you_cnt, 1) if you_cnt else 0.0,
-                "them_avg_words": round(them_words / them_cnt, 1) if them_cnt else 0.0,
+                "you_avg_words": round(you_words / you_text_cnt, 1) if you_text_cnt else 0.0,
+                "them_avg_words": round(them_words / them_text_cnt, 1) if them_text_cnt else 0.0,
             }
         else:
             sender_expr = _android_sender_name_expr()
@@ -1570,7 +1626,7 @@ def query_chat_overview(
             f"""
             SELECT
                 COUNT(*) AS total_messages,
-                COUNT(DISTINCT CASE WHEN m.ZMESSAGEDATE > 0 THEN date({ts_expr}, 'unixepoch') END) AS active_days,
+                COUNT(DISTINCT CASE WHEN m.ZMESSAGEDATE > 0 THEN date({ts_expr}, 'unixepoch', 'localtime') END) AS active_days,
                 CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN {ts_expr} * 1000 END) AS INTEGER) AS first_ts_ms,
                 CAST(MAX({ts_expr} * 1000) AS INTEGER) AS last_ts_ms,
                 COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 14 THEN 1 ELSE 0 END), 0) AS deleted_count,
@@ -1598,7 +1654,7 @@ def query_chat_overview(
             (chat_id,),
         ).fetchone()
         chat_jids = [jid_row["ZCONTACTJID"]] if jid_row and jid_row["ZCONTACTJID"] else []
-        calls = _query_ios_calls_summary(ctx, chat_jids)
+        calls = _query_ios_calls_summary(ctx, chat_jids, None)
 
         voice_durs = []
         you_voice_durs = []
@@ -1631,20 +1687,31 @@ def query_chat_overview(
                 f"SELECT m.ZISFROMME, m.ZTEXT FROM ZWAMESSAGE m WHERE {chat_pred} AND m.ZMESSAGETYPE != 6",
                 chat_params,
             ).fetchall()
-            you_cnt, them_cnt, you_words, them_words = 0, 0, 0, 0
+            you_cnt, them_cnt, you_text_cnt, them_text_cnt, you_words, them_words = (
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )
             for r in bal_rows:
                 w = _count_words(r["ZTEXT"])
                 if r["ZISFROMME"] == 1:
                     you_cnt += 1
-                    you_words += w
+                    if w > 0:
+                        you_text_cnt += 1
+                        you_words += w
                 else:
                     them_cnt += 1
-                    them_words += w
+                    if w > 0:
+                        them_text_cnt += 1
+                        them_words += w
             balance = {
                 "you_count": you_cnt,
                 "them_count": them_cnt,
-                "you_avg_words": round(you_words / you_cnt, 1) if you_cnt else 0.0,
-                "them_avg_words": round(them_words / them_cnt, 1) if them_cnt else 0.0,
+                "you_avg_words": round(you_words / you_text_cnt, 1) if you_text_cnt else 0.0,
+                "them_avg_words": round(them_words / them_text_cnt, 1) if them_text_cnt else 0.0,
             }
         else:
             total_non_svc = int(agg["total_messages"] or 0)
@@ -1815,7 +1882,7 @@ def query_chat_timeline(
 
     monthly_rows = conn.execute(
         f"""
-        SELECT strftime('%Y-%m', {ts_sec_expr}, 'unixepoch') AS ym, COUNT(*) AS cnt
+        SELECT strftime('%Y-%m', {ts_sec_expr}, 'unixepoch', 'localtime') AS ym, COUNT(*) AS cnt
         FROM {table_from}
         WHERE {where_base}
         GROUP BY ym
@@ -1827,8 +1894,8 @@ def query_chat_timeline(
     hm_rows = conn.execute(
         f"""
         SELECT
-            CAST(strftime('%w', {ts_sec_expr}, 'unixepoch') AS INTEGER) AS dow,
-            CAST(strftime('%H', {ts_sec_expr}, 'unixepoch') AS INTEGER) AS hr,
+            CAST(strftime('%w', {ts_sec_expr}, 'unixepoch', 'localtime') AS INTEGER) AS dow,
+            CAST(strftime('%H', {ts_sec_expr}, 'unixepoch', 'localtime') AS INTEGER) AS hr,
             COUNT(*) AS cnt
         FROM {table_from}
         WHERE {where_base}
@@ -1839,7 +1906,7 @@ def query_chat_timeline(
 
     day_rows = conn.execute(
         f"""
-        SELECT date({ts_sec_expr}, 'unixepoch') AS d, COUNT(*) AS cnt
+        SELECT date({ts_sec_expr}, 'unixepoch', 'localtime') AS d, COUNT(*) AS cnt
         FROM {table_from}
         WHERE {where_base}
         GROUP BY d
@@ -1928,22 +1995,25 @@ def query_chat_storage(
             is not None
         )
         if has_arch_copies and "file_path" in mm_cols:
+            norm_path = "REPLACE(mm.file_path, '\\', '/')"
+            path_exists_sql = f"""
+                EXISTS (
+                    SELECT 1 FROM arch.archive_copies ac
+                    WHERE ac.original_path IN (mm.file_path, {norm_path}, 'WhatsApp/' || {norm_path})
+                )
+            """
             m_row = conn.execute(
                 f"""
                 SELECT
                     COALESCE(SUM(CASE WHEN (
                         mm.file_path IS NULL
                         OR mm.file_path = ''
-                        OR NOT EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                        )
+                        OR NOT {path_exists_sql}
                     ) THEN 1 ELSE 0 END), 0) AS missing_files,
                     COALESCE(SUM(CASE WHEN (
                         mm.file_path IS NOT NULL
                         AND mm.file_path != ''
-                        AND EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac WHERE ac.original_path = mm.file_path
-                        )
+                        AND {path_exists_sql}
                     ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
                 FROM message m
                 LEFT JOIN message_media mm ON mm.message_row_id = m._id
