@@ -172,6 +172,12 @@
   transition: opacity 0.15s, visibility 0.15s;
 }
 
+.stats-kpi-grid .stats-info-tooltip,
+.stats-info-wrap[data-tip-pos="bottom"] .stats-info-tooltip {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+
 .stats-info-wrap[data-tip-align="left"] .stats-info-tooltip {
   left: 0;
   transform: none;

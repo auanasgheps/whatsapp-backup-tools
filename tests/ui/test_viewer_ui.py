@@ -5090,3 +5090,154 @@ def test_avatar_initials_strip_unwanted_characters(browser) -> None:
     )
     expected = [exp for _, exp in cases]
     assert actual == expected
+
+
+def test_archive_statistics_header_responsive_no_overlap(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Archive Statistics header text and options never overlap or overflow when resized."""
+    browser.evaluate(
+        """
+        (async () => {
+            for (let i = 0; i < 200; i++) {
+                if (document.querySelector('#chat-list .chat-item') && document.getElementById('global-stats-btn')) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const btn = document.getElementById('global-stats-btn');
+            if (btn) btn.click();
+            const pane = document.getElementById('pane-global-stats');
+            for (let i = 0; i < 100; i++) {
+                if (pane && pane.style.display !== 'none') break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            // Wait for stats subtitle to populate, then ensure a realistic long subtitle
+            for (let i = 0; i < 100; i++) {
+                const sub = document.getElementById('global-stats-subtitle');
+                if (sub && sub.textContent.trim().length > 0) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const sub = document.getElementById('global-stats-subtitle');
+            if (sub) {
+                sub.textContent = '20 Jun 2016 - 1 Dec 2026 \\u2022 217 chats (188 1:1 chats \\u2022 29 groups)';
+            }
+        })()
+        """,
+        15.0,
+    )
+
+    viewports = [(1280, 800), (900, 800), (720, 800), (375, 812)]
+    try:
+        for width, height in viewports:
+            _set_viewport_size(browser, width, height)
+            metrics = browser.evaluate(
+                """
+                (async () => {
+                    await new Promise(r => setTimeout(r, 120));
+                    const pane = document.getElementById('pane-global-stats');
+                    const header = pane.querySelector('.stats-pane-header');
+                    const left = pane.querySelector('.stats-pane-header-left');
+                    const title = pane.querySelector('.stats-pane-title');
+                    const subtitle = document.getElementById('global-stats-subtitle');
+                    const actions = pane.querySelector('.stats-pane-actions');
+                    const toggle = pane.querySelector('.stats-toggle-label');
+                    const palette = pane.querySelector('.stats-palette-control');
+                    const closeBtn = document.getElementById('global-stats-close-btn');
+
+                    const rect = (el) => {
+                        if (!el) return null;
+                        const cs = getComputedStyle(el);
+                        if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+                        const r = el.getBoundingClientRect();
+                        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
+                    };
+                    const overlaps = (a, b) => {
+                        if (!a || !b) return false;
+                        return !(a.right <= b.left + 1 || a.left >= b.right - 1 || a.bottom <= b.top + 1 || a.top >= b.bottom - 1);
+                    };
+
+                    const hR = rect(header);
+                    const lR = rect(left);
+                    const tR = rect(title);
+                    const sR = rect(subtitle);
+                    const aR = rect(actions);
+                    const togR = rect(toggle);
+                    const palR = rect(palette);
+                    const clsR = rect(closeBtn);
+
+                    const inBounds = (r) => !r || (r.left >= hR.left - 1 && r.right <= hR.right + 1);
+
+                    return {
+                        headerVisible: !!hR && hR.width > 0,
+                        leftActionsOverlap: overlaps(lR, aR),
+                        titleActionsOverlap: overlaps(tR, aR),
+                        subtitleActionsOverlap: overlaps(sR, aR),
+                        subtitleToggleOverlap: overlaps(sR, togR),
+                        subtitlePaletteOverlap: overlaps(sR, palR),
+                        subtitleCloseOverlap: overlaps(sR, clsR),
+                        allWithinHeader: [lR, tR, sR, aR, togR, palR, clsR].every(inBounds),
+                        toggleHeight: togR ? togR.height : 0,
+                        subtitleHeight: sR ? sR.height : 0,
+                        paneMatchesChatPane: (() => {
+                            const cp = document.getElementById('chat-pane').getBoundingClientRect();
+                            const pr = pane.getBoundingClientRect();
+                            return (
+                                Math.abs(pr.top - cp.top) <= 1 &&
+                                Math.abs(pr.bottom - cp.bottom) <= 1 &&
+                                Math.abs(pr.left - cp.left) <= 1 &&
+                                Math.abs(pr.right - cp.right) <= 1
+                            );
+                        })(),
+                        kpiTipBelowBtnAndHeader: (() => {
+                            const tipWrap = pane.querySelector('#gs-kpis .stats-info-wrap');
+                            if (!tipWrap) return true;
+                            const tipBtn = tipWrap.querySelector('.stats-info-btn');
+                            const tipEl = tipWrap.querySelector('.stats-info-tooltip');
+                            if (!tipBtn || !tipEl) return false;
+                            const bR = tipBtn.getBoundingClientRect();
+                            const tipR = tipEl.getBoundingClientRect();
+                            return tipR.top >= bR.bottom - 1 && tipR.top >= hR.bottom - 1;
+                        })(),
+                    };
+                })()
+                """,
+                10.0,
+            )
+            assert metrics["headerVisible"], f"Header not visible at {width}x{height}"
+            assert metrics["paneMatchesChatPane"], (
+                f"Stats pane does not cover full #chat-pane at {width}x{height}: {metrics}"
+            )
+            assert metrics["kpiTipBelowBtnAndHeader"], (
+                f"KPI tooltip not below button and header at {width}x{height}: {metrics}"
+            )
+            assert not metrics["leftActionsOverlap"], (
+                f"Header left/actions overlapped at {width}x{height}: {metrics}"
+            )
+            assert not metrics["titleActionsOverlap"], (
+                f"Title/actions overlapped at {width}x{height}: {metrics}"
+            )
+            assert not metrics["subtitleActionsOverlap"], (
+                f"Subtitle/actions overlapped at {width}x{height}: {metrics}"
+            )
+            assert not metrics["subtitleToggleOverlap"], (
+                f"Subtitle/toggle overlapped at {width}x{height}: {metrics}"
+            )
+            assert not metrics["subtitlePaletteOverlap"], (
+                f"Subtitle/palette overlapped at {width}x{height}: {metrics}"
+            )
+            assert not metrics["subtitleCloseOverlap"], (
+                f"Subtitle/close overlapped at {width}x{height}: {metrics}"
+            )
+            assert metrics["allWithinHeader"], (
+                f"Header element overflowed bounds at {width}x{height}: {metrics}"
+            )
+
+            if width in (900, 375):
+                browser.capture_screenshot(
+                    screenshot_dir / f"archive_stats_header_{width}x{height}.png", 5.0
+                )
+    finally:
+        _set_viewport_size(browser, 1280, 800)
+        browser.evaluate(
+            "const c = document.getElementById('global-stats-close-btn'); if (c) c.click();",
+            5.0,
+        )

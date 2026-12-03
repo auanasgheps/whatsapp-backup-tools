@@ -388,6 +388,7 @@ def query_global_overview(
                 COUNT(*) AS total_messages,
                 COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_messages,
                 COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_messages,
+                COALESCE(SUM(CASE WHEN m.message_type IN (1, 2, 3, 9, 13, 20) THEN 1 ELSE 0 END), 0) AS media_files,
                 MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS min_ts_ms,
                 MAX(m.timestamp) AS max_ts_ms
             FROM message m
@@ -406,15 +407,6 @@ def query_global_overview(
             WHERE {hidden_pred} AND {arch_pred}
             """
         ).fetchone()
-        media_row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS media_files
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
-            WHERE {hidden_pred} AND {arch_pred}
-              AND m.message_type IN (1, 2, 3, 9, 13, 20)
-            """
-        ).fetchone()
         calls = _query_android_calls_summary(conn, None, include_archived)
     else:
         arch_pred = _ios_archived_predicate(conn, include_archived)
@@ -431,6 +423,7 @@ def query_global_overview(
                 COUNT(*) AS total_messages,
                 COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_messages,
                 COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_messages,
+                COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15) THEN 1 ELSE 0 END), 0) AS media_files,
                 CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN (m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000 END) AS INTEGER) AS min_ts_ms,
                 CAST(MAX((m.ZMESSAGEDATE + {_APPLE_EPOCH_OFFSET_S}) * 1000) AS INTEGER) AS max_ts_ms
             FROM ZWAMESSAGE m
@@ -447,15 +440,6 @@ def query_global_overview(
                 COALESCE(SUM(CASE WHEN {arch_col} != 0 THEN 1 ELSE 0 END), 0) AS archived_chats
             FROM ZWACHATSESSION cs
             WHERE {arch_pred}
-            """
-        ).fetchone()
-        media_row = conn.execute(
-            f"""
-            SELECT COUNT(*) AS media_files
-            FROM ZWAMESSAGE m
-            JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
-            WHERE {arch_pred}
-              AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
             """
         ).fetchone()
         excluded_jids: list[str] | None = None
@@ -479,7 +463,7 @@ def query_global_overview(
         "dm_chats": int(chat_row["dm_chats"] or 0),
         "group_chats": int(chat_row["group_chats"] or 0),
         "archived_chats": int(chat_row["archived_chats"] or 0),
-        "media_files": int(media_row["media_files"] or 0),
+        "media_files": int(msg_row["media_files"] or 0),
         "calls": calls,
     }
 
@@ -509,77 +493,119 @@ def query_global_activity(
         ).fetchall()
 
         chat_group_key = f"CASE WHEN c.subject IS NOT NULL THEN 'g:' || c._id ELSE 'c:' || ({_android_chat_id_expr()}) END"
+        per_chat_cte = f"""
+            WITH per_chat AS (
+                SELECT
+                    m.chat_row_id,
+                    COUNT(*) AS cnt,
+                    SUM(CASE WHEN m.timestamp > 0 THEN 1 ELSE 0 END) AS cnt_pos,
+                    MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS first_ts_ms,
+                    MAX(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS last_ts_ms
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
+                GROUP BY m.chat_row_id
+            )
+        """
         top_msg_rows = conn.execute(
             f"""
+            {per_chat_cte}
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
                 MAX({name_expr}) AS name,
-                COUNT(*) AS cnt
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
+                SUM(pc.cnt) AS cnt
+            FROM per_chat pc
+            JOIN chat c ON c._id = pc.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
             GROUP BY {chat_group_key}
             ORDER BY cnt DESC
             LIMIT 10
             """
         ).fetchall()
 
-        top_span_rows = conn.execute(
+        top_span_candidates = conn.execute(
             f"""
+            {per_chat_cte}
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
                 MAX({name_expr}) AS name,
-                MIN(m.timestamp) AS first_ts_ms,
-                MAX(m.timestamp) AS last_ts_ms,
-                COUNT(DISTINCT date(m.timestamp / 1000, 'unixepoch', 'localtime')) AS active_days
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
+                MIN(pc.first_ts_ms) AS first_ts_ms,
+                MAX(pc.last_ts_ms) AS last_ts_ms,
+                GROUP_CONCAT(pc.chat_row_id) AS raw_ids
+            FROM per_chat pc
+            JOIN chat c ON c._id = pc.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            WHERE {hidden_pred} AND {arch_pred} AND m.timestamp > 0 AND m.message_type != 7
+            WHERE pc.cnt_pos > 0
             GROUP BY {chat_group_key}
-            HAVING COUNT(*) >= 2
-            ORDER BY (MAX(m.timestamp) - MIN(m.timestamp)) DESC
+            HAVING SUM(pc.cnt_pos) >= 2
+            ORDER BY (MAX(pc.last_ts_ms) - MIN(pc.first_ts_ms)) DESC
             LIMIT 10
             """
         ).fetchall()
 
+        raw_to_group: dict[int, str] = {}
+        all_span_raw_ids: list[int] = []
+        for cand in top_span_candidates:
+            for part in (cand["raw_ids"] or "").split(","):
+                if part:
+                    rid = int(part)
+                    raw_to_group[rid] = f"{cand['chat_type']}:{cand['chat_id']}"
+                    all_span_raw_ids.append(rid)
+
+        active_days_by_key: dict[str, set[str]] = {}
+        if all_span_raw_ids:
+            ph = ",".join("?" for _ in all_span_raw_ids)
+            day_rows = conn.execute(
+                f"""
+                SELECT
+                    m.chat_row_id,
+                    date(m.timestamp / 1000, 'unixepoch', 'localtime') AS d
+                FROM message m
+                WHERE m.chat_row_id IN ({ph}) AND m.timestamp > 0 AND m.message_type != 7
+                GROUP BY m.chat_row_id, d
+                """,
+                all_span_raw_ids,
+            ).fetchall()
+            for dr in day_rows:
+                gkey = raw_to_group.get(dr["chat_row_id"])
+                if gkey and dr["d"]:
+                    active_days_by_key.setdefault(gkey, set()).add(dr["d"])
+
+        top_span_rows = [
+            {
+                "chat_id": cand["chat_id"],
+                "chat_type": cand["chat_type"],
+                "name": cand["name"],
+                "first_ts_ms": cand["first_ts_ms"],
+                "last_ts_ms": cand["last_ts_ms"],
+                "active_days": len(
+                    active_days_by_key.get(f"{cand['chat_type']}:{cand['chat_id']}", ())
+                ),
+            }
+            for cand in top_span_candidates
+        ]
+
         largest_groups: list[dict[str, Any]] = []
         largest_groups_no_communities: list[dict[str, Any]] = []
         if _table_exists(conn, "group_participant_user"):
-            grp_rows = conn.execute(
+            raw_grp_rows = conn.execute(
                 f"""
                 SELECT
+                    c._id AS raw_chat_id,
+                    c.jid_row_id,
                     CAST(c._id AS TEXT) AS chat_id,
                     COALESCE(NULLIF(grp.subject, ''), NULLIF(grp.folder, ''), NULLIF(c.subject, ''), 'Group #' || c._id) AS name,
-                    COUNT(DISTINCT gpu.user_jid_row_id) AS participant_count,
-                    (
-                        SELECT COUNT(DISTINCT COALESCE(jm2.jid_row_id, m2.sender_jid_row_id))
-                        FROM message m2
-                        LEFT JOIN _jid_map_resolved jm2 ON jm2.lid_row_id = m2.sender_jid_row_id
-                        WHERE m2.chat_row_id = c._id AND m2.message_type != 7
-                          AND EXISTS (
-                              SELECT 1
-                              FROM group_participant_user gpu2
-                              LEFT JOIN _jid_map_resolved jm_g ON jm_g.lid_row_id = gpu2.user_jid_row_id
-                              LEFT JOIN jid j_g ON j_g._id = gpu2.user_jid_row_id
-                              WHERE gpu2.group_jid_row_id = c.jid_row_id
-                                AND (
-                                    (j_g.raw_string = 'lid_me' AND m2.from_me = 1)
-                                    OR COALESCE(jm_g.jid_row_id, gpu2.user_jid_row_id) = COALESCE(jm2.jid_row_id, m2.sender_jid_row_id)
-                                )
-                          )
-                    ) AS active_count
+                    COUNT(DISTINCT gpu.user_jid_row_id) AS participant_count
                 FROM chat c
                 JOIN group_participant_user gpu ON gpu.group_jid_row_id = c.jid_row_id
                 LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
@@ -588,6 +614,69 @@ def query_global_activity(
                 ORDER BY participant_count DESC
                 """
             ).fetchall()
+
+            lid_map = {
+                int(r["lid_row_id"]): int(r["jid_row_id"])
+                for r in conn.execute(
+                    "SELECT lid_row_id, jid_row_id FROM _jid_map_resolved"
+                ).fetchall()
+            }
+            participants_by_gid: dict[int, set[int]] = {}
+            has_me_by_gid: set[int] = set()
+            for pr in conn.execute(
+                f"""
+                SELECT
+                    gpu.group_jid_row_id,
+                    gpu.user_jid_row_id,
+                    CASE WHEN j.raw_string = 'lid_me' THEN 1 ELSE 0 END AS is_me
+                FROM group_participant_user gpu
+                JOIN chat c ON c.jid_row_id = gpu.group_jid_row_id
+                LEFT JOIN jid j ON j._id = gpu.user_jid_row_id
+                WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+                """
+            ).fetchall():
+                gid = int(pr["group_jid_row_id"])
+                if pr["is_me"]:
+                    has_me_by_gid.add(gid)
+                else:
+                    uid = int(pr["user_jid_row_id"])
+                    participants_by_gid.setdefault(gid, set()).add(lid_map.get(uid, uid))
+
+            active_by_chat: dict[int, set[int | str]] = {}
+            gid_by_chat = {int(r["raw_chat_id"]): int(r["jid_row_id"]) for r in raw_grp_rows}
+            for mr in conn.execute(
+                f"""
+                SELECT
+                    m.chat_row_id,
+                    m.sender_jid_row_id,
+                    COALESCE(m.from_me, 0) AS from_me
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
+                GROUP BY m.chat_row_id, m.sender_jid_row_id, COALESCE(m.from_me, 0)
+                """
+            ).fetchall():
+                cid = int(mr["chat_row_id"])
+                gid = gid_by_chat.get(cid)
+                if gid is None:
+                    continue
+                if mr["from_me"] and gid in has_me_by_gid:
+                    active_by_chat.setdefault(cid, set()).add("__me__")
+                if mr["sender_jid_row_id"] is not None:
+                    sid = int(mr["sender_jid_row_id"])
+                    canon = lid_map.get(sid, sid)
+                    if canon in participants_by_gid.get(gid, ()):
+                        active_by_chat.setdefault(cid, set()).add(canon)
+
+            grp_rows = [
+                {
+                    "chat_id": r["chat_id"],
+                    "name": r["name"],
+                    "participant_count": r["participant_count"],
+                    "active_count": len(active_by_chat.get(int(r["raw_chat_id"]), ())),
+                }
+                for r in raw_grp_rows
+            ]
             largest_groups, largest_groups_no_communities = _build_largest_groups(
                 ctx, conn, grp_rows
             )
@@ -660,18 +749,13 @@ def query_global_activity(
         if _table_exists(conn, "ZWAGROUPMEMBER"):
             gm_cols = _table_columns(conn, "ZWAGROUPMEMBER")
             active_gm_pred = "gm.ZISACTIVE = 1" if "ZISACTIVE" in gm_cols else "1=1"
-            grp_rows = conn.execute(
+            raw_grp_rows = conn.execute(
                 f"""
                 SELECT
+                    cs.Z_PK AS raw_chat_id,
                     CAST(cs.Z_PK AS TEXT) AS chat_id,
                     COALESCE(NULLIF(cs.ZPARTNERNAME, ''), cs.ZCONTACTJID) AS name,
-                    COUNT(DISTINCT gm.ZMEMBERJID) AS participant_count,
-                    COUNT(DISTINCT CASE WHEN EXISTS (
-                        SELECT 1 FROM ZWAMESSAGE m
-                        WHERE m.ZCHATSESSION = cs.Z_PK
-                          AND m.ZMESSAGETYPE != 6
-                          AND (m.ZGROUPMEMBER = gm.Z_PK OR m.ZFROMJID = gm.ZMEMBERJID)
-                    ) THEN gm.ZMEMBERJID END) AS active_count
+                    COUNT(DISTINCT gm.ZMEMBERJID) AS participant_count
                 FROM ZWACHATSESSION cs
                 JOIN ZWAGROUPMEMBER gm ON gm.ZCHATSESSION = cs.Z_PK AND {active_gm_pred}
                 WHERE ({is_grp_expr}) AND {arch_pred}
@@ -679,6 +763,53 @@ def query_global_activity(
                 ORDER BY participant_count DESC
                 """
             ).fetchall()
+
+            gm_pk_to_jid: dict[tuple[int, int], str] = {}
+            gm_jids_by_cs: dict[int, set[str]] = {}
+            for gmr in conn.execute(
+                f"""
+                SELECT gm.ZCHATSESSION, gm.Z_PK, gm.ZMEMBERJID
+                FROM ZWAGROUPMEMBER gm
+                JOIN ZWACHATSESSION cs ON cs.Z_PK = gm.ZCHATSESSION
+                WHERE ({is_grp_expr}) AND {arch_pred} AND {active_gm_pred}
+                  AND gm.ZMEMBERJID IS NOT NULL
+                """
+            ).fetchall():
+                cs_pk = int(gmr["ZCHATSESSION"])
+                mjid = gmr["ZMEMBERJID"]
+                gm_pk_to_jid[(cs_pk, int(gmr["Z_PK"]))] = mjid
+                gm_jids_by_cs.setdefault(cs_pk, set()).add(mjid)
+
+            active_jids_by_cs: dict[int, set[str]] = {}
+            for mr in conn.execute(
+                f"""
+                SELECT m.ZCHATSESSION, m.ZGROUPMEMBER, m.ZFROMJID
+                FROM ZWAMESSAGE m
+                JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+                WHERE ({is_grp_expr}) AND {arch_pred} AND m.ZMESSAGETYPE != 6
+                GROUP BY m.ZCHATSESSION, m.ZGROUPMEMBER, m.ZFROMJID
+                """
+            ).fetchall():
+                cs_pk = int(mr["ZCHATSESSION"])
+                valid = gm_jids_by_cs.get(cs_pk)
+                if not valid:
+                    continue
+                if mr["ZGROUPMEMBER"] is not None:
+                    mjid = gm_pk_to_jid.get((cs_pk, int(mr["ZGROUPMEMBER"])))
+                    if mjid and mjid in valid:
+                        active_jids_by_cs.setdefault(cs_pk, set()).add(mjid)
+                if mr["ZFROMJID"] and mr["ZFROMJID"] in valid:
+                    active_jids_by_cs.setdefault(cs_pk, set()).add(mr["ZFROMJID"])
+
+            grp_rows = [
+                {
+                    "chat_id": r["chat_id"],
+                    "name": r["name"],
+                    "participant_count": r["participant_count"],
+                    "active_count": len(active_jids_by_cs.get(int(r["raw_chat_id"]), ())),
+                }
+                for r in raw_grp_rows
+            ]
             largest_groups, largest_groups_no_communities = _build_largest_groups(
                 ctx, conn, grp_rows
             )
@@ -752,19 +883,28 @@ def query_global_users(
 
         group_user_rows = conn.execute(
             f"""
+            WITH sg AS (
+                SELECT
+                    m.sender_jid_row_id,
+                    m.chat_row_id,
+                    COUNT(*) AS cnt
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+                  AND m.message_type != 7 AND COALESCE(m.from_me, 0) = 0
+                  AND m.sender_jid_row_id IS NOT NULL
+                GROUP BY m.sender_jid_row_id, m.chat_row_id
+            )
             SELECT
                 {sender_expr} AS name,
-                COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) AS canonical_id,
-                COUNT(DISTINCT m.chat_row_id) AS group_count,
-                COUNT(*) AS message_count
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
-            LEFT JOIN jid j ON j._id = m.sender_jid_row_id
-            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
+                COALESCE(j2.user, j.user, CAST(sg.sender_jid_row_id AS TEXT)) AS canonical_id,
+                COUNT(DISTINCT sg.chat_row_id) AS group_count,
+                SUM(sg.cnt) AS message_count
+            FROM sg
+            LEFT JOIN jid j ON j._id = sg.sender_jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = sg.sender_jid_row_id
             LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
             LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
-            WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
-              AND m.message_type != 7 AND COALESCE(m.from_me, 0) = 0 AND m.sender_jid_row_id IS NOT NULL
             GROUP BY canonical_id
             ORDER BY message_count DESC
             LIMIT 15
@@ -773,20 +913,30 @@ def query_global_users(
 
         dm_rows = conn.execute(
             f"""
+            WITH dm_agg AS (
+                SELECT
+                    m.chat_row_id,
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(CASE WHEN m.from_me = 1 THEN 1 ELSE 0 END), 0) AS sent_cnt,
+                    COALESCE(SUM(CASE WHEN m.from_me = 0 THEN 1 ELSE 0 END), 0) AS recv_cnt
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                WHERE c.subject IS NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
+                GROUP BY m.chat_row_id
+            )
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 MAX({_android_chat_name_expr()}) AS name,
-                COUNT(*) AS message_count,
-                COALESCE(SUM(CASE WHEN m.from_me = 1 THEN 1 ELSE 0 END), 0) AS sent_count,
-                COALESCE(SUM(CASE WHEN m.from_me = 0 THEN 1 ELSE 0 END), 0) AS received_count
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
+                SUM(da.cnt) AS message_count,
+                SUM(da.sent_cnt) AS sent_count,
+                SUM(da.recv_cnt) AS received_count
+            FROM dm_agg da
+            JOIN chat c ON c._id = da.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            WHERE c.subject IS NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
             GROUP BY chat_id
             ORDER BY message_count DESC
             LIMIT 15
@@ -904,50 +1054,71 @@ def query_global_storage(
 
         chat_rows = conn.execute(
             f"""
+            WITH chat_agg AS (
+                SELECT
+                    m.chat_row_id,
+                    COUNT(*) AS file_count,
+                    COALESCE(SUM({size_expr}), 0) AS bytes
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                JOIN message_media mm ON mm.message_row_id = m._id
+                WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
+                GROUP BY m.chat_row_id
+                ORDER BY bytes DESC
+                LIMIT 10
+            )
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
                 {name_expr} AS name,
-                COUNT(*) AS file_count,
-                COALESCE(SUM({size_expr}), 0) AS bytes
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
-            JOIN message_media mm ON mm.message_row_id = m._id
+                ca.file_count,
+                ca.bytes
+            FROM chat_agg ca
+            JOIN chat c ON c._id = ca.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
-            GROUP BY c._id
-            ORDER BY bytes DESC
-            LIMIT 10
+            ORDER BY ca.bytes DESC
             """
         ).fetchall()
 
         media_name_col = "mm.media_name" if "media_name" in mm_cols else "mm.file_path"
         file_rows = conn.execute(
             f"""
+            WITH top_files AS (
+                SELECT
+                    m.chat_row_id,
+                    m._id AS msg_id,
+                    m.timestamp AS timestamp_ms,
+                    {_ANDROID_MEDIA_CASE} AS media_type,
+                    COALESCE(NULLIF({media_name_col}, ''), mm.file_path, 'Media #' || m._id) AS filename,
+                    {size_expr} AS bytes
+                FROM message m
+                JOIN chat c ON c._id = m.chat_row_id
+                JOIN message_media mm ON mm.message_row_id = m._id
+                WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
+                ORDER BY bytes DESC
+                LIMIT 15
+            )
             SELECT
                 {_android_chat_id_expr()} AS chat_id,
                 CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
                 {name_expr} AS chat_name,
-                m._id AS msg_id,
-                m.timestamp AS timestamp_ms,
-                {_ANDROID_MEDIA_CASE} AS media_type,
-                COALESCE(NULLIF({media_name_col}, ''), mm.file_path, 'Media #' || m._id) AS filename,
-                {size_expr} AS bytes
-            FROM message m
-            JOIN chat c ON c._id = m.chat_row_id
-            JOIN message_media mm ON mm.message_row_id = m._id
+                tf.msg_id,
+                tf.timestamp_ms,
+                tf.media_type,
+                tf.filename,
+                tf.bytes
+            FROM top_files tf
+            JOIN chat c ON c._id = tf.chat_row_id
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
             LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
-            ORDER BY bytes DESC
-            LIMIT 15
+            ORDER BY tf.bytes DESC
             """
         ).fetchall()
 
@@ -970,21 +1141,22 @@ def query_global_storage(
             m_row = conn.execute(
                 f"""
                 SELECT
-                    COALESCE(SUM(CASE WHEN (
-                        mm.file_path IS NULL
-                        OR mm.file_path = ''
-                        OR NOT {path_exists_sql}
-                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
-                    COALESCE(SUM(CASE WHEN (
-                        mm.file_path IS NOT NULL
-                        AND mm.file_path != ''
-                        AND {path_exists_sql}
-                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
-                FROM message m
-                JOIN chat c ON c._id = m.chat_row_id
-                LEFT JOIN message_media mm ON mm.message_row_id = m._id
-                WHERE {hidden_pred} AND {arch_pred}
-                  AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                    COALESCE(SUM(CASE WHEN has_copy = 0 THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN has_copy = 1 THEN sz ELSE 0 END), 0) AS archived_bytes
+                FROM (
+                    SELECT
+                        {size_expr} AS sz,
+                        CASE WHEN (
+                            mm.file_path IS NOT NULL
+                            AND mm.file_path != ''
+                            AND {path_exists_sql}
+                        ) THEN 1 ELSE 0 END AS has_copy
+                    FROM message m
+                    JOIN chat c ON c._id = m.chat_row_id
+                    LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                    WHERE {hidden_pred} AND {arch_pred}
+                      AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                )
                 """
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
@@ -1074,27 +1246,25 @@ def query_global_storage(
             m_row = conn.execute(
                 f"""
                 SELECT
-                    COALESCE(SUM(CASE WHEN (
-                        mi.ZMEDIALOCALPATH IS NULL
-                        OR mi.ZMEDIALOCALPATH = ''
-                        OR NOT EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac
-                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
-                        )
-                    ) THEN 1 ELSE 0 END), 0) AS missing_files,
-                    COALESCE(SUM(CASE WHEN (
-                        mi.ZMEDIALOCALPATH IS NOT NULL
-                        AND mi.ZMEDIALOCALPATH != ''
-                        AND EXISTS (
-                            SELECT 1 FROM arch.archive_copies ac
-                            WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
-                        )
-                    ) THEN {size_expr} ELSE 0 END), 0) AS archived_bytes
-                FROM ZWAMESSAGE m
-                JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
-                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-                WHERE {arch_pred}
-                  AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                    COALESCE(SUM(CASE WHEN has_copy = 0 THEN 1 ELSE 0 END), 0) AS missing_files,
+                    COALESCE(SUM(CASE WHEN has_copy = 1 THEN sz ELSE 0 END), 0) AS archived_bytes
+                FROM (
+                    SELECT
+                        {size_expr} AS sz,
+                        CASE WHEN (
+                            mi.ZMEDIALOCALPATH IS NOT NULL
+                            AND mi.ZMEDIALOCALPATH != ''
+                            AND EXISTS (
+                                SELECT 1 FROM arch.archive_copies ac
+                                WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                            )
+                        ) THEN 1 ELSE 0 END AS has_copy
+                    FROM ZWAMESSAGE m
+                    JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+                    LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                    WHERE {arch_pred}
+                      AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                )
                 """
             ).fetchone()
             missing_files = int(m_row["missing_files"] or 0)
