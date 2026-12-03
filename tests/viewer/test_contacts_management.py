@@ -36,6 +36,10 @@ def _create_android_msgstore(db_path) -> None:
             text_data TEXT,
             key_id TEXT
         );
+        CREATE TABLE message_system (
+            message_row_id INTEGER PRIMARY KEY,
+            action_type INTEGER NOT NULL
+        );
         INSERT INTO jid (_id, user, server, raw_string) VALUES
             (1, '15550148291', 's.whatsapp.net', '15550148291@s.whatsapp.net'),
             (2, '15550193304', 's.whatsapp.net', '15550193304@s.whatsapp.net'),
@@ -301,3 +305,179 @@ def test_contacts_apply_rollback_on_permission_error(tmp_path):
     ).fetchone()
     arch_conn.close()
     assert row == ("Carol D.", 0)
+
+
+def test_contacts_totals_exclude_hidden_service_only_and_duplicate_lids_android(tmp_path):
+    output_root = tmp_path / "archive_android"
+    db_dir = output_root / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+
+    conn = sqlite3.connect(str(db_dir / "msgstore.db"))
+    conn.executescript(
+        """
+        CREATE TABLE jid (
+            _id INTEGER PRIMARY KEY,
+            user TEXT NOT NULL,
+            server TEXT NOT NULL,
+            raw_string TEXT
+        );
+        CREATE TABLE jid_map (
+            lid_row_id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER NOT NULL
+        );
+        CREATE TABLE chat (
+            _id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER NOT NULL,
+            subject TEXT,
+            archived INTEGER NOT NULL DEFAULT 0,
+            hidden INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE message (
+            _id INTEGER PRIMARY KEY,
+            chat_row_id INTEGER NOT NULL,
+            from_me INTEGER NOT NULL DEFAULT 0,
+            timestamp INTEGER NOT NULL DEFAULT 0,
+            message_type INTEGER NOT NULL DEFAULT 0,
+            text_data TEXT,
+            key_id TEXT
+        );
+        CREATE TABLE message_system (
+            message_row_id INTEGER PRIMARY KEY,
+            action_type INTEGER NOT NULL
+        );
+        INSERT INTO jid (_id, user, server, raw_string) VALUES
+            (1, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net'),
+            (2, '15550100002', 's.whatsapp.net', '15550100002@s.whatsapp.net'),
+            (3, '15550100003', 's.whatsapp.net', '15550100003@s.whatsapp.net'),
+            (4, '15550100004', 's.whatsapp.net', '15550100004@s.whatsapp.net'),
+            (5, '0', 's.whatsapp.net', '0@s.whatsapp.net'),
+            (6, '999000111222333', 'lid', '999000111222333@lid'),
+            (7, '15550100005', 's.whatsapp.net', '15550100005@s.whatsapp.net');
+        INSERT INTO jid_map (lid_row_id, jid_row_id) VALUES (6, 7);
+        INSERT INTO chat (_id, jid_row_id, subject, archived, hidden) VALUES
+            (10, 1, NULL, 0, 0),  -- real unsaved 1:1
+            (11, 2, NULL, 0, 1),  -- hidden chat -> must be excluded
+            (12, 3, NULL, 0, 0),  -- only system message (type 7) -> must be excluded
+            (13, 4, NULL, 0, 0),  -- empty chat (0 messages, not archived) -> must be excluded
+            (14, 5, NULL, 0, 0),  -- official WhatsApp 0@s.whatsapp.net -> must be excluded
+            (15, 6, NULL, 0, 0);  -- @lid chat mapped to 15550100005 -> real unsaved 1:1
+        INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, text_data, key_id) VALUES
+            (100, 10, 0, 1700000001000, 0, 'Real message', 'k1'),
+            (101, 11, 0, 1700000002000, 0, 'Hidden chat message', 'k2'),
+            (102, 12, 0, 1700000003000, 7, '', 'k3'),
+            (103, 14, 0, 1700000004000, 0, 'Welcome to WhatsApp', 'k4'),
+            (104, 15, 0, 1700000005000, 0, 'LID 1:1 message', 'k5');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100006", "Alice (0015550100006)", "Alice"),
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100004", "Unknown (0015550100004)", ""),
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    summary = res.get_json()["summary"]
+    # 15550100001 (unsaved 1:1), 15550100005 (unsaved @lid 1:1), 15550100006 (saved), 15550100004 (unnamed, no active chat)
+    assert summary["unsaved_1on1"] == 2
+    assert summary["saved"] == 1
+    assert summary["total"] == 4
+
+
+def test_contacts_totals_exclude_hidden_service_only_and_duplicate_lids_ios(tmp_path):
+    output_root = tmp_path / "archive_ios"
+    db_dir = output_root / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+
+    conn = sqlite3.connect(str(db_dir / "ChatStorage.sqlite"))
+    conn.executescript(
+        """
+        CREATE TABLE ZWACHATSESSION (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCONTACTJID TEXT,
+            ZCONTACTIDENTIFIER TEXT,
+            ZPARTNERNAME TEXT,
+            ZSESSIONTYPE INTEGER DEFAULT 0,
+            ZHIDDEN INTEGER DEFAULT 0,
+            ZARCHIVED INTEGER DEFAULT 0,
+            ZGROUPINFO INTEGER,
+            ZLASTMESSAGEDATE REAL
+        );
+        CREATE TABLE ZWAMESSAGE (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER,
+            ZISFROMME INTEGER DEFAULT 0,
+            ZMESSAGEDATE REAL,
+            ZMESSAGETYPE INTEGER DEFAULT 0,
+            ZTEXT TEXT,
+            ZSTANZAID TEXT
+        );
+        INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZCONTACTIDENTIFIER, ZSESSIONTYPE, ZHIDDEN, ZARCHIVED, ZGROUPINFO) VALUES
+            (1, '15550100001@s.whatsapp.net', NULL, 0, 0, 0, NULL),  -- real unsaved 1:1
+            (2, '15550100002@s.whatsapp.net', NULL, 0, 1, 0, NULL),  -- hidden -> excluded
+            (3, '15550100003@s.whatsapp.net', NULL, 0, 0, 0, NULL),  -- only ZMESSAGETYPE=6 -> excluded
+            (4, '15550100004@s.whatsapp.net', NULL, 0, 0, 0, NULL),  -- 0 messages, not archived -> excluded
+            (5, '0@s.whatsapp.net', NULL, 0, 0, 0, NULL),            -- official WhatsApp -> excluded
+            (6, '888000111222333@lid', '15550100005@s.whatsapp.net', 0, 0, 0, NULL); -- @lid with identifier -> real unsaved 1:1
+        INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZTEXT, ZSTANZAID) VALUES
+            (100, 1, 0, 700000001.0, 0, 'Hi iOS', 's1'),
+            (101, 2, 0, 700000002.0, 0, 'Hidden iOS', 's2'),
+            (102, 3, 0, 700000003.0, 6, '', 's3'),
+            (103, 5, 0, 700000004.0, 0, 'WhatsApp notice', 's4'),
+            (104, 6, 0, 700000005.0, 0, 'LID iOS', 's5');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    cv_conn = sqlite3.connect(str(db_dir / "ContactsV2.sqlite"))
+    cv_conn.executescript(
+        """
+        CREATE TABLE ZWAADDRESSBOOKCONTACT (
+            Z_PK INTEGER PRIMARY KEY,
+            ZWHATSAPPID TEXT,
+            ZLID TEXT,
+            ZFULLNAME TEXT
+        );
+        INSERT INTO ZWAADDRESSBOOKCONTACT (Z_PK, ZWHATSAPPID, ZLID, ZFULLNAME) VALUES
+            (1, '15550100006@s.whatsapp.net', '777000111222333@lid', 'Bob');
+        """
+    )
+    cv_conn.commit()
+    cv_conn.close()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    # Simulate load_ios_contacts saving both phone number and ZLID for Bob
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100006", "Bob (0015550100006)", "Bob"),
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("777000111222333", "Bob (00777000111222333)", "Bob"),
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    summary = res.get_json()["summary"]
+    assert summary["unsaved_1on1"] == 2
+    assert summary["saved"] == 1
+    assert summary["total"] == 3
+    by_num = {c["number"]: c for c in res.get_json()["contacts"]}
+    assert by_num["15550100001"]["chat_id"] == "1"
+    assert by_num["15550100005"]["chat_id"] == "6"

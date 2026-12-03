@@ -334,7 +334,7 @@ HTML_TEMPLATE = (
             </div>
           </div>
           <div class="stats-pane-actions">
-            <button id="contacts-open-import-btn" type="button" class="contacts-btn is-primary">Import (.vcf / .csv)</button>
+            <button id="contacts-open-import-btn" type="button" class="contacts-btn is-primary" data-i18n="contacts.import_btn">Import (.vcf / .csv)</button>
             <button id="contacts-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
           </div>
         </div>
@@ -541,13 +541,13 @@ HTML_TEMPLATE = (
 <div id="contacts-confirm-modal" class="contacts-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="contacts-confirm-title">
   <div class="contacts-modal-panel">
     <div class="contacts-modal-header">
-      <h3 id="contacts-confirm-title">Confirm Contact &amp; Archive Update</h3>
-      <button id="contacts-confirm-close" type="button" class="stats-close-btn" aria-label="Close">&#10005;</button>
+      <h3 id="contacts-confirm-title" data-i18n="contacts.confirm_title">Confirm Contact &amp; Archive Update</h3>
+      <button id="contacts-confirm-close" type="button" class="stats-close-btn" aria-label="Close" data-i18n-aria="common.close">&#10005;</button>
     </div>
     <div id="contacts-confirm-body" class="contacts-modal-body"></div>
     <div class="contacts-modal-footer">
-      <button id="contacts-confirm-cancel" type="button" class="contacts-btn">Cancel</button>
-      <button id="contacts-confirm-apply" type="button" class="contacts-btn is-primary">Confirm &amp; Apply</button>
+      <button id="contacts-confirm-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
+      <button id="contacts-confirm-apply" type="button" class="contacts-btn is-primary" data-i18n="contacts.confirm_apply">Confirm &amp; Apply</button>
     </div>
   </div>
 </div>
@@ -555,13 +555,13 @@ HTML_TEMPLATE = (
 <div id="contacts-import-modal" class="contacts-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="contacts-import-title">
   <div class="contacts-modal-panel">
     <div class="contacts-modal-header">
-      <h3 id="contacts-import-title">Import Contact Book (.vcf / .csv)</h3>
-      <button id="contacts-import-close" type="button" class="stats-close-btn" aria-label="Close">&#10005;</button>
+      <h3 id="contacts-import-title" data-i18n="contacts.import_title">Import Contact Book (.vcf / .csv)</h3>
+      <button id="contacts-import-close" type="button" class="stats-close-btn" aria-label="Close" data-i18n-aria="common.close">&#10005;</button>
     </div>
     <div id="contacts-import-body" class="contacts-modal-body"></div>
     <div class="contacts-modal-footer">
-      <button id="contacts-import-cancel" type="button" class="contacts-btn">Cancel</button>
-      <button id="contacts-import-review-btn" type="button" class="contacts-btn is-primary" style="display:none;">Review &amp; Apply Selected</button>
+      <button id="contacts-import-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
+      <button id="contacts-import-review-btn" type="button" class="contacts-btn is-primary" style="display:none;" data-i18n="contacts.import_review_btn">Review &amp; Apply Selected</button>
     </div>
   </div>
 </div>

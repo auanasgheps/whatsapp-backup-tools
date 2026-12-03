@@ -50,20 +50,58 @@
     return '?';
   }
 
+  const _TWO_DIGIT_CC = new Set([
+    '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44',
+    '45', '46', '47', '48', '49', '51', '52', '53', '54', '55', '56', '57', '58',
+    '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86', '90', '91',
+    '92', '93', '94', '95', '98',
+  ]);
+
+  function _groupPhoneDigits(s) {
+    if (s.length <= 4) return s;
+    const parts = [];
+    let rem = s;
+    while (rem.length > 4) {
+      const take = rem.length === 8 ? 4 : 3;
+      parts.push(rem.slice(0, take));
+      rem = rem.slice(take);
+    }
+    if (rem) parts.push(rem);
+    return parts.join(' ');
+  }
+
   function formatPhoneNumber(num) {
     if (!num) return '';
     const clean = String(num).trim();
     if (!clean) return '';
     if (clean === '0') return t('common.whatsapp');
-    const digits = clean.replace(/\D/g, '');
+    let digits = clean.replace(/\D/g, '');
     if (!digits) return clean;
+    if (digits.startsWith('00') && digits.length > 4) {
+      digits = digits.slice(2);
+    }
     if (digits.length === 11 && digits.startsWith('1')) {
       return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
     }
-    if (digits.length === 10) {
+    if (!clean.startsWith('+') && digits.length === 10) {
       return `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
     }
-    return clean.startsWith('+') ? clean : `+${clean}`;
+    if (digits.length >= 7 && digits.length <= 15) {
+      let ccLen = 0;
+      if (digits.startsWith('1') || digits.startsWith('7')) {
+        ccLen = 1;
+      } else if (_TWO_DIGIT_CC.has(digits.slice(0, 2))) {
+        ccLen = 2;
+      } else {
+        ccLen = 3;
+      }
+      const cc = digits.slice(0, ccLen);
+      const rest = digits.slice(ccLen);
+      if (rest.length >= 4) {
+        return `+${cc} ${_groupPhoneDigits(rest)}`;
+      }
+    }
+    return `+${digits}`;
   }
 
   function fmtTime(ts) {

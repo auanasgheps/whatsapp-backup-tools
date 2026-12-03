@@ -416,3 +416,45 @@
     width: 100%;
   }
 }
+
+@media (max-width: 600px) {
+  #contacts-mgmt-btn {
+    padding: 6px 8px;
+  }
+
+  #contacts-mgmt-btn .contacts-btn-label {
+    display: none;
+  }
+}
+
+.contacts-row-left.is-clickable,
+.contacts-row-left.is-clickable[role="button"] {
+  background: transparent;
+  background-color: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 8px;
+  transition: opacity 0.15s;
+}
+
+.contacts-row-left.is-clickable[role="button"]:hover {
+  background: transparent;
+  background-color: transparent;
+  border-color: transparent;
+}
+
+.contacts-row-left.is-clickable:hover .contacts-name,
+.contacts-row-left.is-clickable:hover .contacts-subline {
+  color: var(--accent);
+}
+
+.contacts-row-left.is-clickable:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
