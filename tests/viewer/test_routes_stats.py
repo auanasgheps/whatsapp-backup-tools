@@ -563,3 +563,79 @@ class TestStatsRoutes:
             ]
             assert part["total_members"] == 4
             assert part["windows"] == {"all": 4, "12m": 3, "3m": 2, "1m": 1}
+
+    def test_global_calls_respects_include_archived(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute(
+            "CREATE TABLE IF NOT EXISTS call_log "
+            "(_id INTEGER PRIMARY KEY, jid_row_id INTEGER, video_call INTEGER, duration INTEGER, call_result INTEGER)"
+        )
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+        # Archived 1:1 chat (jid=60, chat=60)
+        wa_conn.execute(
+            "INSERT INTO jid (_id, user, raw_string) VALUES (60, '15550100060', '15550100060@s.whatsapp.net')"
+        )
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, archived, sort_timestamp) "
+            "VALUES (60, 60, NULL, 0, 1, 1700086600000)"
+        )
+        wa_conn.execute(
+            "INSERT INTO call_log (_id, jid_row_id, video_call, duration, call_result) VALUES (1, 1, 0, 100, 5)"
+        )
+        wa_conn.execute(
+            "INSERT INTO call_log (_id, jid_row_id, video_call, duration, call_result) VALUES (2, 60, 0, 300, 5)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            ov_all = client.get("/api/global-stats/overview?include_archived=1").get_json()
+            assert ov_all["calls"]["total"] == 2
+            assert ov_all["calls"]["total_duration_s"] == 400
+
+            ov_active = client.get("/api/global-stats/overview?include_archived=0").get_json()
+            assert ov_active["calls"]["total"] == 1
+            assert ov_active["calls"]["total_duration_s"] == 100
+
+    def test_words_per_msg_excludes_non_text_and_view_once_media_mix(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        # Add 2 image/view-once messages with NULL text_data from_me=1 in chat 10
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (70, 10, 1, NULL, 1700086700000, NULL, 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (71, 10, 1, NULL, 1700086710000, NULL, 42)"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            ov = client.get("/api/chat-stats/10/overview?chat_type=contact").get_json()
+            # Only 1 text message from_me=1: id=3 ("Next day hello world" = 4 words) -> 4.0 (2 media msgs excluded)
+            assert ov["balance"]["you_avg_words"] == 4.0
+            assert any(m["media_type"] == "view_once" and m["count"] == 1 for m in ov["media_mix"])
+
+    def test_android_missing_files_normalizes_paths(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        archive_conn = sqlite3.connect(str(tmp_path / ".wa_media_archiver.db"))
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) "
+            "VALUES ('WhatsApp/Media/WhatsApp Images/IMG-001.jpg', 'Groups/Baking Club/IMG-001.jpg')"
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            cht = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
+            assert cht["missing_files"] == 0
+            assert cht["archived_bytes"] == 2048000

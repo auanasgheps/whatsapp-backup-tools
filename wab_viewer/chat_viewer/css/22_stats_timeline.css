@@ -100,3 +100,106 @@
 .stats-vcol.is-wide {
   flex: 1 0 38px;
 }
+
+/* Info tooltip button & heatmap legend */
+.stats-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stats-info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.stats-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  font-style: italic;
+  font-family: Georgia, serif;
+  line-height: 1;
+  padding: 0;
+  margin: 0;
+  cursor: help;
+  box-shadow: none;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.stats-info-btn:hover,
+.stats-info-btn:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--surface);
+  outline: none;
+}
+
+.stats-info-tooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 240px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 14px var(--shadow, transparent);
+  font-size: 11px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  z-index: 40;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.15s, visibility 0.15s;
+}
+
+.stats-info-wrap[data-tip-align="left"] .stats-info-tooltip {
+  left: 0;
+  transform: none;
+}
+
+.stats-info-wrap[data-tip-align="right"] .stats-info-tooltip {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+.stats-info-wrap:hover .stats-info-tooltip,
+.stats-info-wrap:focus-within .stats-info-tooltip {
+  opacity: 1;
+  visibility: visible;
+}
+
+.stats-hm-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.stats-hm-legend-cell {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--stats-color-1);
+}
