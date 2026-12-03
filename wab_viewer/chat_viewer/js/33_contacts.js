@@ -97,7 +97,7 @@
   }
 
   function _renderContactRowHtml(c, isSubRow) {
-    const friendly = formatPhoneNumber(c.number);
+    const friendly = formatPhoneNumber(c.number, c.is_e164);
     const isEditing = _contactsEditingNum === c.number;
     const initials = c.display_name
       ? c.display_name.split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase()
