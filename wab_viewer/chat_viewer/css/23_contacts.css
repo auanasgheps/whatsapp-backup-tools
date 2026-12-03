@@ -398,6 +398,35 @@
   gap: 8px;
 }
 
+.contacts-dropzone input[type="file"] {
+  width: auto;
+  max-width: 100%;
+  margin: 4px 0 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.contacts-dropzone input[type="file"]::file-selector-button {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  padding: 6px 12px;
+  margin: 0 10px 0 0;
+  cursor: pointer;
+}
+
+.contacts-dropzone input[type="file"]::file-selector-button:hover {
+  border-color: var(--accent);
+}
+
 .contacts-empty {
   padding: 32px 16px;
   text-align: center;
