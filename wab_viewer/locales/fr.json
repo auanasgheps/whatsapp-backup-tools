@@ -32,7 +32,7 @@
     "page_title": "WhatsApp Backup Tools",
     "title": "WhatsApp Backup Viewer",
     "subtitle_tools": "de WhatsApp Backup Tools",
-    "repository": "Dépôt GitHub"
+    "repository": "Infos & Dépôt GitHub"
   },
   "schema_alert": {
     "legacy_title": "Ancienne base de données WhatsApp détectée :",
@@ -403,7 +403,13 @@
     "index_progress": "{pct}% ({indexed} / {total} messages)",
     "clear_index": "Effacer l'index de recherche",
     "clear_index_confirm": "Effacer l'index de recherche ? Les données indexées seront supprimées et recréées à l'ouverture.",
-    "cleared": "Effacé."
+    "cleared": "Effacé.",
+    "group_appearance": "Apparence",
+    "group_regional": "Langue & Format",
+    "group_database": "Recherche & Base de données",
+    "search_index": "Index de recherche",
+    "search_index_hint": "Pré-indexer toutes les discussions ou réinitialiser",
+    "storage": "Maintenance du stockage"
   },
   "maps": {
     "title": "Ouvrir dans Cartes",
