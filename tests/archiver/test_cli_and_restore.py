@@ -1407,7 +1407,8 @@ class TestRunForwardModeFilters:
         mock_load_contacts.assert_called_once_with(str(contacts_file), logger)
         passed_contacts = mock_proc.call_args[0][2]
         assert passed_contacts["39111"] == "Loaded Contact"
-        assert passed_contacts["39222"] == "Pushname User"
+        assert "39222" not in passed_contacts
+        assert mock_proc.call_args.kwargs["pushname_map"] == pushnames
 
 
 class TestRestoreModeFilesystemAndVcard:

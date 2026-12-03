@@ -118,13 +118,13 @@ def _load_lid_to_phone_map(ctx: ViewerContext) -> dict[str, str]:
     return lid_map
 
 
-def _load_ios_addressbook_names(ctx: ViewerContext) -> dict[str, str]:
-    """Return {canonical_phone: full_name} from attached iOS ContactsV2.sqlite (cv)."""
+def _load_ios_addressbook_names(ctx: ViewerContext) -> tuple[dict[str, str], bool]:
+    """Return ({canonical_phone: full_name}, has_addressbook) from attached iOS ContactsV2.sqlite (cv)."""
     if ctx.source_type != "ios":
-        return {}
+        return {}, False
     wa_conn = ctx.get_wa()
     if wa_conn is None:
-        return {}
+        return {}, False
     try:
         rows = wa_conn.execute(
             """
@@ -138,7 +138,7 @@ def _load_ios_addressbook_names(ctx: ViewerContext) -> dict[str, str]:
             """
         ).fetchall()
     except sqlite3.OperationalError:
-        return {}
+        return {}, False
 
     names: dict[str, str] = {}
     for r in rows:
@@ -148,7 +148,46 @@ def _load_ios_addressbook_names(ctx: ViewerContext) -> dict[str, str]:
         name = str(r["ZFULLNAME"] or "").strip()
         if canonical and canonical != "0" and name:
             names[canonical] = name
-    return names
+    return names, True
+
+
+def _load_ios_pushnames(ctx: ViewerContext, lid_to_phone: dict[str, str]) -> dict[str, str]:
+    """Return {canonical_phone: push_name} from iOS ChatStorage.sqlite (ZWAPROFILEPUSHNAME)."""
+    if ctx.source_type != "ios":
+        return {}
+    wa_conn = ctx.get_wa()
+    if wa_conn is None:
+        return {}
+    try:
+        rows = wa_conn.execute(
+            """
+            SELECT ZJID, ZPUSHNAME
+            FROM ZWAPROFILEPUSHNAME
+            WHERE ZJID IS NOT NULL
+              AND ZPUSHNAME IS NOT NULL
+              AND ZPUSHNAME != ''
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+
+    pushnames: dict[str, str] = {}
+    for r in rows:
+        jid = str(r["ZJID"] or "")
+        name = str(r["ZPUSHNAME"] or "").strip()
+        if not jid or not name:
+            continue
+        raw_user = jid.split("@", 1)[0].split(":")[0]
+        canonical = _canonical_number(raw_user)
+        if not canonical or canonical == "0":
+            continue
+        if jid.endswith("@lid") or canonical in lid_to_phone:
+            mapped = lid_to_phone.get(canonical)
+            if mapped:
+                pushnames.setdefault(mapped, name)
+        elif jid.endswith("@s.whatsapp.net"):
+            pushnames[canonical] = name
+    return pushnames
 
 
 def _load_1on1_chat_counts(ctx: ViewerContext) -> dict[str, tuple[str, int]]:
@@ -300,7 +339,8 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
     media_counts = _load_folder_media_counts(archive_conn)
     chat_counts = _load_1on1_chat_counts(ctx)
     lid_to_phone = _load_lid_to_phone_map(ctx)
-    ios_ab_names = _load_ios_addressbook_names(ctx)
+    ios_ab_names, has_ios_ab = _load_ios_addressbook_names(ctx)
+    ios_pushnames = _load_ios_pushnames(ctx, lid_to_phone)
 
     cols = {r[1] for r in archive_conn.execute("PRAGMA table_info(contacts)").fetchall()}
     has_lock = "is_user_locked" in cols
@@ -330,6 +370,14 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             disp = ios_ab_names[canonical]
         has_folder = bool(folder) and (contacts_root / folder).is_dir()
         is_locked = bool(r["is_user_locked"])
+        if ctx.source_type == "ios" and not is_locked:
+            if canonical in ios_ab_names:
+                if not disp:
+                    disp = ios_ab_names[canonical]
+            elif has_ios_ab:
+                disp = ""
+            elif disp and disp == ios_pushnames.get(canonical):
+                disp = ""
 
         mapped_phone = lid_to_phone.get(canonical)
         if mapped_phone and not is_locked and not has_folder:
@@ -350,6 +398,7 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             "number": canonical,
             "db_number": raw_num,
             "display_name": disp,
+            "push_name": ios_pushnames.get(canonical, ""),
             "folder": folder if folder else None,
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(folder, 0) if folder else 0,
@@ -376,6 +425,7 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             "number": canonical,
             "db_number": canonical,
             "display_name": ab_name,
+            "push_name": ios_pushnames.get(canonical, ""),
             "folder": default_folder if has_folder else None,
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(default_folder, 0) if has_folder else 0,

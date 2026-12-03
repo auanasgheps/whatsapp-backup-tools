@@ -115,7 +115,7 @@
       : `<div class="contacts-name-line">
            ${c.display_name
              ? `<span class="contacts-name">${esc(c.display_name)}</span>`
-             : `<span class="contacts-name is-unsaved">${esc(t('contacts.unsaved_contact'))}</span>`}
+             : `<span class="contacts-name is-unsaved">${esc(t('contacts.unsaved_contact'))}</span>${c.push_name ? `<span class="contacts-pushname">~${esc(c.push_name)}</span>` : ''}`}
            ${c.is_user_locked ? `<span class="contacts-badge is-locked">${esc(t('contacts.locked_badge'))}</span>` : ''}
          </div>`;
 
@@ -220,6 +220,7 @@
       if (!q) return true;
       return (
         (c.display_name || '').toLowerCase().includes(q) ||
+        (c.push_name || '').toLowerCase().includes(q) ||
         String(c.number).includes(q) ||
         formatPhoneNumber(c.number).toLowerCase().includes(q) ||
         (c.folder || '').toLowerCase().includes(q)
