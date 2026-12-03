@@ -461,12 +461,15 @@ HTML_TEMPLATE = (
       <div class="settings-section">
         <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
         <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
-        <div class="settings-row">
-          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="default"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_default">Default</span></button>
-          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="blue_orange"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_blue_orange">Blue &amp; Orange</span></button>
-          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="teal_magenta"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</span></button>
-          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="violet_gold"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_violet_gold">Violet &amp; Gold</span></button>
-          <button class="pref-btn stats-palette-btn" data-pref="stats_palette" data-value="high_contrast"><span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span><span data-i18n="settings.palette_high_contrast">High Contrast</span></button>
+        <div class="settings-row stats-palette-settings-row">
+          <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
+          <select id="pref-stats-palette" class="pref-select stats-palette-select" data-pref="stats_palette" aria-label="Statistics colors" data-i18n-aria="settings.stats_palette">
+            <option value="default" data-i18n="settings.palette_default">Default</option>
+            <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
+            <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
+            <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
+            <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
+          </select>
         </div>
       </div>
       <div class="settings-section">
