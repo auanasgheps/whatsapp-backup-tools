@@ -11,12 +11,12 @@ const outputRoot = window.OUTPUT_ROOT;
   let currentChat = null;
   let msgList = [];
   let suppressScroll = false;
-  let prefs = { theme: 'dark', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' };
+  let prefs = { theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' };
 
   async function loadPrefs() {
     const res = await fetch(API + '/preferences');
     const loaded = await res.json();
-    prefs = Object.assign({ theme: 'dark', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' }, loaded);
+    prefs = Object.assign({ theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' }, loaded);
     const resolvedLang = resolveLanguage(prefs.language);
     await ensureLocaleLoaded(resolvedLang);
     applyPrefs();
@@ -25,6 +25,7 @@ const outputRoot = window.OUTPUT_ROOT;
 
   function applyPrefs() {
     document.documentElement.dataset.theme = prefs.theme;
+    document.documentElement.dataset.chatBg = prefs.chat_bg || 'tinted';
     const scheme = prefs.theme === 'light' ? 'light' : 'dark';
     document.documentElement.style.colorScheme = scheme;
     document.getElementById('meta-color-scheme').content = scheme;

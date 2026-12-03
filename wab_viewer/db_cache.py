@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS stats_cache (
 
 VALID_PREF_VALUES = {
     "theme": {"dark", "light"},
+    "chat_bg": {"solid", "doodles", "tinted", "geometric", "botanical"},
     "date_format": {"DD/MM/YYYY", "MM/DD/YYYY", "YYYY/MM/DD"},
     "font_size": {"small", "medium", "large"},
     "language": {"auto", "en", "de", "fr", "it", "es"},
