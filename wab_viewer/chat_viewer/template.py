@@ -442,6 +442,17 @@ HTML_TEMPLATE = (
         </div>
       </div>
       <div class="settings-section">
+        <div class="settings-label" data-i18n="settings.chat_bg">Chat background</div>
+        <div class="settings-hint" data-i18n="settings.chat_bg_hint">Pattern and tint behind chat messages</div>
+        <div class="settings-row">
+          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="tinted"><span class="chat-bg-swatch swatch-tinted" aria-hidden="true"></span><span data-i18n="settings.chat_bg_tinted">Teal / Sand</span></button>
+          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="doodles"><span class="chat-bg-swatch swatch-doodles" aria-hidden="true"></span><span data-i18n="settings.chat_bg_doodles">Doodles</span></button>
+          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="geometric"><span class="chat-bg-swatch swatch-geometric" aria-hidden="true"></span><span data-i18n="settings.chat_bg_geometric">Geometric</span></button>
+          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="botanical"><span class="chat-bg-swatch swatch-botanical" aria-hidden="true"></span><span data-i18n="settings.chat_bg_botanical">Botanical</span></button>
+          <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="solid"><span class="chat-bg-swatch swatch-solid" aria-hidden="true"></span><span data-i18n="settings.chat_bg_solid">Solid</span></button>
+        </div>
+      </div>
+      <div class="settings-section">
         <div class="settings-label" data-i18n="settings.date_format">Date format</div>
         <div class="settings-row">
           <button class="pref-btn" data-pref="date_format" data-value="DD/MM/YYYY">DD/MM/YYYY &nbsp;<em>25/07/2026</em></button>

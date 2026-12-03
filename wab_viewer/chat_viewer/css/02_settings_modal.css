@@ -81,6 +81,21 @@
     .pref-btn:hover { border-color: var(--accent); }
     .pref-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
     .pref-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .chat-bg-btn {
+      display: inline-flex; align-items: center; gap: 7px;
+    }
+    .chat-bg-swatch {
+      width: 14px; height: 14px; border-radius: 9999px;
+      border: 1px solid rgba(255,255,255,0.28); flex-shrink: 0;
+    }
+    [data-theme="light"] .chat-bg-swatch { border-color: rgba(0,0,0,0.22); }
+    .swatch-solid, .swatch-doodles { background: var(--bg); }
+    .swatch-tinted { background: #0b1c1f; }
+    [data-theme="light"] .swatch-tinted { background: #efeae2; }
+    .swatch-geometric { background: #141b24; }
+    [data-theme="light"] .swatch-geometric { background: #eaeff5; }
+    .swatch-botanical { background: #101d18; }
+    [data-theme="light"] .swatch-botanical { background: #e8f0eb; }
     .stats-palette-settings-row { align-items: center; gap: 10px; flex-wrap: nowrap; }
     .stats-palette-swatch {
       display: inline-flex; width: 24px; height: 16px; border-radius: 4px;

@@ -5,6 +5,23 @@
       flex-direction: column;
       overflow: hidden;
       position: relative;
+      background-color: var(--chat-bg-color, var(--bg));
+      background-image: var(--chat-bg-grad, none);
+    }
+    #chat-pane::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background-color: var(--chat-bg-ink, transparent);
+      opacity: var(--chat-bg-opacity, 0);
+      -webkit-mask-image: var(--chat-bg-pattern, none);
+      mask-image: var(--chat-bg-pattern, none);
+      -webkit-mask-repeat: repeat;
+      mask-repeat: repeat;
+      -webkit-mask-size: var(--chat-bg-size, 240px 240px);
+      mask-size: var(--chat-bg-size, 240px 240px);
     }
 
     #chat-header {
