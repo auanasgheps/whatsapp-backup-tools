@@ -486,3 +486,102 @@ def test_contacts_totals_exclude_hidden_service_only_and_duplicate_lids_ios(tmp_
     by_num = {c["number"]: c for c in res.get_json()["contacts"]}
     assert by_num["15550100001"]["chat_id"] == "1"
     assert by_num["15550100005"]["chat_id"] == "6"
+
+
+def test_ios_pushname_strict_separation_and_hint(tmp_path):
+    """Unlocked non-addressbook iOS contacts with stale push names classify as unsaved with push_name."""
+    output_root = tmp_path / "archive"
+    db_dir = output_root / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+
+    conn = sqlite3.connect(str(db_dir / "ChatStorage.sqlite"))
+    conn.executescript(
+        """
+        CREATE TABLE ZWACHATSESSION (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCONTACTJID TEXT,
+            ZCONTACTIDENTIFIER TEXT,
+            ZPARTNERNAME TEXT,
+            ZSESSIONTYPE INTEGER,
+            ZHIDDEN INTEGER,
+            ZARCHIVED INTEGER,
+            ZGROUPINFO INTEGER,
+            ZLASTMESSAGEDATE REAL
+        );
+        CREATE TABLE ZWAMESSAGE (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER,
+            ZISFROMME INTEGER,
+            ZMESSAGEDATE REAL,
+            ZMESSAGETYPE INTEGER,
+            ZTEXT TEXT,
+            ZSTANZAID TEXT
+        );
+        CREATE TABLE ZWAPROFILEPUSHNAME (
+            Z_PK INTEGER PRIMARY KEY,
+            ZJID TEXT,
+            ZPUSHNAME TEXT
+        );
+        INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE, ZHIDDEN, ZARCHIVED, ZGROUPINFO, ZLASTMESSAGEDATE) VALUES
+            (1, '15550100001@s.whatsapp.net', 'Alice', 0, 0, 0, NULL, 700000001.0),
+            (2, '15550100002@s.whatsapp.net', 'Pushy Pete', 0, 0, 0, NULL, 700000002.0),
+            (3, '15550100003@s.whatsapp.net', 'Custom Carol', 0, 0, 0, NULL, 700000003.0);
+        INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZTEXT, ZSTANZAID) VALUES
+            (100, 1, 0, 700000001.0, 0, 'Hi Alice', 's1'),
+            (101, 2, 0, 700000002.0, 0, 'Hi Pete', 's2'),
+            (102, 3, 0, 700000003.0, 0, 'Hi Carol', 's3');
+        INSERT INTO ZWAPROFILEPUSHNAME (Z_PK, ZJID, ZPUSHNAME) VALUES
+            (1, '15550100001@s.whatsapp.net', 'Alice Push'),
+            (2, '15550100002@s.whatsapp.net', 'Pushy Pete');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    cv_conn = sqlite3.connect(str(db_dir / "ContactsV2.sqlite"))
+    cv_conn.executescript(
+        """
+        CREATE TABLE ZWAADDRESSBOOKCONTACT (
+            Z_PK INTEGER PRIMARY KEY,
+            ZWHATSAPPID TEXT,
+            ZLID TEXT,
+            ZFULLNAME TEXT
+        );
+        INSERT INTO ZWAADDRESSBOOKCONTACT (Z_PK, ZWHATSAPPID, ZLID, ZFULLNAME) VALUES
+            (1, '15550100001@s.whatsapp.net', NULL, 'Alice');
+        """
+    )
+    cv_conn.commit()
+    cv_conn.close()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name, is_user_locked) VALUES (?, ?, ?, ?)",
+        ("15550100001", "Alice (0015550100001)", "Alice", 0),
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name, is_user_locked) VALUES (?, ?, ?, ?)",
+        ("15550100002", "Pushy Pete (0015550100002)", "Pushy Pete", 0),
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name, is_user_locked) VALUES (?, ?, ?, ?)",
+        ("15550100003", "Custom Carol (0015550100003)", "Custom Carol", 1),
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["summary"]["saved"] == 2
+    assert data["summary"]["unsaved_1on1"] == 1
+    assert data["summary"]["locked"] == 1
+
+    by_num = {c["number"]: c for c in data["contacts"]}
+    assert by_num["15550100001"]["display_name"] == "Alice"
+    assert by_num["15550100002"]["display_name"] == ""
+    assert by_num["15550100002"]["push_name"] == "Pushy Pete"
+    assert by_num["15550100003"]["display_name"] == "Custom Carol"
+    assert by_num["15550100003"]["is_user_locked"] is True

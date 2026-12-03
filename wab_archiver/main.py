@@ -622,6 +622,7 @@ def _route_group(
     sender,
     key_from_me,
     contacts,
+    pushname_map,
     number_map,
     filename,
     year,
@@ -634,7 +635,7 @@ def _route_group(
     sender_display = (
         "Me"
         if (key_from_me == 1 or not sender)
-        else contacts.get(canonical, format_phone(canonical))
+        else (contacts.get(canonical) or pushname_map.get(canonical) or format_phone(canonical))
     )
     dest_filename = append_sender_to_filename(filename, sender_display)
     dest_dir = os.path.join(output_root, "Groups", group_name, year)
@@ -846,7 +847,9 @@ def process_rows(
     hash_to_canonical: dict[bytes, str],
     exif_timestamps: bool = False,
     archived_file_set: set[tuple[str, str, bytes]] | None = None,
+    pushname_map: dict[str, str] | None = None,
 ):
+    effective_pushnames = pushname_map or {}
     stats = {
         "copied": 0,
         "skipped": 0,
@@ -905,6 +908,7 @@ def process_rows(
                 sender,
                 key_from_me,
                 contacts,
+                effective_pushnames,
                 number_map,
                 filename,
                 year,
@@ -1209,6 +1213,7 @@ def process_vcard_rows(
                 sender,
                 key_from_me,
                 contacts,
+                {},
                 number_map,
                 filename,
                 year,
@@ -3147,6 +3152,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
     with contextlib.closing(sqlite3.connect(args.msgstore)) as msgstore_conn:
         cursor = msgstore_conn.cursor()
 
+        pushname_map: dict[str, str] = {}
         try:
             if platform == "ios":
                 ios_handler.validate_ios_schema(cursor, logger)
@@ -3165,8 +3171,6 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                         number_map.setdefault(lid_key, phone_val)
 
                 pushname_map = ios_handler.build_ios_pushname_map(cursor, logger)
-                for key, name in pushname_map.items():
-                    contacts.setdefault(key, name)
 
                 candidate_dirs = [
                     os.path.join(args.output, "Whatsapp Databases"),
@@ -3315,6 +3319,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 hash_to_canonical=hash_to_canonical,
                 exif_timestamps=bool(getattr(args, "exif_timestamps", False)),
                 archived_file_set=archived_file_set,
+                pushname_map=pushname_map,
             )
 
             if vcard_query:
