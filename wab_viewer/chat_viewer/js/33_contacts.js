@@ -73,7 +73,7 @@
     const body = document.getElementById('contacts-pane-body');
     const sub = document.getElementById('contacts-pane-subtitle');
     try {
-      const res = await fetch(API + '/api/contacts');
+      const res = await fetch(API + '/contacts');
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load contacts');
       _contactsData = data.contacts || [];
@@ -347,7 +347,7 @@
     body.querySelectorAll('[data-unlock-num]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const num = btn.getAttribute('data-unlock-num');
-        const res = await fetch(API + '/api/contacts/unlock', {
+        const res = await fetch(API + '/contacts/unlock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ number: num }),
@@ -374,7 +374,7 @@
     modal.style.display = 'flex';
 
     try {
-      const res = await fetch(API + '/api/contacts/preview-update', {
+      const res = await fetch(API + '/contacts/preview-update', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates }),
@@ -427,7 +427,7 @@
     _pauseActiveChatMedia();
 
     try {
-      const res = await fetch(API + '/api/contacts/apply', {
+      const res = await fetch(API + '/contacts/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates: _contactsPendingUpdates, confirmed: true }),
@@ -484,7 +484,7 @@
     body.innerHTML = `<div class="contacts-subline">${esc(t('common.loading'))}</div>`;
 
     try {
-      const res = await fetch(API + '/api/contacts/import/parse', { method: 'POST', body: fd });
+      const res = await fetch(API + '/contacts/import/parse', { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to parse contact file');
       _contactsImportParsed = data;
