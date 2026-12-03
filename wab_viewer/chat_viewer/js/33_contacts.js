@@ -75,14 +75,18 @@
     try {
       const res = await fetch(API + '/contacts');
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load contacts');
+      if (!res.ok) throw new Error(data.error || t('contacts.load_failed'));
       _contactsData = data.contacts || [];
       _contactsSummary = data.summary || { total: 0, saved: 0, unsaved_1on1: 0, locked: 0 };
       if (autoSelectTab) {
-        _contactsTab = _contactsSummary.unsaved_1on1 > 0 ? 'unsaved' : 'all';
+        _contactsTab = _contactsSummary.unsaved_1on1 > 0 ? 'unsaved' : 'saved';
       }
       if (sub) {
-        sub.textContent = `${_contactsSummary.saved} saved • ${_contactsSummary.unsaved_1on1} unsaved 1:1 • ${_contactsSummary.locked} locked`;
+        sub.textContent = t('contacts.subtitle', {
+          saved: _contactsSummary.saved,
+          unsaved: _contactsSummary.unsaved_1on1,
+          locked: _contactsSummary.locked,
+        });
       }
       _renderContactsPane();
     } catch (err) {
@@ -100,7 +104,7 @@
       : '#';
     const folderLabel = c.has_folder_on_disk && c.folder
       ? `Contacts/${c.folder}`
-      : 'No folder on disk yet';
+      : t('contacts.no_folder_on_disk');
 
     const rowCls = isSubRow ? 'contacts-row is-subrow' : 'contacts-row';
     const avatarHtml = isSubRow
@@ -111,28 +115,34 @@
       : `<div class="contacts-name-line">
            ${c.display_name
              ? `<span class="contacts-name">${esc(c.display_name)}</span>`
-             : `<span class="contacts-name is-unsaved">Unsaved Contact</span>`}
-           ${c.is_user_locked ? '<span class="contacts-badge is-locked">Locked</span>' : ''}
+             : `<span class="contacts-name is-unsaved">${esc(t('contacts.unsaved_contact'))}</span>`}
+           ${c.is_user_locked ? `<span class="contacts-badge is-locked">${esc(t('contacts.locked_badge'))}</span>` : ''}
          </div>`;
 
     const actionsHtml = isEditing
       ? `<div class="contacts-inline-edit">
-           <input id="contacts-edit-input-${esc(c.number)}" type="text" class="contacts-inline-input" value="${esc(c.display_name)}" placeholder="Enter contact name…" />
-           <button type="button" class="contacts-btn is-primary" data-save-num="${esc(c.number)}">Save</button>
-           <button type="button" class="contacts-btn" data-cancel-edit="1">Cancel</button>
+           <input id="contacts-edit-input-${esc(c.number)}" type="text" class="contacts-inline-input" value="${esc(c.display_name)}" placeholder="${esc(t('contacts.enter_name_placeholder'))}" />
+           <button type="button" class="contacts-btn is-primary" data-save-num="${esc(c.number)}">${esc(t('contacts.save'))}</button>
+           <button type="button" class="contacts-btn" data-cancel-edit="1">${esc(t('common.cancel'))}</button>
          </div>`
-      : `${c.is_user_locked ? `<button type="button" class="contacts-btn" data-unlock-num="${esc(c.number)}">Unlock</button>` : ''}
-         <button type="button" class="contacts-btn" data-edit-num="${esc(c.number)}">${c.display_name ? 'Rename' : 'Assign Name'}</button>`;
+      : `${c.is_user_locked ? `<button type="button" class="contacts-btn" data-unlock-num="${esc(c.number)}">${esc(t('contacts.unlock'))}</button>` : ''}
+         <button type="button" class="contacts-btn" data-edit-num="${esc(c.number)}">${esc(c.display_name ? t('contacts.rename') : t('contacts.assign_name'))}</button>`;
+
+    const canOpenChat = Boolean(c.has_1on1_chat && c.chat_id && !isEditing);
+    const chatLabel = c.display_name || friendly;
+    const leftAttrs = canOpenChat
+      ? `class="contacts-row-left is-clickable" data-open-chat="${esc(c.chat_id)}" data-open-name="${esc(chatLabel)}" role="button" tabindex="0" title="${esc(t('contacts.open_chat'))}"`
+      : 'class="contacts-row-left"';
 
     const rowInner = `
       <div class="${rowCls}">
-        <div class="contacts-row-left">
+        <div ${leftAttrs}>
           ${avatarHtml}
           <div class="contacts-meta">
             ${nameLineHtml}
             <div class="contacts-subline">
-              <span>${esc(friendly)}</span> • <span>${c.message_count} msgs</span> • <span>${c.archived_media_count} files</span>
-              ${isSubRow && c.is_user_locked ? '<span class="contacts-badge is-locked">Locked</span>' : ''}
+              <span>${esc(friendly)}</span> • <span>${esc(t('contacts.msgs_files', { msgs: c.message_count, files: c.archived_media_count }))}</span>
+              ${isSubRow && c.is_user_locked ? `<span class="contacts-badge is-locked">${esc(t('contacts.locked_badge'))}</span>` : ''}
             </div>
             <div class="contacts-folder">${esc(folderLabel)}</div>
           </div>
@@ -153,11 +163,11 @@
 
     const actionsHtml = isEditingGroup
       ? `<div class="contacts-inline-edit">
-           <input id="contacts-group-input-${esc(group.key)}" type="text" class="contacts-inline-input" value="${esc(name)}" placeholder="Enter contact name…" />
-           <button type="button" class="contacts-btn is-primary" data-save-group="${esc(group.key)}">Save All</button>
-           <button type="button" class="contacts-btn" data-cancel-edit="1">Cancel</button>
+           <input id="contacts-group-input-${esc(group.key)}" type="text" class="contacts-inline-input" value="${esc(name)}" placeholder="${esc(t('contacts.enter_name_placeholder'))}" />
+           <button type="button" class="contacts-btn is-primary" data-save-group="${esc(group.key)}">${esc(t('contacts.save_all'))}</button>
+           <button type="button" class="contacts-btn" data-cancel-edit="1">${esc(t('common.cancel'))}</button>
          </div>`
-      : `<button type="button" class="contacts-btn" data-edit-group="${esc(group.key)}">Rename All</button>`;
+      : `<button type="button" class="contacts-btn" data-edit-group="${esc(group.key)}">${esc(t('contacts.rename_all'))}</button>`;
 
     return `
       <div class="contacts-card">
@@ -167,9 +177,9 @@
             <div class="contacts-meta">
               <div class="contacts-name-line">
                 <span class="contacts-name">${esc(name)}</span>
-                <span class="contacts-badge">${items.length} numbers</span>
+                <span class="contacts-badge">${esc(t('contacts.numbers_count', { count: items.length }))}</span>
               </div>
-              <div class="contacts-subline">${totalMsgs} msgs • ${totalFiles} files across ${items.length} chats</div>
+              <div class="contacts-subline">${esc(t('contacts.across_chats', { msgs: totalMsgs, files: totalFiles, count: items.length }))}</div>
             </div>
           </div>
           <div class="contacts-row-actions">${actionsHtml}</div>
@@ -192,19 +202,20 @@
                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
              </div>
              <div>
-               <div class="contacts-banner-title">Suggestion: Name your unsaved 1:1 chats</div>
-               <div class="contacts-banner-desc">You have ${_contactsSummary.unsaved_1on1} unsaved 1:1 chat(s) without a contact name. Assign names below or import your Google, Apple, or Microsoft contact book.</div>
+               <div class="contacts-banner-title">${esc(t('contacts.banner_title'))}</div>
+               <div class="contacts-banner-desc">${esc(t('contacts.banner_desc', { count: _contactsSummary.unsaved_1on1 }))}</div>
              </div>
            </div>
            <div class="contacts-banner-actions">
-             <button type="button" id="contacts-banner-unsaved-btn" class="contacts-btn">Show Unsaved</button>
-             <button type="button" id="contacts-banner-import-btn" class="contacts-btn is-primary">Import Contact Book</button>
+             <button type="button" id="contacts-banner-unsaved-btn" class="contacts-btn">${esc(t('contacts.show_unsaved'))}</button>
+             <button type="button" id="contacts-banner-import-btn" class="contacts-btn is-primary">${esc(t('contacts.import_book'))}</button>
            </div>
          </div>`
       : '';
 
     const filtered = _contactsData.filter(c => {
       if (_contactsTab === 'unsaved' && (c.display_name || !c.has_1on1_chat)) return false;
+      if (_contactsTab === 'saved' && !c.display_name) return false;
       if (_contactsTab === 'locked' && !c.is_user_locked) return false;
       if (!q) return true;
       return (
@@ -242,18 +253,18 @@
           if (entry.items.length === 1) return _renderContactRowHtml(entry.items[0], false);
           return _renderGroupCardHtml(entry);
         }).join('')
-      : '<div class="contacts-empty">No contacts match this filter.</div>';
+      : `<div class="contacts-empty">${esc(t('contacts.no_match'))}</div>`;
 
     body.innerHTML = `
       <div class="contacts-body-wrap">
         ${bannerHtml}
         <div class="contacts-toolbar">
           <div class="contacts-tabs" role="tablist">
-            <button type="button" class="filter-btn${_contactsTab === 'unsaved' ? ' active' : ''}" data-ctab="unsaved">Unsaved 1:1 (${_contactsSummary.unsaved_1on1})</button>
-            <button type="button" class="filter-btn${_contactsTab === 'all' ? ' active' : ''}" data-ctab="all">All Contacts (${_contactsSummary.total})</button>
-            <button type="button" class="filter-btn${_contactsTab === 'locked' ? ' active' : ''}" data-ctab="locked">User-Modified (${_contactsSummary.locked})</button>
+            <button type="button" class="filter-btn${_contactsTab === 'unsaved' ? ' active' : ''}" data-ctab="unsaved">${esc(t('contacts.tab_unsaved', { count: _contactsSummary.unsaved_1on1 }))}</button>
+            <button type="button" class="filter-btn${_contactsTab === 'saved' ? ' active' : ''}" data-ctab="saved">${esc(t('contacts.tab_saved', { count: _contactsSummary.saved }))}</button>
+            <button type="button" class="filter-btn${_contactsTab === 'locked' ? ' active' : ''}" data-ctab="locked">${esc(t('contacts.tab_locked', { count: _contactsSummary.locked }))}</button>
           </div>
-          <input id="contacts-search-input" type="search" class="contacts-search-input" value="${esc(prevQuery)}" placeholder="Search name, phone, folder…" autocomplete="off" />
+          <input id="contacts-search-input" type="search" class="contacts-search-input" value="${esc(prevQuery)}" placeholder="${esc(t('contacts.search_placeholder'))}" autocomplete="off" />
         </div>
         <div class="contacts-list">${listHtml}</div>
       </div>`;
@@ -290,6 +301,28 @@
     });
     body.querySelector('#contacts-banner-import-btn')?.addEventListener('click', _openImportModal);
 
+    function _openContactChat(el) {
+      const cid = el.getAttribute('data-open-chat');
+      const cname = el.getAttribute('data-open-name') || cid;
+      if (!cid || typeof selectChat !== 'function') return;
+      const found = (typeof allChats !== 'undefined' && Array.isArray(allChats))
+        ? allChats.find(ch => String(ch.id) === String(cid) && ch.type === 'contact')
+        : null;
+      const chat = found || { id: String(cid), type: 'contact', display_name: cname };
+      const listEl = (typeof _findChatListItem === 'function') ? _findChatListItem(chat.id, chat.type) : null;
+      selectChat(chat, listEl);
+    }
+
+    body.querySelectorAll('[data-open-chat]').forEach(el => {
+      el.addEventListener('click', () => _openContactChat(el));
+      el.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          _openContactChat(el);
+        }
+      });
+    });
+
     body.querySelectorAll('[data-edit-num]').forEach(btn => {
       btn.addEventListener('click', () => {
         _contactsEditingNum = btn.getAttribute('data-edit-num');
@@ -323,7 +356,7 @@
         const num = btn.getAttribute('data-save-num');
         const val = (document.getElementById(`contacts-edit-input-${num}`)?.value || '').trim();
         if (!val) {
-          alert('Contact name cannot be empty. Use Unlock to revert to device sync.');
+          alert(t('contacts.empty_name_alert'));
           return;
         }
         _openConfirmModal([{ number: num, new_display_name: val }]);
@@ -335,7 +368,7 @@
         const gKey = btn.getAttribute('data-save-group');
         const val = (document.getElementById(`contacts-group-input-${gKey}`)?.value || '').trim();
         if (!val) {
-          alert('Contact name cannot be empty. Use Unlock to revert to device sync.');
+          alert(t('contacts.empty_name_alert'));
           return;
         }
         const members = _contactsGroupMembers[gKey] || [];
@@ -354,7 +387,7 @@
         });
         const data = await res.json();
         if (!res.ok) {
-          alert(data.error || 'Failed to unlock contact.');
+          alert(data.error || t('contacts.unlock_failed'));
           return;
         }
         await _loadContactsData(false);
@@ -380,30 +413,30 @@
         body: JSON.stringify({ updates }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Preview failed');
+      if (!res.ok) throw new Error(data.error || t('contacts.preview_failed'));
 
       const previews = data.previews || [];
       const diffHtml = previews.map(p => {
         const oldName = p.old_display_name || formatPhoneNumber(p.number);
-        const oldFld = p.folder_exists_on_disk && p.old_folder ? `Contacts/${p.old_folder}` : '(no folder on disk yet)';
-        const newFld = p.folder_exists_on_disk ? `Contacts/${p.new_folder}` : `(will create Contacts/${p.new_folder} when media is archived)`;
-        const colWarn = p.collision ? '<div class="contacts-error-box">Collision: target folder already exists on disk!</div>' : '';
+        const oldFld = p.folder_exists_on_disk && p.old_folder ? `Contacts/${p.old_folder}` : t('contacts.no_folder_parens');
+        const newFld = p.folder_exists_on_disk ? `Contacts/${p.new_folder}` : t('contacts.will_create_folder', { folder: p.new_folder });
+        const colWarn = p.collision ? `<div class="contacts-error-box">${esc(t('contacts.collision_error'))}</div>` : '';
         return `
           <div class="contacts-diff-box">
             <div><strong>${esc(oldName)}</strong> → <strong>${esc(p.new_display_name)}</strong> (${esc(formatPhoneNumber(p.number))})</div>
             <div class="contacts-folder">${esc(oldFld)} → ${esc(newFld)}</div>
-            ${p.affected_archive_copies ? `<div class="contacts-subline">${p.affected_archive_copies} archived file path(s) will be updated</div>` : ''}
+            ${p.affected_archive_copies ? `<div class="contacts-subline">${esc(t('contacts.affected_files', { count: p.affected_archive_copies }))}</div>` : ''}
             ${colWarn}
           </div>`;
       }).join('');
 
       const sweeperNote = data.has_sweeper_db
-        ? `<div class="contacts-warn-box">Detected <code>.wab-sweeper.db</code>: sweep/restore paths will be updated automatically. If this contact is listed under <code>[sweep.chat]</code> in <code>wab-sweeper.toml</code>, update its <code>name</code> there before your next sweep.</div>`
+        ? `<div class="contacts-warn-box">${esc(t('contacts.sweeper_warning'))}</div>`
         : '';
 
       body.innerHTML = `
         <p style="margin:0;color:var(--text-muted);line-height:1.45;">
-          Confirming updates <code>.wa_media_archiver.db</code>, aligned media paths in <code>preserved_messages.db</code> / <code>.wa_viewer.db</code>, and renames existing folders on disk. Modified contacts are locked against future <code>wab-archiver</code> overwrites.
+          ${esc(t('contacts.confirm_desc'))}
         </p>
         ${diffHtml}
         ${sweeperNote}`;
@@ -433,7 +466,7 @@
         body: JSON.stringify({ updates: _contactsPendingUpdates, confirmed: true }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Update failed');
+      if (!res.ok) throw new Error(data.error || t('contacts.update_failed'));
 
       _contactsEditingNum = null;
       _contactsEditingGroup = null;
@@ -458,10 +491,10 @@
     reviewBtn.style.display = 'none';
     body.innerHTML = `
       <p style="margin:0;color:var(--text-muted);line-height:1.45;">
-        Upload exports from <strong>Google Contacts</strong> (<code>.vcf</code> or Google <code>.csv</code>), <strong>Apple Contacts / iCloud</strong> (<code>.vcf</code>), or <strong>Microsoft Outlook / People</strong> (<code>.csv</code> or <code>.vcf</code>). Nothing is changed until you review and confirm.
+        ${esc(t('contacts.import_intro'))}
       </p>
       <div class="contacts-dropzone">
-        <div style="font-weight:600;font-size:13px;">Select a .vcf or .csv contact book file</div>
+        <div style="font-weight:600;font-size:13px;">${esc(t('contacts.import_dropzone'))}</div>
         <input id="contacts-import-file" type="file" accept=".vcf,.csv" />
       </div>`;
     modal.style.display = 'flex';
@@ -486,7 +519,7 @@
     try {
       const res = await fetch(API + '/contacts/import/parse', { method: 'POST', body: fd });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to parse contact file');
+      if (!res.ok) throw new Error(data.error || t('contacts.import_parse_failed'));
       _contactsImportParsed = data;
 
       const unsavedHtml = (data.unsaved_matches || []).map(m => `
@@ -499,14 +532,14 @@
 
       const conflictHtml = (data.conflicts || []).map(cf => `
         <div class="contacts-warn-box">
-          <div style="font-weight:600;margin-bottom:4px;">Duplicate conflict for ${esc(formatPhoneNumber(cf.number))}:</div>
+          <div style="font-weight:600;margin-bottom:4px;">${esc(t('contacts.conflict_title', { number: formatPhoneNumber(cf.number) }))}</div>
           <div style="display:flex;flex-wrap:wrap;gap:10px;">
             ${(cf.candidate_names || []).map(nm => `
               <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
                 <input type="radio" name="imp-conflict-${esc(cf.number)}" value="${esc(nm)}" /> ${esc(nm)}
               </label>`).join('')}
             <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-              <input type="radio" name="imp-conflict-${esc(cf.number)}" value="" checked /> Skip
+              <input type="radio" name="imp-conflict-${esc(cf.number)}" value="" checked /> ${esc(t('contacts.skip'))}
             </label>
           </div>
         </div>`).join('');
@@ -521,12 +554,18 @@
 
       body.innerHTML = `
         <div class="contacts-subline">
-          Parsed ${data.total_parsed} entries: ${(data.unsaved_matches || []).length} unsaved matched, ${(data.saved_matches || []).length} saved differ, ${(data.conflicts || []).length} conflicts, ${data.unmatched_count} unmatched ignored.
+          ${esc(t('contacts.import_summary', {
+            total: data.total_parsed,
+            unsaved: (data.unsaved_matches || []).length,
+            saved: (data.saved_matches || []).length,
+            conflicts: (data.conflicts || []).length,
+            unmatched: data.unmatched_count,
+          }))}
         </div>
-        ${unsavedHtml ? `<div><strong>Unsaved 1:1 Chats Matched</strong></div>${unsavedHtml}` : ''}
-        ${conflictHtml ? `<div><strong>Duplicate Conflicts</strong></div>${conflictHtml}` : ''}
-        ${savedHtml ? `<div><strong>Existing Saved Contacts (opt-in)</strong></div>${savedHtml}` : ''}
-        ${!unsavedHtml && !conflictHtml && !savedHtml ? '<div class="contacts-empty">No matching contacts found in this file.</div>' : ''}`;
+        ${unsavedHtml ? `<div><strong>${esc(t('contacts.import_section_unsaved'))}</strong></div>${unsavedHtml}` : ''}
+        ${conflictHtml ? `<div><strong>${esc(t('contacts.import_section_conflicts'))}</strong></div>${conflictHtml}` : ''}
+        ${savedHtml ? `<div><strong>${esc(t('contacts.import_section_saved'))}</strong></div>${savedHtml}` : ''}
+        ${!unsavedHtml && !conflictHtml && !savedHtml ? `<div class="contacts-empty">${esc(t('contacts.import_no_matches'))}</div>` : ''}`;
 
       reviewBtn.style.display = (unsavedHtml || conflictHtml || savedHtml) ? 'inline-flex' : 'none';
     } catch (err) {
@@ -549,7 +588,7 @@
       });
     }
     if (!selected.length) {
-      alert('Select at least one contact to apply.');
+      alert(t('contacts.import_select_one'));
       return;
     }
     _closeImportModal();

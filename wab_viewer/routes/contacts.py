@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -53,61 +54,242 @@ def _load_folder_media_counts(archive_conn: sqlite3.Connection) -> dict[str, int
     return counts
 
 
+def _load_lid_to_phone_map(ctx: ViewerContext) -> dict[str, str]:
+    """Return {canonical_lid: canonical_phone} for known LID-to-phone mappings."""
+    wa_conn = ctx.get_wa()
+    if wa_conn is None:
+        return {}
+
+    lid_map: dict[str, str] = {}
+    if ctx.source_type == "android":
+        has_jmr = bool(
+            wa_conn.execute(
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_jid_map_resolved'"
+            ).fetchone()
+        )
+        if not has_jmr:
+            return {}
+        real_filter = (
+            "j_real.server = 's.whatsapp.net'"
+            if ctx.caps.has_jid_server
+            else "j_real.raw_string LIKE '%@s.whatsapp.net'"
+        )
+        rows = wa_conn.execute(
+            f"""
+            SELECT j_lid.user AS lid_user, j_real.user AS real_user
+            FROM _jid_map_resolved jm
+            JOIN jid j_lid ON j_lid._id = jm.lid_row_id
+            JOIN jid j_real ON j_real._id = jm.jid_row_id
+            WHERE {real_filter}
+              AND j_lid.user IS NOT NULL AND j_lid.user != ''
+              AND j_real.user IS NOT NULL AND j_real.user != ''
+            """
+        ).fetchall()
+        for r in rows:
+            lid_c = _canonical_number(str(r["lid_user"]).split(":")[0].split(".")[0])
+            real_c = _canonical_number(str(r["real_user"]).split(":")[0].split(".")[0])
+            if lid_c and real_c and lid_c != real_c:
+                lid_map[lid_c] = real_c
+    elif ctx.source_type == "ios":
+        has_ic = bool(
+            wa_conn.execute(
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_ios_contacts'"
+            ).fetchone()
+        )
+        if not has_ic:
+            return {}
+        rows = wa_conn.execute(
+            """
+            SELECT
+                CASE WHEN jid LIKE '%@%' THEN SUBSTR(jid, 1, INSTR(jid, '@') - 1) ELSE jid END AS lid_user,
+                phone_number AS real_user
+            FROM _ios_contacts
+            WHERE (jid LIKE '%@lid' OR jid NOT LIKE '%@%')
+              AND phone_number IS NOT NULL
+              AND phone_number != ''
+            """
+        ).fetchall()
+        for r in rows:
+            lid_c = _canonical_number(str(r["lid_user"]).split(":")[0])
+            real_c = _canonical_number(str(r["real_user"]).split(":")[0])
+            if lid_c and real_c and lid_c != real_c:
+                lid_map[lid_c] = real_c
+
+    return lid_map
+
+
+def _load_ios_addressbook_names(ctx: ViewerContext) -> dict[str, str]:
+    """Return {canonical_phone: full_name} from attached iOS ContactsV2.sqlite (cv)."""
+    if ctx.source_type != "ios":
+        return {}
+    wa_conn = ctx.get_wa()
+    if wa_conn is None:
+        return {}
+    try:
+        rows = wa_conn.execute(
+            """
+            SELECT ZWHATSAPPID, ZFULLNAME
+            FROM cv.ZWAADDRESSBOOKCONTACT
+            WHERE ZWHATSAPPID LIKE '%@s.whatsapp.net'
+              AND ZFULLNAME IS NOT NULL
+              AND ZFULLNAME != ''
+              AND ZFULLNAME NOT LIKE '+%'
+              AND ZFULLNAME NOT LIKE 'Unknown%'
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+
+    names: dict[str, str] = {}
+    for r in rows:
+        jid = str(r["ZWHATSAPPID"] or "")
+        raw_user = jid.split("@", 1)[0].split(":")[0]
+        canonical = _canonical_number(raw_user)
+        name = str(r["ZFULLNAME"] or "").strip()
+        if canonical and canonical != "0" and name:
+            names[canonical] = name
+    return names
+
+
 def _load_1on1_chat_counts(ctx: ViewerContext) -> dict[str, tuple[str, int]]:
-    """Return {canonical_digits: (chat_id, msg_count)} for phone-numbered 1:1 chats."""
+    """Return {canonical_digits: (chat_id, msg_count)} for active phone-numbered 1:1 chats."""
     wa_conn = ctx.get_wa()
     if wa_conn is None:
         return {}
 
     result: dict[str, tuple[str, int]] = {}
     if ctx.source_type == "android":
-        server_filter = (
-            "j.server = 's.whatsapp.net'"
-            if ctx.caps.has_jid_server
-            else "j.raw_string LIKE '%@s.whatsapp.net'"
+        chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+        has_jmr = bool(
+            wa_conn.execute(
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_jid_map_resolved'"
+            ).fetchone()
         )
+        jmr_join = (
+            "LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id "
+            "LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id"
+            if has_jmr
+            else ""
+        )
+        user_expr = "COALESCE(j_real.user, j.user)" if has_jmr else "j.user"
+        if ctx.caps.has_jid_server:
+            wa_net_filter = (
+                "(j_real.server = 's.whatsapp.net' OR (j_real._id IS NULL AND j.server = 's.whatsapp.net'))"
+                if has_jmr
+                else "j.server = 's.whatsapp.net'"
+            )
+        else:
+            wa_net_filter = (
+                "(j_real.raw_string LIKE '%@s.whatsapp.net' OR (j_real._id IS NULL AND j.raw_string LIKE '%@s.whatsapp.net'))"
+                if has_jmr
+                else "j.raw_string LIKE '%@s.whatsapp.net'"
+            )
+
+        group_parts = ["c.subject IS NOT NULL"]
+        if ctx.caps.has_jid_server:
+            group_parts.append("(j.server IS NOT NULL AND j.server = 'g.us')")
+        if ctx.caps.has_jid_raw_string:
+            group_parts.append("(j.raw_string IS NOT NULL AND j.raw_string LIKE '%@g.us')")
+        is_group_chat = " OR ".join(group_parts)
+
+        hidden_filter = "AND COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else ""
+        archived_col = "COALESCE(c.archived, 0)" if ctx.caps.has_chat_archived else "0"
+        ms_cond = (
+            "OR (m.message_type = 7 AND EXISTS (SELECT 1 FROM message_system ms WHERE ms.message_row_id = m._id AND ms.action_type = 1))"
+            if ctx.caps.has_message_system
+            else ""
+        )
+        mrev_cond = (
+            "OR EXISTS (SELECT 1 FROM message_revoked mrev WHERE mrev.message_row_id = m._id)"
+            if ctx.caps.has_message_revoked
+            else ""
+        )
+
         rows = wa_conn.execute(
             f"""
-            SELECT j.user AS user_num, COUNT(m._id) AS msg_count
+            SELECT {user_expr} AS user_num, COUNT(m._id) AS msg_count
             FROM chat c
             JOIN jid j ON j._id = c.jid_row_id
+            {jmr_join}
             LEFT JOIN message m ON m.chat_row_id = c._id
-            WHERE {server_filter}
-              AND j.user IS NOT NULL
-              AND j.user != ''
-            GROUP BY c._id, j.user
+                AND m.message_type NOT IN (25, 67, 74, 79, 90)
+                AND (
+                    (m.text_data IS NOT NULL AND m.text_data != '' AND (m.message_type IS NULL OR m.message_type = 0 OR m.message_type IN (5, 16)))
+                    OR (m.message_type IN (1, 2, 3, 4, 5, 9, 13, 14, 15, 16, 20, 28, 42, 43, 64, 66, 82) {mrev_cond})
+                    {ms_cond}
+                )
+            WHERE NOT ({is_group_chat})
+              AND {wa_net_filter}
+              {hidden_filter}
+              AND {user_expr} IS NOT NULL
+              AND {user_expr} != ''
+              AND {user_expr} != '0'
+            GROUP BY c._id
+            HAVING COUNT(m._id) > 0 OR MAX({archived_col}) = 1
             """
         ).fetchall()
         for r in rows:
             raw_user = str(r["user_num"]).split(":")[0].split(".")[0]
             canonical = _canonical_number(raw_user)
-            if not canonical:
+            if not canonical or canonical == "0":
                 continue
             cnt = int(r["msg_count"] or 0)
             prev = result.get(canonical)
             if prev is None or cnt > prev[1]:
                 result[canonical] = (raw_user, cnt)
     elif ctx.source_type == "ios":
+        cs_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(ZWACHATSESSION)").fetchall()}
+        has_ic = bool(
+            wa_conn.execute(
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_ios_contacts'"
+            ).fetchone()
+        )
+        cs_ident_col = "cs.ZCONTACTIDENTIFIER" if ctx.caps.has_cs_ident else "NULL"
+        ic_join = "LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID" if has_ic else ""
+        ic_phone_col = "ic.phone_number" if has_ic else "NULL"
+        phone_expr = f"""
+            COALESCE(
+                CASE WHEN cs.ZCONTACTJID LIKE '%@s.whatsapp.net'
+                     THEN SUBSTR(cs.ZCONTACTJID, 1, INSTR(cs.ZCONTACTJID, '@') - 1) END,
+                CASE WHEN {cs_ident_col} LIKE '%@s.whatsapp.net'
+                     THEN SUBSTR({cs_ident_col}, 1, INSTR({cs_ident_col}, '@') - 1) END,
+                {ic_phone_col}
+            )
+        """
+        hidden_filter = "AND COALESCE(cs.ZHIDDEN, 0) = 0" if "ZHIDDEN" in cs_cols else ""
+        group_filter = "AND cs.ZGROUPINFO IS NULL" if "ZGROUPINFO" in cs_cols else ""
+        session_filter = "AND COALESCE(cs.ZSESSIONTYPE, 0) = 0" if "ZSESSIONTYPE" in cs_cols else ""
+        archived_col = (
+            f"COALESCE(cs.{ctx.caps.cs_archived_col_name}, 0)" if ctx.caps.has_cs_archived else "0"
+        )
+
         rows = wa_conn.execute(
-            """
-            SELECT cs.ZCONTACTJID AS jid, COUNT(m.Z_PK) AS msg_count
+            f"""
+            SELECT cs.Z_PK AS cs_pk, ({phone_expr}) AS user_num, COUNT(m.Z_PK) AS msg_count
             FROM ZWACHATSESSION cs
+            {ic_join}
             LEFT JOIN ZWAMESSAGE m ON m.ZCHATSESSION = cs.Z_PK
-            WHERE cs.ZSESSIONTYPE = 0
-              AND cs.ZCONTACTJID LIKE '%@s.whatsapp.net'
-            GROUP BY cs.Z_PK, cs.ZCONTACTJID
+                AND (m.ZMESSAGETYPE NOT IN (6, 10) OR m.ZMESSAGETYPE IS NULL)
+            WHERE 1=1
+              {session_filter}
+              {hidden_filter}
+              {group_filter}
+              AND ({phone_expr}) IS NOT NULL
+              AND ({phone_expr}) != ''
+              AND ({phone_expr}) != '0'
+            GROUP BY cs.Z_PK
+            HAVING COUNT(m.Z_PK) > 0 OR MAX({archived_col}) = 1
             """
         ).fetchall()
         for r in rows:
-            jid = str(r["jid"] or "")
-            raw_user = jid.split("@", 1)[0].split(":")[0]
+            raw_user = str(r["user_num"] or "").split("@", 1)[0].split(":")[0]
             canonical = _canonical_number(raw_user)
-            if not canonical:
+            if not canonical or canonical == "0":
                 continue
             cnt = int(r["msg_count"] or 0)
             prev = result.get(canonical)
             if prev is None or cnt > prev[1]:
-                result[canonical] = (jid, cnt)
+                result[canonical] = (str(r["cs_pk"]), cnt)
 
     return result
 
@@ -117,6 +299,8 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
     archive_conn = ctx.get_archive()
     media_counts = _load_folder_media_counts(archive_conn)
     chat_counts = _load_1on1_chat_counts(ctx)
+    lid_to_phone = _load_lid_to_phone_map(ctx)
+    ios_ab_names = _load_ios_addressbook_names(ctx)
 
     cols = {r[1] for r in archive_conn.execute("PRAGMA table_info(contacts)").fetchall()}
     has_lock = "is_user_locked" in cols
@@ -129,6 +313,7 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
 
     contacts_by_num: dict[str, dict] = {}
     contacts_root = ctx.output_root / "Contacts"
+    deferred_lids: list[tuple[str, str]] = []
 
     for r in db_rows:
         raw_num = str(r["number"] or "").strip()
@@ -137,9 +322,22 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             continue
         folder = str(r["folder"] or "").strip()
         disp = str(r["display_name"] or "").strip()
-        chat_info = chat_counts.get(canonical)
+        if not disp and folder and not folder.startswith("Unknown") and not folder.startswith("+"):
+            extracted = re.sub(r"\s*\(\+?\d+\)$", "", folder).strip()
+            if extracted:
+                disp = extracted
+        if not disp and canonical in ios_ab_names:
+            disp = ios_ab_names[canonical]
         has_folder = bool(folder) and (contacts_root / folder).is_dir()
+        is_locked = bool(r["is_user_locked"])
 
+        mapped_phone = lid_to_phone.get(canonical)
+        if mapped_phone and not is_locked and not has_folder:
+            if disp:
+                deferred_lids.append((mapped_phone, disp))
+            continue
+
+        chat_info = chat_counts.get(canonical)
         contacts_by_num[canonical] = {
             "number": canonical,
             "db_number": raw_num,
@@ -150,21 +348,25 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
             "has_1on1_chat": chat_info is not None,
             "chat_id": chat_info[0] if chat_info is not None else canonical,
             "message_count": chat_info[1] if chat_info is not None else 0,
-            "is_user_locked": bool(r["is_user_locked"]),
+            "is_user_locked": is_locked,
             "updated_at": r["updated_at"],
         }
+
+    for mapped_phone, disp in deferred_lids:
+        existing = contacts_by_num.get(mapped_phone)
+        if existing is not None and not existing["display_name"]:
+            existing["display_name"] = disp
 
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:
             continue
-        if msg_count <= 0:
-            continue
-        default_folder = build_contact_folder_name("", canonical)
+        ab_name = ios_ab_names.get(canonical, "")
+        default_folder = build_contact_folder_name(ab_name, canonical)
         has_folder = (contacts_root / default_folder).is_dir()
         contacts_by_num[canonical] = {
             "number": canonical,
             "db_number": canonical,
-            "display_name": "",
+            "display_name": ab_name,
             "folder": default_folder if has_folder else None,
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(default_folder, 0) if has_folder else 0,
@@ -178,8 +380,11 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
     items = list(contacts_by_num.values())
     items.sort(
         key=lambda c: (
-            1 if c["display_name"] else 0,
+            0
+            if (not c["display_name"] and c["has_1on1_chat"])
+            else (1 if not c["display_name"] else 2),
             c["display_name"].lower(),
+            -c["message_count"],
             c["number"],
         )
     )
@@ -193,7 +398,7 @@ def api_contacts_list():
     items = _build_unified_contacts(ctx)
     unsaved_1on1 = sum(1 for c in items if not c["display_name"] and c["has_1on1_chat"])
     locked = sum(1 for c in items if c["is_user_locked"])
-    saved = len(items) - unsaved_1on1
+    saved = sum(1 for c in items if bool(c["display_name"]))
     has_sweeper = (ctx.output_root / ".wab-sweeper.db").is_file()
     return jsonify(
         {
