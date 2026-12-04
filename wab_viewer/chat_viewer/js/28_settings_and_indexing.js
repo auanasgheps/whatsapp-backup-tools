@@ -61,7 +61,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: prefKey, value: prefVal })
-      });
+      }).catch(() => {});
     });
   });
 
@@ -74,7 +74,7 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: 'stats_palette', value: prefVal })
-      });
+      }).catch(() => {});
     });
   });
 
@@ -83,11 +83,13 @@
     langSelect.addEventListener('change', async () => {
       const prefVal = langSelect.value || 'auto';
       prefs.language = prefVal;
-      await fetch(API + '/preferences', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: 'language', value: prefVal })
-      });
+      try {
+        await fetch(API + '/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'language', value: prefVal })
+        });
+      } catch (_) {}
       try {
         if (currentChat) {
           sessionStorage.setItem('wab_reopen_chat', JSON.stringify({ id: currentChat.id, type: currentChat.type }));
@@ -113,9 +115,14 @@
     }
     if (!confirm(t('settings.index_all_confirm'))) return;
 
-    const res = await fetch(API + '/index/all', { method: 'POST' });
-    const data = await res.json();
-    if (data.error) { alert(data.error); return; }
+    try {
+      const res = await fetch(API + '/index/all', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) { alert(data.error || 'Indexing failed.'); return; }
+    } catch (err) {
+      alert(err?.message || 'Indexing failed.');
+      return;
+    }
 
     document.getElementById('index-all-btn').disabled = true;
     document.getElementById('index-all-progress').style.display = 'block';
@@ -127,7 +134,12 @@
   document.getElementById('clear-index-btn').addEventListener('click', async () => {
     if (!confirm(t('settings.clear_index_confirm'))) return;
     const btn = document.getElementById('clear-index-btn');
-    await fetch(API + '/index/clear', { method: 'POST' });
+    try {
+      const res = await fetch(API + '/index/clear', { method: 'POST' });
+      if (!res.ok) return;
+    } catch (_) {
+      return;
+    }
     const orig = btn.textContent;
     btn.textContent = t('settings.cleared');
     setTimeout(() => { btn.textContent = orig; }, 2000);

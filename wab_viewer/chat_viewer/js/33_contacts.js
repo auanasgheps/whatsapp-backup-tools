@@ -188,31 +188,7 @@
       </div>`;
   }
 
-  function _renderContactsPane() {
-    const body = document.getElementById('contacts-pane-body');
-    if (!body) return;
-
-    const prevQuery = (document.querySelector('#contacts-search-input')?.value || '').trim();
-    const q = prevQuery.toLowerCase();
-
-    const bannerHtml = _contactsSummary.unsaved_1on1 > 0
-      ? `<div class="contacts-banner">
-           <div class="contacts-banner-info">
-             <div class="contacts-banner-icon" aria-hidden="true">
-               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
-             </div>
-             <div>
-               <div class="contacts-banner-title">${esc(t('contacts.banner_title'))}</div>
-               <div class="contacts-banner-desc">${esc(t('contacts.banner_desc', { count: _contactsSummary.unsaved_1on1 }))}</div>
-             </div>
-           </div>
-           <div class="contacts-banner-actions">
-             <button type="button" id="contacts-banner-unsaved-btn" class="contacts-btn">${esc(t('contacts.show_unsaved'))}</button>
-             <button type="button" id="contacts-banner-import-btn" class="contacts-btn is-primary">${esc(t('contacts.import_book'))}</button>
-           </div>
-         </div>`
-      : '';
-
+  function _buildContactsListHtml(q) {
     const filtered = _contactsData.filter(c => {
       if (_contactsTab === 'unsaved' && (c.display_name || !c.has_1on1_chat)) return false;
       if (_contactsTab === 'saved' && !c.display_name) return false;
@@ -248,13 +224,41 @@
       }
     });
 
-    const listHtml = ordered.length
+    return ordered.length
       ? ordered.map(entry => {
           if (entry.type === 'single') return _renderContactRowHtml(entry.item, false);
           if (entry.items.length === 1) return _renderContactRowHtml(entry.items[0], false);
           return _renderGroupCardHtml(entry);
         }).join('')
       : `<div class="contacts-empty">${esc(t('contacts.no_match'))}</div>`;
+  }
+
+  function _renderContactsPane() {
+    const body = document.getElementById('contacts-pane-body');
+    if (!body) return;
+
+    const prevQuery = (document.querySelector('#contacts-search-input')?.value || '').trim();
+    const q = prevQuery.toLowerCase();
+
+    const bannerHtml = _contactsSummary.unsaved_1on1 > 0
+      ? `<div class="contacts-banner">
+           <div class="contacts-banner-info">
+             <div class="contacts-banner-icon" aria-hidden="true">
+               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+             </div>
+             <div>
+               <div class="contacts-banner-title">${esc(t('contacts.banner_title'))}</div>
+               <div class="contacts-banner-desc">${esc(t('contacts.banner_desc', { count: _contactsSummary.unsaved_1on1 }))}</div>
+             </div>
+           </div>
+           <div class="contacts-banner-actions">
+             <button type="button" id="contacts-banner-unsaved-btn" class="contacts-btn">${esc(t('contacts.show_unsaved'))}</button>
+             <button type="button" id="contacts-banner-import-btn" class="contacts-btn is-primary">${esc(t('contacts.import_book'))}</button>
+           </div>
+         </div>`
+      : '';
+
+    const listHtml = _buildContactsListHtml(q);
 
     body.innerHTML = `
       <div class="contacts-body-wrap">
@@ -286,13 +290,10 @@
     const searchInp = body.querySelector('#contacts-search-input');
     if (searchInp) {
       searchInp.addEventListener('input', () => {
-        const pos = searchInp.selectionStart || 0;
-        _renderContactsPane();
-        const nextInp = body.querySelector('#contacts-search-input');
-        if (nextInp) {
-          nextInp.focus();
-          nextInp.setSelectionRange(pos, pos);
-        }
+        const listEl = body.querySelector('.contacts-list');
+        if (!listEl) return;
+        listEl.innerHTML = _buildContactsListHtml(searchInp.value.trim().toLowerCase());
+        _bindContactsListEvents(listEl);
       });
     }
 
@@ -301,6 +302,11 @@
       _renderContactsPane();
     });
     body.querySelector('#contacts-banner-import-btn')?.addEventListener('click', _openImportModal);
+    const listEl = body.querySelector('.contacts-list');
+    if (listEl) _bindContactsListEvents(listEl);
+  }
+
+  function _bindContactsListEvents(body) {
 
     function _openContactChat(el) {
       const cid = el.getAttribute('data-open-chat');
@@ -381,17 +387,21 @@
     body.querySelectorAll('[data-unlock-num]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const num = btn.getAttribute('data-unlock-num');
-        const res = await fetch(API + '/contacts/unlock', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ number: num }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          alert(data.error || t('contacts.unlock_failed'));
-          return;
+        try {
+          const res = await fetch(API + '/contacts/unlock', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ number: num }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            alert(data.error || t('contacts.unlock_failed'));
+            return;
+          }
+          await _loadContactsData(false);
+        } catch (err) {
+          alert(t('contacts.unlock_failed') + (err?.message ? ': ' + err.message : ''));
         }
-        await _loadContactsData(false);
       });
     });
   }

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 import sqlite3
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from shared import adb
@@ -414,6 +416,16 @@ def _load_preserved_paths(archive_dir: str) -> set[str]:
         conn.close()
 
 
+def _resolve_safe_archive_path(archive_dir: str, arc_rel: str) -> str:
+    """Resolve an archive-relative path safely within archive_dir."""
+    root = Path(archive_dir).resolve()
+    rel_parts = [p for p in arc_rel.replace("\\", "/").split("/") if p]
+    resolved = (root.joinpath(*rel_parts)).resolve()
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Archive path escapes archive root: {arc_rel!r}")
+    return str(resolved)
+
+
 def _load_archive_catalog(
     arc_conn: sqlite3.Connection, archive_dir: str
 ) -> dict[str, dict[str, Any]]:
@@ -437,7 +449,7 @@ def _load_archive_catalog(
             }
             catalog[orig] = entry
         arc_rel = str(row["archive_path"]).replace("\\", "/")
-        abs_arc = os.path.join(archive_dir, *arc_rel.split("/"))
+        abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
         entry["copies"].append(
             {
                 "archive_path": arc_rel,
@@ -527,6 +539,7 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
 
     candidates: list[SweepCandidate] = []
     skipped: list[SkippedItem] = []
+    pending_md5: list[dict[str, Any]] = []
 
     for remote_path, remote_size in remote_files:
         if is_protected_system_path(remote_path):
@@ -671,17 +684,47 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
                 )
                 continue
 
-        try:
-            remote_md5_bytes = adb.remote_md5_for_device(
-                remote_path, md5_binary, device_serial, logger
-            )
-        except Exception as e:
+        primary_chat = (
+            cfg.chat.jid if cfg.chat is not None else (chat_jids[0] if chat_jids else "unknown")
+        )
+        msg_ts = (
+            min(r["timestamp_ms"] for r in msg_refs)
+            if msg_refs
+            else int(valid_copy["timestamp_ms"] or 0)
+        )
+        pending_md5.append(
+            {
+                "remote_path": remote_path,
+                "orig_path": orig_path,
+                "remote_size": remote_size,
+                "expected_md5": expected_md5,
+                "valid_copy": valid_copy,
+                "primary_chat": primary_chat,
+                "msg_ts": msg_ts,
+                "media_type": media_type,
+                "chat_jids": chat_jids,
+            }
+        )
+
+    remote_md5_map = adb.batch_remote_md5_for_device(
+        [item["remote_path"] for item in pending_md5],
+        md5_binary,
+        device_serial,
+        logger,
+    )
+    for item in pending_md5:
+        remote_path = item["remote_path"]
+        remote_size = item["remote_size"]
+        expected_md5 = item["expected_md5"]
+        valid_copy = item["valid_copy"]
+        remote_md5_bytes = remote_md5_map.get(remote_path)
+        if remote_md5_bytes is None:
             skipped.append(
                 SkippedItem(
                     remote_path=remote_path,
                     reason="hash_mismatch",
                     file_size_bytes=remote_size,
-                    details=f"Remote MD5 probe failed: {e}",
+                    details="Remote MD5 missing from batch probe output",
                 )
             )
             continue
@@ -700,27 +743,18 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
             )
             continue
 
-        primary_chat = (
-            cfg.chat.jid if cfg.chat is not None else (chat_jids[0] if chat_jids else "unknown")
-        )
-        msg_ts = (
-            min(r["timestamp_ms"] for r in msg_refs)
-            if msg_refs
-            else int(valid_copy["timestamp_ms"] or 0)
-        )
-
         candidates.append(
             SweepCandidate(
                 remote_path=remote_path,
-                original_path=orig_path,
+                original_path=item["orig_path"],
                 archive_path=valid_copy["archive_path"],
                 abs_archive_path=valid_copy["abs_path"],
                 size_bytes=remote_size,
                 file_hash_hex=expected_md5.hex(),
-                chat_jid=primary_chat,
-                message_timestamp_ms=msg_ts,
-                media_type=media_type,
-                shared_chats=chat_jids,
+                chat_jid=item["primary_chat"],
+                message_timestamp_ms=item["msg_ts"],
+                media_type=item["media_type"],
+                shared_chats=item["chat_jids"],
             )
         )
 
@@ -756,6 +790,8 @@ def plan_restore(
     cfg: SweeperConfig, logger: logging.Logger
 ) -> tuple[str, str, str, list[dict[str, Any]]]:
     """Plan a precision restore: find archived files matching config missing on device."""
+    if cfg.older_than is not None or cfg.keep_last is not None:
+        logger.info("Ignoring sweep retention filters (older_than / keep_last) during restore.")
     arc_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, ".wa_media_archiver.db"))
     msg_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, "msgstore.db"))
     try:
@@ -779,13 +815,6 @@ def plan_restore(
         orig = to_original_db_path(rp)
         if orig:
             remote_by_orig[orig] = rp
-
-    now_ms = int(datetime.now(UTC).timestamp() * 1000)
-    cutoff_ms: int | None = None
-    if cfg.older_than is not None:
-        cutoff_ms = parse_duration_to_cutoff_ms(cfg.older_than, now_ms)
-    elif cfg.keep_last is not None:
-        cutoff_ms = parse_duration_to_cutoff_ms(cfg.keep_last, now_ms)
 
     restore_items: list[dict[str, Any]] = []
     for orig_path, cat_entry in catalog.items():
@@ -814,24 +843,16 @@ def plan_restore(
         if media_type not in cfg.include_types:
             continue
 
-        if cutoff_ms is not None:
-            if msg_refs:
-                max_msg_ts = max(r["timestamp_ms"] for r in msg_refs)
-                if max_msg_ts >= cutoff_ms:
-                    continue
-            elif (
-                valid_copy["timestamp_ms"] is not None
-                and int(valid_copy["timestamp_ms"]) >= cutoff_ms
-            ):
-                continue
-
         if cfg.exclude_sent and msg_refs and all(r["from_me"] == 1 for r in msg_refs):
             continue
 
         rel_under_media = (
             orig_path[len("Media/") :] if orig_path.startswith("Media/") else orig_path
         )
-        target_remote_path = f"{media_root}/{rel_under_media}"
+        norm_rel = posixpath.normpath(rel_under_media.replace("\\", "/"))
+        if norm_rel in (".", "..") or norm_rel.startswith("../") or norm_rel.startswith("/"):
+            raise ValueError(f"Unsafe relative media path for restore: {orig_path!r}")
+        target_remote_path = f"{media_root}/{norm_rel}"
         size_bytes = os.path.getsize(valid_copy["abs_path"])
         if cfg.min_file_size_bytes is not None and size_bytes < cfg.min_file_size_bytes:
             continue

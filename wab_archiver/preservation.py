@@ -439,9 +439,8 @@ def verify_account_match(
                             "previous database and incoming database. Preserving skipped to prevent cross-account merge."
                         )
                         return False
-    except Exception as e:
-        logger.warning(f"Account verification check encountered error ({e}); proceeding safely.")
-        return True
+    except (sqlite3.Error, OSError) as e:
+        raise RuntimeError(f"Account verification check failed: {e}") from e
     return True
 
 
@@ -1873,7 +1872,11 @@ def diff_and_extract_android(
                     for r in conn.execute("PRAGMA old_db.table_info(message_add_on)").fetchall()
                 }
                 exp_col = "ao.expiry_timestamp" if "expiry_timestamp" in old_ao_cols else "NULL"
-                msg_ids = [r["msg_id"] for r in extracted_rows]
+                rows_by_mid: dict[int, list[dict]] = {}
+                for r in extracted_rows:
+                    rows_by_mid.setdefault(r["msg_id"], []).append(r)
+                seen_pin_mids: set[int] = set()
+                msg_ids = list(rows_by_mid.keys())
                 for i in range(0, len(msg_ids), 900):
                     chunk = msg_ids[i : i + 900]
                     ph = ",".join("?" * len(chunk))
@@ -1888,10 +1891,12 @@ def diff_and_extract_android(
                     with contextlib.suppress(sqlite3.OperationalError):
                         for pr in conn.execute(pin_sql, chunk).fetchall():
                             mid, pin_state, exp_ts = pr[0], pr[1], pr[2]
-                            for r in extracted_rows:
-                                if r["msg_id"] == mid and r.get("is_pinned", 0) == 0:
-                                    r["is_pinned"] = 1 if pin_state == 1 else 0
-                                    r["pin_expiry_ts"] = exp_ts
+                            if mid in seen_pin_mids:
+                                continue
+                            seen_pin_mids.add(mid)
+                            for r in rows_by_mid.get(mid, ()):
+                                r["is_pinned"] = 1 if pin_state == 1 else 0
+                                r["pin_expiry_ts"] = exp_ts
 
             # 6. Hydrate admin revocation metadata
             if has_cur_revoked and extracted_rows:
@@ -4397,6 +4402,56 @@ def preserve_incremental_deletions(
     if not extracted_rows:
         return 0
 
+    # Resolve archive_path from .wa_media_archiver.db archive_copies when available
+    arch_db_path = Path(output_root) / ".wa_media_archiver.db"
+    orig_paths = sorted({r["original_path"] for r in extracted_rows if r.get("original_path")})
+    if orig_paths and arch_db_path.is_file():
+        with contextlib.closing(
+            sqlite3.connect(f"file:{arch_db_path}?mode=ro", uri=True)
+        ) as ac_conn:
+            path_to_archive: dict[str, str] = {}
+            for i in range(0, len(orig_paths), 900):
+                chunk = orig_paths[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                with contextlib.suppress(sqlite3.OperationalError):
+                    for op, ap in ac_conn.execute(
+                        f"SELECT original_path, archive_path FROM archive_copies WHERE original_path IN ({ph})",
+                        chunk,
+                    ).fetchall():
+                        path_to_archive.setdefault(op, ap)
+            for row in extracted_rows:
+                op = row.get("original_path")
+                if op and op in path_to_archive:
+                    row["archive_path"] = path_to_archive[op]
+
+    if "message_poll_option" in tables:
+        poll_rows = [r for r in extracted_rows if r.get("media_type") == "poll"]
+        if poll_rows:
+            poll_msg_ids = [r["msg_id"] for r in poll_rows]
+            for i in range(0, len(poll_msg_ids), 900):
+                chunk = poll_msg_ids[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                opt_sql = f"""
+                    SELECT _id, message_row_id, option_name, COALESCE(vote_total, 0) AS votes
+                    FROM message_poll_option
+                    WHERE message_row_id IN ({ph})
+                    ORDER BY message_row_id, _id ASC
+                """
+                opts_by_msg: dict[int, list[dict]] = {}
+                with contextlib.suppress(sqlite3.OperationalError):
+                    for opt_r in conn.execute(opt_sql, chunk).fetchall():
+                        opts_by_msg.setdefault(opt_r[1], []).append(
+                            {
+                                "id": opt_r[0],
+                                "name": opt_r[2] or "",
+                                "votes": int(opt_r[3] or 0),
+                            }
+                        )
+                for row in poll_rows:
+                    opts = opts_by_msg.get(row["msg_id"])
+                    if opts:
+                        row["poll_data"] = json.dumps({"options": opts})
+
     if has_add_on and extracted_rows:
         all_m_ids = [r["msg_id"] for r in extracted_rows]
         rx_chunk_size = 900
@@ -4430,12 +4485,18 @@ def preserve_incremental_deletions(
                       AND ao.message_add_on_type = 79
                     ORDER BY ao._id DESC
                 """
+                rows_by_mid: dict[int, list[dict]] = {}
+                for row in extracted_rows:
+                    rows_by_mid.setdefault(row["msg_id"], []).append(row)
+                seen_pin_mids: set[int] = set()
                 with contextlib.suppress(sqlite3.OperationalError):
                     for mid, pin_state, exp_ts in conn.execute(pin_sql, chunk).fetchall():
-                        for row in extracted_rows:
-                            if row["msg_id"] == mid and row.get("is_pinned", 0) == 0:
-                                row["is_pinned"] = 1 if pin_state == 1 else 0
-                                row["pin_expiry_ts"] = exp_ts
+                        if mid in seen_pin_mids:
+                            continue
+                        seen_pin_mids.add(mid)
+                        for row in rows_by_mid.get(mid, ()):
+                            row["is_pinned"] = 1 if pin_state == 1 else 0
+                            row["pin_expiry_ts"] = exp_ts
 
     hydrate_android_link_previews(
         conn,

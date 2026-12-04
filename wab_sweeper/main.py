@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import sys
+from typing import Any
 
 from shared import adb
 
@@ -152,6 +153,66 @@ def _confirm_sweep_execution(cfg: SweeperConfig, plan: SweepPlan, yes: bool) -> 
     return entered == required_token
 
 
+def _render_restore_summary(
+    cfg: SweeperConfig,
+    device_serial: str,
+    media_root: str,
+    items: list[dict[str, Any]],
+    execute: bool,
+) -> str:
+    total_bytes = sum(int(i["size_bytes"]) for i in items)
+    scope = (
+        f"Single Chat — {cfg.chat.name} ({cfg.chat.jid})"
+        if cfg.chat is not None
+        else "Global (All Chats)"
+    )
+    folder_counts: dict[str, tuple[int, int]] = {}
+    prefix = media_root.rstrip("/") + "/"
+    for item in items:
+        rp = str(item["remote_path"])
+        rel = rp[len(prefix) :] if rp.startswith(prefix) else rp
+        top_folder = rel.split("/", 1)[0] if "/" in rel else "Other"
+        cnt, sz = folder_counts.get(top_folder, (0, 0))
+        folder_counts[top_folder] = (cnt + 1, sz + int(item["size_bytes"]))
+
+    mode_label = "READY TO EXECUTE" if execute else "DRY-RUN PREVIEW"
+    lines = [
+        "=" * 80,
+        f"RESTORE EXECUTION SUMMARY ({mode_label})",
+        "=" * 80,
+        f"Device / Target Root    : {device_serial} -> {media_root}",
+        f"Target Scope            : {scope}",
+        "-" * 80,
+        f"FILES TO RESTORE        : {len(items):,} files ({_format_bytes(total_bytes)})",
+    ]
+    for folder, (cnt, sz) in sorted(folder_counts.items()):
+        lines.append(f"  - {folder:<23}: {cnt:,} files ({_format_bytes(sz)})")
+    if items:
+        lines.append("-" * 80)
+        lines.append("Sample target paths:")
+        for item in items[:5]:
+            lines.append(f"  * {item['remote_path']}")
+        if len(items) > 5:
+            lines.append(f"  ... and {len(items) - 5:,} more")
+    lines.append("=" * 80)
+    return "\n".join(lines)
+
+
+def _confirm_restore_execution(items: list[dict[str, Any]], yes: bool) -> bool:
+    if yes:
+        return True
+    total_bytes = sum(int(i["size_bytes"]) for i in items)
+    prompt = (
+        f"Type 'CONFIRM' to push {len(items):,} files "
+        f"({_format_bytes(total_bytes)}) to device (or Ctrl+C to abort): "
+    )
+    try:
+        entered = input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return entered == "CONFIRM"
+
+
 def _apply_cli_overrides(cfg: SweeperConfig, args: argparse.Namespace) -> SweeperConfig:
     device = args.device if getattr(args, "device", None) else cfg.device
     sweep_preserved = cfg.sweep_preserved or bool(getattr(args, "sweep_preserved", False))
@@ -253,7 +314,7 @@ def run_cli(argv: list[str]) -> int:
         if not adb.check_adb(logger):
             return 1
         plan = plan_sweep(cfg, logger)
-        do_execute = bool(args.execute)
+        do_execute = bool(args.execute) or not cfg.dry_run
         print(_render_sweep_summary(cfg, plan, do_execute))
 
         if not do_execute:
@@ -283,17 +344,17 @@ def run_cli(argv: list[str]) -> int:
         if not adb.check_adb(logger):
             return 1
         device_serial, media_root, package_name, items = plan_restore(cfg, logger)
-        total_bytes = sum(int(i["size_bytes"]) for i in items)
-        print(
-            f"Restore plan for device '{device_serial}': "
-            f"{len(items):,} file(s) ({_format_bytes(total_bytes)}) missing on device."
-        )
-        if not args.execute:
+        do_execute = bool(args.execute) or not cfg.dry_run
+        print(_render_restore_summary(cfg, device_serial, media_root, items, do_execute))
+        if not do_execute:
             print("Dry-run complete. Re-run with '--execute' to push files to device.")
             return 0
         if not items:
             print("All matching archived files are already present on device.")
             return 0
+        if not _confirm_restore_execution(items, args.yes):
+            print("Restore aborted by user. Zero device mutations performed.")
+            return 1
         result = execute_restore(cfg, device_serial, media_root, package_name, items, logger)
         print(f"Restore '{result['restore_id']}' complete: {result['restored_count']:,} restored.")
         return 0
@@ -303,12 +364,15 @@ def run_cli(argv: list[str]) -> int:
         log_path = None
         android_user_id = args.android_user_id
         preferred_device = args.device
+        cfg_dry_run = True
         if args.config:
             cfg = load_config(args.config)
             archive_dir = cfg.archive_dir
             log_path = cfg.log_path
             android_user_id = cfg.android_user_id
             preferred_device = preferred_device or cfg.device
+            cfg_dry_run = cfg.dry_run
+        do_execute = bool(args.execute) or not cfg_dry_run
         logger = _setup_logger(log_path, args.verbose)
         if not adb.check_adb(logger):
             return 1
@@ -317,12 +381,12 @@ def run_cli(argv: list[str]) -> int:
             preferred_device,
             android_user_id,
             logger,
-            not args.execute,
+            not do_execute,
         )
         if not result["sweep_id"]:
             print("No undoable sweep found in .wab-sweeper.db.")
             return 0
-        if not args.execute:
+        if not do_execute:
             print(
                 f"[DRY-RUN] Would undo sweep '{result['sweep_id']}': "
                 f"{result['candidate_count']:,} file(s) to restore."

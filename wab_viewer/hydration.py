@@ -419,44 +419,47 @@ def _format_service_rows(
 
         contacts_map = {}
         if needed_jids:
-            ph = ",".join("?" * len(needed_jids))
-            try:
-                c_rows = conn.execute(
-                    f"SELECT jid, full_name, phone_number FROM _ios_contacts WHERE jid IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for cr in c_rows:
-                    contacts_map[cr["jid"]] = (cr["full_name"], cr["phone_number"])
-            except sqlite3.OperationalError:
-                pass
-            try:
-                arch_rows = conn.execute(
-                    f"SELECT number, display_name FROM arch.contacts WHERE number IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for ar in arch_rows:
-                    if ar["display_name"]:
-                        contacts_map[ar["number"]] = (ar["display_name"], ar["number"])
-                        contacts_map[f"{ar['number']}@s.whatsapp.net"] = (
-                            ar["display_name"],
-                            ar["number"],
-                        )
-            except sqlite3.OperationalError:
-                pass
-            try:
-                push_rows = conn.execute(
-                    f"SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for pr in push_rows:
-                    if pr["ZPUSHNAME"]:
-                        if pr["ZJID"] not in contacts_map:
-                            contacts_map[pr["ZJID"]] = (pr["ZPUSHNAME"], None)
-                        bare_p = pr["ZJID"].split("@")[0]
-                        if bare_p not in contacts_map:
-                            contacts_map[bare_p] = (pr["ZPUSHNAME"], None)
-            except sqlite3.OperationalError:
-                pass
+            needed_list = list(needed_jids)
+            for i in range(0, len(needed_list), 900):
+                chunk = needed_list[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                try:
+                    c_rows = conn.execute(
+                        f"SELECT jid, full_name, phone_number FROM _ios_contacts WHERE jid IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for cr in c_rows:
+                        contacts_map[cr["jid"]] = (cr["full_name"], cr["phone_number"])
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    arch_rows = conn.execute(
+                        f"SELECT number, display_name FROM arch.contacts WHERE number IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for ar in arch_rows:
+                        if ar["display_name"]:
+                            contacts_map[ar["number"]] = (ar["display_name"], ar["number"])
+                            contacts_map[f"{ar['number']}@s.whatsapp.net"] = (
+                                ar["display_name"],
+                                ar["number"],
+                            )
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    push_rows = conn.execute(
+                        f"SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for pr in push_rows:
+                        if pr["ZPUSHNAME"]:
+                            if pr["ZJID"] not in contacts_map:
+                                contacts_map[pr["ZJID"]] = (pr["ZPUSHNAME"], None)
+                            bare_p = pr["ZJID"].split("@")[0]
+                            if bare_p not in contacts_map:
+                                contacts_map[bare_p] = (pr["ZPUSHNAME"], None)
+                except sqlite3.OperationalError:
+                    pass
 
         try:
             user_row = conn.execute(
@@ -493,26 +496,28 @@ def _format_service_rows(
         meta_map: dict[int, dict[str, str]] = {}
         m_ids = [r["msg_id"] for r in service_rows if r.get("msg_id")]
         if m_ids:
-            ph = ",".join("?" * len(m_ids))
-            try:
-                eph_rows = conn.execute(
-                    f"SELECT message_row_id, setting_duration FROM message_ephemeral_setting WHERE message_row_id IN ({ph})",
-                    m_ids,
-                ).fetchall()
-                for er in eph_rows:
-                    meta_map.setdefault(er[0], {})["setting_duration"] = str(er[1])
-            except sqlite3.OperationalError:
-                pass
-            try:
-                priv_rows = conn.execute(
-                    f"SELECT message_row_id, verified_biz_name FROM message_system_initial_privacy_provider WHERE message_row_id IN ({ph}) AND verified_biz_name IS NOT NULL",
-                    m_ids,
-                ).fetchall()
-                for pr in priv_rows:
-                    if pr[1]:
-                        meta_map.setdefault(pr[0], {})["verified_biz_name"] = str(pr[1])
-            except sqlite3.OperationalError:
-                pass
+            for i in range(0, len(m_ids), 900):
+                chunk = m_ids[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                try:
+                    eph_rows = conn.execute(
+                        f"SELECT message_row_id, setting_duration FROM message_ephemeral_setting WHERE message_row_id IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for er in eph_rows:
+                        meta_map.setdefault(er[0], {})["setting_duration"] = str(er[1])
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    priv_rows = conn.execute(
+                        f"SELECT message_row_id, verified_biz_name FROM message_system_initial_privacy_provider WHERE message_row_id IN ({ph}) AND verified_biz_name IS NOT NULL",
+                        chunk,
+                    ).fetchall()
+                    for pr in priv_rows:
+                        if pr[1]:
+                            meta_map.setdefault(pr[0], {})["verified_biz_name"] = str(pr[1])
+                except sqlite3.OperationalError:
+                    pass
 
         for r in service_rows:
             names = p_map.get(r["msg_id"], [])

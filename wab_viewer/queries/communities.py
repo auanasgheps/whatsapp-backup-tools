@@ -95,16 +95,21 @@ def _load_group_member_counts(
         ).fetchone()
         if not has_gpu:
             return {}
-        ph = ",".join("?" * len(jid_row_ids))
-        rows = conn.execute(
-            f"""
-            SELECT group_jid_row_id, COUNT(DISTINCT user_jid_row_id)
-            FROM group_participant_user
-            WHERE group_jid_row_id IN ({ph})
-            GROUP BY group_jid_row_id
-            """,
-            jid_row_ids,
-        ).fetchall()
+        rows = []
+        for i in range(0, len(jid_row_ids), 900):
+            chunk = jid_row_ids[i : i + 900]
+            ph = ",".join("?" * len(chunk))
+            rows.extend(
+                conn.execute(
+                    f"""
+                    SELECT group_jid_row_id, COUNT(DISTINCT user_jid_row_id)
+                    FROM group_participant_user
+                    WHERE group_jid_row_id IN ({ph})
+                    GROUP BY group_jid_row_id
+                    """,
+                    chunk,
+                ).fetchall()
+            )
     except sqlite3.OperationalError:
         return {}
     return {int(r[0]): int(r[1]) for r in rows if r[0] is not None}
@@ -120,20 +125,25 @@ def _load_community_descriptions(
         return {}
     descs: dict[int, str] = {}
     try:
-        ph = ",".join("?" * len(root_chat_ids))
-        rows = conn.execute(
-            f"""
-            SELECT m.chat_row_id, m.text_data
-            FROM message m
-            JOIN message_system ms ON ms.message_row_id = m._id
-            WHERE m.chat_row_id IN ({ph})
-              AND ms.action_type = 27
-              AND m.text_data IS NOT NULL
-              AND m.text_data != ''
-            ORDER BY m.timestamp DESC, m._id DESC
-            """,
-            root_chat_ids,
-        ).fetchall()
+        rows = []
+        for i in range(0, len(root_chat_ids), 900):
+            chunk = root_chat_ids[i : i + 900]
+            ph = ",".join("?" * len(chunk))
+            rows.extend(
+                conn.execute(
+                    f"""
+                    SELECT m.chat_row_id, m.text_data
+                    FROM message m
+                    JOIN message_system ms ON ms.message_row_id = m._id
+                    WHERE m.chat_row_id IN ({ph})
+                      AND ms.action_type = 27
+                      AND m.text_data IS NOT NULL
+                      AND m.text_data != ''
+                    ORDER BY m.timestamp DESC, m._id DESC
+                    """,
+                    chunk,
+                ).fetchall()
+            )
     except sqlite3.OperationalError:
         return {}
     for row in rows:
@@ -848,28 +858,35 @@ def get_chat_community_info(
     if child_ids:
         int_ids = [int(c) for c in child_ids if c.isdigit()]
         if int_ids:
-            ph = ",".join("?" * len(int_ids))
-            if ctx.source_type == "android":
-                rows = conn.execute(
-                    f"""
-                    SELECT c._id, c.subject, COALESCE(c.sort_timestamp, 0) AS sort_ts
-                    FROM chat c
-                    WHERE c._id IN ({ph})
-                    """,
-                    int_ids,
-                ).fetchall()
-            else:
-                ts_expr = (
-                    "COALESCE(cs.ZLASTMESSAGEDATE, 0)" if ctx.caps.has_cs_last_msg_date else "0"
-                )
-                rows = conn.execute(
-                    f"""
-                    SELECT cs.Z_PK, cs.ZPARTNERNAME, {ts_expr} AS sort_ts
-                    FROM ZWACHATSESSION cs
-                    WHERE cs.Z_PK IN ({ph})
-                    """,
-                    int_ids,
-                ).fetchall()
+            rows = []
+            for i in range(0, len(int_ids), 900):
+                chunk = int_ids[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                if ctx.source_type == "android":
+                    rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT c._id, c.subject, COALESCE(c.sort_timestamp, 0) AS sort_ts
+                            FROM chat c
+                            WHERE c._id IN ({ph})
+                            """,
+                            chunk,
+                        ).fetchall()
+                    )
+                else:
+                    ts_expr = (
+                        "COALESCE(cs.ZLASTMESSAGEDATE, 0)" if ctx.caps.has_cs_last_msg_date else "0"
+                    )
+                    rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT cs.Z_PK, cs.ZPARTNERNAME, {ts_expr} AS sort_ts
+                            FROM ZWACHATSESSION cs
+                            WHERE cs.Z_PK IN ({ph})
+                            """,
+                            chunk,
+                        ).fetchall()
+                    )
             for r in rows:
                 scid = str(int(r[0]))
                 s_gt = group_types.get(scid, 3)

@@ -170,8 +170,9 @@
       desc.style.display = 'block';
     }
 
-    const fmtTs = ts => ts ? new Date(ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
-    const fmtNum = n => (n === null || n === undefined || n < 0) ? '—' : n.toLocaleString();
+    const activeLang = (typeof getActiveLang === 'function') ? getActiveLang() : undefined;
+    const fmtTs = ts => ts ? new Date(ts).toLocaleDateString(activeLang, { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+    const fmtNum = n => (n === null || n === undefined || n < 0) ? '—' : n.toLocaleString(activeLang);
 
     // About / Bio card (iOS ContactsV2.sqlite when available)
     if (currentChat.type === 'contact' && info.about) {

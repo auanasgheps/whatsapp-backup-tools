@@ -228,6 +228,7 @@ class ViewerContext:
         self.android_communities_cache: dict | None = None
         self.ios_communities_cache: dict | None = None
         self.stats_cache_lock = threading.Lock()
+        self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()
         self.stats_inflight: dict[tuple[str, str], dict] = {}
@@ -241,11 +242,11 @@ class ViewerContext:
         self.ios_contact_chats_cache = None
         with self.stats_cache_lock:
             self.stats_lru_cache.clear()
-        try:
-            self.cache_conn.execute("DELETE FROM stats_cache")
-            self.cache_conn.commit()
-        except sqlite3.OperationalError:
-            pass
+            try:
+                self.cache_conn.execute("DELETE FROM stats_cache")
+                self.cache_conn.commit()
+            except sqlite3.OperationalError:
+                pass
 
     def get_source_fingerprint(self) -> str:
         """Return a stable fingerprint of source, archive, and preserved DB mtimes and sizes."""

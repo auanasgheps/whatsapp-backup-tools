@@ -174,6 +174,17 @@ def install_fake_device(monkeypatch: pytest.MonkeyPatch, device: FakeAndroidDevi
         "remote_md5_for_device",
         lambda rp, binary, device_serial, logger: device.compute_md5(rp),
     )
+
+    def _fake_batch_md5(rps, binary, device_serial, logger):
+        out = {}
+        for rp in rps:
+            try:
+                out[rp] = device.compute_md5(rp)
+            except (FileNotFoundError, ValueError):
+                continue
+        return out
+
+    monkeypatch.setattr(adb, "batch_remote_md5_for_device", _fake_batch_md5)
     monkeypatch.setattr(
         adb,
         "get_remote_free_kb",

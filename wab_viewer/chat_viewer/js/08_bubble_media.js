@@ -85,7 +85,7 @@ function renderGif(msg) {
       if (vid.paused) {
         vid.play().then(() => {
           wrap.classList.add('is-playing');
-          wrap.setAttribute('aria-label', 'Animated GIF: click to pause');
+          wrap.setAttribute('aria-label', t('msg.gif_pause'));
         }).catch(() => {});
       } else {
         vid.pause();

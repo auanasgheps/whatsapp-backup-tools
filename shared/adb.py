@@ -339,6 +339,11 @@ def _classify_adb_error(stderr: str) -> str:
     return stderr.strip()
 
 
+def sh_quote(value: str) -> str:
+    """POSIX single-quote a string safely for sh."""
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
 def enumerate_remote_files_for_device(
     wa_media_root: str, device_serial: str | None, logger: logging.Logger
 ) -> list[tuple[str, int]]:
@@ -346,7 +351,7 @@ def enumerate_remote_files_for_device(
     logger.info(f"Enumerating remote files under {wa_media_root}...")
     cmd = build_adb_cmd(
         device_serial,
-        ["shell", f'find "{wa_media_root}" -type f -printf "%p\\t%s\\n"'],
+        ["shell", f'find {sh_quote(wa_media_root)} -type f -printf "%p\\t%s\\n"'],
     )
     result = _run_adb(cmd, logger)
     entries = []
@@ -392,7 +397,7 @@ def remote_md5_for_device(
     remote_path: str, md5_binary: str, device_serial: str | None, logger: logging.Logger
 ) -> bytes:
     """Return the MD5 hash of a remote file as bytes."""
-    cmd = build_adb_cmd(device_serial, ["shell", f'{md5_binary} "{remote_path}"'])
+    cmd = build_adb_cmd(device_serial, ["shell", f"{md5_binary} {sh_quote(remote_path)}"])
     result = _run_adb(cmd, logger)
     return parse_md5_output(result.stdout.decode(errors="replace"))
 
@@ -402,23 +407,52 @@ def _remote_md5(remote_path: str, md5_binary: str, logger: logging.Logger) -> by
     return remote_md5_for_device(remote_path, md5_binary, None, logger)
 
 
-def get_android_sdk_level(device_serial: str | None, logger: logging.Logger) -> int | None:
-    """Query ro.build.version.sdk on the connected device. Returns None if unavailable."""
+def batch_remote_md5_for_device(
+    remote_paths: list[str],
+    md5_binary: str,
+    device_serial: str | None,
+    logger: logging.Logger,
+) -> dict[str, bytes]:
+    """Return {remote_path: md5_bytes} for a batch of remote paths via adb shell script."""
+    results: dict[str, bytes] = {}
+    if not remote_paths:
+        return results
+    chunk_size = 200
+    for idx in range(0, len(remote_paths), chunk_size):
+        chunk = remote_paths[idx : idx + chunk_size]
+        lines = []
+        for rp in chunk:
+            q = sh_quote(rp)
+            lines.append(
+                f'p={q}\nh=$({md5_binary} "$p" 2>/dev/null)\nprintf \'%s\\t%s\\n\' "$p" "$h"'
+            )
+        res = run_adb_shell_script(device_serial, "\n".join(lines) + "\n", logger)
+        for line in res.stdout.decode(errors="replace").splitlines():
+            if "\t" not in line:
+                continue
+            rp_out, md5_out = line.split("\t", 1)
+            if not md5_out.strip():
+                continue
+            try:
+                results[rp_out] = parse_md5_output(md5_out)
+            except ValueError:
+                continue
+    return results
+
+
+def get_android_sdk_level(device_serial: str | None, logger: logging.Logger) -> int:
+    """Query ro.build.version.sdk on the connected device."""
     cmd = build_adb_cmd(device_serial, ["shell", "getprop", "ro.build.version.sdk"])
-    try:
-        result = _run_adb(cmd, logger)
-    except Exception as e:
-        logger.debug(f"Could not query Android SDK level: {e}")
-        return None
+    result = _run_adb(cmd, logger)
     raw = result.stdout.decode(errors="replace").strip()
-    if raw.isdigit():
-        return int(raw)
-    return None
+    if not raw.isdigit():
+        raise RuntimeError(f"Unexpected Android SDK level output from device: {raw!r}")
+    return int(raw)
 
 
 def get_remote_free_kb(device_serial: str | None, remote_path: str, logger: logging.Logger) -> int:
     """Return available storage in KiB on the device filesystem hosting remote_path."""
-    cmd = build_adb_cmd(device_serial, ["shell", f"df -k '{remote_path}' | tail -1"])
+    cmd = build_adb_cmd(device_serial, ["shell", f"df -k {sh_quote(remote_path)} | tail -1"])
     result = _run_adb(cmd, logger)
     line = result.stdout.decode(errors="replace").strip()
     parts = line.split()
@@ -437,13 +471,9 @@ def check_active_whatsapp_backup(
     """Return True if an active WhatsApp backup service appears to be running on device."""
     cmd = build_adb_cmd(
         device_serial,
-        ["shell", f"dumpsys activity services {package_name}"],
+        ["shell", f"dumpsys activity services {sh_quote(package_name)}"],
     )
-    try:
-        result = _run_adb(cmd, logger)
-    except Exception as e:
-        logger.debug(f"Could not inspect WhatsApp services via dumpsys: {e}")
-        return False
+    result = _run_adb(cmd, logger)
     stdout = result.stdout.decode(errors="replace")
     for line in stdout.splitlines():
         if "backup" in line.lower() and (
