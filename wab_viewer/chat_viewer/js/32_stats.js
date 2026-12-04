@@ -2,6 +2,60 @@
 
   let _statsRequestGen = 0;
   let _globalActivityData = null;
+  let _chartTooltipEl = null;
+
+  function _getChartTooltip() {
+    if (!_chartTooltipEl || !document.body.contains(_chartTooltipEl)) {
+      _chartTooltipEl = document.createElement('div');
+      _chartTooltipEl.id = 'stats-chart-tooltip';
+      _chartTooltipEl.className = 'stats-chart-tooltip';
+      _chartTooltipEl.setAttribute('role', 'tooltip');
+      _chartTooltipEl.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(_chartTooltipEl);
+    }
+    return _chartTooltipEl;
+  }
+
+  function _hideChartTooltip() {
+    if (!_chartTooltipEl) return;
+    _chartTooltipEl.classList.remove('is-visible');
+    _chartTooltipEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function _showChartTooltip(col, html) {
+    const tip = _getChartTooltip();
+    tip.innerHTML = html;
+    tip.classList.add('is-visible');
+    tip.setAttribute('aria-hidden', 'false');
+
+    const anchor = col.querySelector('.stats-vbar-wrap') || col;
+    const anchorRect = anchor.getBoundingClientRect();
+    const tipRect = tip.getBoundingClientRect();
+    const pad = 8;
+    let left = anchorRect.left + (anchorRect.width / 2) - (tipRect.width / 2);
+    left = Math.max(pad, Math.min(left, window.innerWidth - tipRect.width - pad));
+    let top = anchorRect.top - tipRect.height - pad;
+    if (top < pad) {
+      top = anchorRect.bottom + pad;
+    }
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  function _bindVchartTooltips(container, renderHtml) {
+    if (!container) return;
+    const scroller = container.querySelector('.stats-vchart-scroll');
+    if (scroller) {
+      scroller.addEventListener('scroll', _hideChartTooltip, { passive: true });
+    }
+    container.querySelectorAll('.stats-vcol').forEach(col => {
+      const show = () => _showChartTooltip(col, renderHtml(col));
+      col.addEventListener('mouseenter', show);
+      col.addEventListener('focusin', show);
+      col.addEventListener('mouseleave', _hideChartTooltip);
+      col.addEventListener('focusout', _hideChartTooltip);
+    });
+  }
 
   function _fmtBytes(bytes) {
     const b = Number(bytes || 0);
@@ -114,6 +168,7 @@
   }
 
   function closeGlobalStats() {
+    _hideChartTooltip();
     const pane = document.getElementById('pane-global-stats');
     const btn = document.getElementById('global-stats-btn');
     if (pane) pane.style.display = 'none';
@@ -130,6 +185,7 @@
   }
 
   function closeChatStats() {
+    _hideChartTooltip();
     const pane = document.getElementById('pane-chat-stats');
     if (pane) pane.style.display = 'none';
     if (currentChat) {
@@ -333,13 +389,34 @@
           const maxY = yrs.length ? Math.max(...yrs.map(y => y.dm_count + y.group_count)) || 1 : 1;
           const barsHtml = yrs.length
             ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${yrs.map(y => {
-                const dmH = Math.round((y.dm_count / maxY) * 105);
-                const grpH = Math.round((y.group_count / maxY) * 105);
+                const dm = Number(y.dm_count || 0);
+                const grp = Number(y.group_count || 0);
+                const total = dm + grp;
+                let dmH = dm > 0 ? Math.max(2, Math.round((dm / maxY) * 105)) : 0;
+                let grpH = grp > 0 ? Math.max(2, Math.round((grp / maxY) * 105)) : 0;
+                if (dmH + grpH > 105) {
+                  const excess = (dmH + grpH) - 105;
+                  if (dmH >= grpH) dmH = Math.max(2, dmH - excess);
+                  else grpH = Math.max(2, grpH - excess);
+                }
                 const hasDivider = grpH > 0 && dmH > 0;
-                return `<div class="stats-vcol" title="${esc(y.year)}: ${(y.dm_count + y.group_count).toLocaleString()} (1:1: ${y.dm_count.toLocaleString()}, ${esc(t('stats.group_tag'))}: ${y.group_count.toLocaleString()})"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm${hasDivider ? ' has-divider' : ''}" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
+                const ariaLabel = `${y.year}: ${total.toLocaleString()} ${t('stats.msgs_short')} (${t('stats.dm_chats_label')}: ${dm.toLocaleString()}, ${t('stats.group_tag')}: ${grp.toLocaleString()})`;
+                return `<div class="stats-vcol" tabindex="0" data-period="${esc(y.year)}" data-total="${total}" data-dm="${dm}" data-grp="${grp}" aria-label="${esc(ariaLabel)}"><div class="stats-vbar-wrap"><div class="stats-vbar-grp" style="height:${grpH}px"></div><div class="stats-vbar-dm${hasDivider ? ' has-divider' : ''}" style="height:${dmH}px"></div></div><span class="stats-vlabel">${esc(y.year)}</span></div>`;
               }).join('')}</div></div>`
             : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
           yCard.innerHTML = `<div class="stats-card-header"><h3 class="stats-card-title">${esc(t('stats.yearly_volume'))}</h3><span class="stats-legend"><span class="stats-legend-item"><span class="stats-legend-swatch is-dm"></span>${esc(t('stats.dm_chats_label'))}</span><span class="stats-legend-item"><span class="stats-legend-swatch is-grp"></span>${esc(t('stats.group_tag'))}</span></span></div>${barsHtml}`;
+          _bindVchartTooltips(yCard, col => {
+            const period = col.getAttribute('data-period') || '';
+            const total = Number(col.getAttribute('data-total') || 0);
+            const dm = Number(col.getAttribute('data-dm') || 0);
+            const grp = Number(col.getAttribute('data-grp') || 0);
+            const dmPct = total > 0 ? Math.round((dm / total) * 100) : 0;
+            const grpPct = total > 0 ? 100 - dmPct : 0;
+            return `<div class="stats-ct-title">${esc(period)}</div>`
+              + `<div class="stats-ct-total">${total.toLocaleString()} ${esc(t('stats.msgs_short'))}</div>`
+              + `<div class="stats-ct-row"><span class="stats-legend-swatch is-dm"></span><span class="stats-ct-label">${esc(t('stats.dm_chats_label'))}</span><span class="stats-ct-val">${dm.toLocaleString()} (${dmPct}%)</span></div>`
+              + `<div class="stats-ct-row"><span class="stats-legend-swatch is-grp"></span><span class="stats-ct-label">${esc(t('stats.group_tag'))}</span><span class="stats-ct-val">${grp.toLocaleString()} (${grpPct}%)</span></div>`;
+          });
         }
         _renderGlobalTopChatsCard();
         _renderGlobalLargestGroupsCard();
@@ -802,7 +879,11 @@
               }
               const maxB = buckets.length ? Math.max(...buckets.map(b => b.count)) || 1 : 1;
               const barsHtml = buckets.length
-                ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${buckets.map(b => `<div class="stats-vcol${b.wide ? ' is-wide' : ''}" title="${esc(b.title)}: ${b.count.toLocaleString()}"><div class="stats-vbar-wrap"><div class="stats-vbar-dm" style="height:${Math.round((b.count / maxB) * 105)}px"></div></div><span class="stats-vlabel">${esc(b.label)}</span></div>`).join('')}</div></div>`
+                ? `<div class="stats-vchart-scroll"><div class="stats-vchart">${buckets.map(b => {
+                    const barH = b.count > 0 ? Math.max(2, Math.round((b.count / maxB) * 105)) : 0;
+                    const ariaLabel = `${b.title}: ${b.count.toLocaleString()} ${t('stats.msgs_short')}`;
+                    return `<div class="stats-vcol${b.wide ? ' is-wide' : ''}" tabindex="0" data-period="${esc(b.title)}" data-total="${b.count}" aria-label="${esc(ariaLabel)}"><div class="stats-vbar-wrap"><div class="stats-vbar-dm" style="height:${barH}px"></div></div><span class="stats-vlabel">${esc(b.label)}</span></div>`;
+                  }).join('')}</div></div>`
                 : `<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
               const presets = [
                 { k: '6m', label: t('stats.range_6m'), minLen: 7 },
@@ -850,6 +931,13 @@
               tlCard.querySelector('#cs-tl-group')?.addEventListener('change', e => {
                 groupMode = e.target.value;
                 _renderTl();
+              });
+              _hideChartTooltip();
+              _bindVchartTooltips(tlCard, col => {
+                const period = col.getAttribute('data-period') || '';
+                const total = Number(col.getAttribute('data-total') || 0);
+                return `<div class="stats-ct-title">${esc(period)}</div>`
+                  + `<div class="stats-ct-total">${total.toLocaleString()} ${esc(t('stats.msgs_short'))}</div>`;
               });
             };
             _renderTl();

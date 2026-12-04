@@ -209,3 +209,80 @@
   border-radius: 2px;
   background: var(--stats-color-1);
 }
+
+/* Interactive chart hover/focus column & floating tooltip */
+.stats-vcol {
+  border-radius: 6px;
+  padding: 2px 2px 0;
+  cursor: default;
+  transition: background 0.12s;
+}
+
+.stats-vcol:hover,
+.stats-vcol:focus-visible {
+  background: var(--surface2);
+  outline: none;
+}
+
+.stats-vcol:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.stats-chart-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  min-width: 140px;
+  max-width: 240px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 18px var(--shadow, transparent);
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0.12s ease;
+}
+
+.stats-chart-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.stats-ct-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.stats-ct-total {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.stats-ct-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.stats-ct-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.stats-ct-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
