@@ -95,13 +95,21 @@ class TestStatsRoutes:
             assert stg["missing_files"] >= 1
             assert stg["expected_bytes"] == 2048000
             assert stg["archived_bytes"] == 0
+            dist = stg["media_distribution"]
+            assert dist["total_bytes"] == 2048000
+            assert dist["total_count"] == 1
+            assert dist["chat_count"] == 1
+            assert len(dist["by_size"]) == 1
+            assert dist["by_size"][0]["bytes"] == 2048000
+            assert len(dist["by_count"]) == 1
+            assert dist["by_count"][0]["file_count"] == 1
 
         # Verify stats_cache persisted in .wa_viewer.db
         ctx = app.extensions["viewer"]
         cached_rows = ctx.cache_conn.execute("SELECT cache_key FROM stats_cache").fetchall()
         keys = {r["cache_key"] for r in cached_rows}
         assert "global:overview:arch=1" in keys
-        assert "global:storage:arch=1" in keys
+        assert "global:storage_v3:arch=1" in keys
 
     def test_per_chat_stats_direct_and_group(self, tmp_path):
         _seed_stats_android_db(tmp_path)
@@ -277,6 +285,10 @@ class TestStatsRoutes:
             assert len(usr["most_active_contacts"]) == 1
             stg = client.get("/api/global-stats/storage").get_json()
             assert len(stg["by_media_type"]) >= 1
+            assert stg["media_distribution"]["total_count"] >= 1
+            assert stg["media_distribution"]["total_bytes"] == 0
+            assert stg["media_distribution"]["by_size"] == []
+            assert len(stg["media_distribution"]["by_count"]) >= 1
 
             c_ov = client.get("/api/chat-stats/1/overview?chat_type=contact").get_json()
             assert c_ov["total_messages"] == 2

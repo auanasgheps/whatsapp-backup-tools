@@ -173,7 +173,10 @@
         <div id="gs-largest-groups" class="stats-card">${_cardSkeleton(t('stats.largest_groups'), 4)}</div>
         <div id="gs-heaviest-files" class="stats-card">${_cardSkeleton(t('stats.heaviest_files'), 4)}</div>
       </div>
-      <div id="gs-top-contacts" class="stats-card">${_cardSkeleton(t('stats.most_active_contacts'), 4)}</div>`;
+      <div class="stats-grid-2">
+        <div id="gs-media-share" class="stats-card">${_cardSkeleton(t('stats.media_share_title'), 4)}</div>
+        <div id="gs-top-contacts" class="stats-card">${_cardSkeleton(t('stats.most_active_contacts'), 4)}</div>
+      </div>`;
   }
 
   function _renderGlobalTopChatsCard() {
@@ -438,12 +441,17 @@
             );
           _bindStatsClicks(hfCard);
         }
+        const msCard = body.querySelector('#gs-media-share');
+        if (msCard && typeof renderGlobalMediaShareCard === 'function') {
+          renderGlobalMediaShareCard(msCard, d.media_distribution || {}, 'size');
+        }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         const kpis = body.querySelector('#gs-kpis');
         if (kpis && kpis.children[1]) _setCardError(kpis.children[1], t('stats.unique_storage'), loadStorage);
         _setCardError(body.querySelector('#gs-media-types'), t('stats.storage_by_type'), loadStorage);
         _setCardError(body.querySelector('#gs-heaviest-files'), t('stats.heaviest_files'), loadStorage);
+        _setCardError(body.querySelector('#gs-media-share'), t('stats.media_share_title'), loadStorage);
       }
     };
 

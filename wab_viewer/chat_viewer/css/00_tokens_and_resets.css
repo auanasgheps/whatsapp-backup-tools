@@ -48,6 +48,17 @@
       --sender-color-7: #e0b69c;
       --sender-color-8: #fa99a4;
       --sender-color-9: #4bdf76;
+      --pie-color-0: var(--stats-color-1);
+      --pie-color-1: var(--stats-color-2);
+      --pie-color-2: #f59e0b;
+      --pie-color-3: #a78bfa;
+      --pie-color-4: #ec4899;
+      --pie-color-5: #2dd4bf;
+      --pie-color-6: #fb7185;
+      --pie-color-7: #60a5fa;
+      --pie-color-8: #a3e635;
+      --pie-color-9: #fb923c;
+      --pie-color-other: #64748b;
     }
 
     [data-font-size="small"] {
@@ -112,6 +123,17 @@
       --sender-color-7: #704931;
       --sender-color-8: #b80531;
       --sender-color-9: #18744a;
+      --pie-color-0: var(--stats-color-1);
+      --pie-color-1: var(--stats-color-2);
+      --pie-color-2: #d97706;
+      --pie-color-3: #7c3aed;
+      --pie-color-4: #db2777;
+      --pie-color-5: #0d9488;
+      --pie-color-6: #e11d48;
+      --pie-color-7: #2563eb;
+      --pie-color-8: #65a30d;
+      --pie-color-9: #ea580c;
+      --pie-color-other: #94a3b8;
     }
 
     /* ---- accessible statistics color palettes ---- */
