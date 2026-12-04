@@ -67,6 +67,7 @@ build-backend = "setuptools.build_meta"
 include = ["shared*", "wab_archiver*", "wab_viewer*", "wab_sweeper*"]
 
 [tool.setuptools.package-data]
+"wab_viewer" = ["locales/*.json"]
 "wab_viewer.chat_viewer" = ["*.svg", "pico.min.css", "css/*.css", "js/*.js"]
 
 [tool.ruff]

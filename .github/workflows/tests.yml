@@ -5,6 +5,7 @@ on:
     paths:
       - '**.py'
       - 'wab_viewer/chat_viewer/**'
+      - 'wab_viewer/locales/**'
       - 'pyproject.toml'
       - '.github/workflows/tests.yml'
       - '!**.png'
@@ -18,6 +19,7 @@ on:
     paths:
       - '**.py'
       - 'wab_viewer/chat_viewer/**'
+      - 'wab_viewer/locales/**'
       - 'pyproject.toml'
       - '.github/workflows/tests.yml'
       - '!**.png'

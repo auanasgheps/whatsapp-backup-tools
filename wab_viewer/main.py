@@ -144,6 +144,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     if Flask is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MiB upload cap
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
     if base_path:

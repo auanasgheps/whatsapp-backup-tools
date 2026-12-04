@@ -9,18 +9,23 @@ failed ping is logged and never changes the exit code.
 
 import http.client
 import logging
+import time
 import urllib.parse
 import urllib.request
 
 TIMEOUT = 15
+_MAX_RETRIES = 2
+_RETRY_DELAY_SECONDS = 1.0
 
 
 def _build_uptime_kuma_url(url: str, code: int) -> str:
     """Append ``status`` and ``msg`` query parameters for Uptime Kuma."""
     status = "up" if code == 0 else "down"
     msg = "OK" if code == 0 else f"wab-archiver exit {code}"
-    sep = "&" if "?" in url else "?"
-    return f"{url}{sep}{urllib.parse.urlencode({'status': status, 'msg': msg})}"
+    parts = urllib.parse.urlsplit(url)
+    extra = urllib.parse.urlencode({"status": status, "msg": msg})
+    query = f"{parts.query}&{extra}" if parts.query else extra
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, parts.fragment))
 
 
 def _build_healthchecks_url(url: str, code: int) -> str:
@@ -44,7 +49,7 @@ def validate_url(url: str) -> None:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
         raise ValueError(f"unsupported URL scheme {parts.scheme!r}, expected http or https")
-    if not parts.netloc:
+    if not parts.hostname:
         raise ValueError("URL must include a host")
 
 
@@ -63,12 +68,25 @@ def send(url: str, code: int, fmt: str, logger: logging.Logger) -> bool:
     """GET the push URL for exit *code*. Returns False (and logs) on any failure."""
     try:
         target = build_url(url, code, fmt)
-        with urllib.request.urlopen(target, timeout=TIMEOUT) as r:
-            logger.info(f"Ping {'up' if code == 0 else 'down'} sent (HTTP {r.status}).")
-        return True
-    except (OSError, ValueError, http.client.HTTPException) as e:
+    except ValueError as e:
         logger.warning(f"Ping to the --ping-url endpoint failed: {e}")
         return False
+
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            with urllib.request.urlopen(target, timeout=TIMEOUT) as r:
+                logger.info(f"Ping {'up' if code == 0 else 'down'} sent (HTTP {r.status}).")
+            return True
+        except (OSError, http.client.HTTPException) as e:
+            if attempt < _MAX_RETRIES:
+                logger.warning(
+                    f"Ping attempt {attempt + 1}/{_MAX_RETRIES + 1} failed ({e}); retrying..."
+                )
+                time.sleep(_RETRY_DELAY_SECONDS)
+            else:
+                logger.warning(f"Ping to the --ping-url endpoint failed: {e}")
+                return False
+    return False
 
 
 def exit_code(exc: BaseException | None) -> int:

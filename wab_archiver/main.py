@@ -2718,6 +2718,8 @@ def _discover_chat_settings_source(args: argparse.Namespace) -> str | None:
 
 def _sync_chat_settings_db(args: argparse.Namespace, logger: logging.Logger) -> None:
     """Decrypt or copy optional chatsettingsbackup.db into Whatsapp Databases/ for pinned chats."""
+    if getattr(args, "dry_run", False):
+        return
     src = _discover_chat_settings_source(args)
     if not src:
         return
@@ -3522,6 +3524,12 @@ def main():
         logger.info("*** DRY RUN MODE — no files will be copied ***")
     ping_url = getattr(args, "ping_url", None)
     ping_format = getattr(args, "ping_format", "uptime-kuma")
+    if ping_url:
+        try:
+            ping.build_url(ping_url, 0, ping_format)
+        except ValueError as e:
+            logger.error(f"Invalid --ping-url / --ping-format: {e}")
+            raise SystemExit(2) from e
     failure = None
     try:
         run_forward_mode(args, logger)

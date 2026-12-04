@@ -625,6 +625,13 @@ def api_contacts_apply():
     updates = payload.get("updates")
     if not isinstance(updates, list) or not updates:
         return jsonify({"error": "No contact updates provided."}), 400
+    if len(updates) > 5000:
+        return jsonify({"error": "Too many contact updates in a single request (max 5000)."}), 400
+    for item in updates:
+        if isinstance(item, dict) and len(str(item.get("new_display_name") or "")) > 200:
+            return jsonify(
+                {"error": "Contact display name exceeds maximum length (200 chars)."}
+            ), 400
 
     previews, errors = _compute_preview_items(ctx, updates)
     if errors:
@@ -633,121 +640,135 @@ def api_contacts_apply():
         return jsonify({"error": "Target folder already exists on disk for another contact."}), 409
 
     archive_conn = ctx.get_archive()
-    qc = [tuple(r) for r in archive_conn.execute("PRAGMA quick_check").fetchall()]
-    if qc != [("ok",)]:
-        return jsonify({"error": f"Archive database integrity check failed: {qc}"}), 500
-
     contacts_root = ctx.output_root / "Contacts"
+    contacts_root_resolved = contacts_root.resolve()
     renamed_on_disk: list[tuple[Path, Path]] = []
+    archive_committed = False
 
     try:
-        # 1. Perform filesystem renames before committing DBs so PermissionError aborts cleanly
-        for p in previews:
-            old_folder = p["old_folder"]
-            new_folder = p["new_folder"]
-            if p["folder_exists_on_disk"] and old_folder and old_folder != new_folder:
-                old_path = contacts_root / old_folder
-                new_path = contacts_root / new_folder
-                os.rename(old_path, new_path)
-                renamed_on_disk.append((old_path, new_path))
+        with ctx.archive_lock:
+            qc = [tuple(r) for r in archive_conn.execute("PRAGMA quick_check").fetchall()]
+            if qc != [("ok",)]:
+                return jsonify({"error": f"Archive database integrity check failed: {qc}"}), 500
 
-        now_ts = int(time.time())
-        pres_conn = _open_optional_rw_db(ctx.output_root / "preserved_messages.db")
-        sweeper_conn = _open_optional_rw_db(ctx.output_root / ".wab-sweeper.db")
-
-        try:
-            archive_conn.execute("BEGIN IMMEDIATE")
-            if pres_conn is not None:
-                pres_conn.execute("BEGIN IMMEDIATE")
-            if sweeper_conn is not None:
-                sweeper_conn.execute("BEGIN IMMEDIATE")
-
+            # 1. Perform filesystem renames before committing DBs so PermissionError aborts cleanly
             for p in previews:
-                db_num = p["db_number"]
-                new_name = p["new_display_name"]
-                new_folder = p["new_folder"]
                 old_folder = p["old_folder"]
-                chat_id = p["chat_id"]
+                new_folder = p["new_folder"]
+                if p["folder_exists_on_disk"] and old_folder and old_folder != new_folder:
+                    old_path = contacts_root / old_folder
+                    new_path = contacts_root / new_folder
+                    if not old_path.resolve().is_relative_to(
+                        contacts_root_resolved
+                    ) or not new_path.resolve().is_relative_to(contacts_root_resolved):
+                        return jsonify({"error": "Invalid contact folder path."}), 400
+                    os.rename(old_path, new_path)
+                    renamed_on_disk.append((old_path, new_path))
 
-                archive_conn.execute(
-                    """
-                    INSERT INTO contacts (number, folder, display_name, is_user_locked, updated_at)
-                    VALUES (?, ?, ?, 1, ?)
-                    ON CONFLICT(number) DO UPDATE SET
-                        folder = excluded.folder,
-                        display_name = excluded.display_name,
-                        is_user_locked = 1,
-                        updated_at = excluded.updated_at
-                    """,
-                    (db_num, new_folder, new_name, now_ts),
-                )
+            now_ts = int(time.time())
+            pres_conn = _open_optional_rw_db(ctx.output_root / "preserved_messages.db")
+            sweeper_conn = _open_optional_rw_db(ctx.output_root / ".wab-sweeper.db")
 
-                archive_conn.execute(
-                    "UPDATE recent_messages SET sender = ? WHERE chat_id = ? AND chat_type = 'contact' AND from_me = 0",
-                    (new_name, chat_id),
-                )
+            try:
+                archive_conn.execute("BEGIN IMMEDIATE")
+                if pres_conn is not None:
+                    pres_conn.execute("BEGIN IMMEDIATE")
+                if sweeper_conn is not None:
+                    sweeper_conn.execute("BEGIN IMMEDIATE")
 
-                if old_folder and old_folder != new_folder:
-                    old_prefix = f"Contacts/{old_folder}/"
-                    new_prefix = f"Contacts/{new_folder}/"
+                for p in previews:
+                    db_num = p["db_number"]
+                    new_name = p["new_display_name"]
+                    new_folder = p["new_folder"]
+                    old_folder = p["old_folder"]
+                    chat_id = p["chat_id"]
 
-                    _rewrite_archive_path_prefix(
-                        archive_conn, "archive_copies", old_prefix, new_prefix, "", ()
+                    archive_conn.execute(
+                        """
+                        INSERT INTO contacts (number, folder, display_name, is_user_locked, updated_at)
+                        VALUES (?, ?, ?, 1, ?)
+                        ON CONFLICT(number) DO UPDATE SET
+                            folder = excluded.folder,
+                            display_name = excluded.display_name,
+                            is_user_locked = 1,
+                            updated_at = excluded.updated_at
+                        """,
+                        (db_num, new_folder, new_name, now_ts),
                     )
-                    _rewrite_archive_path_prefix(
-                        archive_conn,
-                        "recent_messages",
-                        old_prefix,
-                        new_prefix,
-                        "",
-                        (),
+
+                    archive_conn.execute(
+                        "UPDATE recent_messages SET sender = ? WHERE chat_id = ? AND chat_type = 'contact' AND from_me = 0",
+                        (new_name, chat_id),
                     )
-                    if pres_conn is not None:
+
+                    if old_folder and old_folder != new_folder:
+                        old_prefix = f"Contacts/{old_folder}/"
+                        new_prefix = f"Contacts/{new_folder}/"
+
                         _rewrite_archive_path_prefix(
-                            pres_conn,
-                            "preserved_messages",
+                            archive_conn, "archive_copies", old_prefix, new_prefix, "", ()
+                        )
+                        _rewrite_archive_path_prefix(
+                            archive_conn,
+                            "recent_messages",
                             old_prefix,
                             new_prefix,
                             "",
                             (),
                         )
-                    if sweeper_conn is not None:
-                        for tbl in ("adb_sweep_state", "adb_restore_state"):
-                            has_tbl = sweeper_conn.execute(
-                                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
-                                (tbl,),
-                            ).fetchone()
-                            if has_tbl:
-                                _rewrite_archive_path_prefix(
-                                    sweeper_conn, tbl, old_prefix, new_prefix, "", ()
-                                )
+                        if pres_conn is not None:
+                            _rewrite_archive_path_prefix(
+                                pres_conn,
+                                "preserved_messages",
+                                old_prefix,
+                                new_prefix,
+                                "",
+                                (),
+                            )
+                        if sweeper_conn is not None:
+                            for tbl in ("adb_sweep_state", "adb_restore_state"):
+                                has_tbl = sweeper_conn.execute(
+                                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                    (tbl,),
+                                ).fetchone()
+                                if has_tbl:
+                                    _rewrite_archive_path_prefix(
+                                        sweeper_conn, tbl, old_prefix, new_prefix, "", ()
+                                    )
 
-            archive_conn.commit()
-            if pres_conn is not None:
-                pres_conn.commit()
-            if sweeper_conn is not None:
-                sweeper_conn.commit()
-        except Exception:
-            for c in (archive_conn, pres_conn, sweeper_conn):
-                if c is not None:
+                archive_conn.commit()
+                archive_committed = True
+                if pres_conn is not None:
+                    pres_conn.commit()
+                if sweeper_conn is not None:
+                    sweeper_conn.commit()
+            except Exception:
+                if not archive_committed:
                     try:
-                        c.rollback()
+                        archive_conn.rollback()
                     except sqlite3.Error:
                         pass
-            raise
-        finally:
-            if pres_conn is not None:
-                pres_conn.close()
-            if sweeper_conn is not None:
-                sweeper_conn.close()
+                for c in (pres_conn, sweeper_conn):
+                    if c is not None:
+                        try:
+                            c.rollback()
+                        except sqlite3.Error:
+                            pass
+                raise
+            finally:
+                if pres_conn is not None:
+                    pres_conn.close()
+                if sweeper_conn is not None:
+                    sweeper_conn.close()
 
     except OSError as exc:
-        for old_path, new_path in reversed(renamed_on_disk):
-            try:
-                if new_path.exists() and not old_path.exists():
-                    os.rename(new_path, old_path)
-            except OSError:
-                pass
+        if not archive_committed:
+            for old_path, new_path in reversed(renamed_on_disk):
+                try:
+                    if new_path.exists() and not old_path.exists():
+                        os.rename(new_path, old_path)
+                except OSError:
+                    pass
         return (
             jsonify(
                 {
@@ -760,12 +781,13 @@ def api_contacts_apply():
             409,
         )
     except Exception as exc:
-        for old_path, new_path in reversed(renamed_on_disk):
-            try:
-                if new_path.exists() and not old_path.exists():
-                    os.rename(new_path, old_path)
-            except OSError:
-                pass
+        if not archive_committed:
+            for old_path, new_path in reversed(renamed_on_disk):
+                try:
+                    if new_path.exists() and not old_path.exists():
+                        os.rename(new_path, old_path)
+                except OSError:
+                    pass
         return jsonify({"error": f"Failed to update contacts: {exc}"}), 500
 
     ctx.invalidate_contacts_cache()
@@ -783,19 +805,20 @@ def api_contacts_unlock():
 
     archive_conn = ctx.get_archive()
     now_ts = int(time.time())
-    cur = archive_conn.execute(
-        "UPDATE contacts SET is_user_locked = 0, updated_at = ? WHERE number = ?",
-        (now_ts, num),
-    )
-    if cur.rowcount == 0:
-        for item in _build_unified_contacts(ctx):
-            if item["number"] == num and item["db_number"] != num:
-                cur = archive_conn.execute(
-                    "UPDATE contacts SET is_user_locked = 0, updated_at = ? WHERE number = ?",
-                    (now_ts, item["db_number"]),
-                )
-                break
-    archive_conn.commit()
+    with ctx.archive_lock:
+        cur = archive_conn.execute(
+            "UPDATE contacts SET is_user_locked = 0, updated_at = ? WHERE number = ?",
+            (now_ts, num),
+        )
+        if cur.rowcount == 0:
+            for item in _build_unified_contacts(ctx):
+                if item["number"] == num and item["db_number"] != num:
+                    cur = archive_conn.execute(
+                        "UPDATE contacts SET is_user_locked = 0, updated_at = ? WHERE number = ?",
+                        (now_ts, item["db_number"]),
+                    )
+                    break
+        archive_conn.commit()
     if cur.rowcount == 0:
         return jsonify({"error": f"Contact {num} not found in archive database."}), 404
 
@@ -810,7 +833,9 @@ def api_contacts_import_parse():
     if file_obj is None or not file_obj.filename:
         return jsonify({"error": "Please select a .vcf or .csv file to upload."}), 400
 
-    raw_bytes = file_obj.read()
+    raw_bytes = file_obj.read(10 * 1024 * 1024 + 1)
+    if len(raw_bytes) > 10 * 1024 * 1024:
+        return jsonify({"error": "Uploaded file exceeds 10 MiB limit."}), 413
     try:
         entries = parse_contact_file(file_obj.filename, raw_bytes)
     except ValueError as exc:

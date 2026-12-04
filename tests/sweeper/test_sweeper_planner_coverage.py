@@ -331,10 +331,10 @@ class TestPlanSweepAndRestoreEdgeCases:
 
         from shared import adb
 
-        def _boom_md5(rp, binary, device_serial, logger):
-            raise RuntimeError("adb md5 failed")
+        def _boom_md5(rps, binary, device_serial, logger):
+            return {}
 
-        monkeypatch.setattr(adb, "remote_md5_for_device", _boom_md5)
+        monkeypatch.setattr(adb, "batch_remote_md5_for_device", _boom_md5)
 
         cfg_path = tmp_path / "cfg.toml"
         cfg_path.write_text(

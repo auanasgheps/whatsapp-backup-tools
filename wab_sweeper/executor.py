@@ -10,12 +10,14 @@ from datetime import UTC, datetime
 from typing import Any
 
 from shared import adb, hashing
+from shared.adb import sh_quote as _sh_quote
 
 from .config import SweeperConfig
 from .planner import (
     PROTECTED_MEDIA_ROOT_FOLDERS,
     PROTECTED_SYSTEM_FILENAMES,
     SweepPlan,
+    _resolve_safe_archive_path,
     build_remote_media_root,
     detect_business_and_serial,
     is_protected_system_path,
@@ -44,11 +46,6 @@ from .sweeper_db import (
 
 _DELETE_BATCH_SIZE = 250
 _STORAGE_SAFETY_BUFFER_BYTES = 1024**3  # 1.0 GiB
-
-
-def _sh_quote(value: str) -> str:
-    """POSIX single-quote a string safely for sh."""
-    return "'" + value.replace("'", "'\\''") + "'"
 
 
 def _is_protected_folder(remote_dir: str, media_root: str) -> bool:
@@ -177,8 +174,13 @@ def execute_sweep(
             )
             to_delete = [c.remote_path for c in plan.candidates]
 
-        # Defense-in-depth: filter out any protected system path
-        safe_targets = [rp for rp in to_delete if not is_protected_system_path(rp)]
+        # Defense-in-depth: filter out any protected system path or path outside media_root
+        norm_media_prefix = plan.media_root.rstrip("/") + "/"
+        safe_targets = [
+            rp
+            for rp in to_delete
+            if not is_protected_system_path(rp) and rp.startswith(norm_media_prefix)
+        ]
 
         adb.set_usb_wake_lock(plan.device_serial, True, logger)
         try:
@@ -230,9 +232,11 @@ def execute_sweep(
             _prune_empty_leaf_dirs(plan.device_serial, deleted_paths, plan.media_root, logger)
         finally:
             adb.set_usb_wake_lock(plan.device_serial, False, logger)
-        finalize_sweeper_db(conn)
     finally:
-        conn.close()
+        try:
+            finalize_sweeper_db(conn)
+        finally:
+            conn.close()
 
     deleted_set = set(deleted_paths)
     swept_rows = [
@@ -398,9 +402,14 @@ def _push_items_to_device(
                         on_verified(rp)
                     continue
 
-                # Collision: rename remote conflicting file to <filename>_conflict_<ts>.bak
+                # Collision: rename remote conflicting file preserving extension and avoiding overwrites
                 stem, ext = posixpath.splitext(rp)
-                backup_path = f"{stem}_conflict_{ts_tag}.bak"
+                backup_path = f"{stem}_conflict_{ts_tag}{ext}.bak"
+                suffix_idx = 1
+                while backup_path in remote_paths_existing:
+                    backup_path = f"{stem}_conflict_{ts_tag}_{suffix_idx}{ext}.bak"
+                    suffix_idx += 1
+                remote_paths_existing.add(backup_path)
                 mv_script = f"mv -- {_sh_quote(rp)} {_sh_quote(backup_path)}\n"
                 adb.run_adb_shell_script(device_serial, mv_script, logger)
                 conflicts.append(
@@ -420,6 +429,22 @@ def _push_items_to_device(
             if restore_conn is not None and restore_id is not None:
                 mark_restore_entry_status(
                     restore_conn, restore_id, device_serial, rp, "pushed", None
+                )
+
+            pushed_md5 = adb.remote_md5_for_device(rp, md5_binary, device_serial, logger)
+            if expected_md5 and pushed_md5 != expected_md5:
+                if restore_conn is not None and restore_id is not None:
+                    mark_restore_entry_status(
+                        restore_conn,
+                        restore_id,
+                        device_serial,
+                        rp,
+                        "failed",
+                        datetime.now(UTC).isoformat(),
+                    )
+                raise RuntimeError(
+                    f"Post-push MD5 verification failed for '{rp}': "
+                    f"expected {expected_md5.hex()}, got {pushed_md5.hex()}"
                 )
 
             verified_items.append(item)
@@ -488,14 +513,16 @@ def execute_restore(
             restore_id,
             None,
         )
-        finalize_sweeper_db(conn)
         return {
             "restore_id": restore_id,
             "restored_count": len(restored_paths),
             "conflicts": conflict_info,
         }
     finally:
-        conn.close()
+        try:
+            finalize_sweeper_db(conn)
+        finally:
+            conn.close()
 
 
 def execute_undo_last(
@@ -555,7 +582,7 @@ def execute_undo_last(
         items: list[dict[str, Any]] = []
         for row in candidates:
             arc_rel = str(row["archive_path"]).replace("\\", "/")
-            abs_arc = os.path.join(archive_dir, *arc_rel.split("/"))
+            abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
             expected_md5, ts_ms = md5_by_archive.get(arc_rel, (b"", None))
             if not os.path.isfile(abs_arc):
                 remote_norm = str(row["remote_path"]).replace("\\", "/")
@@ -565,7 +592,7 @@ def execute_undo_last(
                     fallback = by_original_path.get(orig_rel)
                     if fallback is not None:
                         fb_arc, fb_md5, fb_ts = fallback
-                        fb_abs = os.path.join(archive_dir, *fb_arc.split("/"))
+                        fb_abs = _resolve_safe_archive_path(archive_dir, fb_arc)
                         if os.path.isfile(fb_abs):
                             arc_rel = fb_arc
                             abs_arc = fb_abs
@@ -603,7 +630,6 @@ def execute_undo_last(
             None,
             _mark_one_undone,
         )
-        finalize_sweeper_db(conn)
         return {
             "sweep_id": sweep_id,
             "restored_count": len(restored_paths),
@@ -611,4 +637,7 @@ def execute_undo_last(
             "conflicts": conflict_info,
         }
     finally:
-        conn.close()
+        try:
+            finalize_sweeper_db(conn)
+        finally:
+            conn.close()

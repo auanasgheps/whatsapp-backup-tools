@@ -289,9 +289,9 @@ class TestCliCommandsAndEntryPoint:
 
         # Restore dry-run then --execute
         assert run_cli(["restore", "--config", str(cfg_path)]) == 0
-        assert run_cli(["restore", "--config", str(cfg_path), "--execute"]) == 0
+        assert run_cli(["restore", "--config", str(cfg_path), "--execute", "--yes"]) == 0
         # Second restore --execute finds everything already on device
-        assert run_cli(["restore", "--config", str(cfg_path), "--execute"]) == 0
+        assert run_cli(["restore", "--config", str(cfg_path), "--execute", "--yes"]) == 0
 
         # Sweep with --sweep-shared and EOFError on confirmation
         monkeypatch.setattr("builtins.input", lambda _: (_ for _ in ()).throw(EOFError()))

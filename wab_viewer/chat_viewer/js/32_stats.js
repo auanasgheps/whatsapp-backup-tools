@@ -76,13 +76,15 @@
 
   function _fmtDateRange(minMs, maxMs) {
     if (!minMs || !maxMs) return '';
-    const fmt = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    const lang = (typeof getActiveLang === 'function') ? getActiveLang() : undefined;
+    const fmt = new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'short', day: 'numeric' });
     return fmt.format(new Date(minMs)) + ' – ' + fmt.format(new Date(maxMs));
   }
 
   function _fmtShortDate(tsMs) {
     if (!tsMs) return '';
-    return new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(tsMs));
+    const lang = (typeof getActiveLang === 'function') ? getActiveLang() : undefined;
+    return new Intl.DateTimeFormat(lang, { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(tsMs));
   }
 
   function _infoTip(text, align) {
@@ -831,8 +833,9 @@
               cm += 1;
               if (cm > 12) { cm = 1; cy += 1; }
             }
-            const fmtMonthShort = new Intl.DateTimeFormat(undefined, { month: 'short', year: '2-digit' });
-            const fmtMonthLong = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+            const activeLang = (typeof getActiveLang === 'function') ? getActiveLang() : undefined;
+            const fmtMonthShort = new Intl.DateTimeFormat(activeLang, { month: 'short', year: '2-digit' });
+            const fmtMonthLong = new Intl.DateTimeFormat(activeLang, { month: 'long', year: 'numeric' });
             let rangeKey = 'all';
             let groupMode = 'auto';
             let fromYm = firstYm;

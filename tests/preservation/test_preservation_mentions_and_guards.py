@@ -11,6 +11,7 @@ import logging
 import sqlite3
 from pathlib import Path
 
+import pytest
 from wab_archiver import preservation
 
 logger = logging.getLogger("test_preservation")
@@ -569,7 +570,8 @@ class TestGuardAndHelperEdgeCases:
 
         corrupt = tmp_path / "not_a_db.db"
         corrupt.write_bytes(b"not sqlite")
-        assert preservation.verify_account_match(str(corrupt), str(db2), "android", logger) is True
+        with pytest.raises(RuntimeError, match="Account verification check failed"):
+            preservation.verify_account_match(str(corrupt), str(db2), "android", logger)
 
     def test_empty_candidate_guards(self) -> None:
         conn = sqlite3.connect(":memory:")
