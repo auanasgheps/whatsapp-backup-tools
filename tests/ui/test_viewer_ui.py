@@ -5241,3 +5241,142 @@ def test_archive_statistics_header_responsive_no_overlap(
             "const c = document.getElementById('global-stats-close-btn'); if (c) c.click();",
             5.0,
         )
+
+
+def test_stats_chart_hover_tooltips(browser) -> None:
+    """Hovering bars in Archive and Conversation stats charts displays period message tooltips."""
+    _set_viewport_size(browser, 1280, 800)
+    try:
+        # 1. Archive Statistics: Message Volume Over Time (#gs-yearly)
+        browser.evaluate(
+            """
+            (async () => {
+                for (let i = 0; i < 40; i++) {
+                    if (document.querySelector('#chat-list .chat-item') && document.getElementById('global-stats-btn')) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                document.getElementById('global-stats-btn').click();
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('#gs-yearly .stats-vcol')) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+            })()
+            """,
+            15.0,
+        )
+
+        gs_result = browser.evaluate(
+            """
+            (() => {
+                const col = document.querySelector('#gs-yearly .stats-vcol');
+                if (!col) return { found: false };
+                col.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                const tip = document.getElementById('stats-chart-tooltip');
+                const visible = Boolean(tip && tip.classList.contains('is-visible'));
+                const rect = tip ? tip.getBoundingClientRect() : null;
+                const html = tip ? tip.innerHTML : '';
+                const text = tip ? tip.textContent.trim() : '';
+                const hasDm = Boolean(tip && tip.querySelector('.stats-legend-swatch.is-dm'));
+                const hasGrp = Boolean(tip && tip.querySelector('.stats-legend-swatch.is-grp'));
+                const period = col.getAttribute('data-period') || '';
+                const total = Number(col.getAttribute('data-total') || 0);
+                col.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+                const hiddenAfterLeave = Boolean(tip && !tip.classList.contains('is-visible'));
+                return {
+                    found: true,
+                    visible,
+                    hiddenAfterLeave,
+                    hasDm,
+                    hasGrp,
+                    period,
+                    total,
+                    text,
+                    html,
+                    inViewport: rect ? (rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight) : false,
+                };
+            })()
+            """,
+            10.0,
+        )
+        assert gs_result["found"], "No bar columns rendered in #gs-yearly"
+        assert gs_result["visible"], "Tooltip did not become visible on hover in #gs-yearly"
+        assert gs_result["hiddenAfterLeave"], "Tooltip did not hide on mouseleave in #gs-yearly"
+        assert gs_result["hasDm"] and gs_result["hasGrp"], (
+            f"Tooltip missing 1:1 / Group swatches: {gs_result['html']}"
+        )
+        assert gs_result["period"] in gs_result["text"], (
+            f"Period '{gs_result['period']}' missing from tooltip text: {gs_result['text']}"
+        )
+        assert gs_result["inViewport"], f"Tooltip clipped outside viewport: {gs_result}"
+
+        browser.evaluate(
+            "const c = document.getElementById('global-stats-close-btn'); if (c) c.click();",
+            5.0,
+        )
+
+        # 2. Conversation Statistics: Activity Over Time (#cs-timeline)
+        browser.evaluate(
+            """
+            (async () => {
+                const firstChat = document.querySelector('#chat-list .chat-item');
+                if (firstChat) firstChat.click();
+                for (let i = 0; i < 40; i++) {
+                    const btn = document.getElementById('chat-stats-btn');
+                    if (btn && btn.offsetParent !== null) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                const statsBtn = document.getElementById('chat-stats-btn');
+                if (statsBtn) statsBtn.click();
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('#cs-timeline .stats-vcol')) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+            })()
+            """,
+            15.0,
+        )
+
+        cs_result = browser.evaluate(
+            """
+            (() => {
+                const col = document.querySelector('#cs-timeline .stats-vcol');
+                if (!col) return { found: false };
+                col.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }));
+                const tip = document.getElementById('stats-chart-tooltip');
+                const visible = Boolean(tip && tip.classList.contains('is-visible'));
+                const rect = tip ? tip.getBoundingClientRect() : null;
+                const text = tip ? tip.textContent.trim() : '';
+                const period = col.getAttribute('data-period') || '';
+                const total = Number(col.getAttribute('data-total') || 0);
+                col.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+                const hiddenAfterLeave = Boolean(tip && !tip.classList.contains('is-visible'));
+                return {
+                    found: true,
+                    visible,
+                    hiddenAfterLeave,
+                    period,
+                    total,
+                    text,
+                    inViewport: rect ? (rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight) : false,
+                };
+            })()
+            """,
+            10.0,
+        )
+        assert cs_result["found"], "No bar columns rendered in #cs-timeline"
+        assert cs_result["visible"], "Tooltip did not become visible on hover in #cs-timeline"
+        assert cs_result["hiddenAfterLeave"], "Tooltip did not hide on mouseleave in #cs-timeline"
+        assert cs_result["period"] in cs_result["text"], (
+            f"Period '{cs_result['period']}' missing from tooltip text: {cs_result['text']}"
+        )
+        assert cs_result["inViewport"], f"Tooltip clipped outside viewport: {cs_result}"
+    finally:
+        browser.evaluate(
+            """
+            const gc = document.getElementById('global-stats-close-btn');
+            if (gc) gc.click();
+            const cc = document.getElementById('chat-stats-close-btn');
+            if (cc) cc.click();
+            """,
+            5.0,
+        )
