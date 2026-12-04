@@ -639,7 +639,12 @@
     "tip_conversation_balance": "Anteil gesendeter vs. empfangener Nachrichten. Durchschnittliche Wörter pro Nachricht zählen nur Textnachrichten.",
     "tip_starters": "Erste Nachricht nach einer Pause von mindestens 6 Stunden.",
     "tip_heatmap": "Nachrichtenhäufigkeit nach Wochentag und Stunde in Ihrer lokalen Zeitzone.",
-    "tip_deleted_preserved": "Gelöschte Nachrichten (zurückgezogene Platzhalter plus entfernte Nachrichten) im Vergleich zu in preserved_messages.db gesicherten Nachrichten."
+    "tip_deleted_preserved": "Gelöschte Nachrichten (zurückgezogene Platzhalter plus entfernte Nachrichten) im Vergleich zu in preserved_messages.db gesicherten Nachrichten.",
+    "media_share_title": "Medienanteil nach Chat",
+    "metric_size": "Nach Größe",
+    "metric_count": "Nach Anzahl",
+    "other_chats": "Sonstige ({n} Chats)",
+    "tip_media_share": "Anteil jedes Chats an der erwarteten Gesamtmediengröße oder Dateianzahl im Archiv. Kleinere Chats unter 1,5 % werden unter Sonstige zusammengefasst."
   },
   "contacts": {
     "import_btn": "Importieren (.vcf / .csv)",

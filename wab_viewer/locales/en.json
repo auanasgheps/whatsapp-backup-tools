@@ -639,7 +639,12 @@
     "tip_conversation_balance": "Share of all messages sent vs. received. Average words per message is calculated over text messages only.",
     "tip_starters": "First message sent after a 6+ hour silence.",
     "tip_heatmap": "Message frequency by day of week and hour in your local timezone.",
-    "tip_deleted_preserved": "Deleted messages (revoked stubs plus removed messages) compared to messages recovered in preserved_messages.db."
+    "tip_deleted_preserved": "Deleted messages (revoked stubs plus removed messages) compared to messages recovered in preserved_messages.db.",
+    "media_share_title": "Media Share by Conversation",
+    "metric_size": "By Size",
+    "metric_count": "By Count",
+    "other_chats": "Other ({n} chats)",
+    "tip_media_share": "How each conversation contributes to total expected media size or file count across the archive. Smaller chats under 1.5% are grouped into Other."
   },
   "contacts": {
     "import_btn": "Import (.vcf / .csv)",

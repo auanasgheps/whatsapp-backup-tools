@@ -639,7 +639,12 @@
     "tip_conversation_balance": "Proporción de mensajes enviados frente a recibidos. El promedio de palabras por mensaje solo cuenta mensajes de texto.",
     "tip_starters": "Primer mensaje enviado tras un silencio de 6 horas o más.",
     "tip_heatmap": "Frecuencia de mensajes por día de la semana y hora en tu zona horaria local.",
-    "tip_deleted_preserved": "Mensajes eliminados (avisos revocados más mensajes borrados) frente a mensajes conservados en preserved_messages.db."
+    "tip_deleted_preserved": "Mensajes eliminados (avisos revocados más mensajes borrados) frente a mensajes conservados en preserved_messages.db.",
+    "media_share_title": "Cuota multimedia por chat",
+    "metric_size": "Por tamaño",
+    "metric_count": "Por cantidad",
+    "other_chats": "Otros ({n} chats)",
+    "tip_media_share": "Contribución de cada chat al tamaño o número total esperado de archivos multimedia del archivo. Los chats menores al 1,5 % se agrupan en Otros."
   },
   "contacts": {
     "import_btn": "Importar (.vcf / .csv)",

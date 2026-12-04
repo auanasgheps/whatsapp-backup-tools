@@ -181,7 +181,9 @@ def api_global_stats_storage():
     ctx = get_viewer_context()
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
-    data = _compute_global_cached(ctx, "storage", _parse_include_archived(), query_global_storage)
+    data = _compute_global_cached(
+        ctx, "storage_v3", _parse_include_archived(), query_global_storage
+    )
     return jsonify(data)
 
 

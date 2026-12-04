@@ -1052,37 +1052,54 @@ def query_global_storage(
             """
         ).fetchall()
 
-        chat_rows = conn.execute(
-            f"""
-            WITH chat_agg AS (
+        def _android_media_dist(order_col: str, extra_pred: str) -> list[sqlite3.Row]:
+            return conn.execute(
+                f"""
+                WITH chat_agg AS (
+                    SELECT
+                        m.chat_row_id,
+                        COUNT(*) AS file_count,
+                        COALESCE(SUM({size_expr}), 0) AS bytes
+                    FROM message m
+                    JOIN chat c ON c._id = m.chat_row_id
+                    JOIN message_media mm ON mm.message_row_id = m._id
+                    WHERE {hidden_pred} AND {arch_pred}
+                      AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                      {extra_pred}
+                    GROUP BY m.chat_row_id
+                    ORDER BY {order_col} DESC
+                    LIMIT 20
+                )
                 SELECT
-                    m.chat_row_id,
-                    COUNT(*) AS file_count,
-                    COALESCE(SUM({size_expr}), 0) AS bytes
-                FROM message m
-                JOIN chat c ON c._id = m.chat_row_id
-                JOIN message_media mm ON mm.message_row_id = m._id
-                WHERE {hidden_pred} AND {arch_pred} AND {size_expr} > 0
-                GROUP BY m.chat_row_id
-                ORDER BY bytes DESC
-                LIMIT 10
-            )
-            SELECT
-                {_android_chat_id_expr()} AS chat_id,
-                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
-                {name_expr} AS name,
-                ca.file_count,
-                ca.bytes
-            FROM chat_agg ca
-            JOIN chat c ON c._id = ca.chat_row_id
-            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
-            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
-            LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
-            LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
-            LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
-            ORDER BY ca.bytes DESC
+                    {_android_chat_id_expr()} AS chat_id,
+                    CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                    {name_expr} AS name,
+                    ca.file_count,
+                    ca.bytes
+                FROM chat_agg ca
+                JOIN chat c ON c._id = ca.chat_row_id
+                LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+                LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = c.jid_row_id
+                LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
+                LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
+                LEFT JOIN arch.contacts con ON con.number = {_clean_user_sql("COALESCE(j_real.user, j_chat.user)")}
+                ORDER BY {order_col} DESC
+                """
+            ).fetchall()
+
+        dist_size_rows = _android_media_dist("bytes", f"AND {size_expr} > 0")
+        dist_count_rows = _android_media_dist("file_count", "")
+        dist_chat_count_row = conn.execute(
+            f"""
+            SELECT COUNT(DISTINCT m.chat_row_id) AS cnt
+            FROM message m
+            JOIN chat c ON c._id = m.chat_row_id
+            JOIN message_media mm ON mm.message_row_id = m._id
+            WHERE {hidden_pred} AND {arch_pred}
+              AND m.message_type IN (1, 2, 3, 9, 13, 20)
             """
-        ).fetchall()
+        ).fetchone()
+        dist_chat_count = int(dist_chat_count_row["cnt"] or 0) if dist_chat_count_row else 0
 
         media_name_col = "mm.media_name" if "media_name" in mm_cols else "mm.file_path"
         file_rows = conn.execute(
@@ -1194,24 +1211,41 @@ def query_global_storage(
             """
         ).fetchall()
 
-        chat_rows = conn.execute(
+        def _ios_media_dist(order_col: str, extra_pred: str) -> list[sqlite3.Row]:
+            return conn.execute(
+                f"""
+                SELECT
+                    CAST(cs.Z_PK AS TEXT) AS chat_id,
+                    CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
+                    {name_expr} AS name,
+                    COUNT(*) AS file_count,
+                    COALESCE(SUM({size_expr}), 0) AS bytes
+                FROM ZWAMESSAGE m
+                JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
+                JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+                WHERE {arch_pred}
+                  AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                  {extra_pred}
+                GROUP BY cs.Z_PK
+                ORDER BY {order_col} DESC
+                LIMIT 20
+                """
+            ).fetchall()
+
+        dist_size_rows = _ios_media_dist("bytes", f"AND {size_expr} > 0")
+        dist_count_rows = _ios_media_dist("file_count", "")
+        dist_chat_count_row = conn.execute(
             f"""
-            SELECT
-                CAST(cs.Z_PK AS TEXT) AS chat_id,
-                CASE WHEN ({is_grp_expr}) THEN 'group' ELSE 'contact' END AS chat_type,
-                {name_expr} AS name,
-                COUNT(*) AS file_count,
-                COALESCE(SUM({size_expr}), 0) AS bytes
+            SELECT COUNT(DISTINCT m.ZCHATSESSION) AS cnt
             FROM ZWAMESSAGE m
             JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
             JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-            LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
-            WHERE {arch_pred} AND {size_expr} > 0
-            GROUP BY cs.Z_PK
-            ORDER BY bytes DESC
-            LIMIT 10
+            WHERE {arch_pred}
+              AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
             """
-        ).fetchall()
+        ).fetchone()
+        dist_chat_count = int(dist_chat_count_row["cnt"] or 0) if dist_chat_count_row else 0
 
         file_rows = conn.execute(
             f"""
@@ -1314,6 +1348,21 @@ def query_global_storage(
     except sqlite3.OperationalError:
         pass
 
+    def _fmt_chat_dist(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+        return [
+            {
+                "chat_id": r["chat_id"],
+                "chat_type": r["chat_type"],
+                "name": r["name"],
+                "file_count": int(r["file_count"] or 0),
+                "bytes": int(r["bytes"] or 0),
+            }
+            for r in rows
+        ]
+
+    expected_bytes = sum(int(r["logical_bytes"] or 0) for r in type_rows)
+    total_media_count = sum(int(r["cnt"] or 0) for r in type_rows)
+
     return {
         "by_media_type": [
             {
@@ -1323,16 +1372,14 @@ def query_global_storage(
             }
             for r in type_rows
         ],
-        "heaviest_chats": [
-            {
-                "chat_id": r["chat_id"],
-                "chat_type": r["chat_type"],
-                "name": r["name"],
-                "file_count": int(r["file_count"] or 0),
-                "bytes": int(r["bytes"] or 0),
-            }
-            for r in chat_rows
-        ],
+        "heaviest_chats": _fmt_chat_dist(dist_size_rows[:10]),
+        "media_distribution": {
+            "total_bytes": expected_bytes,
+            "total_count": total_media_count,
+            "chat_count": dist_chat_count,
+            "by_size": _fmt_chat_dist(dist_size_rows),
+            "by_count": _fmt_chat_dist(dist_count_rows),
+        },
         "heaviest_files": [
             {
                 "chat_id": r["chat_id"],
@@ -1349,7 +1396,7 @@ def query_global_storage(
         "dedup": dedup,
         "missing_files": missing_files,
         "archived_bytes": archived_bytes,
-        "expected_bytes": sum(int(r["logical_bytes"] or 0) for r in type_rows),
+        "expected_bytes": expected_bytes,
     }
 
 
