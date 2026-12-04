@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to (re)build, e.g. v0.90'
+        description: 'Release tag or branch to (re)build, e.g. v0.90 or v0.91rc1'
         required: true
         type: string
 
@@ -35,17 +35,22 @@ jobs:
           ref: ${{ env.TAG }}
           fetch-depth: 0
 
-      # latest moves only with the newest release tag, so rebuilding an
-      # older release does not roll it back.
+      # latest moves only with the newest stable release tag, so rebuilding an
+      # older release or pushing a pre-release (rc/dev/alpha/beta) does not roll it back.
+      # Pre-release tags also update the :prerelease tag.
       - name: Resolve image tags
         id: meta
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           tags="$image:${TAG#v}"
-          newest=$(git tag -l 'v*' --sort=-v:refname | head -n1)
-          if [ "$TAG" = "$newest" ]; then
-            tags="$tags,$image:latest"
+          if [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)*(\.post[0-9]+)?$ ]]; then
+            newest=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*(\.post[0-9]+)?$' | head -n1 || true)
+            if [ "$TAG" = "$newest" ]; then
+              tags="$tags,$image:latest"
+            fi
+          elif [[ "$TAG" == v* ]]; then
+            tags="$tags,$image:prerelease"
           fi
           {
             echo "tags=$tags"

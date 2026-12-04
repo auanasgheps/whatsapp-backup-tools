@@ -25,6 +25,11 @@ on:
         required: false
         type: boolean
         default: false
+      prerelease:
+        description: 'Mark GitHub Release as prerelease (if GitHub Release enabled)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -53,8 +58,25 @@ jobs:
     name: Build Distribution Packages
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      is_prerelease: ${{ steps.tag_meta.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Classify tag
+        id: tag_meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            if [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*(\.post[0-9]+)?$ ]]; then
+              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-python@v6
         with:
@@ -76,7 +98,7 @@ jobs:
     name: Publish to TestPyPI
     needs: build
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.is_prerelease == 'true') || (github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi')
     permissions:
       id-token: write
     steps:
@@ -95,7 +117,7 @@ jobs:
     name: Publish to PyPI
     needs: build
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.is_prerelease != 'true') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
     permissions:
       id-token: write
     steps:
@@ -141,6 +163,7 @@ jobs:
           files: dist/*
           body_path: RELEASE_NOTES.md
           draft: ${{ inputs.draft || false }}
+          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}
 
       - name: Create Release (Auto-Generated Notes)
         if: steps.notes.outputs.has_custom_notes != 'true'
@@ -149,3 +172,4 @@ jobs:
           files: dist/*
           generate_release_notes: true
           draft: ${{ inputs.draft || false }}
+          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}
