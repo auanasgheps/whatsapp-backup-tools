@@ -24,6 +24,7 @@ import tempfile
 import tomllib
 import zlib
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 from shared import db, hashing, metadata_writer
 
@@ -33,6 +34,7 @@ from . import (
     archive_db,
     backup_reader,
     increment_merger,
+    ios_e2e_reader,
     ios_handler,
     ping,
     preservation,
@@ -1900,12 +1902,13 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # staging    = ""                       # Permanent local phone backup folder (copied to output)
 
 # -----------------------------------------------------------------------------
-# Source: iOS (iPhone Backup)
+# Source: iOS (iPhone Backup or E2E iCloud Backup)
 # See docs/archiver/setup-ios.md
 # -----------------------------------------------------------------------------
-# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db)
+# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for AddressBook
 # ios_password = ""                     # Password for encrypted iPhone backup
 # ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
+# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "/path/to/e2e_key.txt"
 """
 
 
@@ -2086,8 +2089,7 @@ def parse_args() -> argparse.Namespace:
         help="Build or update an archive from a source (default command).",
         description=("Archive WhatsApp media from an Android device, iOS backup, or via ADB."),
     )
-    _src = archive_p.add_mutually_exclusive_group()
-    _src.add_argument(
+    archive_p.add_argument(
         "--wa-root",
         dest="wa_roots",
         action="append",
@@ -2095,15 +2097,17 @@ def parse_args() -> argparse.Namespace:
         metavar="PATH",
         help="Root path of WhatsApp folder on disk "
         "(Android: folder containing Media/; "
-        "iOS pre-extracted: AppDomainGroup folder). "
+        "iOS pre-extracted: AppDomainGroup folder; "
+        "iOS E2E: collected iCloud backup folder). "
         "Repeat to search multiple source folders (Android only).",
     )
-    _src.add_argument(
+    archive_p.add_argument(
         "--ios-backup",
         dest="ios_backup",
         default=None,
         metavar="PATH",
-        help="Path to iPhone backup directory (contains Manifest.db).",
+        help="Path to iPhone backup directory (contains Manifest.db). "
+        "Also supplies system AddressBook.sqlitedb when paired with an iOS E2E --wa-root.",
     )
     archive_p.add_argument(
         "--from-adb",
@@ -2122,7 +2126,7 @@ def parse_args() -> argparse.Namespace:
         dest="e2e_key",
         default=None,
         metavar="KEY",
-        help="E2E decryption key for encrypted msgstore.db.crypt15.",
+        help="E2E decryption key file for encrypted msgstore.db.crypt15 or iOS E2E iCloud backup.",
     )
     archive_p.add_argument(
         "-c",
@@ -2412,9 +2416,36 @@ def parse_args() -> argparse.Namespace:
     if not args.output:
         archive_p.error("the following arguments are required: -o/--output")
 
-    if args.ios_backup:
+    e2e_state = "none"
+    if args.wa_roots:
+        e2e_state = ios_e2e_reader.detect_e2e_source(args.wa_roots[0])
+        if e2e_state == "placeholder":
+            archive_p.error(
+                f"'{args.wa_roots[0]}' contains unmaterialized iCloud (.icloud) placeholders.\n"
+                "  Run `python3 -m wab_archiver.ios_icloud_helper` on your Mac first to download and collect the backup."
+            )
+    args._is_e2e_mode = e2e_state == "e2e"
+
+    if args._is_e2e_mode:
+        if len(args.wa_roots or []) > 1:
+            archive_p.error("multiple --wa-root paths are only supported for Android backups.")
+        if not args.e2e_key:
+            archive_p.error("--e2e-key is required for an iOS E2E backup.")
+        if args.from_adb:
+            archive_p.error("--from-adb cannot be used with an iOS E2E backup.")
+        if args.pull_media:
+            archive_p.error("--pull-media cannot be used with an iOS E2E backup.")
+        if args.contacts:
+            archive_p.error(
+                "--contacts is for Android ADB exports and cannot be used with an iOS E2E backup. "
+                "Use --ios-backup to supply system AddressBook.sqlitedb instead."
+            )
+    elif args.ios_backup:
         if args.wa_roots:
-            archive_p.error("--wa-root and --ios-backup are mutually exclusive")
+            archive_p.error(
+                "--wa-root and --ios-backup are mutually exclusive "
+                "(except when --wa-root points to an iOS E2E backup)."
+            )
         if args.from_adb:
             archive_p.error("--from-adb and --ios-backup are mutually exclusive")
         if args.pull_media:
@@ -2749,6 +2780,117 @@ def _sync_chat_settings_db(args: argparse.Namespace, logger: logging.Logger) -> 
         raise
 
 
+def _promote_e2e_databases(
+    staged_dbs: dict[str, Path],
+    db_output_dir: str,
+    logger: logging.Logger,
+) -> str:
+    """Atomically promote staged E2E SQLite databases into ``db_output_dir`` with ``.bak`` rollback."""
+    os.makedirs(db_output_dir, exist_ok=True)
+    backups: list[tuple[str, str]] = []
+    promoted: list[str] = []
+    try:
+        for db_name, src_path in staged_dbs.items():
+            dest_path = os.path.join(db_output_dir, db_name)
+            bak_path = dest_path + ".bak"
+            _clean_sqlite_files(bak_path)
+            if os.path.isfile(dest_path):
+                _safe_replace_sqlite_db(dest_path, bak_path)
+                backups.append((dest_path, bak_path))
+            _clean_sqlite_files(dest_path)
+            _safe_replace_sqlite_db(str(src_path), dest_path)
+            promoted.append(dest_path)
+    except Exception as exc:
+        logger.error("Atomic database promotion failed (%s); rolling back...", exc)
+        for dest_path in promoted:
+            _clean_sqlite_files(dest_path)
+        for dest_path, bak_path in backups:
+            if os.path.isfile(bak_path):
+                with contextlib.suppress(OSError):
+                    _safe_replace_sqlite_db(bak_path, dest_path)
+        raise
+    else:
+        for _, bak_path in backups:
+            _clean_sqlite_files(bak_path)
+    return os.path.join(db_output_dir, "ChatStorage.sqlite")
+
+
+def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> None:
+    """Stage, validate, preserve, and atomically publish an iOS E2E backup."""
+    os.makedirs(args.output, exist_ok=True)
+    staging_dir = Path(tempfile.mkdtemp(prefix=".e2e_staging_", dir=args.output))
+    try:
+        e2e_result = ios_e2e_reader.stage_e2e_backup(
+            Path(args.wa_roots[0]),
+            Path(args.e2e_key),
+            staging_dir,
+            logger,
+        )
+    except ios_e2e_reader.E2EBackupError as exc:
+        logger.error(str(exc))
+        raise SystemExit(1) from exc
+
+    with contextlib.closing(
+        sqlite3.connect(f"file:{e2e_result.chat_storage_path}?mode=ro", uri=True)
+    ) as conn:
+        ios_handler.validate_ios_schema(conn.cursor(), logger)
+
+    db_output_dir = os.path.join(args.output, "Whatsapp Databases")
+    live_address_book = os.path.join(db_output_dir, "AddressBook.sqlitedb")
+    staged_address_book: Path | None = None
+    if args.ios_backup:
+        extracted = backup_reader.extract_address_book(
+            args.ios_backup,
+            getattr(args, "ios_password", None),
+            str(e2e_result.db_dir / "AddressBook.sqlitedb"),
+            logger,
+        )
+        if extracted:
+            staged_address_book = Path(extracted)
+    elif os.path.isfile(live_address_book):
+        logger.info(
+            "No --ios-backup provided; retaining previously archived AddressBook.sqlitedb for contact names."
+        )
+    else:
+        logger.warning(
+            "No --ios-backup provided for system AddressBook.sqlitedb; "
+            "falling back to WhatsApp profile/push names and phone numbers."
+        )
+
+    if getattr(args, "dry_run", False):
+        args.msgstore = str(e2e_result.chat_storage_path)
+        args.wa_roots = [str(e2e_result.staging_dir)]
+        atexit.register(shutil.rmtree, str(staging_dir), True)
+        return
+
+    live_chat_storage = os.path.join(db_output_dir, "ChatStorage.sqlite")
+    if getattr(args, "preserve_deleted", False):
+        if os.path.isfile(live_chat_storage):
+            archive_db_path = os.path.join(args.output, ".wa_media_archiver.db")
+            args._preservation_stats = preservation.preserve_deleted_messages(
+                live_chat_storage,
+                str(e2e_result.chat_storage_path),
+                args.output,
+                archive_db_path,
+                "ios",
+                logger,
+            )
+        else:
+            logger.info(
+                "Preserve-deleted: First run detected in output directory; establishing baseline database snapshot (0 messages preserved across 0 chats)."
+            )
+            args._preservation_stats = preservation.PreservationResult(messages=0, chats=0)
+
+    staged_dbs: dict[str, Path] = {"ChatStorage.sqlite": e2e_result.chat_storage_path}
+    staged_dbs.update(e2e_result.auxiliary_dbs)
+    if staged_address_book is not None:
+        staged_dbs["AddressBook.sqlitedb"] = staged_address_book
+
+    args.msgstore = _promote_e2e_databases(staged_dbs, db_output_dir, logger)
+    args.wa_roots = [str(e2e_result.staging_dir)]
+    atexit.register(shutil.rmtree, str(staging_dir), True)
+
+
 def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: logging.Logger):
     """
     Resolve all input sources into a ready-to-query state.
@@ -2757,6 +2899,23 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
     Returns (platform, media_resolver, ios_contacts_path, contacts).
     platform is None for wa_root mode — caller resolves it after this returns.
     """
+    # -------------------------------------------------------------------------
+    # iOS E2E iCloud backup mode
+    # -------------------------------------------------------------------------
+    if getattr(args, "_is_e2e_mode", False):
+        _prepare_e2e_source(args, logger)
+        wa_roots = args.wa_roots or []
+
+        def _e2e_media_resolver(fp: str) -> str | None:
+            rel_parts = fp.split("/")
+            for root in wa_roots:
+                candidate = os.path.join(root, *rel_parts)
+                if os.path.exists(candidate):
+                    return candidate
+            return None
+
+        return "ios", _e2e_media_resolver, getattr(args, "ios_contacts", None), {}
+
     # -------------------------------------------------------------------------
     # iOS backup mode
     # -------------------------------------------------------------------------
@@ -3027,7 +3186,12 @@ def check_dependencies(args: argparse.Namespace, logger: logging.Logger):
             "      macOS/Linux: brew install android-platform-tools\n"
             "      Windows:     download platform-tools from developer.android.com/tools/releases/platform-tools"
         )
-    if getattr(args, "e2e_key", None) and importlib.util.find_spec("wa_crypt_tools") is None:
+    if getattr(args, "_is_e2e_mode", False):
+        if importlib.util.find_spec("lzfse") is None:
+            issues.append("lzfse is not installed\n      Run: pip install lzfse")
+        if importlib.util.find_spec("cryptography") is None:
+            issues.append("cryptography is not installed\n      Run: pip install cryptography")
+    elif getattr(args, "e2e_key", None) and importlib.util.find_spec("wa_crypt_tools") is None:
         issues.append("wa-crypt-tools is not installed\n      Run: pip install wa-crypt-tools")
     if (
         getattr(args, "ios_password", None)
@@ -3104,7 +3268,11 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
         args, "_preservation_stats", preservation.PreservationResult(messages=0, chats=0)
     )
 
-    if getattr(args, "preserve_deleted", False) and not args.ios_backup:
+    if (
+        getattr(args, "preserve_deleted", False)
+        and not args.ios_backup
+        and not getattr(args, "_is_e2e_mode", False)
+    ):
         target_name = "msgstore.db" if platform == "android" else "ChatStorage.sqlite"
         dest_db = os.path.join(args.output, "Whatsapp Databases", target_name)
         if not getattr(args, "dry_run", False):
@@ -3167,9 +3335,33 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 if not contacts and ios_contacts_path:
                     contacts = ios_handler.load_ios_contacts(ios_contacts_path, logger)
 
+                if not contacts:
+                    addr_book_path = os.path.join(
+                        args.output, "Whatsapp Databases", "AddressBook.sqlitedb"
+                    )
+                    if not os.path.isfile(addr_book_path) and getattr(args, "_is_e2e_mode", False):
+                        addr_book_path = os.path.join(
+                            os.path.dirname(os.path.abspath(args.msgstore)),
+                            "AddressBook.sqlitedb",
+                        )
+                    if os.path.isfile(addr_book_path):
+                        contacts = ios_handler.load_ios_address_book_contacts(
+                            addr_book_path, logger
+                        )
+
                 if ios_contacts_path:
                     lid_map = ios_handler.load_ios_lid_map(ios_contacts_path, logger)
                     for lid_key, phone_val in lid_map.items():
+                        number_map.setdefault(lid_key, phone_val)
+
+                lid_db_path = os.path.join(args.output, "Whatsapp Databases", "LID.sqlite")
+                if not os.path.isfile(lid_db_path) and getattr(args, "_is_e2e_mode", False):
+                    lid_db_path = os.path.join(
+                        os.path.dirname(os.path.abspath(args.msgstore)), "LID.sqlite"
+                    )
+                if os.path.isfile(lid_db_path):
+                    lid_db_map = ios_handler.load_ios_lid_db_map(lid_db_path, logger)
+                    for lid_key, phone_val in lid_db_map.items():
                         number_map.setdefault(lid_key, phone_val)
 
                 pushname_map = ios_handler.build_ios_pushname_map(cursor, logger)

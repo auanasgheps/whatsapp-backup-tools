@@ -30,6 +30,7 @@ dependencies = [
     "wa-crypt-tools",
     "iphone-backup-decrypt",
     "cryptography",
+    "lzfse",
 ]
 
 [project.optional-dependencies]

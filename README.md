@@ -270,13 +270,29 @@ wab-archiver archive \
 ```
 *(Alternatively, if your phone is connected via USB, use `--from-adb` to pull and decrypt the database automatically.)*
 
-**iOS example:**
+**iOS example (iTunes / Finder backup):**
 ```bash
 wab-archiver archive \
   --ios-backup "/path/to/Backup/<UDID>" \
   --output "/path/to/my-archive" \
   --dry-run
 ```
+
+**iOS E2E iCloud backup example:**
+1. On a Mac signed into the Apple Account owning the backup, collect the materialized iCloud folder:
+   ```bash
+   python3 -m wab_archiver.ios_icloud_helper
+   ```
+2. Archive the collected folder using your 64-character hex `--e2e-key` file (optionally pair `--ios-backup` to load saved contact names from the iPhone Address Book):
+   ```bash
+   wab-archiver archive \
+     --wa-root "/path/to/WhatsApp-iOS-E2E-Backup" \
+     --e2e-key "/path/to/e2e_key.txt" \
+     --ios-backup "/path/to/Backup/<UDID>" \
+     --output "/path/to/my-archive" \
+     --dry-run
+   ```
+   *(Note: iOS E2E mode temporarily stages decrypted databases and extracted media on the `--output` volume during the run, so ensure free disk space roughly equal to the uncompressed backup size is available.)*
 
 > 💡 On Windows, replace the line continuation `\` with `` ` `` (PowerShell) or `^` (cmd.exe). Remember to enclose paths containing spaces in quotes.
 </details>
