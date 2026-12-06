@@ -105,7 +105,8 @@ def load_e2e_key(key_input: str | Path) -> bytes:
     else:
         raw_text = key_input.strip()
         candidate_path = Path(raw_text)
-        if len(raw_text) != 64 and candidate_path.is_file():
+        is_hex_64 = len(raw_text) == 64 and all(c in "0123456789abcdefABCDEF" for c in raw_text)
+        if not is_hex_64 and candidate_path.is_file():
             raw_text = candidate_path.read_text(encoding="utf-8").strip()
             source_label = str(candidate_path)
         else:
@@ -171,7 +172,8 @@ def verify_collection_inventory(wa_root: Path, logger: logging.Logger) -> None:
             or not isinstance(expected_sha256, str)
         ):
             raise E2EBackupError(f"Malformed file entry in {inv_path}: {entry!r}")
-        target = wa_root / name
+        rel_path = _validate_safe_rel_path(name, _INVENTORY_FILENAME)
+        target = wa_root / rel_path
         if not target.is_file():
             raise E2EBackupError(
                 f"Collected E2E backup is incomplete: missing '{name}' listed in {_INVENTORY_FILENAME}."
@@ -355,8 +357,8 @@ def _validate_safe_rel_path(raw_path: str, archive_name: str) -> Path:
     parts = normalized.split("/")
     if normalized in ("", ".") or any(part in ("", ".", "..") for part in parts):
         raise E2EBackupError(f"Path traversal attempt '{raw_path}' in '{archive_name}'.")
-    if ":" in parts[0]:
-        raise E2EBackupError(f"Unsafe drive-prefixed path '{raw_path}' in '{archive_name}'.")
+    if any(":" in part for part in parts):
+        raise E2EBackupError(f"Unsafe colon in path '{raw_path}' in '{archive_name}'.")
     return Path(*parts)
 
 
@@ -378,128 +380,147 @@ def extract_tar_archive(
     seen_paths: set[str],
 ) -> int:
     """Authenticate and extract one encrypted ``.tar`` archive into ``staging_media_root``."""
-    data = tar_path.read_bytes()
-    pos = 0
     headers = bytearray()
     extracted_count = 0
 
-    while pos + _TAR_BLOCK_SIZE <= len(data):
-        hdr = data[pos : pos + _TAR_BLOCK_SIZE]
-        if hdr == b"\x00" * _TAR_BLOCK_SIZE:
-            break
-        headers.extend(hdr)
+    with tar_path.open("rb") as handle:
+        offset = 0
+        found_zero_block = False
+        while True:
+            hdr = handle.read(_TAR_BLOCK_SIZE)
+            if not hdr:
+                break
+            if len(hdr) < _TAR_BLOCK_SIZE:
+                raise E2EBackupError(f"Missing end-of-archive zero blocks in '{tar_path.name}'.")
+            if hdr == b"\x00" * _TAR_BLOCK_SIZE:
+                found_zero_block = True
+                break
+            headers.extend(hdr)
 
-        try:
-            chk_field = int(hdr[148:156].rstrip(b"\x00 "), 8)
-            size = int(hdr[124:136].rstrip(b"\x00 "), 8)
-        except ValueError as exc:
-            raise E2EBackupError(
-                f"Malformed tar header in '{tar_path.name}' at offset {pos}."
-            ) from exc
-
-        calc_chk = sum(hdr[:148]) + (8 * 32) + sum(hdr[156:])
-        if chk_field != calc_chk:
-            raise E2EBackupError(
-                f"Tar header checksum mismatch in '{tar_path.name}' at offset {pos}."
-            )
-
-        typeflag = hdr[156:157]
-        if typeflag != b"W":
-            raise E2EBackupError(
-                f"Unsupported tar entry type {typeflag!r} in '{tar_path.name}' at offset {pos}."
-            )
-
-        name = hdr[:100].split(b"\x00", 1)[0].decode("ascii", errors="strict")
-        pos += _TAR_BLOCK_SIZE
-        padded_size = ((size + _TAR_BLOCK_SIZE - 1) // _TAR_BLOCK_SIZE) * _TAR_BLOCK_SIZE
-        if pos + padded_size > len(data):
-            raise E2EBackupError(f"Truncated tar entry payload in '{tar_path.name}' for '{name}'.")
-
-        payload = data[pos : pos + size]
-        pos += padded_size
-
-        try:
-            salt = base64.urlsafe_b64decode(name)
-        except Exception as exc:
-            raise E2EBackupError(f"Invalid base64url salt '{name}' in '{tar_path.name}'.") from exc
-
-        derived = wa_hkdf(tar_root_key, salt, b"\x00", 80)
-        aes_key, mac_key, iv = derived[:32], derived[32:64], derived[64:80]
-
-        if len(payload) < 16 + 32:
-            raise E2EBackupError(f"Truncated encrypted entry '{name}' in '{tar_path.name}'.")
-        ciphertext = payload[:-32]
-        tag = payload[-32:]
-        if len(ciphertext) % 16 != 0:
-            raise E2EBackupError(
-                f"Invalid ciphertext block length in '{tar_path.name}' entry '{name}'."
-            )
-
-        expected_tag = hmac.new(mac_key, iv + ciphertext, hashlib.sha256).digest()
-        if not hmac.compare_digest(tag, expected_tag):
-            raise E2EBackupError(
-                f"Entry HMAC authentication failed in '{tar_path.name}' for '{name}'."
-            )
-
-        cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
-        decryptor = cipher.decryptor()
-        padded_pt = decryptor.update(ciphertext) + decryptor.finalize()
-        unpadder = padding.PKCS7(128).unpadder()
-        try:
-            pt = unpadder.update(padded_pt) + unpadder.finalize()
-        except ValueError as exc:
-            raise E2EBackupError(
-                f"Invalid PKCS#7 padding in '{tar_path.name}' entry '{name}'."
-            ) from exc
-
-        if len(pt) < 11:
-            raise E2EBackupError(
-                f"Truncated entry record header in '{tar_path.name}' entry '{name}'."
-            )
-        version = pt[0]
-        link_flag = pt[1]
-        if version != 1:
-            raise E2EBackupError(
-                f"Unsupported entry record version {version} in '{tar_path.name}'."
-            )
-        if link_flag not in (0, 1):
-            raise E2EBackupError(f"Unsupported link flag {link_flag} in '{tar_path.name}'.")
-
-        path_len = pt[10]
-        if 11 + path_len > len(pt):
-            raise E2EBackupError(f"Truncated entry path in '{tar_path.name}' entry '{name}'.")
-        rel_path_str = pt[11 : 11 + path_len].decode("utf-8")
-        rel_path = _validate_safe_rel_path(rel_path_str, tar_path.name)
-        canonical_key = rel_path.as_posix()
-        if canonical_key in seen_paths:
-            raise E2EBackupError(f"Duplicate archive path '{canonical_key}' in '{tar_path.name}'.")
-        seen_paths.add(canonical_key)
-
-        rest = pt[11 + path_len :]
-        if link_flag == 0:
-            if len(rest) < 8:
+            try:
+                chk_field = int(hdr[148:156].rstrip(b"\x00 "), 8)
+                size = int(hdr[124:136].rstrip(b"\x00 "), 8)
+            except ValueError as exc:
                 raise E2EBackupError(
-                    f"Missing content length for '{canonical_key}' in '{tar_path.name}'."
-                )
-            content_len = struct.unpack(">Q", rest[:8])[0]
-            content = rest[8:]
-            if len(content) != content_len:
-                raise E2EBackupError(
-                    f"Content length mismatch for '{canonical_key}' in '{tar_path.name}': "
-                    f"declared {content_len}, got {len(content)}."
-                )
-            dest_file = staging_media_root / rel_path
-            dest_file.parent.mkdir(parents=True, exist_ok=True)
-            dest_file.write_bytes(content)
-            extracted_count += 1
-        else:
-            target_str = rest.decode("utf-8")
-            _validate_safe_rel_path(target_str, tar_path.name)
-            pending_links.append((canonical_key, target_str))
+                    f"Malformed tar header in '{tar_path.name}' at offset {offset}."
+                ) from exc
 
-    if data[pos : pos + (2 * _TAR_BLOCK_SIZE)] != b"\x00" * (2 * _TAR_BLOCK_SIZE):
-        raise E2EBackupError(f"Missing end-of-archive zero blocks in '{tar_path.name}'.")
-    trailer = data[pos + (2 * _TAR_BLOCK_SIZE) :]
+            if size < 0:
+                raise E2EBackupError(
+                    f"Invalid negative tar entry size ({size}) in '{tar_path.name}' at offset {offset}."
+                )
+
+            calc_chk = sum(hdr[:148]) + (8 * 32) + sum(hdr[156:])
+            if chk_field != calc_chk:
+                raise E2EBackupError(
+                    f"Tar header checksum mismatch in '{tar_path.name}' at offset {offset}."
+                )
+
+            typeflag = hdr[156:157]
+            if typeflag != b"W":
+                raise E2EBackupError(
+                    f"Unsupported tar entry type {typeflag!r} in '{tar_path.name}' at offset {offset}."
+                )
+
+            name = hdr[:100].split(b"\x00", 1)[0].decode("ascii", errors="strict")
+            offset += _TAR_BLOCK_SIZE
+            padded_size = ((size + _TAR_BLOCK_SIZE - 1) // _TAR_BLOCK_SIZE) * _TAR_BLOCK_SIZE
+            padded_payload = handle.read(padded_size)
+            if len(padded_payload) != padded_size:
+                raise E2EBackupError(
+                    f"Truncated tar entry payload in '{tar_path.name}' for '{name}'."
+                )
+
+            payload = padded_payload[:size]
+            offset += padded_size
+
+            try:
+                salt = base64.b64decode(name, altchars=b"-_", validate=True)
+            except Exception as exc:
+                raise E2EBackupError(
+                    f"Invalid base64url salt '{name}' in '{tar_path.name}'."
+                ) from exc
+
+            derived = wa_hkdf(tar_root_key, salt, b"\x00", 80)
+            aes_key, mac_key, iv = derived[:32], derived[32:64], derived[64:80]
+
+            if len(payload) < 16 + 32:
+                raise E2EBackupError(f"Truncated encrypted entry '{name}' in '{tar_path.name}'.")
+            ciphertext = payload[:-32]
+            tag = payload[-32:]
+            if len(ciphertext) % 16 != 0:
+                raise E2EBackupError(
+                    f"Invalid ciphertext block length in '{tar_path.name}' entry '{name}'."
+                )
+
+            expected_tag = hmac.new(mac_key, iv + ciphertext, hashlib.sha256).digest()
+            if not hmac.compare_digest(tag, expected_tag):
+                raise E2EBackupError(
+                    f"Entry HMAC authentication failed in '{tar_path.name}' for '{name}'."
+                )
+
+            cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
+            decryptor = cipher.decryptor()
+            padded_pt = decryptor.update(ciphertext) + decryptor.finalize()
+            unpadder = padding.PKCS7(128).unpadder()
+            try:
+                pt = unpadder.update(padded_pt) + unpadder.finalize()
+            except ValueError as exc:
+                raise E2EBackupError(
+                    f"Invalid PKCS#7 padding in '{tar_path.name}' entry '{name}'."
+                ) from exc
+
+            if len(pt) < 11:
+                raise E2EBackupError(
+                    f"Truncated entry record header in '{tar_path.name}' entry '{name}'."
+                )
+            version = pt[0]
+            link_flag = pt[1]
+            if version != 1:
+                raise E2EBackupError(
+                    f"Unsupported entry record version {version} in '{tar_path.name}'."
+                )
+            if link_flag not in (0, 1):
+                raise E2EBackupError(f"Unsupported link flag {link_flag} in '{tar_path.name}'.")
+
+            path_len = pt[10]
+            if 11 + path_len > len(pt):
+                raise E2EBackupError(f"Truncated entry path in '{tar_path.name}' entry '{name}'.")
+            rel_path_str = pt[11 : 11 + path_len].decode("utf-8")
+            rel_path = _validate_safe_rel_path(rel_path_str, tar_path.name)
+            canonical_key = rel_path.as_posix()
+            if canonical_key in seen_paths:
+                raise E2EBackupError(
+                    f"Duplicate archive path '{canonical_key}' in '{tar_path.name}'."
+                )
+            seen_paths.add(canonical_key)
+
+            rest = pt[11 + path_len :]
+            if link_flag == 0:
+                if len(rest) < 8:
+                    raise E2EBackupError(
+                        f"Missing content length for '{canonical_key}' in '{tar_path.name}'."
+                    )
+                content_len = struct.unpack(">Q", rest[:8])[0]
+                content = rest[8:]
+                if len(content) != content_len:
+                    raise E2EBackupError(
+                        f"Content length mismatch for '{canonical_key}' in '{tar_path.name}': "
+                        f"declared {content_len}, got {len(content)}."
+                    )
+                dest_file = staging_media_root / rel_path
+                dest_file.parent.mkdir(parents=True, exist_ok=True)
+                dest_file.write_bytes(content)
+                extracted_count += 1
+            else:
+                target_str = rest.decode("utf-8")
+                _validate_safe_rel_path(target_str, tar_path.name)
+                pending_links.append((canonical_key, target_str))
+
+        if not found_zero_block or handle.read(_TAR_BLOCK_SIZE) != b"\x00" * _TAR_BLOCK_SIZE:
+            raise E2EBackupError(f"Missing end-of-archive zero blocks in '{tar_path.name}'.")
+        trailer = handle.read(34)
+
     if len(trailer) != 33 or trailer[0] != _TRAILER_VERSION_V1:
         raise E2EBackupError(
             f"Unsupported or malformed archive trailer in '{tar_path.name}' (len={len(trailer)})."
@@ -516,15 +537,25 @@ def resolve_tar_links(
     pending_links: list[tuple[str, str]],
 ) -> None:
     """Resolve cross-archive link records after all tar archives have been extracted."""
-    for link_rel, target_rel in pending_links:
-        link_path = staging_media_root / _validate_safe_rel_path(link_rel, "links")
-        target_path = staging_media_root / _validate_safe_rel_path(target_rel, "links")
-        if not target_path.is_file():
+    remaining = list(pending_links)
+    while remaining:
+        next_remaining: list[tuple[str, str]] = []
+        progressed = False
+        for link_rel, target_rel in remaining:
+            link_path = staging_media_root / _validate_safe_rel_path(link_rel, "links")
+            target_path = staging_media_root / _validate_safe_rel_path(target_rel, "links")
+            if not target_path.is_file():
+                next_remaining.append((link_rel, target_rel))
+                continue
+            link_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target_path, link_path)
+            progressed = True
+        if not progressed:
+            link_rel, target_rel = next_remaining[0]
             raise E2EBackupError(
                 f"Unresolved tar link '{link_rel}' -> '{target_rel}': target missing."
             )
-        link_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(target_path, link_path)
+        remaining = next_remaining
 
 
 def stage_e2e_backup(

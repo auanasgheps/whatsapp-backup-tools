@@ -248,6 +248,13 @@ def test_load_e2e_key_validation(tmp_path: Path) -> None:
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="non-hexadecimal"):
         ios_e2e_reader.load_e2e_key(bad_hex)
 
+    # 64-character file path string must still be read as a file
+    sixty_four_name = "k" * (64 - len(str(tmp_path)) - 1 - 4) + ".txt"
+    if len(str(tmp_path / sixty_four_name)) == 64:
+        key_64_path = tmp_path / sixty_four_name
+        key_64_path.write_text(_TEST_KEY_HEX, encoding="utf-8")
+        assert ios_e2e_reader.load_e2e_key(str(key_64_path)) == bytes.fromhex(_TEST_KEY_HEX)
+
 
 def test_stage_e2e_backup_success(tmp_path: Path) -> None:
     e2e_dir, _ = _create_synthetic_e2e_dir(tmp_path)
@@ -306,6 +313,56 @@ def test_tar_security_and_trailer_checks(tmp_path: Path) -> None:
     bad_tar.write_bytes(_build_tar([("../escape.jpg", b"x", None)], backup_key))
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="Path traversal"):
         ios_e2e_reader.extract_tar_archive(bad_tar, tmp_path / "out1", tar_root_key, [], set())
+
+    # Colon in non-root segment (NTFS ADS hazard)
+    ads_tar = tmp_path / "ads_path.tar"
+    ads_tar.write_bytes(_build_tar([("/Media/foo:stream.jpg", b"x", None)], backup_key))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Unsafe colon"):
+        ios_e2e_reader.extract_tar_archive(ads_tar, tmp_path / "out_ads", tar_root_key, [], set())
+
+    # Negative tar entry size
+    neg_hdr = bytearray(512)
+    neg_hdr[:4] = b"salt"
+    neg_hdr[124:136] = b"-0000000001\x00"
+    neg_hdr[148:156] = b"        "
+    neg_hdr[156:157] = b"W"
+    chk = sum(neg_hdr)
+    neg_hdr[148:156] = f"{chk:06o}\x00 ".encode("ascii")
+    neg_tar = tmp_path / "neg_size.tar"
+    neg_tar.write_bytes(bytes(neg_hdr) + (b"\x00" * 1024))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="negative tar entry size"):
+        ios_e2e_reader.extract_tar_archive(neg_tar, tmp_path / "out_neg", tar_root_key, [], set())
+
+    # Chained tar links resolved across passes
+    chain_root = tmp_path / "chain_out"
+    (chain_root / "Media").mkdir(parents=True)
+    (chain_root / "Media" / "base.jpg").write_bytes(b"chained-data")
+    ios_e2e_reader.resolve_tar_links(
+        chain_root,
+        [("Media/link2.jpg", "Media/link1.jpg"), ("Media/link1.jpg", "Media/base.jpg")],
+    )
+    assert (chain_root / "Media" / "link2.jpg").read_bytes() == b"chained-data"
+
+    # Inventory path traversal rejected
+    inv_dir = tmp_path / "inv_traversal"
+    inv_dir.mkdir()
+    (inv_dir / "collection_inventory.json").write_text(
+        json.dumps(
+            {"format_version": 1, "files": [{"name": "../outside", "size": 1, "sha256": "00"}]}
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Path traversal"):
+        ios_e2e_reader.verify_collection_inventory(inv_dir, _TEST_LOGGER)
+
+    # Invalid base64url salt rejected (strict validation)
+    bad_salt_hdr = _make_tar_header("not*valid!salt", 48)
+    bad_salt_tar = tmp_path / "bad_salt.tar"
+    bad_salt_tar.write_bytes(bytes(bad_salt_hdr) + (b"\x00" * 512) + (b"\x00" * 1024))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Invalid base64url salt"):
+        ios_e2e_reader.extract_tar_archive(
+            bad_salt_tar, tmp_path / "out_salt", tar_root_key, [], set()
+        )
 
     # Altered trailer HMAC
     good_bytes = bytearray(_build_tar([("/Media/ok.jpg", b"x", None)], backup_key))

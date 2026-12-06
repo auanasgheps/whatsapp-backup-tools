@@ -585,3 +585,118 @@ def test_ios_pushname_strict_separation_and_hint(tmp_path):
     assert by_num["15550100002"]["push_name"] == "Pushy Pete"
     assert by_num["15550100003"]["display_name"] == "Custom Carol"
     assert by_num["15550100003"]["is_user_locked"] is True
+
+
+def test_ios_address_book_fallback_with_lid_sqlite(tmp_path):
+    """When ContactsV2.sqlite is absent, viewer resolves names from AddressBook.sqlitedb + LID.sqlite."""
+    output_root = tmp_path / "archive"
+    db_dir = output_root / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+
+    conn = sqlite3.connect(str(db_dir / "ChatStorage.sqlite"))
+    conn.executescript(
+        """
+        CREATE TABLE ZWACHATSESSION (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCONTACTJID TEXT,
+            ZPARTNERNAME TEXT,
+            ZGROUPINFO INTEGER,
+            ZLASTMESSAGEDATE REAL,
+            ZUNREADCOUNT INTEGER DEFAULT 0,
+            ZHIDDEN INTEGER DEFAULT 0,
+            ZARCHIVED INTEGER DEFAULT 0
+        );
+        CREATE TABLE ZWAMESSAGE (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER,
+            ZTEXT TEXT,
+            ZMESSAGEDATE REAL,
+            ZISFROMME INTEGER,
+            ZFROMJID TEXT,
+            ZTOJID TEXT,
+            ZMESSAGETYPE INTEGER DEFAULT 0,
+            ZGROUPEVENTTYPE INTEGER DEFAULT 0,
+            ZSTANZAID TEXT,
+            ZMEDIAITEM INTEGER,
+            ZGROUPMEMBER INTEGER
+        );
+        CREATE TABLE ZWAMEDIAITEM (
+            Z_PK INTEGER PRIMARY KEY,
+            ZMESSAGE INTEGER,
+            ZMEDIALOCALPATH TEXT,
+            ZTITLE TEXT,
+            ZMETADATA BLOB
+        );
+        CREATE TABLE ZWAGROUPINFO (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER
+        );
+        CREATE TABLE ZWAGROUPMEMBER (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER,
+            ZMEMBERJID TEXT,
+            ZISACTIVE INTEGER DEFAULT 1
+        );
+        INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZLASTMESSAGEDATE) VALUES
+            (1, '15550100001@s.whatsapp.net', NULL, 700000000.0),
+            (2, '777000111222333@lid', NULL, 700000001.0);
+        INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZTEXT, ZMESSAGEDATE, ZISFROMME, ZSTANZAID) VALUES
+            (1, 1, 'Hello', 700000000.0, 0, 's1'),
+            (2, 2, 'Hi via LID', 700000001.0, 0, 's2');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    lid_conn = sqlite3.connect(str(db_dir / "LID.sqlite"))
+    lid_conn.executescript(
+        """
+        CREATE TABLE ZWAZACCOUNT (ZIDENTIFIER TEXT, ZPHONENUMBER TEXT);
+        INSERT INTO ZWAZACCOUNT VALUES ('777000111222333@lid', '+1-555-010-0002');
+        """
+    )
+    lid_conn.commit()
+    lid_conn.close()
+
+    ab_conn = sqlite3.connect(str(db_dir / "AddressBook.sqlitedb"))
+    ab_conn.executescript(
+        """
+        CREATE TABLE ABPerson (
+            ROWID INTEGER PRIMARY KEY,
+            First TEXT,
+            Middle TEXT,
+            Last TEXT,
+            Prefix TEXT,
+            Suffix TEXT,
+            Organization TEXT,
+            DisplayName TEXT,
+            CompositeNameFallback TEXT,
+            PersonLink INTEGER DEFAULT -1
+        );
+        CREATE TABLE ABMultiValue (
+            UID INTEGER PRIMARY KEY,
+            record_id INTEGER,
+            property INTEGER,
+            value TEXT
+        );
+        INSERT INTO ABPerson (ROWID, First, Last) VALUES
+            (1, 'Alice', 'AddressBook'),
+            (2, 'Bob', 'LidResolved');
+        INSERT INTO ABMultiValue (UID, record_id, property, value) VALUES
+            (10, 1, 3, '15550100001'),
+            (11, 2, 3, '+1 (555) 010-0002');
+        """
+    )
+    ab_conn.commit()
+    ab_conn.close()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    arch_conn.close()
+
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/chats")
+    assert res.status_code == 200
+    chats = {str(c["id"]): c["display_name"] for c in res.get_json()}
+    assert chats["1"] == "Alice AddressBook"
+    assert chats["2"] == "Bob LidResolved"

@@ -2819,6 +2819,7 @@ def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> Non
     """Stage, validate, preserve, and atomically publish an iOS E2E backup."""
     os.makedirs(args.output, exist_ok=True)
     staging_dir = Path(tempfile.mkdtemp(prefix=".e2e_staging_", dir=args.output))
+    atexit.register(shutil.rmtree, str(staging_dir), True)
     try:
         e2e_result = ios_e2e_reader.stage_e2e_backup(
             Path(args.wa_roots[0]),
@@ -2827,6 +2828,7 @@ def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> Non
             logger,
         )
     except ios_e2e_reader.E2EBackupError as exc:
+        shutil.rmtree(staging_dir, ignore_errors=True)
         logger.error(str(exc))
         raise SystemExit(1) from exc
 
@@ -2860,7 +2862,6 @@ def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> Non
     if getattr(args, "dry_run", False):
         args.msgstore = str(e2e_result.chat_storage_path)
         args.wa_roots = [str(e2e_result.staging_dir)]
-        atexit.register(shutil.rmtree, str(staging_dir), True)
         return
 
     live_chat_storage = os.path.join(db_output_dir, "ChatStorage.sqlite")
@@ -2888,7 +2889,6 @@ def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> Non
 
     args.msgstore = _promote_e2e_databases(staged_dbs, db_output_dir, logger)
     args.wa_roots = [str(e2e_result.staging_dir)]
-    atexit.register(shutil.rmtree, str(staging_dir), True)
 
 
 def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: logging.Logger):
@@ -3336,14 +3336,17 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                     contacts = ios_handler.load_ios_contacts(ios_contacts_path, logger)
 
                 if not contacts:
-                    addr_book_path = os.path.join(
+                    staged_ab = os.path.join(
+                        os.path.dirname(os.path.abspath(args.msgstore)),
+                        "AddressBook.sqlitedb",
+                    )
+                    live_ab = os.path.join(
                         args.output, "Whatsapp Databases", "AddressBook.sqlitedb"
                     )
-                    if not os.path.isfile(addr_book_path) and getattr(args, "_is_e2e_mode", False):
-                        addr_book_path = os.path.join(
-                            os.path.dirname(os.path.abspath(args.msgstore)),
-                            "AddressBook.sqlitedb",
-                        )
+                    if getattr(args, "_is_e2e_mode", False) and os.path.isfile(staged_ab):
+                        addr_book_path = staged_ab
+                    else:
+                        addr_book_path = live_ab
                     if os.path.isfile(addr_book_path):
                         contacts = ios_handler.load_ios_address_book_contacts(
                             addr_book_path, logger

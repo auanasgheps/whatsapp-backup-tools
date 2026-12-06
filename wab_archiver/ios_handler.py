@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 
+from shared import db
 from shared.schema_validator import (
     check_wa_schema,
     get_app_version,
@@ -783,79 +784,13 @@ def load_ios_lid_map(sqlite_path: str, logger: logging.Logger) -> dict[str, str]
         return {}
 
 
-def _format_abperson_name(row: tuple) -> str | None:
-    """Build a display name from an ABPerson row, matching iOS Contacts precedence."""
-    first, middle, last, prefix, suffix, org, display_name, composite_fallback = row
-    if display_name and str(display_name).strip():
-        return str(display_name).strip()
-    if composite_fallback and str(composite_fallback).strip():
-        return str(composite_fallback).strip()
-    parts = [
-        str(p).strip()
-        for p in (prefix, first, middle, last, suffix)
-        if p is not None and str(p).strip()
-    ]
-    if parts:
-        return " ".join(parts)
-    if org and str(org).strip():
-        return str(org).strip()
-    return None
-
-
 def load_ios_address_book_contacts(sqlite_path: str, logger: logging.Logger) -> dict[str, str]:
     """Load saved contact names keyed by normalized phone digits from ``AddressBook.sqlitedb``."""
     if not sqlite_path or not os.path.isfile(sqlite_path):
         return {}
 
-    contacts: dict[str, str] = {}
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
-            tables = {
-                r[0]
-                for r in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                ).fetchall()
-            }
-            if "ABPerson" not in tables or "ABMultiValue" not in tables:
-                return {}
-
-            link_preferred: dict[int, int] = {}
-            if "ABPersonLink" in tables:
-                for link_id, pref_id in conn.execute(
-                    "SELECT ROWID, PreferredNamePersonID FROM ABPersonLink WHERE PreferredNamePersonID > 0"
-                ).fetchall():
-                    link_preferred[link_id] = pref_id
-
-            person_names: dict[int, str] = {}
-            person_links: dict[int, int] = {}
-            for row in conn.execute(
-                """
-                SELECT ROWID, First, Middle, Last, Prefix, Suffix, Organization,
-                       DisplayName, CompositeNameFallback, PersonLink
-                FROM ABPerson
-                """
-            ).fetchall():
-                rowid = row[0]
-                person_link = row[9]
-                name = _format_abperson_name(row[1:9])
-                if name:
-                    person_names[rowid] = name
-                if person_link is not None and person_link > 0:
-                    person_links[rowid] = person_link
-
-            for record_id, raw_phone in conn.execute(
-                "SELECT record_id, value FROM ABMultiValue WHERE property = 3 AND value IS NOT NULL"
-            ).fetchall():
-                if record_id is None:
-                    continue
-                target_id = link_preferred.get(person_links.get(record_id, -1), record_id)
-                name = person_names.get(target_id) or person_names.get(record_id)
-                if not name:
-                    continue
-                digits = "".join(ch for ch in str(raw_phone) if ch.isdigit())
-                if len(digits) < 5:
-                    continue
-                contacts.setdefault(digits, name)
+        contacts = db.load_ios_address_book_contacts(sqlite_path)
     except sqlite3.Error as e:
         logger.warning(
             f"Could not read AddressBook.sqlitedb ({e}); proceeding without system names."
@@ -866,6 +801,7 @@ def load_ios_address_book_contacts(sqlite_path: str, logger: logging.Logger) -> 
     logger.info(
         f"Loaded {len(contacts)} phone number(s) across {unique_contacts} system AddressBook contact(s)."
     )
+    contacts.setdefault("0", "WhatsApp")
     return contacts
 
 

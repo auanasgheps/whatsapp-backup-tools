@@ -235,3 +235,27 @@ def test_e2e_retains_existing_address_book_when_ios_backup_omitted(tmp_path: Pat
     assert existing_ab.is_file()
     assert existing_ab.read_bytes() == original_bytes
     assert (db_dir / "ChatStorage.sqlite").is_file()
+
+
+def test_prepare_e2e_source_cleans_staging_dir_on_error(tmp_path: Path) -> None:
+    out_dir = tmp_path / "out"
+    args = SimpleNamespace(
+        output=str(out_dir),
+        wa_roots=[str(tmp_path / "e2e")],
+        e2e_key="00" * 32,
+        ios_backup=None,
+        ios_password=None,
+        dry_run=False,
+        preserve_deleted=False,
+    )
+    with (
+        patch(
+            "wab_archiver.main.ios_e2e_reader.stage_e2e_backup",
+            side_effect=archiver_main.ios_e2e_reader.E2EBackupError("bad key"),
+        ),
+        pytest.raises(SystemExit),
+    ):
+        archiver_main._prepare_e2e_source(args, _TEST_LOGGER)
+
+    leftovers = list(out_dir.glob(".e2e_staging_*"))
+    assert leftovers == []
