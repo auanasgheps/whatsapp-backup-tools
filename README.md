@@ -226,7 +226,7 @@ Choose your platform for a step-by-step extraction walkthrough:
 | 🤖 Android | 🍏 iOS / iPhone |
 | :--- | :--- |
 | **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (save 64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **In-App E2E Backup**: **Disabled**<br>• **Backup Source**: Local backup via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **Type**: *Standard unencrypted backup* |
+| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **E2E Ecnrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Ecnrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
 
 ---
 
@@ -277,22 +277,6 @@ wab-archiver archive \
   --output "/path/to/my-archive" \
   --dry-run
 ```
-
-**iOS E2E iCloud backup example:**
-1. On a Mac signed into the Apple Account owning the backup, collect the materialized iCloud folder:
-   ```bash
-   python3 -m wab_archiver.ios_icloud_helper
-   ```
-2. Archive the collected folder using your 64-character hex `--e2e-key` file (optionally pair `--ios-backup` to load saved contact names from the iPhone Address Book):
-   ```bash
-   wab-archiver archive \
-     --wa-root "/path/to/WhatsApp-iOS-E2E-Backup" \
-     --e2e-key "/path/to/e2e_key.txt" \
-     --ios-backup "/path/to/Backup/<UDID>" \
-     --output "/path/to/my-archive" \
-     --dry-run
-   ```
-   *(Note: iOS E2E mode temporarily stages decrypted databases and extracted media on the `--output` volume during the run, so ensure free disk space roughly equal to the uncompressed backup size is available.)*
 
 > 💡 On Windows, replace the line continuation `\` with `` ` `` (PowerShell) or `^` (cmd.exe). Remember to enclose paths containing spaces in quotes.
 </details>
@@ -345,13 +329,13 @@ The archiver is **safe to re-run** on an existing archive:
 ## Prerequisites
 
 - **Python 3.11** or later is required
-- **Core Dependencies**: Required Python packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`) are installed automatically by `pip`. See [docs/prerequisites.md](docs/prerequisites.md) for complete technical details.
+- **Core Dependencies**: Required Python packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are installed automatically by `pip`. See [docs/prerequisites.md](docs/prerequisites.md) for complete technical details.
 - **Android**: 
   - End-to-end encrypted backup must be **enabled** in WhatsApp before pulling the database. Root is not required
   - ADB is installed
 - **iOS/iPadOS**: 
-  - End-to-end encrypted backup must be **disabled**
-  - An iOS backup on your computer
+  - **Local device backup (Recommended)**: In-app WhatsApp end-to-end encrypted backup must be **disabled**, with an iPhone/iPad backup on your computer
+  - **E2E iCloud backup**: Requires a Mac signed into iCloud to collect the backup, your 64-digit E2E key, and optionally a local device backup for saved contact names (see [docs/archiver/setup-ios.md](docs/archiver/setup-ios.md))
 
 See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: E2E backup configuration, database extraction (Android and iOS), contacts pull, and locating your media folder.
 

@@ -51,12 +51,12 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `-o`, `--output PATH` | Path | **Yes** | Destination folder for the archive (stores `Contacts/`, `Groups/`, databases, and reports). |
-| `--wa-root PATH` | Path | Android / iOS Pre-extracted | Root path of your WhatsApp folder (containing `Media/`). **Repeat the flag** to specify multiple source folders. Mutually exclusive with `--ios-backup` and `--pull-media`. |
-| `--ios-backup PATH` | Path | iOS | Path to the iPhone backup directory (containing `Manifest.db`). Mutually exclusive with `--wa-root` and `--from-adb`. |
+| `--wa-root PATH` | Path | Android / iOS Pre-extracted / iOS E2E | Root path of your WhatsApp folder (Android: folder containing `Media/`; iOS pre-extracted: `AppDomainGroup` folder; iOS E2E: collected iCloud backup folder). **Repeat the flag** for multiple Android source folders. Mutually exclusive with `--pull-media` and (except for iOS E2E) `--ios-backup`. |
+| `--ios-backup PATH` | Path | iOS | Path to the iPhone backup directory (containing `Manifest.db`). Also used optionally with an iOS E2E `--wa-root` to extract iPhone Contacts for saved contact names. Mutually exclusive with `--from-adb` and (except for iOS E2E) `--wa-root`. |
 | `--from-adb` | Flag | ADB Mode | Pull `msgstore.db.crypt15`, daily increments, and contacts automatically from a connected Android device. Mutually exclusive with `--ios-backup`. |
 | `--msgstore PATH` | Path | No | Path to `msgstore.db`, `msgstore.db.crypt15`, or `ChatStorage.sqlite`. Defaults to `msgstore.db` in the current folder. |
-| `--e2e-key KEY` | String | If Encrypted | 64-character hexadecimal key for `.crypt15` decryption. |
-| `-c`, `--contacts PATH` | Path | No | Path to an existing contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). |
+| `--e2e-key KEY` | String | If Encrypted | 64-character hexadecimal key for Android `.crypt15` decryption or iOS E2E iCloud backup decryption. |
+| `-c`, `--contacts PATH` | Path | No | Path to an existing Android contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). Not supported for iOS backups (use `--ios-backup` instead). |
 | `--ios-password PASSWORD` | String | No | Password for decrypting an encrypted iPhone backup. |
 | `--ios-contacts PATH` | Path | No | Path to `ContactsV2.sqlite`. Auto-extracted from `--ios-backup` if omitted. |
 | `--business` | Flag | No | Target **WhatsApp Business** (`com.whatsapp.w4b`) instead of regular WhatsApp. |
