@@ -95,22 +95,34 @@ def detect_e2e_source(wa_root: str | Path) -> str:
     return "none"
 
 
-def load_e2e_key(key_path: str | Path) -> bytes:
-    """Read and validate a 64-character hex E2E backup key file into memory."""
-    path = Path(key_path)
-    if not path.is_file():
-        raise E2EBackupError(f"E2E key file not found: {path}")
-    raw_text = path.read_text(encoding="utf-8").strip()
+def load_e2e_key(key_input: str | Path) -> bytes:
+    """Parse and validate a 64-character hex E2E backup key (string or key file)."""
+    if isinstance(key_input, Path):
+        if not key_input.is_file():
+            raise E2EBackupError(f"E2E key file not found: {key_input}")
+        raw_text = key_input.read_text(encoding="utf-8").strip()
+        source_label = str(key_input)
+    else:
+        raw_text = key_input.strip()
+        candidate_path = Path(raw_text)
+        if len(raw_text) != 64 and candidate_path.is_file():
+            raw_text = candidate_path.read_text(encoding="utf-8").strip()
+            source_label = str(candidate_path)
+        else:
+            source_label = "--e2e-key"
+
     if len(raw_text) != 64:
         raise E2EBackupError(
-            f"Invalid E2E key in {path}: expected 64 hexadecimal characters, got {len(raw_text)}."
+            f"Invalid E2E key ({source_label}): expected 64 hexadecimal characters, got {len(raw_text)}."
         )
     try:
         key_bytes = bytes.fromhex(raw_text)
     except ValueError as exc:
-        raise E2EBackupError(f"Invalid E2E key in {path}: non-hexadecimal characters.") from exc
+        raise E2EBackupError(
+            f"Invalid E2E key ({source_label}): non-hexadecimal characters."
+        ) from exc
     if len(key_bytes) != 32:
-        raise E2EBackupError(f"Invalid E2E key in {path}: expected 32 bytes.")
+        raise E2EBackupError(f"Invalid E2E key ({source_label}): expected 32 bytes.")
     return key_bytes
 
 
@@ -517,7 +529,7 @@ def resolve_tar_links(
 
 def stage_e2e_backup(
     wa_root: Path,
-    key_path: Path,
+    key_input: str | Path,
     staging_dir: Path,
     logger: logging.Logger,
 ) -> E2EStagingResult:
@@ -535,7 +547,7 @@ def stage_e2e_backup(
 
     verify_collection_inventory(wa_root, logger)
     backup_plist = validate_backup_plist(wa_root, logger)
-    backup_key = load_e2e_key(key_path)
+    backup_key = load_e2e_key(key_input)
 
     file_key = wa_hkdf(backup_key, _ZERO_SALT_32, b"file", 32)
     auth_key = wa_hkdf(backup_key, _ZERO_SALT_32, b"file-verify", 32)

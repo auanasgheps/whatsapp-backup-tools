@@ -635,13 +635,13 @@ def print_next_steps(
     output_fn("  1. If you are archiving on another machine (Windows or Linux), copy the")
     output_fn(f"     entire folder '{dest_dir}' as-is.")
     output_fn("  2. Have your 64-character WhatsApp end-to-end encrypted backup key")
-    output_fn("     (or a text file containing it) ready for --e2e-key.")
+    output_fn("     ready for --e2e-key.")
     output_fn("  3. (Optional, recommended for contact names) Have an iTunes/Finder")
     output_fn("     device backup ready for --ios-backup so wab-archiver can extract")
     output_fn("     your iPhone Address Book.")
     output_fn("  4. Run wab-archiver:")
     output_fn(
-        f'     wab-archiver --wa-root "{dest_dir}" --e2e-key <key-or-file> '
+        f'     wab-archiver --wa-root "{dest_dir}" --e2e-key <64-char-hex-key> '
         '--output "<archive-folder>"'
     )
 
