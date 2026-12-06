@@ -323,25 +323,8 @@ def extract_plaintext(
     return manifest_map, msgstore_path, ios_contacts_path
 
 
-def extract_encrypted(
-    backup_dir: str,
-    passphrase: str,
-    output_dir: str,
-    ios_contacts_override: str | None,
-    business: bool,
-    logger: logging.Logger,
-) -> tuple[str, str | None, callable]:
-    """
-    Decrypt an encrypted iPhone backup and return a lazy media resolver.
-    Returns (msgstore_path, ios_contacts_path, media_resolver).
-
-    ChatStorage.sqlite is decrypted to output_dir for re-run support.
-    ContactsV2.sqlite is decrypted to a temp file (auto-deleted on exit).
-    Media files are decrypted on demand: media_resolver(relative_path) decrypts
-    the file the first time it is requested and caches it in a temp dir
-    (auto-deleted on exit). This means only the media that is actually referenced
-    by the filtered query is decrypted.
-    """
+def _unlock_encrypted_backup(backup_dir: str, passphrase: str, logger: logging.Logger):
+    """Unlock an encrypted iPhone backup and return the EncryptedBackup instance."""
     try:
         import iphone_backup_decrypt
         from iphone_backup_decrypt import EncryptedBackup
@@ -370,6 +353,93 @@ def extract_encrypted(
     except _unlock_errors as e:
         logger.error(f"Failed to unlock backup: {e}\n  Check that --ios-password is correct.")
         raise SystemExit(1)
+    return backup
+
+
+def _verify_address_book_tables(sqlite_path: str, logger: logging.Logger) -> None:
+    """Verify physical AddressBook tables (skipping Apple-specific FTS virtual tables)."""
+    with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        for table_name in ("ABPerson", "ABMultiValue", "ABPersonLink"):
+            if table_name not in tables:
+                continue
+            row = conn.execute(f"PRAGMA integrity_check('{table_name}')").fetchone()
+            if not row or row[0] != "ok":
+                raise sqlite3.DatabaseError(
+                    f"AddressBook.sqlitedb integrity check failed for {table_name}: {row}"
+                )
+    logger.debug("Verified AddressBook.sqlitedb physical tables (ABPerson, ABMultiValue).")
+
+
+def extract_address_book(
+    backup_dir: str,
+    passphrase: str | None,
+    dest_path: str,
+    logger: logging.Logger,
+) -> str | None:
+    """Extract ``HomeDomain/Library/AddressBook/AddressBook.sqlitedb`` from an iTunes backup."""
+    is_encrypted = detect_encrypted(backup_dir, logger)
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    if is_encrypted:
+        if not passphrase:
+            logger.error(
+                "Encrypted iTunes backup requires --ios-password to extract AddressBook.sqlitedb."
+            )
+            raise SystemExit(1)
+        backup = _unlock_encrypted_backup(backup_dir, passphrase, logger)
+        try:
+            _extract_file_safely(
+                backup=backup,
+                relative_path="Library/AddressBook/AddressBook.sqlitedb",
+                domain_like="HomeDomain",
+                output_filename=dest_path,
+                logger=logger,
+            )
+        except FileNotFoundError:
+            logger.warning(
+                "AddressBook.sqlitedb not found in HomeDomain of encrypted backup; proceeding without it."
+            )
+            return None
+    else:
+        manifest_map = build_manifest_map(backup_dir, logger, domain="HomeDomain")
+        src = manifest_map.get("Library/AddressBook/AddressBook.sqlitedb")
+        if src is None or not os.path.isfile(src):
+            logger.warning(
+                "AddressBook.sqlitedb not found in HomeDomain of iTunes backup; proceeding without it."
+            )
+            return None
+        shutil.copy2(src, dest_path)
+
+    _verify_address_book_tables(dest_path, logger)
+    logger.info("Extracted system AddressBook.sqlitedb from iTunes backup.")
+    return dest_path
+
+
+def extract_encrypted(
+    backup_dir: str,
+    passphrase: str,
+    output_dir: str,
+    ios_contacts_override: str | None,
+    business: bool,
+    logger: logging.Logger,
+) -> tuple[str, str | None, callable]:
+    """
+    Decrypt an encrypted iPhone backup and return a lazy media resolver.
+    Returns (msgstore_path, ios_contacts_path, media_resolver).
+
+    ChatStorage.sqlite is decrypted to output_dir for re-run support.
+    ContactsV2.sqlite is decrypted to a temp file (auto-deleted on exit).
+    Media files are decrypted on demand: media_resolver(relative_path) decrypts
+    the file the first time it is requested and caches it in a temp dir
+    (auto-deleted on exit). This means only the media that is actually referenced
+    by the filtered query is decrypted.
+    """
+    backup = _unlock_encrypted_backup(backup_dir, passphrase, logger)
 
     # Use a tight domain pattern that targets exactly one app.
     # DomainLike.WHATSAPP ("%net.whatsapp.%") is deliberately avoided — it
