@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from shared import db
+
 from .db_cache import _ensure_jid_map_resolved, _find_ios_db
 
 if TYPE_CHECKING:
@@ -292,6 +294,50 @@ class ViewerContext:
             self.wa_local.contacts_gen = self.contacts_generation
         return conn
 
+    def _populate_ios_address_book_contacts(
+        self, conn: sqlite3.Connection, address_book_db: Path
+    ) -> None:
+        """Populate ``_ios_contacts`` from iOS ``AddressBook.sqlitedb`` when ``ContactsV2.sqlite`` is absent."""
+        try:
+            ab_contacts = db.load_ios_address_book_contacts(str(address_book_db))
+        except sqlite3.Error:
+            return
+        if not ab_contacts:
+            return
+
+        rows_to_insert: list[tuple[str, str, str]] = []
+        for digits, name in ab_contacts.items():
+            rows_to_insert.append((f"{digits}@s.whatsapp.net", name, digits))
+            rows_to_insert.append((digits, name, digits))
+
+        conn.executemany(
+            """
+            INSERT INTO _ios_contacts (jid, full_name, phone_number)
+            VALUES (?, ?, ?)
+            ON CONFLICT(jid) DO UPDATE SET
+                full_name = COALESCE(NULLIF(_ios_contacts.full_name, ''), excluded.full_name),
+                phone_number = COALESCE(_ios_contacts.phone_number, excluded.phone_number)
+            """,
+            rows_to_insert,
+        )
+
+        pending_rows = conn.execute(
+            "SELECT jid, phone_number FROM _ios_contacts "
+            "WHERE phone_number IS NOT NULL AND (full_name IS NULL OR full_name = '')"
+        ).fetchall()
+        updates: list[tuple[str, str]] = []
+        for jid, phone_number in pending_rows:
+            digits = "".join(ch for ch in str(phone_number) if ch.isdigit())
+            name = ab_contacts.get(digits)
+            if name:
+                updates.append((name, jid))
+        if updates:
+            conn.executemany(
+                "UPDATE _ios_contacts SET full_name = ? "
+                "WHERE jid = ? AND (full_name IS NULL OR full_name = '')",
+                updates,
+            )
+
     def _init_ios_connection(self, conn: sqlite3.Connection) -> None:
         """Attach ancillary iOS databases and populate the temporary contact resolution table."""
         conn.execute(
@@ -475,6 +521,13 @@ class ViewerContext:
                     ON CONFLICT(jid) DO UPDATE SET
                         phone_number = COALESCE(_ios_contacts.phone_number, excluded.phone_number)
                 """)
+
+        if not contacts_v2:
+            address_book_db = _find_ios_db(
+                self.wa_db_path, "AddressBook.sqlitedb", self.output_root
+            )
+            if address_book_db:
+                self._populate_ios_address_book_contacts(conn, address_book_db)
 
         try:
             conn.execute("""
