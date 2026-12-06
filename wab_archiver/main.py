@@ -1908,7 +1908,7 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for AddressBook
 # ios_password = ""                     # Password for encrypted iPhone backup
 # ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
-# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "/path/to/e2e_key.txt"
+# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
 """
 
 
@@ -2126,7 +2126,7 @@ def parse_args() -> argparse.Namespace:
         dest="e2e_key",
         default=None,
         metavar="KEY",
-        help="E2E decryption key file for encrypted msgstore.db.crypt15 or iOS E2E iCloud backup.",
+        help="64-character hexadecimal E2E decryption key for encrypted msgstore.db.crypt15 or iOS E2E iCloud backup.",
     )
     archive_p.add_argument(
         "-c",
@@ -2822,7 +2822,7 @@ def _prepare_e2e_source(args: argparse.Namespace, logger: logging.Logger) -> Non
     try:
         e2e_result = ios_e2e_reader.stage_e2e_backup(
             Path(args.wa_roots[0]),
-            Path(args.e2e_key),
+            args.e2e_key,
             staging_dir,
             logger,
         )

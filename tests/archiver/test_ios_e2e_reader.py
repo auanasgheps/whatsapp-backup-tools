@@ -223,6 +223,17 @@ def test_detect_e2e_source(tmp_path: Path) -> None:
 
 
 def test_load_e2e_key_validation(tmp_path: Path) -> None:
+    # Direct 64-char hex string (with optional surrounding whitespace)
+    assert ios_e2e_reader.load_e2e_key(_TEST_KEY_HEX) == bytes.fromhex(_TEST_KEY_HEX)
+    assert ios_e2e_reader.load_e2e_key(f"  {_TEST_KEY_HEX}\n") == bytes.fromhex(_TEST_KEY_HEX)
+
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="64 hexadecimal"):
+        ios_e2e_reader.load_e2e_key("abcd")
+
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="non-hexadecimal"):
+        ios_e2e_reader.load_e2e_key("z" * 64)
+
+    # Key file Path still supported
     key_file = tmp_path / "key.txt"
     key_file.write_text(_TEST_KEY_HEX + "\n", encoding="utf-8")
     assert ios_e2e_reader.load_e2e_key(key_file) == bytes.fromhex(_TEST_KEY_HEX)
@@ -239,10 +250,10 @@ def test_load_e2e_key_validation(tmp_path: Path) -> None:
 
 
 def test_stage_e2e_backup_success(tmp_path: Path) -> None:
-    e2e_dir, key_path = _create_synthetic_e2e_dir(tmp_path)
+    e2e_dir, _ = _create_synthetic_e2e_dir(tmp_path)
     staging = tmp_path / "staging"
 
-    result = ios_e2e_reader.stage_e2e_backup(e2e_dir, key_path, staging, _TEST_LOGGER)
+    result = ios_e2e_reader.stage_e2e_backup(e2e_dir, _TEST_KEY_HEX, staging, _TEST_LOGGER)
 
     assert result.chat_storage_path.is_file()
     assert "LID.sqlite" in result.auxiliary_dbs
