@@ -129,6 +129,26 @@ wab-archiver archive \
   --output /path/to/output
 ```
 
+### 4. E2E Encrypted iCloud Backup
+
+For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#method-2--e2e-encrypted-icloud-backup) for full prerequisites):
+
+1. On a Mac signed into your Apple Account, collect the iCloud backup:
+   ```bash
+   python3 -m wab_archiver.ios_icloud_helper
+   ```
+2. Archive the collected folder using your 64-character hex `--e2e-key` (pair `--ios-backup` to load saved contact names from your iPhone Contacts):
+   ```bash
+   wab-archiver archive \
+     --wa-root "/path/to/WhatsApp-iOS-E2E-Backup" \
+     --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+     --ios-backup "/path/to/Backup/<UDID>" \
+     --output /path/to/output \
+     --dry-run
+   ```
+
+> 💡 `--ios-backup` is optional, but without it (or previously archived iPhone Contacts in your output folder), saved contact names are absent and chats fall back to WhatsApp push names and phone numbers.
+
 ---
 
 ## Advanced Archiving Features

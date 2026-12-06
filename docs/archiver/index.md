@@ -28,7 +28,7 @@
 Choose your mobile platform to extract the necessary databases and media files:
 
 - 📱 **[Android Setup Guide](setup-android.md)**: Enable in-app E2E encryption (save your 64-digit key) and pull media via **ADB** or **Syncthing** (no root required).
-- 🍏 **[iOS Setup Guide](setup-ios.md)**: Disable in-app WhatsApp E2E encryption and create a local backup via **Finder** (macOS) or **Apple Devices / iTunes** (Windows).
+- 🍏 **[iOS Setup Guide](setup-ios.md)**: Recommended: disable in-app WhatsApp E2E encryption and create a local backup via **Finder** (macOS) or **Apple Devices / iTunes** (Windows). Also supports **E2E encrypted iCloud backups**, but the process is longer and backup retrieval is limited to macOS.
 
 ---
 

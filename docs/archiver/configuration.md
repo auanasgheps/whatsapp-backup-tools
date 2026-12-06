@@ -45,7 +45,7 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 
 # --- Source: Android (Local Files & Folders) ---
 # msgstore = "msgstore.db"              # Path to msgstore.db or msgstore.db.crypt15
-# e2e_key  = ""                         # 64-char hex key for encrypted .crypt15 backups
+# e2e_key  = ""                         # 64-char hex key for Android .crypt15 or iOS E2E iCloud backups
 # contacts = ""                         # Path to contacts CSV or exported wa_contacts
 # wa_root  = "/path/to/WhatsApp"        # Single source folder (containing Media/)
 # wa_root  = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]  # Multiple source folders
@@ -55,10 +55,11 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # pull_media = false                    # Also pull media files from phone storage via ADB
 # staging    = ""                       # Permanent local phone backup folder (copied to output)
 
-# --- Source: iOS (iPhone Backup) ---
-# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db)
+# --- Source: iOS (iPhone Backup or E2E iCloud Backup) ---
+# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for iPhone Contacts
 # ios_password = ""                     # Password for encrypted iPhone backup
 # ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
+# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
 ```
 
 > 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The archiver automatically converts backslashes to forward slashes and updates the config file in place on run.
