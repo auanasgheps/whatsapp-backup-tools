@@ -6,8 +6,10 @@ WhatsApp Backup Tools supports two ways to archive WhatsApp data from an iPhone 
 
 | Method | In-App E2E Backup | Operating System | Complexity | Contacts Support |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. Local iPhone Backup *(Recommended)*** | **Disabled** | **macOS or Windows** to create backup (Apple tools); **any OS** to archive | **Simple** (single step) | **Automatic** (built into device backup) |
-| **2. E2E Encrypted iCloud Backup** | **Enabled** (64-digit key) | **macOS required** to collect from iCloud; **any OS** to archive | **Longer** (multi-step) | **Still Requires** a local iPhone backup for saved contact names |
+| **1. Local iPhone Backup *(Recommended)*** | **Disabled** | **any OS*** | **Simple** (single step) | **Automatic** (built into WhatsApp backup) |
+| **2. E2E Encrypted iCloud Backup** | **Enabled** (64-digit key) | **macOS required** to collect from iCloud; **any OS** to archive | **Longer** (multi-step) | **Requires** a local iPhone backup for saved contact names |
+
+_*Third party Linux tools for iOS backups have not been tested, but could work._
 
 > 💡 **Which should I choose?**  
 > **Local iPhone Backup (Method 1) is easier and recommended.** It creates a backup in one step on macOS or Windows (using Apple's Finder, Apple Devices, or iTunes), can be archived on any OS (macOS, Windows, or Linux), and automatically includes your iPhone Contacts. Use **Method 2 (E2E Encrypted iCloud Backup)** only if you already rely on WhatsApp's in-app E2E iCloud backup and have access to a Mac signed into your Apple Account.
@@ -20,15 +22,15 @@ The archiver reads an iPhone or iPad backup created with Finder, Apple Devices, 
 
 ### Important: Disable WhatsApp In-App E2E Encrypted Backup
 
-Before creating the local iPhone backup, **WhatsApp in-app E2E encrypted backup** must be **disabled**:
+Before creating the local iPhone backup, ensure **WhatsApp in-app E2E encrypted backup** is **disabled**:
 
 ```
 WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup → Turn Off
 ```
 
-> ⚠️ **Why this is required:** WhatsApp's in-app E2E encryption encrypts the internal SQLite database (`ChatStorage.sqlite`) with a separate client-side key before writing it to disk. This is separate from iPhone backup encryption. If enabled, the database inside the local iPhone backup cannot be read directly.
+> If E2EE is enabled, the database inside the local iPhone backup cannot be read directly, since the backup will only be stored in iCloud. It is still possible to retrieve it with a longer procedure; see _Method 2_.
 >
-> **iPhone backup encryption is fully supported** — you can safely encrypt your entire iPhone backup in Finder or the Apple Devices app and unlock it with `--ios-password`.
+> Note: **iPhone backup encryption is fully supported** — you can safely encrypt your entire iPhone backup in Finder or the Apple Devices app and unlock it with `--ios-password`.
 
 ### Step 1 — Create a Device Backup
 
@@ -89,18 +91,18 @@ wab-archiver archive \
 
 ## Method 2 — E2E Encrypted iCloud Backup
 
-If you have WhatsApp **End-to-end Encrypted Backup** enabled on your iPhone using a **64-digit encryption key**, we have to use your iCloud backup because when E2E encryption is enabled, the WhatsApp backup is no longer stored locally in your Finder, Apple Devices, or iTunes backup.
+If you have WhatsApp **End-to-end Encrypted Backup** enabled on your iPhone using a **64-digit encryption key**, we have to rely on your **iCloud backup** because in this case the WhatsApp backup is no longer stored locally and can't be extraced from a device backup.
 
 > ⚠️ **Longer, multi-step workflow:**
 > - **macOS required for collection**: iCloud Drive backup folder (`~/Library/Mobile Documents`) is only accessible through Apple's iCloud Drive on a Mac signed into the same Apple Account. Once collected, you can copy the folder to Windows or Linux to run `wab-archiver`.
-> - **Contacts require a local iPhone backup**: WhatsApp's E2E iCloud backup does **not** include your iPhone Contacts. Without a local Finder/iTunes backup (`--ios-backup`), contact names will be missing and chats will fall back to WhatsApp push names and phone numbers.
+> - **Contacts require a local iPhone backup**: WhatsApp's E2E iCloud backup does **not** include your iPhone Contacts. Without a local device backup, contact names will be missing and chats will fall back to WhatsApp push names and phone numbers. This is optional but strongly recommended.
 > - **Extra disk space needed**: `wab-archiver` temporarily stages decrypted databases and extracted media on your `--output` volume during the run, so ensure free disk space roughly equal to the uncompressed backup size is available.
 
 ### Prerequisites
 
 1. **64-character hex E2E key**: The 64-digit key generated when you enabled End-to-end Encrypted Backup in WhatsApp (`WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup`).
 2. **A Mac signed into iCloud Drive**: With enough free space on the home volume to download any unmaterialized `.icloud` backup files.
-3. **(Recommended) A local iPhone backup**: Created via Finder, Apple Devices, or iTunes (see [Method 1, Steps 1–2](#step-1--create-a-device-backup)) so `wab-archiver` can extract your iPhone Contacts for saved contact names.
+3. **A local iPhone backup (Recommended)**: Created via Finder, Apple Devices, or iTunes (see [Method 1, Steps 1–2](#step-1--create-a-device-backup)) so `wab-archiver` can extract your iPhone Contacts for saved contact names.
 
 ### Step 1 — Collect the iCloud Backup on macOS
 
