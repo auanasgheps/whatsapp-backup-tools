@@ -77,12 +77,13 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 
 #### 🗂️ Organization & Metadata Stamping
 - **Structured & Human-Readable**: Organises media into `Contacts/` and `Groups/` sorted by year and `Sent/Received`, with original WhatsApp message timestamps preserved.
-- **EXIF & Container Metadata Writing**: Optionally writes original WhatsApp message timestamps directly into image EXIF metadata and MP4/M4A video/audio headers so third-party photo managers (Google Photos, Immich, Apple Photos) index media on chronological timelines. Includes a dedicated `update-metadata` command to retroactively backfill existing archives in-place.
+- **EXIF & Video Metadata**: writes original WhatsApp message timestamps directly into image EXIF metadata and MP4/M4A video/audio headers so third-party photo managers (Google Photos, Immich, Apple Photos) index media on chronological timelines. Includes a dedicated `update-metadata` command to retroactively backfill existing archives in-place.
 - **Supported Media**: Images, Videos, Audio, Voice notes, Video messages, Animated GIFs, Documents, Stickers, and Contact cards (.vcf).
 
 #### ⚡ Ingestion & Incremental Merging
-- **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`) with full entity resolution for reactions, polls, pins, locations, and edits.
-- **Cross-Platform Extraction**: Works with both Android (no root required; USB ADB mode supported) and iOS (via local device backups), with optional restore mode to reconstruct Android media layouts.
+- **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
+- **User Friendly Extraction**: extractions procedures are automated and simplified as much as possible.
+- **Cross-Platform Support**: Works with both Android and iOS , with optional restore mode to reconstruct Android media layouts.
 - **Smart Identity Tracking**: Automatically detects contact renames, phone number migrations, and groups with identical names across runs.
 
 #### 🛡️ Safety & Preservation
@@ -117,15 +118,15 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 
 #### 🛡️ Privacy & Flexible Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
-- **Sub-Path & Reverse Proxy Hosting**: Serve under custom base URLs (e.g. `/whatsapp`) behind Nginx, Traefik, or Caddy via `--base-path`.
+- **Sub-Path & Reverse Proxy Hosting**: Serve under custom base URLs (e.g. `/whatsapp`) behind a reverse proxy via `--base-path`.
 - **External Storage Support**: Whitelisted symlinks and Windows NTFS Directory Junctions to keep heavy media folders on secondary hard drives.
 
 ### WhatsApp Backup Sweeper
 Safely reclaim storage on your Android phone by removing media that has already been verified and archived.
 
-- **4-Gate Integrity Pipeline**: Never deletes a file on your phone unless it is cataloged in `.wa_media_archiver.db`, physically present in your local archive, confirmed on the device, and passes MD5 content verification (EXIF-stamp aware).
-- **Flexible Policies & Single-Chat Safety Handshake**: Filter by age, space quota (sorted by oldest or largest), minimum file size, media type, or target a single verified chat.
-- **Built-in Protections**: Defaults to dry-run preview, requires typed confirmation before deleting, and protects starred messages, preserved/revoked media, shared cross-chat media, system folders, and active WhatsApp backups.
+- **Safety first**: Never deletes a file on your phone unless it is cataloged in `.wa_media_archiver.db`, physically present in your local archive, confirmed on the device, and passes MD5 content verification (EXIF-stamp aware).
+- **Flexible Policies & Single-Chat**: Filter by age, space quota (sorted by oldest or largest), minimum file size, media type, or target a single chat.
+- **Built-in Protections**: Defaults to dry-run preview, requires confirmation before deleting, and protects starred messages, preserved/revoked media, shared cross-chat media, system folders, and active WhatsApp backups.
 - **Precision Restore & Undo**: Push archived media back to your phone (`wab-sweeper restore`) or roll back the most recent sweep (`wab-sweeper undo --last`), restoring file permissions and original timestamps while tracking resumable state in `.wab-sweeper.db`.
 
 ---
@@ -226,7 +227,7 @@ Choose your platform for a step-by-step extraction walkthrough:
 | 🤖 Android | 🍏 iOS / iPhone |
 | :--- | :--- |
 | **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **E2E Ecnrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Ecnrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
+| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
 
 ---
 
@@ -301,7 +302,7 @@ Open your browser at `http://127.0.0.1:5000` to browse, search, and relive your 
 
 ---
 
-### Step 4: Reclaim Phone Storage (Optional, Android only)
+### Step 4: Reclaim Phone Storage (Android only)
 
 Once your archive is verified, you can free up space on your Android device via ADB without losing your media. wab-sweeper always previews in dry-run mode first:
 
@@ -335,7 +336,7 @@ The archiver is **safe to re-run** on an existing archive:
   - ADB is installed
 - **iOS/iPadOS**: 
   - **Local device backup (Recommended)**: In-app WhatsApp end-to-end encrypted backup must be **disabled**, with an iPhone/iPad backup on your computer
-  - **E2E iCloud backup**: Requires a Mac signed into iCloud to collect the backup, your 64-digit E2E key, and optionally a local device backup for saved contact names (see [docs/archiver/setup-ios.md](docs/archiver/setup-ios.md))
+  - **E2E iCloud backup**: Requires a Mac signed into iCloud to collect the backup, your 64-digit E2E key, and a local device backup for saved contact names (see [docs/archiver/setup-ios.md](docs/archiver/setup-ios.md))
 
 See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: E2E backup configuration, database extraction (Android and iOS), contacts pull, and locating your media folder.
 
@@ -345,8 +346,9 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 ### Archiver
 
-- **iOS restore mode is not supported**: Restore mode reconstructs the Android `Media/` folder layout, which has no equivalent on iOS, also because Apple locks down app storage.
+- **iOS restore mode is not supported**: Restore mode reconstructs the Android `Media/` folder layout, which is not possible on iOS because Apple locks down app storage.
 - **iOS number change tracking is best-effort**: Unlike Android, iOS backups do not record an explicit number-change table. Saved address book contacts with a single number change consolidate automatically; unsaved contacts or contacts with multiple number changes appear as separate folders.
+- **iOS E2E encrypted backup extracion**: can only be done on MacOS, using a dedicated helper, since the iCloud backup folder is only exposed there.
 
 ### Viewer
 
