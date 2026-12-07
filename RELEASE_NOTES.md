@@ -2,12 +2,14 @@
 
 Version 0.90 is another packed release for _WhatsApp Backup Tools_!
 
-The suite welcomes a new tool: **WhatsApp Sweeper** (`wab-sweeper`) which assist you to safely reclaim storage on your Android phone. 
+The suite welcomes a new tool: **WhatsApp Sweeper** (`wab-sweeper`) which assist you to safely reclaim storage on your Android phone.
 
 The Viewer now features Global & Per-Chat Statistics, a Contact Management with vCard/CSV import, Communities & Group Hierarchies, and Multi-Language Support. 
 Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the official Docker Images and Compose template.
 
 We now have reached feature parity with WhatsApp Web (where possible)!
+
+E2E encrypted backups on iOS are now supported, albeit the extraction procedure requires more steps than regular backups.
 
 ---
 
@@ -34,6 +36,9 @@ We now have reached feature parity with WhatsApp Web (where possible)!
 > 🐳 **Official Docker Images & Backup Monitoring**:
 > Run the Viewer or Archiver in Docker with zero-config environment variables (`WAB_MODE`, `WAB_ARCHIVE_DIR`, `WAB_PORT`, `WAB_CONFIG`), a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
 
+> 🔐 **iOS End-to-End Encrypted iCloud Backups**:
+> Extract and archive WhatsApp data directly from End-to-End Encrypted iCloud backups using your 64-character encryption key, assisted by an interactive macOS helper that downloads and verifies your backup files.
+
 ---
 
 ### 📁 WhatsApp Archiver
@@ -44,6 +49,8 @@ We now have reached feature parity with WhatsApp Web (where possible)!
 - **Docker Image & Environment Configuration**: Official Docker images are now published on every release, supporting `WAB_MODE`, `WAB_CONFIG`, `WAB_ARCHIVE_DIR`, and `WAB_PORT` environment variables along with `docker-compose.yml`, `env.example`, and Ofelia sidecar scheduling examples.
 - **Enhanced Deleted Message Preservation**: Preserves even more context when messages are deleted or revoked—including forwarded and frequently forwarded labels, broadcast indicators, grouped photo albums, quoted reply thumbnails, view-once status (opened/unopened), pinned status, and disappearing chat timers.
 - **Android Pinned Chat Settings Sync**: Automatically pulls and decrypts your Android chat settings backup when available so pinned chats appear accurately in the viewer.
+- **iOS End-to-End Encrypted iCloud Backup Support**: Decrypt and archive WhatsApp chats and media directly from End-to-End Encrypted iCloud backups, complete with an interactive macOS collection helper to download, verify, and export your iCloud backup files.
+- **iOS System Address Book Contact Matching**: Automatically extracts your iPhone's system Address Book from iTunes/Finder backups so saved contact names appear accurately even when WhatsApp's own contact list is incomplete.
 
 #### ⚡ Improvements
 - **Clearer Restore Command Descriptions**: Updated CLI help and guides to clearly distinguish offline archive reconstruction (`wab-archiver restore`) from restoring media back to a connected Android phone (`wab-sweeper restore`).
@@ -72,16 +79,19 @@ We now have reached feature parity with WhatsApp Web (where possible)!
 - **Chat Info Drawer, Contact Bio & Groups in Common**: Expanded the Chat Info panel with group role pills (`Creator & Admin`, `Creator`, `Group Admin`), inline participant search, one-click copying for phone numbers and message text, and a **Groups in Common** list with instant navigation. For iPhone backups, Contact Info also shows the contact's "About" bio and business details.
 - **Communities & Group Hierarchies**: Browse WhatsApp Communities in a dedicated **Communities** filter tab with an expandable tree nesting Announcement groups, joined sub-groups, and unjoined sub-groups, plus a clickable Community header and sibling group list in Chat Info.
 - **Contact Management & vCard/CSV Import**: Browse all saved and unsaved contacts (with push name hints for iOS), click any contact with an active 1-to-1 chat to open it immediately, rename contacts or group multi-number contacts with automatic media folder renaming, and import `.vcf` (vCard) or `.csv` address books with conflict preview.
+- **Customizable Chat Backgrounds**: Personalize your conversation view in Settings with 5 dual-theme WhatsApp-style background presets (`Tinted`, `Doodles`, `Geometric`, `Botanical`, and `Solid`).
 - **Docker Container Hosting**: Run the viewer in Docker with out-of-the-box defaults (`WAB_MODE=viewer`, `WAB_PORT`, `WAB_ARCHIVE_DIR`) and the included `docker-compose.yml` and `env.example` templates.
 - **Forwarded & Frequently Forwarded Tags**: Messages forwarded from other conversations now show an authentic "Forwarded" or "Forwarded many times" indicator above the message content.
-- **Global & Per-Chat Statistics Dashboards**: View detailed analytics across your entire archive or individual conversations—including message, media, and call totals, archived vs. expected media space, 7×24 activity heatmaps, interactive time-series charts with range presets (`6M`, `1Y`, `2Y`, `5Y`, `All`) and grouping (`Auto`, `Months`, `Quarters`, `Years`), conversation streaks, conversation starters, voice note and call duration breakdowns (with averages and medians), top active group members with time-window filters (`All`, `12M`, `3M`, `1M`), largest groups (with an option to include or exclude Communities), storage saved by duplicate linking, and an accessible color palette option in Settings—with click-through links to jump straight to chats or messages.
+- **Global & Per-Chat Statistics Dashboards**: View detailed analytics across your entire archive or individual conversations—including message, media, and call totals, archived vs. expected media space, an interactive **Media Share by Conversation** donut chart (by size or file count), 7×24 activity heatmaps, interactive time-series charts with instant hover tooltips, range presets (`6M`, `1Y`, `2Y`, `5Y`, `All`), and grouping (`Auto`, `Months`, `Quarters`, `Years`), conversation streaks, conversation starters, voice note and call duration breakdowns (with averages and medians), top active group members with time-window filters (`All`, `12M`, `3M`, `1M`), largest groups (with an option to include or exclude Communities), storage saved by duplicate linking, and an accessible color palette selector in Settings—with click-through links to jump straight to chats or messages.
 - **Group `@all` Mention Highlighting & Search**: `@all` mentions in group chats are highlighted, bolded, and localized in your selected language (`@all`, `@alle`, `@tous`, `@tutti`, `@todos`), and can be searched directly in the search bar.
 - **Multi-Language Interface (`en`, `de`, `fr`, `it`, `es`)**: Full viewer localization in English, German, French, Italian, and Spanish using official WhatsApp terminology, with automatic browser language detection and a manual language selector in Settings.
 - **Pinned Chats, Unread Badges, Disappearing Clocks & Business Pills**: Chat lists now display pinned chat icons, an **Unread** filter pill with unread message counts, disappearing message clock badges on avatars, and a **Business** badge in the chat header and Chat Info panel.
 
 #### ⚡ Improvements
 - **Faster Chat Scrolling & Background Search Indexing**: Improved message rendering and scroll handling so loaded photos and videos stay smooth without flickering while scrolling. Background full-text search indexing now runs in a prioritized queue so switching chats stays responsive.
+- **Faster Global Statistics & Responsive Layout**: Accelerated Global Statistics loading on large archives and improved header wrapping and tooltip placement on narrower windows and mobile screens.
 - **Instant Contact Chat Opening**: Removed redundant background lookups when opening 1-to-1 chats by loading business details directly with the chat list.
+- **Interactive Chart Tooltips & Settings Layout**: Added instant, theme-aware hover and keyboard tooltips to activity charts (with 1:1 vs. group breakdowns), helpful info tooltips across Statistics cards, and a cleaner 2-column Settings modal with a dropdown statistics palette preview.
 
 #### 🐛 Bug Fixes
 - **Avatar Initials Cleanup**: Stripped punctuation and decorative symbols when generating chat avatar initials, falling back cleanly for emoji-only or punctuation-only names.
@@ -89,6 +99,7 @@ We now have reached feature parity with WhatsApp Web (where possible)!
 - **First-Frame Video Previews in Chat View**: Videos and circular video notes in the chat timeline now reliably show their first-frame preview before playback.
 - **Group Active Member Accuracy**: Excluded former group members from active participation totals so group participation percentages remain accurate.
 - **Group Read Receipt Deduplication**: Fixed duplicate participant entries in group message read and delivery receipts across both Android and iOS backups.
+- **Statistics Accuracy & Local Time Alignment**: Fixed Global Statistics to consistently respect the "Include archived chats" toggle, aligned activity heatmaps and timelines to your local timezone, fixed average words-per-message calculations, and resolved duplicate 1:1 contact entries in top chat rankings.
 - **iOS Pinned Chat Detection**: Fixed detection of pinned chats in iPhone backups that use WhatsApp's far-future timestamp sentinel.
 
 ---
