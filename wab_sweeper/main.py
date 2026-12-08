@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
 from shared import adb
@@ -18,6 +19,18 @@ from .executor import (
     write_dry_run_skipped_report,
 )
 from .planner import SweepPlan, list_archive_chats, plan_restore, plan_sweep
+
+
+def _get_version() -> str:
+    try:
+        from importlib.metadata import version as _pkg_version
+
+        return _pkg_version("whatsapp-backup-tools")
+    except Exception:
+        import tomllib
+
+        root = Path(__file__).resolve().parents[1]
+        return tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -230,6 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wab-sweeper",
         description="Android WhatsApp Media Management & Precision Restitution CLI",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"WhatsApp Backup Tools - Sweeper v{_get_version()}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
