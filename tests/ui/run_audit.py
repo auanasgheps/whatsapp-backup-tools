@@ -236,7 +236,7 @@ def main() -> None:
         print(f"Data directory {data_path} does not exist. Generating demo data...")
         from Extras.generate_demo_output import configure_logger, generate_demo
 
-        generate_demo(data_path, configure_logger("audit_demo"))
+        generate_demo(data_path, configure_logger("audit_demo"), True)
 
     exit_code = run_audit(data_path, args.sweep, args.chat_id, args.scroll_steps)
     sys.exit(exit_code)

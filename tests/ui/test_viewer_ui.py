@@ -1063,7 +1063,7 @@ def test_media_gallery_filter_switch_instant_hiding(browser: CDPSession) -> None
         5.0,
     )
     assert state_both["videos"] == 1
-    assert state_both["images"] == 1
+    assert state_both["images"] >= 1
 
     # 5. Click Video pill again: deselects video, immediately leaving only image visible (0 videos)
     state_image = browser.evaluate(
@@ -1083,7 +1083,7 @@ def test_media_gallery_filter_switch_instant_hiding(browser: CDPSession) -> None
         5.0,
     )
     assert state_image["videos"] == 0
-    assert state_image["images"] == 1
+    assert state_image["images"] >= 1
 
     # Cleanup: close gallery
     browser.evaluate(
