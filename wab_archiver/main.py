@@ -1888,7 +1888,7 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # -----------------------------------------------------------------------------
 # Source: Android (Local Files & Folders)
 # -----------------------------------------------------------------------------
-# msgstore = "msgstore.db"              # Path to msgstore.db or msgstore.db.crypt15
+# msgstore = "msgstore.db"              # Path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
 # e2e_key  = ""                         # 64-char hex key for encrypted .crypt15 backups
 # contacts = ""                         # Path to contacts CSV or exported wa_contacts
 
@@ -2122,9 +2122,10 @@ def parse_args() -> argparse.Namespace:
     )
     archive_p.add_argument(
         "--msgstore",
-        default="msgstore.db",
+        default=None,
         metavar="PATH",
-        help="Path to msgstore.db[.crypt15] or ChatStorage.sqlite (default: current folder).",
+        help="Path to msgstore.db[.crypt15], ChatStorage.sqlite, or a folder containing it "
+        "(auto-detected from --wa-root if omitted).",
     )
     archive_p.add_argument(
         "--e2e-key",
@@ -2715,6 +2716,53 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             args._staged_increments = []
 
 
+_ROTATED_MSGSTORE_RE = re.compile(r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$")
+
+
+def _discover_msgstore_in_dir(search_dir: str) -> str | None:
+    """Locate a base msgstore.db[.crypt15/.crypt14] or ChatStorage.sqlite inside search_dir."""
+    if not os.path.isdir(search_dir):
+        return None
+
+    for candidate in ("msgstore.db.crypt15", "msgstore.db.crypt14", "msgstore.db"):
+        candidate_path = os.path.join(search_dir, candidate)
+        if os.path.isfile(candidate_path):
+            return candidate_path
+
+    rotated: list[tuple[str, int, str]] = []
+    try:
+        entries = os.listdir(search_dir)
+    except OSError:
+        entries = []
+    for entry in entries:
+        match = _ROTATED_MSGSTORE_RE.match(entry)
+        if match:
+            entry_path = os.path.join(search_dir, entry)
+            if os.path.isfile(entry_path):
+                rotated.append((match.group(1), int(match.group(2) or 0), entry_path))
+    if rotated:
+        rotated.sort(key=lambda item: (item[0], item[1]))
+        return rotated[-1][2]
+
+    chat_storage_path = os.path.join(search_dir, "ChatStorage.sqlite")
+    if os.path.isfile(chat_storage_path):
+        return chat_storage_path
+
+    return None
+
+
+def _discover_msgstore_in_wa_roots(wa_roots: list[str]) -> str | None:
+    """Search candidate --wa-root directories in order for a base msgstore database."""
+    for root in wa_roots:
+        found = _discover_msgstore_in_dir(os.path.join(root, "Databases"))
+        if found:
+            return found
+        found = _discover_msgstore_in_dir(root)
+        if found:
+            return found
+    return None
+
+
 def _discover_chat_settings_source(args: argparse.Namespace) -> str | None:
     """Locate chatsettingsbackup.db(.crypt15/.crypt14) from ADB staging or local backup folders."""
     staged = getattr(args, "_staged_chat_settings", None)
@@ -3171,8 +3219,42 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
     if args.contacts:
         contacts = android_handler.load_contacts(args.contacts, logger)
 
-    # --- Decrypt if needed ---
+    # --- Resolve msgstore & decrypt if needed ---
     if not getattr(args, "from_adb", False):
+        explicit_msgstore = getattr(args, "msgstore", None)
+        if explicit_msgstore:
+            if os.path.isdir(explicit_msgstore):
+                resolved = _discover_msgstore_in_dir(
+                    os.path.join(explicit_msgstore, "Databases")
+                ) or _discover_msgstore_in_dir(explicit_msgstore)
+                if not resolved:
+                    logger.error(
+                        f"No msgstore database found in folder: {explicit_msgstore}\n"
+                        "  Expected msgstore.db[.crypt15/.crypt14] or ChatStorage.sqlite "
+                        "(directly or inside Databases/)."
+                    )
+                    raise SystemExit(1)
+                args.msgstore = resolved
+                logger.info(f"Auto-detected database in --msgstore folder: {resolved}")
+        else:
+            detected = _discover_msgstore_in_wa_roots(getattr(args, "wa_roots", None) or [])
+            if detected:
+                args.msgstore = detected
+                logger.info(f"Auto-detected database in --wa-root: {detected}")
+            elif os.path.isfile("msgstore.db"):
+                args.msgstore = "msgstore.db"
+                logger.info("Using database in current directory: msgstore.db")
+            else:
+                roots_display = ", ".join(getattr(args, "wa_roots", None) or [])
+                logger.error(
+                    f"No --msgstore database specified and none found in --wa-root ({roots_display}) "
+                    "or current directory.\n"
+                    "  Looked for msgstore.db[.crypt15/.crypt14] in <wa_root>/Databases/ and <wa_root>/, "
+                    "or ChatStorage.sqlite in <wa_root>/.\n"
+                    "  Specify --msgstore <file-or-folder> (or set msgstore in config.toml), "
+                    "or use --from-adb to pull from a connected device."
+                )
+                raise SystemExit(1)
         _decrypt_msgstore_if_needed(args, logger)
         _sync_chat_settings_db(args, logger)
 
