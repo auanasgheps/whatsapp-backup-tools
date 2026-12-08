@@ -81,7 +81,9 @@ class TestAndroidMentionHydration:
         conn.close()
 
         assert "mentions" in extracted_rows[0]
-        mentions_dict = json.loads(extracted_rows[0]["mentions"])
+        raw_mentions = extracted_rows[0]["mentions"]
+        assert isinstance(raw_mentions, str)
+        mentions_dict = json.loads(raw_mentions)
 
         # JID 1 (self) resolves to "You"
         assert mentions_dict["me"]["name"] == "You"
@@ -330,7 +332,9 @@ class TestIOSMentionHydration:
         conn.close()
 
         assert "mentions" in extracted_rows[0]
-        mentions = json.loads(extracted_rows[0]["mentions"])
+        raw_mentions = extracted_rows[0]["mentions"]
+        assert isinstance(raw_mentions, str)
+        mentions = json.loads(raw_mentions)
 
         assert mentions["5550001"]["name"] == "Alice Push"
         assert mentions["5550002"]["name"] == "Bob Partner"
@@ -427,7 +431,9 @@ class TestHydrateAndroidLinkPreviews:
         conn.close()
 
         # Row 10
-        meta10 = json.loads(extracted[0]["service_metadata"])
+        raw_meta10 = extracted[0]["service_metadata"]
+        assert isinstance(raw_meta10, str)
+        meta10 = json.loads(raw_meta10)
         assert meta10["link_preview"]["title"] == "Title 1"
         assert meta10["link_preview"]["url"] == "https://example.com"
         assert "thumbnail_b64" in meta10["link_preview"]

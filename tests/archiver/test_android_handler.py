@@ -266,7 +266,7 @@ class TestLoadAndroidContacts:
         assert result == {}
 
     def test_none_path_returns_empty(self, logger):
-        result = android_handler.load_contacts(None, logger)
+        result = android_handler.load_contacts(None, logger)  # ty: ignore[invalid-argument-type]
         assert result == {}
 
     def test_empty_contacts_emits_warning(self, tmp_path, caplog):

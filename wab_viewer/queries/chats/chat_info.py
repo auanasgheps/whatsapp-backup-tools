@@ -667,7 +667,7 @@ def get_chat_info(ctx: Any, chat_id: str, chat_type: str) -> dict[str, Any]:
             received = p_stat["received"] or 0
             first_ts = first_ts or p_stat["first_ts"]
             last_ts = last_ts or p_stat["last_ts"]
-            if not meta["display_name"]:
+            if not meta["display_name"]:  # ty: ignore[redundant-condition]
                 arch = ctx.get_archive()
                 if chat_type == "group":
                     g_row = arch.execute(
@@ -701,7 +701,7 @@ def get_chat_info(ctx: Any, chat_id: str, chat_type: str) -> dict[str, Any]:
             if pc_row:
                 if not meta["display_name"] and pc_row["subject"]:
                     meta["display_name"] = pc_row["subject"]
-                if not meta["description"] and pc_row["description"]:
+                if not meta["description"] and pc_row["description"]:  # ty: ignore[redundant-condition]
                     meta["description"] = pc_row["description"]
                 if meta["created_ts"] is None and pc_row["created_ts"]:
                     meta["created_ts"] = pc_row["created_ts"]

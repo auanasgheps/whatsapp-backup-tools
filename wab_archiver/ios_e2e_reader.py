@@ -274,7 +274,7 @@ def decompress_pbze(data: bytes, source_name: str) -> bytes:
         if stored_len == raw_len:
             out.extend(block)
         else:
-            decompressed = lzfse.decompress(block)
+            decompressed = lzfse.decompress(block)  # ty: ignore[missing-attribute]
             if len(decompressed) != raw_len:
                 raise E2EBackupError(
                     f"pbze decompressed block length mismatch in '{source_name}': "

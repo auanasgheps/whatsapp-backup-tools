@@ -65,7 +65,7 @@ class TestBuildContactFolderName:
 
     def test_unknown_contact_uses_unknown_prefix(self):
         # display_name is None
-        result = wa.build_contact_folder_name(None, "391234567890")
+        result = wa.build_contact_folder_name(None, "391234567890")  # ty: ignore[invalid-argument-type]
         assert result == "Unknown (00391234567890)"
 
     def test_display_name_equals_number_treated_as_unknown(self):

@@ -283,7 +283,7 @@ def test_check_preserved_db_health_quick_check_failure() -> None:
     import pytest
 
     with pytest.raises(sqlite3.DatabaseError, match="quick_check failed"):
-        preservation.check_preserved_db_health(_BadConn(), _TEST_LOGGER)  # type: ignore[arg-type]
+        preservation.check_preserved_db_health(_BadConn(), _TEST_LOGGER)  # ty: ignore[invalid-argument-type]
 
 
 def test_v1_migration_adds_missing_participant_name(tmp_path: Path) -> None:

@@ -802,7 +802,7 @@ def test_decrypt_msgstore_preservation_lifecycle_and_rollback(tmp_path: Path, mo
     from wa_crypt_tools.lib.props import Props
 
     key_hex = "22" * 32
-    key = KeyFactory.new(key_hex)
+    key = KeyFactory.new(key_hex)  # ty: ignore[invalid-argument-type]
     db15 = Database15(key=key)
 
     # 1. Prepare original msgstore.db on disk

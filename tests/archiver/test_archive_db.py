@@ -334,29 +334,29 @@ class TestSyncGroupNames:
 class TestResolveGroupFolder:
     def test_new_group_assigned_sanitized_name(self):
         index = {}
-        folder = arc.resolve_group_folder("42", "Family Chat", index)
+        folder = arc.resolve_group_folder("42", "Family Chat", index)  # ty: ignore[invalid-argument-type]
         assert folder == "Family Chat"
         assert index["42"]["folder"] == "Family Chat"
 
     def test_existing_group_returns_stable_name(self):
         # Even if subject has changed, the stable folder from the index is returned.
         index = {"42": {"folder": "OldName", "subject": "OldName"}}
-        folder = arc.resolve_group_folder("42", "NewName", index)
+        folder = arc.resolve_group_folder("42", "NewName", index)  # ty: ignore[invalid-argument-type]
         assert folder == "OldName"
 
     def test_none_subject_gets_unknown_fallback(self):
         index = {}
-        folder = arc.resolve_group_folder("99", None, index)
+        folder = arc.resolve_group_folder("99", None, index)  # ty: ignore[invalid-argument-type]
         assert "Unknown Group" in folder
         assert "99" in folder
 
     def test_name_collision_with_existing_group_disambiguated(self):
         index = {"10": {"folder": "Friends", "subject": "Friends"}}
-        folder = arc.resolve_group_folder("20", "Friends", index)
+        folder = arc.resolve_group_folder("20", "Friends", index)  # ty: ignore[invalid-argument-type]
         assert folder == "Friends (2)"
 
     def test_special_chars_in_subject_sanitized(self):
         index = {}
-        folder = arc.resolve_group_folder("1", "Chat: Family/Work", index)
+        folder = arc.resolve_group_folder("1", "Chat: Family/Work", index)  # ty: ignore[invalid-argument-type]
         assert "/" not in folder
         assert ":" not in folder

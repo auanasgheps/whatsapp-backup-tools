@@ -25,6 +25,7 @@ import tomllib
 import zlib
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 from shared import db, hashing, metadata_writer
 
@@ -398,6 +399,8 @@ def _determine_duplicate_group_media_type(grp_rows: list) -> str:
 class DuplicateReportSummary(tuple):
     """2-tuple (group_count, file_count) with section breakdown metadata."""
 
+    sections: list
+
     def __new__(cls, group_count: int, file_count: int, sections: list):
         obj = super().__new__(cls, (group_count, file_count))
         obj.sections = sections
@@ -662,6 +665,8 @@ def _route_contact(
 
 class CopyResult(tuple):
     """3-tuple preserving (copied, skipped, warnings) contract with extra is_hardlink attribute."""
+
+    is_hardlink: int
 
     def __new__(cls, copied: int, skipped: int, warnings: int, is_hardlink: int):
         instance = super().__new__(cls, (copied, skipped, warnings))
@@ -1375,7 +1380,7 @@ def process_ios_link_thumbnails(
                 else:
                     skipped += 1
 
-                if archive_conn is not None:
+                if arch_cursor is not None:
                     rel_path = os.path.relpath(dest_thumb, output_root).replace(os.sep, "/")
                     file_size = os.path.getsize(dest_thumb)
                     keys = {
@@ -2508,13 +2513,13 @@ def decrypt_msgstore(
         )
         raise SystemExit(1)
 
-    key = KeyFactory.new(e2e_key)
+    key = KeyFactory.new(e2e_key)  # ty: ignore[invalid-argument-type]
     if key is None and os.path.isfile(e2e_key):
         try:
             with open(e2e_key, encoding="utf-8") as f:
                 hex_candidate = f.read().strip()
             if len(hex_candidate) == 64:
-                key = KeyFactory.new(hex_candidate)
+                key = KeyFactory.new(hex_candidate)  # ty: ignore[invalid-argument-type]
         except OSError:
             pass
 
@@ -3096,7 +3101,7 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                     return root
             return roots[0] if roots else ""
 
-        media_resolver = _multi_root_resolver
+        media_resolver: Any = _multi_root_resolver
         media_resolver.conflict_rows = _conflict_rows
         media_resolver.root_hits = _root_hits
         media_resolver.zero_byte_count = _zero_byte_count
@@ -3682,9 +3687,10 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 def main():
     if sys.platform == "win32":
         for stream in (sys.stdout, sys.stderr):
-            if hasattr(stream, "reconfigure"):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if callable(reconfigure):
                 with contextlib.suppress(Exception):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
+                    reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
     os.makedirs(args.output, exist_ok=True)
     log_path = args.log or os.path.join(args.output, "wab-archiver.log")

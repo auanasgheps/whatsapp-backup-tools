@@ -1055,7 +1055,7 @@ class TestChatInfo:
     def test_protobuf_extract_ios_group_description_edge_cases(self):
         from wab_viewer.protobuf import _extract_ios_group_description
 
-        assert _extract_ios_group_description(None) is None
+        assert _extract_ios_group_description(None) is None  # ty: ignore[invalid-argument-type]
         assert _extract_ios_group_description("") is None
         assert _extract_ios_group_description("not-base64!#$@") is None
         assert _extract_ios_group_description("+") is None

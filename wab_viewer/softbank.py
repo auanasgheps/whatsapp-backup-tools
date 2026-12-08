@@ -516,7 +516,7 @@ def convert_obj(obj):
     return obj
 
 
-class SoftbankEmojiJSONProvider(DefaultJSONProvider):
+class SoftbankEmojiJSONProvider(DefaultJSONProvider):  # ty: ignore[unsupported-base]
     """Flask JSON provider: every API response with SoftBank emoji converted to Unicode."""
 
     def dumps(self, obj, **kwargs):

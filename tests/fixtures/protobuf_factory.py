@@ -28,13 +28,17 @@ def build_field(field_num: int, wire_type: int, payload: bytes | int) -> bytes:
     tag = (field_num << 3) | wire_type
     tag_bytes = encode_varint(tag)
     if wire_type == 0:
-        return tag_bytes + encode_varint(payload)  # type: ignore[arg-type]
+        assert isinstance(payload, int)
+        return tag_bytes + encode_varint(payload)
     elif wire_type == 1:
-        return tag_bytes + payload  # type: ignore[operator]
+        assert isinstance(payload, bytes)
+        return tag_bytes + payload
     elif wire_type == 2:
-        return tag_bytes + encode_varint(len(payload)) + payload  # type: ignore[arg-type,operator]
+        assert isinstance(payload, bytes)
+        return tag_bytes + encode_varint(len(payload)) + payload
     elif wire_type == 5:
-        return tag_bytes + payload  # type: ignore[operator]
+        assert isinstance(payload, bytes)
+        return tag_bytes + payload
     raise ValueError(f"Unsupported wire type {wire_type}")
 
 

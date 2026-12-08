@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from tests.conftest import make_archive_db, make_ios_db
 from wab_archiver.increment_merger import apply_messages_bin, extract_context_info
@@ -149,7 +150,7 @@ def test_ios_mentions_hydration_and_chat_linking(tmp_path: Path) -> None:
         + _pb_str(15, "9999999999@lid")
     )
     meta_tag8 = _pb_str(8, "1111111111@lid") + _pb_str(8, "2222222222@lid")
-    rows = [
+    rows: list[dict[str, Any]] = [
         {
             "msg_id": 1,
             "text_body": "Hi @1111111111 @2222222222 @9999999999?",
@@ -260,7 +261,9 @@ def test_android_mentions_hydration_masked_lid_and_self(tmp_path: Path) -> None:
     conn.commit()
 
     make_archive_db(arch_path).close()
-    rows = [{"msg_id": 100, "text_body": "Are you there @1111111111 @2222222222 @3333333333?"}]
+    rows: list[dict[str, Any]] = [
+        {"msg_id": 100, "text_body": "Are you there @1111111111 @2222222222 @3333333333?"}
+    ]
     _hydrate_mentions(rows, "android", conn, None)
     conn.close()
 
@@ -495,7 +498,7 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
     pconn.commit()
     pconn.close()
 
-    migrated_p = open_preservation_db(pres_dir)
+    migrated_p = open_preservation_db(str(pres_dir))
     assert migrated_p.execute("PRAGMA user_version").fetchone()[0] == 4
     p_cols = {r[1] for r in migrated_p.execute("PRAGMA table_info(preserved_messages)").fetchall()}
     assert "mentions" in p_cols
@@ -548,7 +551,7 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
         CREATE TEMP TABLE _contacts_resolved (clean_number TEXT PRIMARY KEY, display_name TEXT, folder TEXT);
         INSERT INTO _contacts_resolved VALUES ('5550001001', 'Alice Smith', 'Alice');
     """)
-    legacy_rows = [
+    legacy_rows: list[dict[str, Any]] = [
         {
             "msg_id": -1,
             "is_preserved": 1,
@@ -558,8 +561,10 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
     ]
     _hydrate_mentions(legacy_rows, "android", wa_conn, None)
     wa_conn.close()
-    assert list(legacy_rows[0]["mentions"].keys()) == ["1111111111"]
-    assert legacy_rows[0]["mentions"]["1111111111"]["name"] == "Alice Smith"
+    legacy_mentions = legacy_rows[0]["mentions"]
+    assert isinstance(legacy_mentions, dict)
+    assert list(legacy_mentions.keys()) == ["1111111111"]
+    assert legacy_mentions["1111111111"]["name"] == "Alice Smith"
 
     # Also verify Android & iOS preservation helpers populate row["mentions"]
     a_conn = sqlite3.connect(":memory:")
@@ -569,7 +574,7 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
         INSERT INTO jid VALUES (1, '5550001001', 's.whatsapp.net', '5550001001@s.whatsapp.net');
         INSERT INTO message_mentions VALUES (7, 1);
     """)
-    a_rows = [{"msg_id": 7, "text_body": "Hey @5550001001"}]
+    a_rows: list[dict[str, Any]] = [{"msg_id": 7, "text_body": "Hey @5550001001"}]
     hydrate_android_mentions_for_preservation(a_conn, a_rows, "", {"5550001001": "Alice Smith"})
     a_conn.close()
     assert json.loads(a_rows[0]["mentions"])["5550001001"]["name"] == "Alice Smith"
@@ -604,7 +609,7 @@ def test_preservation_v3_migration_and_legacy_conservative_lookup(tmp_path: Path
         (_pb_str(8, "5550001001@s.whatsapp.net"),),
     )
     i_conn.execute("INSERT INTO old_db.ZWAMESSAGE VALUES (10, 2)")
-    i_rows = [
+    i_rows: list[dict[str, Any]] = [
         {"msg_id": 9, "text_body": "Hey @5550001001"},
         {"msg_id": 10, "text_body": "Tag 8 hey @5550001001"},
     ]

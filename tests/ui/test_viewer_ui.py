@@ -380,7 +380,9 @@ def _phone_step(browser: CDPSession, action: str, until: str, timeout: float) ->
     )
     assert done is True, f"timed out waiting for: {until}"
     time.sleep(0.3)  # wait for slide transition (0.22s) and layout to settle
-    return browser.evaluate(_PHONE_STATE_JS, 5.0)
+    res = browser.evaluate(_PHONE_STATE_JS, 5.0)
+    assert isinstance(res, dict)
+    return res
 
 
 def _set_viewport(browser: CDPSession, msg_id: int, width: int | None) -> None:

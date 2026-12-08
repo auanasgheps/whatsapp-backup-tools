@@ -678,9 +678,10 @@ def _fetch_android_chat_extras(
                     ).fetchall()
                     for ar in arch_desc_rows:
                         cid_str = str(ar["chat_row_id"])
-                        cid_val = int(cid_str) if cid_str.isdigit() else cid_str
-                        if ar["description"] and not android_group_desc.get(cid_val):
-                            android_group_desc[cid_val] = ar["description"].strip()
+                        if cid_str.isdigit():
+                            cid_val = int(cid_str)
+                            if ar["description"] and not android_group_desc.get(cid_val):
+                                android_group_desc[cid_val] = ar["description"].strip()
                 except sqlite3.OperationalError:
                     pass
 

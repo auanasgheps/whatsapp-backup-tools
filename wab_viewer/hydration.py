@@ -7,7 +7,9 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .protobuf import (
     _extract_ios_link_description,
@@ -1500,17 +1502,21 @@ def _hydrate_mentions(
     if source_type == "android":
         if ctx is not None and ctx.android_contact_chats_cache is not None:
             token_to_chat, jid_to_chat = ctx.android_contact_chats_cache
-        else:
+        elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_android_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
                 ctx.android_contact_chats_cache = (token_to_chat, jid_to_chat)
+        else:
+            token_to_chat, jid_to_chat = {}, {}
     else:
         if ctx is not None and ctx.ios_contact_chats_cache is not None:
             token_to_chat, jid_to_chat = ctx.ios_contact_chats_cache
-        else:
+        elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_ios_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
                 ctx.ios_contact_chats_cache = (token_to_chat, jid_to_chat)
+        else:
+            token_to_chat, jid_to_chat = {}, {}
 
     live_android_ids: list[int] = []
     ios_raw_jids_by_idx: dict[int, list[str]] = {}
@@ -1528,9 +1534,10 @@ def _hydrate_mentions(
                     row["mentions"] = None
             except ValueError:
                 row["mentions"] = None
-        if isinstance(row.get("mentions"), dict):
+        mentions_dict = row.get("mentions")
+        if isinstance(mentions_dict, dict):
             # Refresh chat_id against current chats
-            for tok, info in row["mentions"].items():
+            for tok, info in mentions_dict.items():
                 if not isinstance(info, dict):
                     continue
                 if info.get("is_self"):
@@ -1571,8 +1578,10 @@ def _hydrate_mentions(
                             all_ios_jids.add(canon)
 
     if source_type == "android":
-        per_msg, legacy_resolved = _resolve_android_mention_tokens(
-            wa_conn, live_android_ids, legacy_tokens, token_to_chat
+        per_msg, legacy_resolved = (
+            _resolve_android_mention_tokens(wa_conn, live_android_ids, legacy_tokens, token_to_chat)
+            if wa_conn is not None
+            else ({}, {})
         )
         for row in rows:
             if isinstance(row.get("mentions"), dict):
@@ -1599,8 +1608,12 @@ def _hydrate_mentions(
                 else:
                     row.pop("mentions", None)
     else:
-        jid_resolved, legacy_resolved = _resolve_ios_mention_jids(
-            wa_conn, all_ios_jids, legacy_tokens, token_to_chat, jid_to_chat
+        jid_resolved, legacy_resolved = (
+            _resolve_ios_mention_jids(
+                wa_conn, all_ios_jids, legacy_tokens, token_to_chat, jid_to_chat
+            )
+            if wa_conn is not None
+            else ({}, {})
         )
         for idx, row in enumerate(rows):
             if isinstance(row.get("mentions"), dict):
@@ -1827,7 +1840,7 @@ def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: l
             return
         cur_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
         keys = rows[0].keys()
-        col_specs: list[tuple[str, object]] = [
+        col_specs: list[tuple[str, Callable[[dict[str, Any]], Any]]] = [
             ("chat_id", lambda r: r["chat_id"]),
             ("chat_type", lambda r: r["chat_type"]),
             ("msg_id", lambda r: r["msg_id"]),

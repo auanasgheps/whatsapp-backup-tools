@@ -445,8 +445,11 @@ def pull_media(
             raise
         except Exception as e:
             stderr = ""
-            if hasattr(e, "stderr") and e.stderr:
-                stderr = e.stderr.decode(errors="replace")
+            raw_stderr = getattr(e, "stderr", None)
+            if isinstance(raw_stderr, bytes):
+                stderr = raw_stderr.decode(errors="replace")
+            elif isinstance(raw_stderr, str):
+                stderr = raw_stderr
             reason = _classify_adb_error(stderr)
             if (
                 "device not found" in stderr

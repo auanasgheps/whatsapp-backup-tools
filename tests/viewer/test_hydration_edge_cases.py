@@ -104,7 +104,7 @@ class TestNormalizationAndJidResolution:
         assert hydration._is_masked_lid_name("Charlie") is False
 
     def test_media_type_from_path(self) -> None:
-        assert hydration._media_type_from_path(None) == "text"
+        assert hydration._media_type_from_path(None) == "text"  # ty: ignore[invalid-argument-type]
         assert hydration._media_type_from_path("card.vcf") == "vcard"
         assert hydration._media_type_from_path("sticker.webp") == "sticker"
         assert hydration._media_type_from_path("stk-123.was") == "sticker"
@@ -393,8 +393,11 @@ class TestServiceRowsHydration:
             has_jid_server=False,
             has_jid_raw_string=False,
         )
-        assert rows[0]["service_metadata"]["setting_duration"] == "86400"
-        assert rows[1]["service_metadata"]["verified_biz_name"] == "Acme Corp"
+        sm0 = rows[0]["service_metadata"]
+        sm1 = rows[1]["service_metadata"]
+        assert isinstance(sm0, dict) and isinstance(sm1, dict)
+        assert sm0["setting_duration"] == "86400"
+        assert sm1["verified_biz_name"] == "Acme Corp"
         assert rows[2]["media_type"] == "deleted"
         assert rows[2]["text_body"] == "You deleted this message"
         conn.close()
@@ -661,8 +664,10 @@ class TestMentionsEngineEdgeCases:
         hydration._hydrate_mentions(rows, "android", conn, None)
 
         assert rows[0].get("mentions") is None
-        assert "15550007777" in rows[1]["mentions"]
-        assert rows[1]["mentions"]["15550007777"]["name"] == "+15550007777"
+        mentions = rows[1]["mentions"]
+        assert isinstance(mentions, dict)
+        assert "15550007777" in mentions
+        assert mentions["15550007777"]["name"] == "+15550007777"
         conn.close()
 
 
@@ -995,7 +1000,7 @@ class TestComprehensiveEdgeCoverage:
 
     def test_resolve_ios_mention_jids_additional_paths(self) -> None:
         # wa_conn is None guard
-        assert hydration._resolve_ios_mention_jids(None, set(), set(), {}, {}) == ({}, {})
+        assert hydration._resolve_ios_mention_jids(None, set(), set(), {}, {}) == ({}, {})  # ty: ignore[invalid-argument-type]
 
         conn = sqlite3.connect(":memory:")
         conn.row_factory = sqlite3.Row
@@ -1103,7 +1108,7 @@ class TestComprehensiveEdgeCoverage:
 
     def test_backfill_recent_messages_all_guards(self, tmp_path: Path) -> None:
         # Guard: empty rows or None target
-        hydration._backfill_recent_messages(None, [])
+        hydration._backfill_recent_messages(None, [])  # ty: ignore[invalid-argument-type]
         hydration._backfill_recent_messages(tmp_path / "x.db", [])
 
         # Filtered rows empty (synthetic/call/negative msg_id)

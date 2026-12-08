@@ -257,6 +257,8 @@ def build_android_community_graph(
                         parent_name_hints.setdefault(p_key, node_subject)
 
         for src_cid, (p_jid_id, p_raw_jid, p_subject) in chat_to_parent_jid.items():
+            if p_jid_id is None:
+                continue
             root_id = _ensure_root_for_jid(
                 roots_by_id,
                 jid_id_to_root_id,

@@ -149,7 +149,7 @@ def _confirm_sweep_execution(cfg: SweeperConfig, plan: SweepPlan, yes: bool) -> 
     required_token = (
         "CONFIRM-SHARED" if (cfg.chat is not None and cfg.chat.sweep_shared) else "CONFIRM"
     )
-    if required_token == "CONFIRM-SHARED":
+    if cfg.chat is not None and cfg.chat.sweep_shared:
         shared_chats = sorted(
             {chat for c in plan.candidates for chat in c.shared_chats if chat != cfg.chat.jid}
         )

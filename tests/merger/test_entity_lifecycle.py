@@ -1035,7 +1035,7 @@ def test_is_valid_jid_string():
     assert increment_merger.is_valid_jid_string("12345:1@s.whatsapp.net")
 
     # Invalid JIDs
-    assert not increment_merger.is_valid_jid_string(None)
+    assert not increment_merger.is_valid_jid_string(None)  # ty: ignore[invalid-argument-type]
     assert not increment_merger.is_valid_jid_string("")
     assert not increment_merger.is_valid_jid_string("not_a_jid")
     assert not increment_merger.is_valid_jid_string("@s.whatsapp.net")

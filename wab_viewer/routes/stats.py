@@ -88,7 +88,7 @@ def _compute_global_cached(
     inflight_key = (cache_key, fingerprint)
     leader = False
     with ctx.stats_inflight_lock:
-        entry = ctx.stats_inflight.get(inflight_key)
+        entry: dict[str, Any] | None = ctx.stats_inflight.get(inflight_key)
         if entry is None:
             entry = {"event": threading.Event(), "result": None, "error": None}
             ctx.stats_inflight[inflight_key] = entry
@@ -98,7 +98,10 @@ def _compute_global_cached(
         entry["event"].wait()
         if entry["error"] is not None:
             raise entry["error"]
-        return entry["result"]
+        res = entry["result"]
+        if res is None:
+            raise RuntimeError("Stats computation produced no result")
+        return res
 
     try:
         conn = ctx.get_wa()

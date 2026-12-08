@@ -848,7 +848,7 @@ def test_hydrate_poll_rows_resilience():
     _hydrate_poll_rows(rows, "android", conn)
 
     poll_data = rows[0]["poll"]
-    assert poll_data is not None
+    assert isinstance(poll_data, dict)
     assert poll_data["question"] == "Do you agree?"
     assert poll_data["total_voters"] == 4
     assert poll_data["total_votes"] == 4
