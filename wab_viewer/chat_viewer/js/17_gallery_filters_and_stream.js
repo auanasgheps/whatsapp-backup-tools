@@ -805,12 +805,14 @@
       const t = pill.dataset.type;
       // secondary types (links, docs, vcard) are never archived — hide their pills in archive view
       if (archiveViewActive && t !== 'total' && SECONDARY_TYPES.has(t)) {
+        pill.classList.remove('active', 'dimmed');
         pill.style.display = 'none';
         return;
       }
       if (currentGalleryStats && t !== 'total') {
         const count = currentGalleryStats.by_type?.[t]?.count || 0;
         if (count === 0 && !activeTypes.has(t)) {
+          pill.classList.remove('active', 'dimmed');
           pill.style.display = 'none';
           return;
         }

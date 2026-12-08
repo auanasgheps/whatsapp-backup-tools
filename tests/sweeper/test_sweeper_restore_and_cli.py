@@ -347,3 +347,10 @@ class TestCliDryRunConfirmationAndReports:
         assert cfg.dry_run is True
         assert cfg.protect_starred is True
         assert cfg.sweep_preserved is False
+
+    def test_version_flag_outputs_package_version(self, capsys):
+        with pytest.raises(SystemExit) as exc_info:
+            run_cli(["--version"])
+        assert exc_info.value.code == 0
+        captured = capsys.readouterr()
+        assert "WhatsApp Backup Tools - Sweeper v" in captured.out

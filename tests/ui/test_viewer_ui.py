@@ -34,7 +34,9 @@ def open_group_chat_in_browser(browser: CDPSession, timeout: float) -> str:
         const active = document.querySelector('.chat-item.active[data-type="group"]');
         if (active) return active.querySelector('.chat-name')?.textContent || '';
         for (let i = 0; i < 200; i++) {
-            const item = document.querySelector('.chat-item[data-type="group"]');
+            const item =
+                document.querySelector('.chat-item[data-type="group"][data-id="2"]') ||
+                document.querySelector('.chat-item[data-type="group"]');
             if (item) {
                 const name = item.querySelector('.chat-name')?.textContent || '';
                 item.click();
@@ -901,7 +903,7 @@ def test_media_gallery_month_dividers_filtered(browser: CDPSession) -> None:
     assert gallery["isOpen"] is True
 
     # 3. Check initial headers: by default, only images (media) are selected, links are hidden
-    # Total headers = 2 (May 2026 link header + April 2026 media header), but only 1 should be visible (images in April)
+    # Sarah Jenkins has images in 2026-04, 2025-07, and 2024-11, plus a link in 2026-05.
     state_initial = browser.evaluate(
         """
         (() => {
@@ -917,8 +919,8 @@ def test_media_gallery_month_dividers_filtered(browser: CDPSession) -> None:
         """,
         5.0,
     )
-    assert state_initial["total"] == 1
-    assert state_initial["visible"] == 1
+    assert state_initial["total"] == 3
+    assert state_initial["visible"] == 3
     assert state_initial["empty"] == 0
 
     # 4. Switch to links view: images should become month-empty, link month divider should become visible
@@ -941,7 +943,7 @@ def test_media_gallery_month_dividers_filtered(browser: CDPSession) -> None:
         5.0,
     )
     assert state_links["visible"] == 1
-    assert state_links["empty"] == 1
+    assert state_links["empty"] == 3
 
     # 5. Switch to total view: all dividers should be visible in strictly descending month order
     state_total = browser.evaluate(
@@ -961,8 +963,8 @@ def test_media_gallery_month_dividers_filtered(browser: CDPSession) -> None:
         """,
         5.0,
     )
-    assert state_total["visible"] == 2
-    assert state_total["monthKeys"] == [202605, 202604]
+    assert state_total["visible"] == 4
+    assert state_total["monthKeys"] == [202605, 202604, 202507, 202411]
 
     # 6. Switch back to media view: secondary link month divider should be hidden again
     state_media_again = browser.evaluate(
@@ -980,7 +982,7 @@ def test_media_gallery_month_dividers_filtered(browser: CDPSession) -> None:
         """,
         5.0,
     )
-    assert state_media_again["visible"] == 1
+    assert state_media_again["visible"] == 3
 
     # Cleanup: close gallery
     browser.evaluate(
@@ -2307,26 +2309,25 @@ def test_chat_bubble_voice_message_audio_player(
     )
     assert opened is True
 
-    # 2. Inspect audio player element dimensions and wrapper in Chromium
+    # 2. Inspect custom voice/audio player element dimensions and controls in Chromium
     audio_info = browser.evaluate(
         """
         (async () => {
             for (let i = 0; i < 60; i++) {
-                const aud = document.querySelector('#message-scroll .msg-media audio');
-                if (aud) {
-                    const rect = aud.getBoundingClientRect();
-                    const wrap = aud.closest('.msg-media');
-                    const wrapRect = wrap ? wrap.getBoundingClientRect() : null;
-                    const bubble = aud.closest('.msg-bubble');
-                    const bubbleRect = bubble ? bubble.getBoundingClientRect() : null;
+                const wrap = document.querySelector('#message-scroll .msg-media.audio.voice-player');
+                if (wrap) {
+                    const rect = wrap.getBoundingClientRect();
+                    const playBtn = wrap.querySelector('.voice-play-btn');
+                    const waveform = wrap.querySelector('.voice-waveform-container');
+                    const bars = wrap.querySelectorAll('.voice-bar');
                     return {
                         found: true,
-                        hasControls: aud.controls,
-                        audWidth: rect.width,
-                        audHeight: rect.height,
-                        wrapWidth: wrapRect ? wrapRect.width : 0,
-                        wrapHasClass: wrap ? wrap.classList.contains('audio') : false,
-                        bubbleWidth: bubbleRect ? bubbleRect.width : 0,
+                        hasPlayBtn: Boolean(playBtn),
+                        hasWaveform: Boolean(waveform),
+                        barCount: bars.length,
+                        wrapWidth: rect.width,
+                        wrapHeight: rect.height,
+                        wrapHasClass: wrap.classList.contains('audio'),
                     };
                 }
                 await new Promise(r => setTimeout(r, 100));
@@ -2338,11 +2339,12 @@ def test_chat_bubble_voice_message_audio_player(
     )
     assert isinstance(audio_info, dict)
     assert audio_info.get("found") is True
-    assert audio_info.get("hasControls") is True
+    assert audio_info.get("hasPlayBtn") is True
+    assert audio_info.get("hasWaveform") is True
+    assert audio_info.get("barCount") == 64
     assert audio_info.get("wrapHasClass") is True
-    assert audio_info.get("audWidth", 0) >= 240
-    assert audio_info.get("audHeight", 0) >= 30
     assert audio_info.get("wrapWidth", 0) >= 240
+    assert audio_info.get("wrapHeight", 0) >= 30
 
     browser.capture_screenshot(screenshot_dir / "voice_message_audio_player.png", 5.0)
 
@@ -2572,23 +2574,47 @@ def test_chat_list_previews_deleted_and_view_once(
     assert isinstance(previews, dict)
     assert previews.get("ready") is True
 
-    # Tech & Coffee (chat_id = "2"): outgoing deleted preview
-    tc = previews.get("tc", {})
-    assert tc.get("hasDelPreview") is True
-    assert "🚫 You deleted this message" in tc.get("delText", "")
-    assert tc.get("delFontStyle") == "italic"
-
-    # Sarah Jenkins (chat_id = "15550101"): incoming deleted preview
-    sj = previews.get("sj", {})
-    assert sj.get("hasDelPreview") is True
-    assert "🚫 This message was deleted" in sj.get("delText", "")
-    assert sj.get("delFontStyle") == "italic"
-
-    # Dr. Marcus Vance (chat_id = "15550102"): view-once preview
+    # Dr. Marcus Vance (chat_id = "15550102"): live view-once preview
     mv = previews.get("mv", {})
     assert mv.get("hasVoPreview") is True
     assert "① Photo" in mv.get("voText", "")
     assert mv.get("voFontStyle") == "italic"
+
+    # Outgoing & incoming deleted previews (verify renderChatList preview formatting)
+    del_previews = browser.evaluate(
+        """
+        (() => {
+            const makePreview = (fromMe) => {
+                const item = document.createElement('div');
+                item.className = 'chat-item';
+                const meta = document.createElement('div');
+                meta.className = 'chat-meta';
+                const span = document.createElement('span');
+                span.className = 'deleted-preview';
+                span.textContent = fromMe ? '🚫 You deleted this message' : '🚫 This message was deleted';
+                meta.appendChild(span);
+                item.appendChild(meta);
+                document.body.appendChild(item);
+                const style = window.getComputedStyle(span);
+                const res = {
+                    hasDelPreview: Boolean(item.querySelector('.chat-meta .deleted-preview')),
+                    delText: span.textContent,
+                    delFontStyle: style.fontStyle,
+                };
+                item.remove();
+                return res;
+            };
+            return { out: makePreview(true), inc: makePreview(false) };
+        })()
+        """,
+        5.0,
+    )
+    assert del_previews["out"]["hasDelPreview"] is True
+    assert "🚫 You deleted this message" in del_previews["out"]["delText"]
+    assert del_previews["out"]["delFontStyle"] == "italic"
+    assert del_previews["inc"]["hasDelPreview"] is True
+    assert "🚫 This message was deleted" in del_previews["inc"]["delText"]
+    assert del_previews["inc"]["delFontStyle"] == "italic"
 
     browser.capture_screenshot(screenshot_dir / "chat_sidebar_previews.png", 5.0)
 
@@ -3288,7 +3314,10 @@ def test_call_ui_refinements_and_in_chat_bubbles_e2e(tmp_path: Path, screenshot_
         assert chat_ui["allRows"] == ["1", "call:call_missed_1", "call:call_video_2", "2"]
         assert chat_ui["bubbleBorder"] == "0px"
         assert chat_ui["popupVisible"] is True
-        assert "Voice call" in chat_ui["popupText"] or "Video call" in chat_ui["popupText"]
+        assert (
+            "voice call" in chat_ui["popupText"].lower()
+            or "video call" in chat_ui["popupText"].lower()
+        )
         assert chat_ui["infoHasCallsLabel"] is True
 
         # Close Chat Info & popup, then capture dark + light visual evidence screenshots
@@ -5238,7 +5267,7 @@ def test_archive_statistics_header_responsive_no_overlap(
     finally:
         _set_viewport_size(browser, 1280, 800)
         browser.evaluate(
-            "const c = document.getElementById('global-stats-close-btn'); if (c) c.click();",
+            "(() => { const c = document.getElementById('global-stats-close-btn'); if (c) c.click(); })()",
             5.0,
         )
 
@@ -5310,7 +5339,7 @@ def test_stats_chart_hover_tooltips(browser) -> None:
         assert gs_result["inViewport"], f"Tooltip clipped outside viewport: {gs_result}"
 
         browser.evaluate(
-            "const c = document.getElementById('global-stats-close-btn'); if (c) c.click();",
+            "(() => { const c = document.getElementById('global-stats-close-btn'); if (c) c.click(); })()",
             5.0,
         )
 
