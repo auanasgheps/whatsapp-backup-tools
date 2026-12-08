@@ -39,7 +39,7 @@ def ui_demo_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     temp_dir = tmp_path_factory.mktemp("ui_demo_data")
     out_dir = temp_dir / "Demo Output"
     logger = _demo_mod.configure_logger("ui_test_demo")
-    _demo_mod.generate_demo(out_dir, logger)
+    _demo_mod.generate_demo(out_dir, logger, False)
     return out_dir
 
 
