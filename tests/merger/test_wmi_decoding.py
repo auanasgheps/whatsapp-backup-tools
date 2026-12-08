@@ -68,8 +68,11 @@ def test_parse_wire_fields():
     fields = increment_merger.parse_wire_fields(data)
     assert fields[1][0] == (0, 42)
     assert fields[2][0] == (2, b"hello")
-    assert struct.unpack("<I", fields[3][0][1])[0] == 12345
-    assert struct.unpack("<Q", fields[4][0][1])[0] == 999999
+    f3 = fields[3][0][1]
+    f4 = fields[4][0][1]
+    assert isinstance(f3, bytes) and isinstance(f4, bytes)
+    assert struct.unpack("<I", f3)[0] == 12345
+    assert struct.unpack("<Q", f4)[0] == 999999
 
 
 def test_decode_wmi_text():

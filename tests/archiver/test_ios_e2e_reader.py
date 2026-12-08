@@ -33,7 +33,7 @@ def _encrypt_standalone(
     auth_key = ios_e2e_reader.wa_hkdf(backup_key, zero32, b"file-verify", 32)
 
     if compress:
-        comp = lzfse.compress(plaintext)
+        comp = lzfse.compress(plaintext)  # ty: ignore[missing-attribute]
         body = (
             b"pbze"
             + struct.pack(">Q", 1048576)

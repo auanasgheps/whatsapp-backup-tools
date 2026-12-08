@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 
 def _detect_preserved_db(output_root: Path) -> Path | None:
@@ -82,7 +83,9 @@ def _query_preserved_messages(
         if d.get("media_type") == "audio":
             if d["is_voice_note"]:
                 d["media_name"] = "Voice message"
-            elif not d.get("media_name") or d.get("media_name").endswith(".opus"):
+            elif not (media_name := d.get("media_name")) or (
+                isinstance(media_name, str) and media_name.endswith(".opus")
+            ):
                 d["media_name"] = "Audio"
         if d.get("live_location_share_duration") and d.get("media_type") == "location":
             d["media_type"] = "live_location"
@@ -265,6 +268,7 @@ def _resolve_quoted_msg_ids(
 
         ph = ",".join("?" * len(still_needed))
         try:
+            live_map: dict[str, Any]
             if source_type == "android":
                 live_matches = wa_conn.execute(
                     f"SELECT key_id AS stanza_id, _id AS live_id, timestamp, message_type FROM message WHERE key_id IN ({ph})",

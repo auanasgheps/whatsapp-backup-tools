@@ -450,7 +450,9 @@ def _load_archive_catalog(
             catalog[orig] = entry
         arc_rel = str(row["archive_path"]).replace("\\", "/")
         abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
-        entry["copies"].append(
+        copies = entry["copies"]
+        assert isinstance(copies, list)
+        copies.append(
             {
                 "archive_path": arc_rel,
                 "abs_path": abs_arc,

@@ -582,6 +582,7 @@ def test_resolve_or_create_chat_reuses_active_phone_chat_from_jid_map(mock_db):
     conn.commit()
 
     # Resolving chat for LID should reuse the active phone chat from jid_map
+    assert lid_jid_id is not None
     resolved_chat_id = increment_merger.resolve_or_create_chat(conn, lid_jid_id, logger, None)
     assert resolved_chat_id == existing_chat_id
     conn.close()
@@ -613,6 +614,7 @@ def test_resolve_or_create_chat_reuses_hidden_phone_chat_and_unhides(mock_db):
     existing_chat_id = cur.lastrowid
     conn.commit()
 
+    assert lid_jid_id is not None
     resolved_chat_id = increment_merger.resolve_or_create_chat(conn, lid_jid_id, logger, None)
     assert resolved_chat_id == existing_chat_id
     # Chat must have been unhidden
@@ -649,6 +651,7 @@ def test_resolve_or_create_chat_reuses_via_account_jid_row_id(mock_db):
     conn.commit()
 
     # Empty jid_map: resolution must succeed via account_jid_row_id
+    assert lid_jid_id is not None
     resolved_chat_id = increment_merger.resolve_or_create_chat(conn, lid_jid_id, logger, None)
     assert resolved_chat_id == existing_chat_id
     conn.close()
@@ -680,6 +683,7 @@ def test_resolve_or_create_chat_reuses_via_lid_display_name(mock_db):
     conn.commit()
 
     # No jid_map entry: resolution must match phone JID via lid_display_name phone string
+    assert lid_jid_id is not None
     resolved_chat_id = increment_merger.resolve_or_create_chat(conn, lid_jid_id, logger, None)
     assert resolved_chat_id == existing_chat_id
     conn.close()
@@ -999,6 +1003,7 @@ def test_resolve_or_create_chat_deduplicates_by_natural_identity(mock_db):
     conn.commit()
 
     cache = {}
+    assert companion_jid_id is not None
     resolved_chat_id = increment_merger.resolve_or_create_chat(
         conn, companion_jid_id, logger, cache
     )

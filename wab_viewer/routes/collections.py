@@ -355,7 +355,7 @@ def api_search():
     pres_rowids = [-r for r in rowids if r < 0]
 
     results = []
-    if live_rowids and wa is not None:
+    if live_rowids and wa is not None and ctx.source_type is not None:
         placeholders = ",".join("?" * len(live_rowids))
         id_col = "m._id" if ctx.source_type == "android" else "m.Z_PK"
         select = (

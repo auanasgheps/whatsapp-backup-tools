@@ -230,7 +230,7 @@ def test_e2e_retains_existing_address_book_when_ios_backup_omitted(tmp_path: Pat
         patch("wab_archiver.main.ios_e2e_reader.stage_e2e_backup", return_value=fake_result),
         patch("wab_archiver.main.ios_handler.validate_ios_schema"),
     ):
-        archiver_main._prepare_e2e_source(args, _TEST_LOGGER)
+        archiver_main._prepare_e2e_source(args, _TEST_LOGGER)  # ty: ignore[invalid-argument-type]
 
     assert existing_ab.is_file()
     assert existing_ab.read_bytes() == original_bytes
@@ -255,7 +255,7 @@ def test_prepare_e2e_source_cleans_staging_dir_on_error(tmp_path: Path) -> None:
         ),
         pytest.raises(SystemExit),
     ):
-        archiver_main._prepare_e2e_source(args, _TEST_LOGGER)
+        archiver_main._prepare_e2e_source(args, _TEST_LOGGER)  # ty: ignore[invalid-argument-type]
 
     leftovers = list(out_dir.glob(".e2e_staging_*"))
     assert leftovers == []

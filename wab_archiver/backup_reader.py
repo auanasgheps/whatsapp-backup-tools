@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import tempfile
 import typing
+from collections.abc import Callable
 
 from shared.source_detection import WA_DATABASES_DIR_NAME
 
@@ -427,7 +428,7 @@ def extract_encrypted(
     ios_contacts_override: str | None,
     business: bool,
     logger: logging.Logger,
-) -> tuple[str, str | None, callable]:
+) -> tuple[str, str | None, Callable[[str], str | None]]:
     """
     Decrypt an encrypted iPhone backup and return a lazy media resolver.
     Returns (msgstore_path, ios_contacts_path, media_resolver).

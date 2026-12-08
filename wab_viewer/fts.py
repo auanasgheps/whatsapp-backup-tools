@@ -398,6 +398,8 @@ def _bg_index_chat(
 def bg_index_all(ctx: ViewerContext) -> None:
     """Index every eligible chat in the background for bulk FTS5 initialization."""
     try:
+        if ctx.wa_db_path is None or ctx.source_type is None:
+            return
         wa_conn_bulk = sqlite3.connect(ctx.wa_db_path)
         wa_conn_bulk.row_factory = sqlite3.Row
         if ctx.source_type == "android":

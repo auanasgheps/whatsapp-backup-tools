@@ -87,7 +87,7 @@ WhatsApp Backup Tools uses the following open-source dependencies (installed aut
 | [`lzfse`](https://pypi.org/project/lzfse/) | Python Package | LZFSE stream decompression (`pbze`) | `wab-archiver` (iOS E2E iCloud backups) |
 | [`Pico CSS`](https://picocss.com/) | CSS (Bundled) | Semantic, zero-CDN dark/light styling | `wab-viewer` |
 
-*(Optional)* For contributors running tests or linting (`pip install -e ".[test,lint]"`): `pytest`, `pytest-cov`, `ruff`, and `tzdata`.
+*(Optional)* For contributors running tests, linting, or type checking (`pip install -e ".[test,lint]"`): `pytest`, `pytest-cov`, `ruff`, `ty`, and `tzdata`.
 
 ---
 

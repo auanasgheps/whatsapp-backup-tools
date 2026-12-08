@@ -33,7 +33,7 @@ class TestReadProtobufVarint:
 class TestParseIosReceiptReactions:
     def test_empty_returns_none(self) -> None:
         assert preservation._parse_ios_receipt_reactions(b"") is None
-        assert preservation._parse_ios_receipt_reactions(None) is None  # type: ignore[arg-type]
+        assert preservation._parse_ios_receipt_reactions(None) is None  # ty: ignore[invalid-argument-type]
 
     def test_extracts_emojis_and_filters_jids_and_skips_wire_types(self) -> None:
         sub1 = (
@@ -74,7 +74,7 @@ class TestParseIosReceiptReactions:
 class TestParseIosReceiptPoll:
     def test_empty_or_missing_field8_returns_none(self) -> None:
         assert preservation._parse_ios_receipt_poll(b"") is None
-        assert preservation._parse_ios_receipt_poll(None) is None  # type: ignore[arg-type]
+        assert preservation._parse_ios_receipt_poll(None) is None  # ty: ignore[invalid-argument-type]
         no_poll = (
             build_field(1, 0, 5) + build_field(2, 1, b"\x00" * 8) + build_field(3, 5, b"\x00" * 4)
         )

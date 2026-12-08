@@ -1001,6 +1001,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res) as mock_run:
             base, incs = adb.enumerate_remote_backup_files(business=True, logger=logger)
 
+        assert base is not None
         assert "com.whatsapp.w4b" in base
         cmd = mock_run.call_args[0][0]
         assert "com.whatsapp.w4b" in cmd[2]
@@ -1015,6 +1016,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res):
             base, incs = adb.enumerate_remote_backup_files(business=False, logger=logger)
 
+        assert base is not None
         assert base.endswith("msgstore-2024-02-01.1.db.crypt15")
 
     def test_active_increments_filtering(self, logger):
@@ -1029,6 +1031,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res):
             base, incs = adb.enumerate_remote_backup_files(business=False, logger=logger)
 
+        assert base is not None
         assert base.endswith("msgstore.db.crypt15")
         assert len(incs) == 1
         assert incs[0].endswith("msgstore-increment-1.db.crypt15")

@@ -50,6 +50,22 @@ jobs:
       - name: Check lint
         run: ruff check .
 
+  typecheck:
+    name: Type Check (ty)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -e ".[test,lint]"
+
+      - name: Run ty
+        run: ty check --output-format github
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

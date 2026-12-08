@@ -164,8 +164,8 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     _indexing_lock = threading.Lock()
     _bulk_index_state: dict = {"running": False, "indexed_msgs": 0, "total_msgs": 0}
 
-    app._indexing_lock = _indexing_lock
-    app._bulk_index_state = _bulk_index_state
+    setattr(app, "_indexing_lock", _indexing_lock)
+    setattr(app, "_bulk_index_state", _bulk_index_state)
 
     schema_alert = None
     source_is_changed = False
@@ -297,9 +297,10 @@ def validate_output_root(output_root: Path) -> None:
 def main():
     if sys.platform == "win32":
         for stream in (sys.stdout, sys.stderr):
-            if hasattr(stream, "reconfigure"):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if callable(reconfigure):
                 with contextlib.suppress(Exception):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
+                    reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
     print(f"=== WhatsApp Backup Tools - Viewer v{get_version()} ===")
     raw_path = args.output_root

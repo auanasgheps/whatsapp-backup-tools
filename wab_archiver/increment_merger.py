@@ -107,13 +107,48 @@ def parse_wire_fields(data: bytes) -> dict[int, list[tuple[int, bytes | int]]]:
     return fields
 
 
+def _wire_bytes(
+    fields: dict[int, list[tuple[int, bytes | int]]],
+    field_num: int,
+) -> bytes | None:
+    """Return the first bytes payload for field_num, or None if absent or not bytes."""
+    entries = fields.get(field_num)
+    if not entries:
+        return None
+    val = entries[0][1]
+    return val if isinstance(val, bytes) else None
+
+
+def _wire_str(
+    fields: dict[int, list[tuple[int, bytes | int]]],
+    field_num: int,
+    default: str = "",
+) -> str:
+    """Decode the first bytes payload for field_num as UTF-8, or return default."""
+    raw = _wire_bytes(fields, field_num)
+    return raw.decode("utf-8", errors="replace") if raw is not None else default
+
+
+def _wire_int(
+    fields: dict[int, list[tuple[int, bytes | int]]],
+    field_num: int,
+    default: int = 0,
+) -> int:
+    """Return the first varint integer for field_num, or default if absent or not int."""
+    entries = fields.get(field_num)
+    if not entries:
+        return default
+    val = entries[0][1]
+    return val if isinstance(val, int) else default
+
+
 def parse_message_key(key_bytes: bytes) -> dict:
     """Parse a serialized MessageKey protobuf into a dictionary."""
     kf = parse_wire_fields(key_bytes)
-    remote_jid = kf.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 1 in kf else ""
+    remote_jid = _wire_str(kf, 1)
     from_me = 1 if (2 in kf and kf[2][0][1]) else 0
-    key_id = kf.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 3 in kf else ""
-    participant = kf.get(4, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 4 in kf else ""
+    key_id = _wire_str(kf, 3)
+    participant = _wire_str(kf, 4)
     return {
         "remote_jid": remote_jid,
         "from_me": from_me,
@@ -225,16 +260,8 @@ def extract_context_info(payload_fields: dict) -> dict | None:
         return None
 
     ctx_fields = parse_wire_fields(raw_ctx)
-    stanza_id = (
-        ctx_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-        if 1 in ctx_fields
-        else ""
-    )
-    participant = (
-        ctx_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-        if 2 in ctx_fields
-        else ""
-    )
+    stanza_id = _wire_str(ctx_fields, 1)
+    participant = _wire_str(ctx_fields, 2)
 
     quoted_text = None
     q_from_me = 0
@@ -246,171 +273,114 @@ def extract_context_info(payload_fields: dict) -> dict | None:
     if 3 in ctx_fields and isinstance(ctx_fields[3][0][1], bytes):
         raw_q_fields = parse_wire_fields(ctx_fields[3][0][1])
         q_fields, _ = unwrap_message_container(raw_q_fields, 4)
-        if 1 in q_fields:
-            quoted_text = q_fields[1][0][1].decode("utf-8", errors="replace")
+        if (q1_bytes := _wire_bytes(q_fields, 1)) is not None:
+            quoted_text = q1_bytes.decode("utf-8", errors="replace")
             q_type = 0
-        elif 6 in q_fields:
-            sub = parse_wire_fields(q_fields[6][0][1])
-            quoted_text = (
-                sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 1 in sub else ""
-            )
+        elif (q6_bytes := _wire_bytes(q_fields, 6)) is not None:
+            sub = parse_wire_fields(q6_bytes)
+            quoted_text = _wire_str(sub, 1)
             q_type = 0
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
-        elif 3 in q_fields:
-            sub = parse_wire_fields(q_fields[3][0][1])
-            quoted_text = (
-                sub.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 3 in sub else ""
-            )
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
+        elif (q3_bytes := _wire_bytes(q_fields, 3)) is not None:
+            sub = parse_wire_fields(q3_bytes)
+            quoted_text = _wire_str(sub, 3)
             q_type = 1
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
             q_media_info = {
-                "mime_type": sub.get(2, [(2, b"image/jpeg")])[0][1].decode(
-                    "utf-8", errors="replace"
-                )
-                if 2 in sub
-                else "image/jpeg",
-                "file_size": sub.get(5, [(0, 0)])[0][1] if 5 in sub else 0,
-                "file_sha256": sub.get(4, [(2, b"")])[0][1] if 4 in sub else b"",
-                "file_enc_sha256": sub.get(9, [(2, b"")])[0][1] if 9 in sub else b"",
-                "media_key": sub.get(8, [(2, b"")])[0][1] if 8 in sub else b"",
-                "direct_path": sub.get(11, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 11 in sub
-                else "",
-                "message_url": sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in sub
-                else "",
-                "height": sub.get(6, [(0, 0)])[0][1] if 6 in sub else 0,
-                "width": sub.get(7, [(0, 0)])[0][1] if 7 in sub else 0,
+                "mime_type": _wire_str(sub, 2, "image/jpeg"),
+                "file_size": _wire_int(sub, 5),
+                "file_sha256": _wire_bytes(sub, 4) or b"",
+                "file_enc_sha256": _wire_bytes(sub, 9) or b"",
+                "media_key": _wire_bytes(sub, 8) or b"",
+                "direct_path": _wire_str(sub, 11),
+                "message_url": _wire_str(sub, 1),
+                "height": _wire_int(sub, 6),
+                "width": _wire_int(sub, 7),
                 "media_name": quoted_text,
             }
-        elif 7 in q_fields:
-            sub = parse_wire_fields(q_fields[7][0][1])
-            quoted_text = (
-                (sub.get(3, [(2, b"")])[0][1] or sub.get(8, [(2, b"")])[0][1]).decode(
-                    "utf-8", errors="replace"
-                )
-                if (3 in sub or 8 in sub)
-                else ""
-            )
+        elif (q7_bytes := _wire_bytes(q_fields, 7)) is not None:
+            sub = parse_wire_fields(q7_bytes)
+            quoted_text = _wire_str(sub, 3) or _wire_str(sub, 8)
             q_type = 9
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
             q_media_info = {
-                "mime_type": sub.get(2, [(2, b"application/octet-stream")])[0][1].decode(
-                    "utf-8", errors="replace"
-                )
-                if 2 in sub
-                else "application/octet-stream",
-                "file_size": sub.get(5, [(0, 0)])[0][1] if 5 in sub else 0,
-                "file_sha256": sub.get(4, [(2, b"")])[0][1] if 4 in sub else b"",
-                "file_enc_sha256": sub.get(9, [(2, b"")])[0][1] if 9 in sub else b"",
-                "media_key": sub.get(8, [(2, b"")])[0][1] if 8 in sub else b"",
-                "direct_path": sub.get(11, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 11 in sub
-                else "",
-                "message_url": sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in sub
-                else "",
+                "mime_type": _wire_str(sub, 2, "application/octet-stream"),
+                "file_size": _wire_int(sub, 5),
+                "file_sha256": _wire_bytes(sub, 4) or b"",
+                "file_enc_sha256": _wire_bytes(sub, 9) or b"",
+                "media_key": _wire_bytes(sub, 8) or b"",
+                "direct_path": _wire_str(sub, 11),
+                "message_url": _wire_str(sub, 1),
                 "media_name": quoted_text,
             }
-        elif 9 in q_fields:
-            sub = parse_wire_fields(q_fields[9][0][1])
-            quoted_text = (
-                sub.get(7, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 7 in sub else ""
-            )
+        elif (q9_bytes := _wire_bytes(q_fields, 9)) is not None:
+            sub = parse_wire_fields(q9_bytes)
+            quoted_text = _wire_str(sub, 7)
             q_type = 3
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
             q_media_info = {
-                "mime_type": sub.get(2, [(2, b"video/mp4")])[0][1].decode("utf-8", errors="replace")
-                if 2 in sub
-                else "video/mp4",
-                "file_size": sub.get(5, [(0, 0)])[0][1] if 5 in sub else 0,
-                "file_sha256": sub.get(4, [(2, b"")])[0][1] if 4 in sub else b"",
-                "file_enc_sha256": sub.get(9, [(2, b"")])[0][1] if 9 in sub else b"",
-                "media_key": sub.get(8, [(2, b"")])[0][1] if 8 in sub else b"",
-                "direct_path": sub.get(11, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 11 in sub
-                else "",
-                "message_url": sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in sub
-                else "",
-                "height": sub.get(6, [(0, 0)])[0][1] if 6 in sub else 0,
-                "width": sub.get(7, [(0, 0)])[0][1] if 7 in sub else 0,
-                "media_duration": sub.get(8, [(0, 0)])[0][1] if 8 in sub else 0,
+                "mime_type": _wire_str(sub, 2, "video/mp4"),
+                "file_size": _wire_int(sub, 5),
+                "file_sha256": _wire_bytes(sub, 4) or b"",
+                "file_enc_sha256": _wire_bytes(sub, 9) or b"",
+                "media_key": _wire_bytes(sub, 8) or b"",
+                "direct_path": _wire_str(sub, 11),
+                "message_url": _wire_str(sub, 1),
+                "height": _wire_int(sub, 6),
+                "width": _wire_int(sub, 7),
+                "media_duration": _wire_int(sub, 8),
                 "media_name": quoted_text,
             }
-        elif 20 in q_fields or 26 in q_fields:
-            stk_payload = q_fields[20][0][1] if 20 in q_fields else q_fields[26][0][1]
+        elif (stk_payload := _wire_bytes(q_fields, 20) or _wire_bytes(q_fields, 26)) is not None:
             sub = parse_wire_fields(stk_payload)
             q_type = 20
             quoted_text = ""
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
             q_media_info = {
-                "mime_type": sub.get(2, [(2, b"image/webp")])[0][1].decode(
-                    "utf-8", errors="replace"
-                )
-                if 2 in sub
-                else "image/webp",
-                "file_size": sub.get(5, [(0, 0)])[0][1] if 5 in sub else 0,
-                "file_sha256": sub.get(4, [(2, b"")])[0][1] if 4 in sub else b"",
-                "file_enc_sha256": sub.get(9, [(2, b"")])[0][1] if 9 in sub else b"",
-                "media_key": sub.get(8, [(2, b"")])[0][1] if 8 in sub else b"",
-                "direct_path": sub.get(11, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 11 in sub
-                else "",
-                "message_url": sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in sub
-                else "",
-                "height": sub.get(6, [(0, 0)])[0][1] if 6 in sub else 0,
-                "width": sub.get(7, [(0, 0)])[0][1] if 7 in sub else 0,
+                "mime_type": _wire_str(sub, 2, "image/webp"),
+                "file_size": _wire_int(sub, 5),
+                "file_sha256": _wire_bytes(sub, 4) or b"",
+                "file_enc_sha256": _wire_bytes(sub, 9) or b"",
+                "media_key": _wire_bytes(sub, 8) or b"",
+                "direct_path": _wire_str(sub, 11),
+                "message_url": _wire_str(sub, 1),
+                "height": _wire_int(sub, 6),
+                "width": _wire_int(sub, 7),
             }
-        elif 8 in q_fields:
-            sub = parse_wire_fields(q_fields[8][0][1])
-            is_ptt = bool(sub.get(6, [(0, 0)])[0][1]) if 6 in sub else False
+        elif (q8_bytes := _wire_bytes(q_fields, 8)) is not None:
+            sub = parse_wire_fields(q8_bytes)
+            is_ptt = bool(_wire_int(sub, 6))
             quoted_text = "🎵 Voice message" if is_ptt else "🎵 Audio"
             q_type = 2
             q_media_info = {
-                "mime_type": sub.get(2, [(2, b"audio/ogg")])[0][1].decode("utf-8", errors="replace")
-                if 2 in sub
-                else "audio/ogg",
-                "file_size": sub.get(4, [(0, 0)])[0][1] if 4 in sub else 0,
-                "file_sha256": sub.get(3, [(2, b"")])[0][1] if 3 in sub else b"",
-                "file_enc_sha256": sub.get(9, [(2, b"")])[0][1] if 9 in sub else b"",
-                "media_key": sub.get(7, [(2, b"")])[0][1] if 7 in sub else b"",
-                "direct_path": sub.get(10, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 10 in sub
-                else "",
-                "message_url": sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in sub
-                else "",
-                "media_duration": sub.get(5, [(0, 0)])[0][1] if 5 in sub else 0,
+                "mime_type": _wire_str(sub, 2, "audio/ogg"),
+                "file_size": _wire_int(sub, 4),
+                "file_sha256": _wire_bytes(sub, 3) or b"",
+                "file_enc_sha256": _wire_bytes(sub, 9) or b"",
+                "media_key": _wire_bytes(sub, 7) or b"",
+                "direct_path": _wire_str(sub, 10),
+                "message_url": _wire_str(sub, 1),
+                "media_duration": _wire_int(sub, 5),
                 "media_name": quoted_text,
             }
-        elif 5 in q_fields or 18 in q_fields:
-            sub = parse_wire_fields(q_fields[5][0][1] if 5 in q_fields else q_fields[18][0][1])
-            loc_name = (
-                sub.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 3 in sub else ""
-            )
-            loc_addr = (
-                sub.get(4, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 4 in sub else ""
-            )
+        elif (q5_bytes := _wire_bytes(q_fields, 5) or _wire_bytes(q_fields, 18)) is not None:
+            sub = parse_wire_fields(q5_bytes)
+            loc_name = _wire_str(sub, 3)
+            loc_addr = _wire_str(sub, 4)
             quoted_text = loc_name or loc_addr or "📍 Location"
             q_type = 5
-            if 16 in sub and isinstance(sub[16][0][1], bytes) and sub[16][0][1]:
-                q_thumb = sub[16][0][1]
-            lat = (
-                struct.unpack("<d", sub[1][0][1])[0] if 1 in sub and len(sub[1][0][1]) == 8 else 0.0
-            )
-            lng = (
-                struct.unpack("<d", sub[2][0][1])[0] if 2 in sub and len(sub[2][0][1]) == 8 else 0.0
-            )
-            loc_url = (
-                sub.get(5, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 5 in sub else ""
-            )
+            if thumb := _wire_bytes(sub, 16):
+                q_thumb = thumb
+            lat_b = _wire_bytes(sub, 1)
+            lat = struct.unpack("<d", lat_b)[0] if lat_b is not None and len(lat_b) == 8 else 0.0
+            lng_b = _wire_bytes(sub, 2)
+            lng = struct.unpack("<d", lng_b)[0] if lng_b is not None and len(lng_b) == 8 else 0.0
+            loc_url = _wire_str(sub, 5)
             q_loc_info = {
                 "latitude": lat,
                 "longitude": lng,
@@ -419,15 +389,13 @@ def extract_context_info(payload_fields: dict) -> dict | None:
                 "url": loc_url or None,
                 "thumbnail": q_thumb,
             }
-        elif 4 in q_fields or 12 in q_fields:
-            sub = parse_wire_fields(q_fields[4][0][1] if 4 in q_fields else q_fields[12][0][1])
-            c_name = (
-                sub.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace") if 1 in sub else ""
-            )
+        elif (c_bytes := _wire_bytes(q_fields, 4) or _wire_bytes(q_fields, 12)) is not None:
+            sub = parse_wire_fields(c_bytes)
+            c_name = _wire_str(sub, 1)
             quoted_text = c_name or "👤 Contact"
             q_type = 4
-            if 2 in sub and isinstance(sub[2][0][1], bytes):
-                q_vcard = sub[2][0][1].decode("utf-8", errors="replace")
+            if (vcard_bytes := _wire_bytes(sub, 2)) is not None:
+                q_vcard = vcard_bytes.decode("utf-8", errors="replace")
         elif any(t in q_fields for t in (49, 60, 64, 93, 111)):
             p_tag = next(t for t in (49, 60, 64, 93, 111) if t in q_fields)
             raw_p = q_fields[p_tag][0][1]
@@ -436,8 +404,12 @@ def extract_context_info(payload_fields: dict) -> dict | None:
                 try:
                     inner_cand = parse_wire_fields(sub[1][0][1])
                     nested_tag = next((t for t in (49, 60, 64, 93, 111) if t in inner_cand), None)
-                    if nested_tag is not None and isinstance(inner_cand[nested_tag][0][1], bytes):
-                        sub = parse_wire_fields(inner_cand[nested_tag][0][1])
+                    if (
+                        nested_b := _wire_bytes(inner_cand, nested_tag)
+                        if nested_tag is not None
+                        else None
+                    ) is not None:
+                        sub = parse_wire_fields(nested_b)
                     elif 2 in inner_cand and any(
                         isinstance(opt[1], bytes) for opt in inner_cand.get(2, [])
                     ):
@@ -479,8 +451,8 @@ def extract_context_info(payload_fields: dict) -> dict | None:
                 try:
                     qs_f = parse_wire_fields(q_fields_m[q_sub_tag][0][1])
                     for c_tag in (17, 14, 15):
-                        if c_tag in qs_f and isinstance(qs_f[c_tag][0][1], bytes):
-                            q_ctx = parse_wire_fields(qs_f[c_tag][0][1])
+                        if (q_ctx_b := _wire_bytes(qs_f, c_tag)) is not None:
+                            q_ctx = parse_wire_fields(q_ctx_b)
                             for m_entry in q_ctx.get(15, []):
                                 if m_entry[0] == 2 and isinstance(m_entry[1], bytes) and m_entry[1]:
                                     qj = m_entry[1].decode("utf-8", errors="replace").strip()
@@ -525,38 +497,32 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
     participant = ""
 
     # Field 1: MessageKey (remoteJid=1, fromMe=2, id=3, participant=4)
-    if 1 in fields:
-        parsed_key = parse_message_key(fields[1][0][1])
+    if (key_bytes := _wire_bytes(fields, 1)) is not None:
+        parsed_key = parse_message_key(key_bytes)
         remote_jid = parsed_key["remote_jid"]
         from_me = parsed_key["from_me"]
         key_id = parsed_key["key_id"]
         participant = parsed_key["participant"]
 
     # Field 5: participant (optional string participant = 5 in modern WebMessageInfo)
-    if not participant and 5 in fields and fields[5]:
-        val = fields[5][0][1]
-        if isinstance(val, bytes):
-            participant = val.decode("utf-8", errors="replace").strip()
+    if not participant and (p5 := _wire_str(fields, 5).strip()):
+        participant = p5
 
     # Field 21: fallback participant
-    if not participant and 21 in fields and fields[21]:
-        val = fields[21][0][1]
-        if isinstance(val, bytes):
-            participant = val.decode("utf-8", errors="replace").strip()
+    if not participant and (p21 := _wire_str(fields, 21).strip()):
+        participant = p21
 
     # Field 3: messageTimestamp
-    timestamp_raw = 0
-    if 3 in fields:
-        timestamp_raw = fields[3][0][1]
+    timestamp_raw = _wire_int(fields, 3)
     # Convert seconds to milliseconds if timestamp is in Unix epoch seconds
     timestamp_ms = timestamp_raw * 1000 if timestamp_raw < 10000000000 else timestamp_raw
 
     # Field 4: status
-    raw_status = fields.get(4, [(0, 0)])[0][1]
+    raw_status = _wire_int(fields, 4)
     status = PROTO_TO_ANDROID_STATUS.get(raw_status, raw_status) if from_me else 0
 
     # Field 16: starred
-    starred = 1 if fields.get(16, [(0, 0)])[0][1] else 0
+    starred = 1 if _wire_int(fields, 16) else 0
 
     # Field 39: photoChange (PhotoChange; e.g. group icon updates containing JPEG image bytes)
     # Field 40: userReceipt (repeated UserReceipt)
@@ -570,16 +536,12 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 ur_fields = parse_wire_fields(ur_bytes)
             except Exception:
                 continue
-            ujid = (
-                ur_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in ur_fields
-                else ""
-            )
+            ujid = _wire_str(ur_fields, 1)
             if ujid and not is_valid_jid_string(ujid):
                 continue
-            rec_raw = ur_fields.get(2, [(0, 0)])[0][1] if 2 in ur_fields else 0
-            read_raw = ur_fields.get(3, [(0, 0)])[0][1] if 3 in ur_fields else 0
-            play_raw = ur_fields.get(4, [(0, 0)])[0][1] if 4 in ur_fields else 0
+            rec_raw = _wire_int(ur_fields, 2)
+            read_raw = _wire_int(ur_fields, 3)
+            play_raw = _wire_int(ur_fields, 4)
 
             def _ts_to_ms(ts_val: int) -> int | None:
                 if not ts_val:
@@ -675,22 +637,14 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                     if 1 in rx_fields and isinstance(rx_fields[1][0][1], bytes)
                     else {}
                 )
-                rx_emoji = (
-                    rx_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                    if 2 in rx_fields and isinstance(rx_fields[2][0][1], bytes)
-                    else ""
-                )
-                rx_ts_raw = (
-                    rx_fields.get(4, [(0, 0)])[0][1]
-                    if 4 in rx_fields
-                    else (rx_fields.get(3, [(0, 0)])[0][1] if 3 in rx_fields else 0)
-                )
+                rx_emoji = _wire_str(rx_fields, 2)
+                rx_ts_raw = _wire_int(rx_fields, 4) or _wire_int(rx_fields, 3)
                 rx_sender_ts = (
                     rx_ts_raw * 1000
                     if 0 < rx_ts_raw < 10000000000
                     else (rx_ts_raw if rx_ts_raw else timestamp_ms)
                 )
-                unread = rx_fields.get(5, [(0, 0)])[0][1] if 5 in rx_fields else 0
+                unread = _wire_int(rx_fields, 5)
                 embedded_reactions.append(
                     ReactionRecord(
                         target_key_id=target_key.get("key_id", ""),
@@ -742,39 +696,28 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 pass
 
     # Field 2: Message payload
-    if 2 in fields:
-        raw_msg_fields = parse_wire_fields(fields[2][0][1])
+    if (msg_payload := _wire_bytes(fields, 2)) is not None:
+        raw_msg_fields = parse_wire_fields(msg_payload)
         msg_fields, container_flags = unwrap_message_container(raw_msg_fields, 4)
         is_view_once = container_flags["is_view_once"]
         is_ephemeral = container_flags["is_ephemeral"]
 
         # 1: conversation (plain text)
-        if 1 in msg_fields:
+        if (conv_bytes := _wire_bytes(msg_fields, 1)) is not None:
             message_type = 0
-            text_data = msg_fields[1][0][1].decode("utf-8", errors="replace")
+            text_data = conv_bytes.decode("utf-8", errors="replace")
 
         # 3: imageMessage
-        elif 3 in msg_fields:
+        elif (img_bytes := _wire_bytes(msg_fields, 3)) is not None:
             message_type = 42 if is_view_once else 1
-            img_fields = parse_wire_fields(msg_fields[3][0][1])
-            caption = (
-                img_fields.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 3 in img_fields
-                else None
-            )
+            img_fields = parse_wire_fields(img_bytes)
+            cap_b = _wire_bytes(img_fields, 3)
+            caption = cap_b.decode("utf-8", errors="replace") if cap_b is not None else None
             text_data = caption
-            mimetype = (
-                img_fields.get(2, [(2, b"image/jpeg")])[0][1].decode("utf-8", errors="replace")
-                if 2 in img_fields
-                else "image/jpeg"
-            )
-            url = (
-                img_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in img_fields
-                else ""
-            )
-            file_sha256 = img_fields.get(4, [(2, b"")])[0][1] if 4 in img_fields else b""
-            file_length = img_fields.get(5, [(0, 0)])[0][1] if 5 in img_fields else 0
+            mimetype = _wire_str(img_fields, 2, "image/jpeg")
+            url = _wire_str(img_fields, 1)
+            file_sha256 = _wire_bytes(img_fields, 4) or b""
+            file_length = _wire_int(img_fields, 5)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -785,61 +728,33 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 4: contactMessage
-        elif 4 in msg_fields:
+        elif (con_bytes := _wire_bytes(msg_fields, 4)) is not None:
             message_type = 4
-            contact_fields = parse_wire_fields(msg_fields[4][0][1])
-            display_name = (
-                contact_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in contact_fields
-                else None
-            )
-            vcard_text = (
-                contact_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 2 in contact_fields
-                else None
-            )
+            contact_fields = parse_wire_fields(con_bytes)
+            dn_b = _wire_bytes(contact_fields, 1)
+            display_name = dn_b.decode("utf-8", errors="replace") if dn_b is not None else None
+            vc_b = _wire_bytes(contact_fields, 2)
+            vcard_text = vc_b.decode("utf-8", errors="replace") if vc_b is not None else None
             text_data = display_name
             vcard = vcard_text
 
         # 5: locationMessage
-        elif 5 in msg_fields:
+        elif (loc_bytes := _wire_bytes(msg_fields, 5)) is not None:
             message_type = 5
-            loc_fields = parse_wire_fields(msg_fields[5][0][1])
-            lat = (
-                struct.unpack("<d", loc_fields[1][0][1])[0]
-                if 1 in loc_fields and len(loc_fields[1][0][1]) == 8
-                else 0.0
-            )
-            lng = (
-                struct.unpack("<d", loc_fields[2][0][1])[0]
-                if 2 in loc_fields and len(loc_fields[2][0][1]) == 8
-                else 0.0
-            )
-            name = (
-                loc_fields.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 3 in loc_fields
-                else None
-            )
-            address = (
-                loc_fields.get(4, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 4 in loc_fields
-                else None
-            )
-            url = (
-                loc_fields.get(5, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 5 in loc_fields
-                else None
-            )
-            comment = (
-                loc_fields.get(7, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 7 in loc_fields
-                else None
-            )
-            jpeg_thumbnail = (
-                loc_fields.get(16, [(2, b"")])[0][1]
-                if 16 in loc_fields and loc_fields[16][0][1]
-                else None
-            )
+            loc_fields = parse_wire_fields(loc_bytes)
+            lat_b = _wire_bytes(loc_fields, 1)
+            lat = struct.unpack("<d", lat_b)[0] if lat_b is not None and len(lat_b) == 8 else 0.0
+            lng_b = _wire_bytes(loc_fields, 2)
+            lng = struct.unpack("<d", lng_b)[0] if lng_b is not None and len(lng_b) == 8 else 0.0
+            name_b = _wire_bytes(loc_fields, 3)
+            name = name_b.decode("utf-8", errors="replace") if name_b is not None else None
+            addr_b = _wire_bytes(loc_fields, 4)
+            address = addr_b.decode("utf-8", errors="replace") if addr_b is not None else None
+            url_b = _wire_bytes(loc_fields, 5)
+            url = url_b.decode("utf-8", errors="replace") if url_b is not None else None
+            cmt_b = _wire_bytes(loc_fields, 7)
+            comment = cmt_b.decode("utf-8", errors="replace") if cmt_b is not None else None
+            jpeg_thumbnail = _wire_bytes(loc_fields, 16) or None
             text_data = name or address or comment or f"{lat}, {lng}"
             location_info = {
                 "latitude": lat,
@@ -851,57 +766,30 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 6: extendedTextMessage
-        elif 6 in msg_fields:
+        elif (ext_bytes := _wire_bytes(msg_fields, 6)) is not None:
             message_type = 0
-            ext_fields = parse_wire_fields(msg_fields[6][0][1])
-            text_data = (
-                ext_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in ext_fields
-                else None
-            )
-            matched_text = (
-                ext_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 2 in ext_fields
-                else None
-            )
-            canonical_url = (
-                ext_fields.get(4, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 4 in ext_fields
-                else None
-            )
-            description = (
-                ext_fields.get(5, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 5 in ext_fields
-                else None
-            )
-            title = (
-                ext_fields.get(6, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 6 in ext_fields
-                else None
-            )
-            preview_type = ext_fields.get(10, [(0, 0)])[0][1] if 10 in ext_fields else 0
-            jpeg_thumbnail = (
-                ext_fields.get(16, [(2, b"")])[0][1]
-                if 16 in ext_fields and ext_fields[16][0][1]
-                else None
-            )
-            if (
-                not jpeg_thumbnail
-                and 16 in fields
-                and isinstance(fields[16][0][1], bytes)
-                and fields[16][0][1]
-            ):
-                jpeg_thumbnail = fields[16][0][1]
+            ext_fields = parse_wire_fields(ext_bytes)
+            t1_b = _wire_bytes(ext_fields, 1)
+            text_data = t1_b.decode("utf-8", errors="replace") if t1_b is not None else None
+            t2_b = _wire_bytes(ext_fields, 2)
+            matched_text = t2_b.decode("utf-8", errors="replace") if t2_b is not None else None
+            t4_b = _wire_bytes(ext_fields, 4)
+            canonical_url = t4_b.decode("utf-8", errors="replace") if t4_b is not None else None
+            t5_b = _wire_bytes(ext_fields, 5)
+            description = t5_b.decode("utf-8", errors="replace") if t5_b is not None else None
+            t6_b = _wire_bytes(ext_fields, 6)
+            title = t6_b.decode("utf-8", errors="replace") if t6_b is not None else None
+            preview_type = _wire_int(ext_fields, 10)
+            jpeg_thumbnail = _wire_bytes(ext_fields, 16) or None
+            if not jpeg_thumbnail and (f16 := _wire_bytes(fields, 16)):
+                jpeg_thumbnail = f16
             target_url = canonical_url or matched_text
             if not target_url and text_data:
                 m_url = re.search(r"https?://[^\s<>\"']+", text_data)
                 if m_url:
                     target_url = m_url.group(0).rstrip(".,;:!?)'\"")
-            direct_path = (
-                ext_fields.get(19, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 19 in ext_fields and isinstance(ext_fields[19][0][1], bytes)
-                else None
-            )
+            dp_b = _wire_bytes(ext_fields, 19)
+            direct_path = dp_b.decode("utf-8", errors="replace") if dp_b is not None else None
             thumb_sha256 = (
                 ext_fields[20][0][1]
                 if 20 in ext_fields and isinstance(ext_fields[20][0][1], bytes)
@@ -949,34 +837,18 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 }
 
         # 7: documentMessage
-        elif 7 in msg_fields:
+        elif (doc_bytes := _wire_bytes(msg_fields, 7)) is not None:
             message_type = 9
-            doc_fields = parse_wire_fields(msg_fields[7][0][1])
-            title = (
-                doc_fields.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 3 in doc_fields
-                else None
-            )
-            file_name = (
-                doc_fields.get(8, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 8 in doc_fields
-                else title
-            )
+            doc_fields = parse_wire_fields(doc_bytes)
+            t3_b = _wire_bytes(doc_fields, 3)
+            title = t3_b.decode("utf-8", errors="replace") if t3_b is not None else None
+            t8_b = _wire_bytes(doc_fields, 8)
+            file_name = t8_b.decode("utf-8", errors="replace") if t8_b is not None else title
             text_data = title or file_name
-            mimetype = (
-                doc_fields.get(2, [(2, b"application/octet-stream")])[0][1].decode(
-                    "utf-8", errors="replace"
-                )
-                if 2 in doc_fields
-                else "application/octet-stream"
-            )
-            url = (
-                doc_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in doc_fields
-                else ""
-            )
-            file_sha256 = doc_fields.get(4, [(2, b"")])[0][1] if 4 in doc_fields else b""
-            file_length = doc_fields.get(5, [(0, 0)])[0][1] if 5 in doc_fields else 0
+            mimetype = _wire_str(doc_fields, 2, "application/octet-stream")
+            url = _wire_str(doc_fields, 1)
+            file_sha256 = _wire_bytes(doc_fields, 4) or b""
+            file_length = _wire_int(doc_fields, 5)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -987,23 +859,15 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 8: audioMessage
-        elif 8 in msg_fields:
+        elif (aud_bytes := _wire_bytes(msg_fields, 8)) is not None:
             message_type = 82 if is_view_once else 2
-            aud_fields = parse_wire_fields(msg_fields[8][0][1])
-            mimetype = (
-                aud_fields.get(2, [(2, b"audio/ogg")])[0][1].decode("utf-8", errors="replace")
-                if 2 in aud_fields
-                else "audio/ogg"
-            )
-            url = (
-                aud_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in aud_fields
-                else ""
-            )
-            file_sha256 = aud_fields.get(3, [(2, b"")])[0][1] if 3 in aud_fields else b""
-            file_length = aud_fields.get(4, [(0, 0)])[0][1] if 4 in aud_fields else 0
-            is_ptt = bool(aud_fields.get(6, [(0, 0)])[0][1]) if 6 in aud_fields else False
-            waveform = aud_fields.get(19, [(2, b"")])[0][1] if 19 in aud_fields else None
+            aud_fields = parse_wire_fields(aud_bytes)
+            mimetype = _wire_str(aud_fields, 2, "audio/ogg")
+            url = _wire_str(aud_fields, 1)
+            file_sha256 = _wire_bytes(aud_fields, 3) or b""
+            file_length = _wire_int(aud_fields, 4)
+            is_ptt = bool(_wire_int(aud_fields, 6))
+            waveform = _wire_bytes(aud_fields, 19)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -1016,27 +880,16 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 9: videoMessage
-        elif 9 in msg_fields:
+        elif (vid_bytes := _wire_bytes(msg_fields, 9)) is not None:
             message_type = 43 if is_view_once else 3
-            vid_fields = parse_wire_fields(msg_fields[9][0][1])
-            caption = (
-                vid_fields.get(7, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 7 in vid_fields
-                else None
-            )
+            vid_fields = parse_wire_fields(vid_bytes)
+            cap_b = _wire_bytes(vid_fields, 7)
+            caption = cap_b.decode("utf-8", errors="replace") if cap_b is not None else None
             text_data = caption
-            mimetype = (
-                vid_fields.get(2, [(2, b"video/mp4")])[0][1].decode("utf-8", errors="replace")
-                if 2 in vid_fields
-                else "video/mp4"
-            )
-            url = (
-                vid_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in vid_fields
-                else ""
-            )
-            file_sha256 = vid_fields.get(3, [(2, b"")])[0][1] if 3 in vid_fields else b""
-            file_length = vid_fields.get(4, [(0, 0)])[0][1] if 4 in vid_fields else 0
+            mimetype = _wire_str(vid_fields, 2, "video/mp4")
+            url = _wire_str(vid_fields, 1)
+            file_sha256 = _wire_bytes(vid_fields, 3) or b""
+            file_length = _wire_int(vid_fields, 4)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -1047,58 +900,42 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 12: protocolMessage (Revoke / Message Edit)
-        elif 12 in msg_fields:
-            proto_fields = parse_wire_fields(msg_fields[12][0][1])
-            target_key = (
-                parse_message_key(proto_fields[1][0][1])
-                if 1 in proto_fields and isinstance(proto_fields[1][0][1], bytes)
-                else {}
-            )
-            proto_type = proto_fields.get(2, [(0, 0)])[0][1] if 2 in proto_fields else 0
+        elif (proto_bytes := _wire_bytes(msg_fields, 12)) is not None:
+            proto_fields = parse_wire_fields(proto_bytes)
+            pk_bytes = _wire_bytes(proto_fields, 1)
+            target_key = parse_message_key(pk_bytes) if pk_bytes is not None else {}
+            proto_type = _wire_int(proto_fields, 2)
             if proto_type == 0:  # REVOKE
                 message_type = 15
                 revoke_info = {"target_key_id": target_key.get("key_id", "")}
             elif proto_type == 14:  # MESSAGE_EDIT
-                edited_ts = (
-                    proto_fields.get(10, [(0, 0)])[0][1] if 10 in proto_fields else timestamp_ms
-                )
+                edited_ts = _wire_int(proto_fields, 10, timestamp_ms)
                 new_text = None
-                if 14 in proto_fields and isinstance(proto_fields[14][0][1], bytes):
-                    edit_msg_fields = parse_wire_fields(proto_fields[14][0][1])
+                if (edit_bytes := _wire_bytes(proto_fields, 14)) is not None:
+                    edit_msg_fields = parse_wire_fields(edit_bytes)
                     unwrapped_edit, edit_container_flags = unwrap_message_container(
                         edit_msg_fields, 4
                     )
                     edit_vo = edit_container_flags.get("is_view_once", 0)
 
                     # 1: conversation (plain text)
-                    if 1 in unwrapped_edit:
+                    if (ec_bytes := _wire_bytes(unwrapped_edit, 1)) is not None:
                         message_type = 0
-                        new_text = unwrapped_edit[1][0][1].decode("utf-8", errors="replace")
+                        new_text = ec_bytes.decode("utf-8", errors="replace")
 
                     # 3: imageMessage
-                    elif 3 in unwrapped_edit:
+                    elif (eimg_bytes := _wire_bytes(unwrapped_edit, 3)) is not None:
                         message_type = 42 if edit_vo else 1
-                        img_f = parse_wire_fields(unwrapped_edit[3][0][1])
+                        img_f = parse_wire_fields(eimg_bytes)
+                        cap_b = _wire_bytes(img_f, 3)
                         caption = (
-                            img_f.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 3 in img_f
-                            else None
+                            cap_b.decode("utf-8", errors="replace") if cap_b is not None else None
                         )
                         new_text = caption
-                        mimetype = (
-                            img_f.get(2, [(2, b"image/jpeg")])[0][1].decode(
-                                "utf-8", errors="replace"
-                            )
-                            if 2 in img_f
-                            else "image/jpeg"
-                        )
-                        url = (
-                            img_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in img_f
-                            else ""
-                        )
-                        file_sha256 = img_f.get(4, [(2, b"")])[0][1] if 4 in img_f else b""
-                        file_length = img_f.get(5, [(0, 0)])[0][1] if 5 in img_f else 0
+                        mimetype = _wire_str(img_f, 2, "image/jpeg")
+                        url = _wire_str(img_f, 1)
+                        file_sha256 = _wire_bytes(img_f, 4) or b""
+                        file_length = _wire_int(img_f, 5)
                         media_info = {
                             "mime_type": mimetype,
                             "file_size": file_length,
@@ -1109,43 +946,39 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                         }
 
                     # 4: contactMessage
-                    elif 4 in unwrapped_edit:
+                    elif (econ_bytes := _wire_bytes(unwrapped_edit, 4)) is not None:
                         message_type = 4
-                        ct_f = parse_wire_fields(unwrapped_edit[4][0][1])
+                        ct_f = parse_wire_fields(econ_bytes)
+                        nt_b = _wire_bytes(ct_f, 1)
                         new_text = (
-                            ct_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in ct_f
-                            else None
+                            nt_b.decode("utf-8", errors="replace") if nt_b is not None else None
                         )
-                        vcard = (
-                            ct_f.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 2 in ct_f
-                            else None
-                        )
+                        vc_b = _wire_bytes(ct_f, 2)
+                        vcard = vc_b.decode("utf-8", errors="replace") if vc_b is not None else None
 
                     # 5: locationMessage
-                    elif 5 in unwrapped_edit:
+                    elif (eloc_bytes := _wire_bytes(unwrapped_edit, 5)) is not None:
                         message_type = 5
-                        loc_f = parse_wire_fields(unwrapped_edit[5][0][1])
+                        loc_f = parse_wire_fields(eloc_bytes)
+                        lat_b = _wire_bytes(loc_f, 1)
                         lat = (
-                            struct.unpack("<d", loc_f[1][0][1])[0]
-                            if 1 in loc_f and len(loc_f[1][0][1]) == 8
+                            struct.unpack("<d", lat_b)[0]
+                            if lat_b is not None and len(lat_b) == 8
                             else 0.0
                         )
+                        lng_b = _wire_bytes(loc_f, 2)
                         lng = (
-                            struct.unpack("<d", loc_f[2][0][1])[0]
-                            if 2 in loc_f and len(loc_f[2][0][1]) == 8
+                            struct.unpack("<d", lng_b)[0]
+                            if lng_b is not None and len(lng_b) == 8
                             else 0.0
                         )
+                        name_b = _wire_bytes(loc_f, 3)
                         name = (
-                            loc_f.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 3 in loc_f
-                            else None
+                            name_b.decode("utf-8", errors="replace") if name_b is not None else None
                         )
+                        addr_b = _wire_bytes(loc_f, 4)
                         addr = (
-                            loc_f.get(4, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 4 in loc_f
-                            else None
+                            addr_b.decode("utf-8", errors="replace") if addr_b is not None else None
                         )
                         new_text = name or addr or f"{lat}, {lng}"
                         location_info = {
@@ -1156,44 +989,29 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                         }
 
                     # 6: extendedTextMessage
-                    elif 6 in unwrapped_edit:
+                    elif (eext_bytes := _wire_bytes(unwrapped_edit, 6)) is not None:
                         message_type = 0
-                        ext = parse_wire_fields(unwrapped_edit[6][0][1])
+                        ext = parse_wire_fields(eext_bytes)
+                        nt_b = _wire_bytes(ext, 1)
                         new_text = (
-                            ext.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in ext
-                            else None
+                            nt_b.decode("utf-8", errors="replace") if nt_b is not None else None
                         )
 
                     # 7: documentMessage
-                    elif 7 in unwrapped_edit:
+                    elif (edoc_bytes := _wire_bytes(unwrapped_edit, 7)) is not None:
                         message_type = 9
-                        doc_f = parse_wire_fields(unwrapped_edit[7][0][1])
-                        title = (
-                            doc_f.get(3, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 3 in doc_f
-                            else None
-                        )
+                        doc_f = parse_wire_fields(edoc_bytes)
+                        t3_b = _wire_bytes(doc_f, 3)
+                        title = t3_b.decode("utf-8", errors="replace") if t3_b is not None else None
+                        t8_b = _wire_bytes(doc_f, 8)
                         fname = (
-                            doc_f.get(8, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 8 in doc_f
-                            else title
+                            t8_b.decode("utf-8", errors="replace") if t8_b is not None else title
                         )
                         new_text = title or fname
-                        mimetype = (
-                            doc_f.get(2, [(2, b"application/octet-stream")])[0][1].decode(
-                                "utf-8", errors="replace"
-                            )
-                            if 2 in doc_f
-                            else "application/octet-stream"
-                        )
-                        url = (
-                            doc_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in doc_f
-                            else ""
-                        )
-                        file_sha256 = doc_f.get(4, [(2, b"")])[0][1] if 4 in doc_f else b""
-                        file_length = doc_f.get(5, [(0, 0)])[0][1] if 5 in doc_f else 0
+                        mimetype = _wire_str(doc_f, 2, "application/octet-stream")
+                        url = _wire_str(doc_f, 1)
+                        file_sha256 = _wire_bytes(doc_f, 4) or b""
+                        file_length = _wire_int(doc_f, 5)
                         media_info = {
                             "mime_type": mimetype,
                             "file_size": file_length,
@@ -1204,24 +1022,14 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                         }
 
                     # 8: audioMessage
-                    elif 8 in unwrapped_edit:
+                    elif (eaud_bytes := _wire_bytes(unwrapped_edit, 8)) is not None:
                         message_type = 82 if edit_vo else 2
-                        aud_f = parse_wire_fields(unwrapped_edit[8][0][1])
-                        mimetype = (
-                            aud_f.get(2, [(2, b"audio/ogg")])[0][1].decode(
-                                "utf-8", errors="replace"
-                            )
-                            if 2 in aud_f
-                            else "audio/ogg"
-                        )
-                        url = (
-                            aud_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in aud_f
-                            else ""
-                        )
-                        file_sha256 = aud_f.get(3, [(2, b"")])[0][1] if 3 in aud_f else b""
-                        file_length = aud_f.get(4, [(0, 0)])[0][1] if 4 in aud_f else 0
-                        waveform = aud_f.get(19, [(2, b"")])[0][1] if 19 in aud_f else None
+                        aud_f = parse_wire_fields(eaud_bytes)
+                        mimetype = _wire_str(aud_f, 2, "audio/ogg")
+                        url = _wire_str(aud_f, 1)
+                        file_sha256 = _wire_bytes(aud_f, 3) or b""
+                        file_length = _wire_int(aud_f, 4)
+                        waveform = _wire_bytes(aud_f, 19)
                         media_info = {
                             "mime_type": mimetype,
                             "file_size": file_length,
@@ -1233,29 +1041,18 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                         }
 
                     # 9: videoMessage
-                    elif 9 in unwrapped_edit:
+                    elif (evid_bytes := _wire_bytes(unwrapped_edit, 9)) is not None:
                         message_type = 43 if edit_vo else 3
-                        vid_f = parse_wire_fields(unwrapped_edit[9][0][1])
+                        vid_f = parse_wire_fields(evid_bytes)
+                        cap_b = _wire_bytes(vid_f, 7)
                         caption = (
-                            vid_f.get(7, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 7 in vid_f
-                            else None
+                            cap_b.decode("utf-8", errors="replace") if cap_b is not None else None
                         )
                         new_text = caption
-                        mimetype = (
-                            vid_f.get(2, [(2, b"video/mp4")])[0][1].decode(
-                                "utf-8", errors="replace"
-                            )
-                            if 2 in vid_f
-                            else "video/mp4"
-                        )
-                        url = (
-                            vid_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in vid_f
-                            else ""
-                        )
-                        file_sha256 = vid_f.get(3, [(2, b"")])[0][1] if 3 in vid_f else b""
-                        file_length = vid_f.get(4, [(0, 0)])[0][1] if 4 in vid_f else 0
+                        mimetype = _wire_str(vid_f, 2, "video/mp4")
+                        url = _wire_str(vid_f, 1)
+                        file_sha256 = _wire_bytes(vid_f, 3) or b""
+                        file_length = _wire_int(vid_f, 4)
                         media_info = {
                             "mime_type": mimetype,
                             "file_size": file_length,
@@ -1266,23 +1063,13 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                         }
 
                     # 20: stickerMessage
-                    elif 20 in unwrapped_edit:
+                    elif (estk_bytes := _wire_bytes(unwrapped_edit, 20)) is not None:
                         message_type = 20
-                        stk_f = parse_wire_fields(unwrapped_edit[20][0][1])
-                        mimetype = (
-                            stk_f.get(5, [(2, b"image/webp")])[0][1].decode(
-                                "utf-8", errors="replace"
-                            )
-                            if 5 in stk_f
-                            else "image/webp"
-                        )
-                        url = (
-                            stk_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in stk_f
-                            else ""
-                        )
-                        file_sha256 = stk_f.get(2, [(2, b"")])[0][1] if 2 in stk_f else b""
-                        file_length = stk_f.get(9, [(0, 0)])[0][1] if 9 in stk_f else 0
+                        stk_f = parse_wire_fields(estk_bytes)
+                        mimetype = _wire_str(stk_f, 5, "image/webp")
+                        url = _wire_str(stk_f, 1)
+                        file_sha256 = _wire_bytes(stk_f, 2) or b""
+                        file_length = _wire_int(stk_f, 9)
                         media_info = {
                             "mime_type": mimetype,
                             "file_size": file_length,
@@ -1296,7 +1083,8 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                     elif any(t in unwrapped_edit for t in (64, 65, 66, 49, 93, 111)):
                         message_type = 66
                         poll_tag = next(t for t in (64, 65, 66, 49, 93, 111) if t in unwrapped_edit)
-                        p_fields = parse_wire_fields(unwrapped_edit[poll_tag][0][1])
+                        poll_raw = _wire_bytes(unwrapped_edit, poll_tag)
+                        p_fields = parse_wire_fields(poll_raw) if poll_raw is not None else {}
                         p_name = ""
                         p_opts = []
                         tag3_has_options = False
@@ -1311,31 +1099,19 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                                     pass
 
                         if tag3_has_options:
-                            if 2 in p_fields and isinstance(p_fields[2][0][1], bytes):
-                                p_name = p_fields[2][0][1].decode("utf-8", errors="replace")
+                            p_name = _wire_str(p_fields, 2)
                             raw_opts = p_fields.get(3, [])
-                            selectable_count = (
-                                p_fields.get(4, [(0, 0)])[0][1] if 4 in p_fields else 0
-                            )
+                            selectable_count = _wire_int(p_fields, 4)
                         else:
-                            if 1 in p_fields and isinstance(p_fields[1][0][1], bytes):
-                                p_name = p_fields[1][0][1].decode("utf-8", errors="replace")
+                            p_name = _wire_str(p_fields, 1)
                             raw_opts = p_fields.get(2, [])
-                            selectable_count = (
-                                p_fields.get(3, [(0, 0)])[0][1] if 3 in p_fields else 0
-                            )
+                            selectable_count = _wire_int(p_fields, 3)
 
                         for opt_t in raw_opts:
                             if isinstance(opt_t[1], bytes):
                                 try:
                                     of = parse_wire_fields(opt_t[1])
-                                    oname = (
-                                        of.get(1, [(2, b"")])[0][1].decode(
-                                            "utf-8", errors="replace"
-                                        )
-                                        if 1 in of
-                                        else ""
-                                    )
+                                    oname = _wire_str(of, 1)
                                     if oname:
                                         p_opts.append(oname)
                                 except Exception:
@@ -1360,41 +1136,25 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 }
 
         # 13: contactsArrayMessage
-        elif 13 in msg_fields:
+        elif (ca_bytes := _wire_bytes(msg_fields, 13)) is not None:
             message_type = 14
-            ca_fields = parse_wire_fields(msg_fields[13][0][1])
-            text_data = (
-                ca_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in ca_fields
-                else None
-            )
+            ca_fields = parse_wire_fields(ca_bytes)
+            ca_b = _wire_bytes(ca_fields, 1)
+            text_data = ca_b.decode("utf-8", errors="replace") if ca_b is not None else None
 
         # 18: liveLocationMessage
-        elif 18 in msg_fields:
+        elif (ll_bytes := _wire_bytes(msg_fields, 18)) is not None:
             message_type = 16
-            ll_fields = parse_wire_fields(msg_fields[18][0][1])
-            lat = (
-                struct.unpack("<d", ll_fields[1][0][1])[0]
-                if 1 in ll_fields and len(ll_fields[1][0][1]) == 8
-                else 0.0
-            )
-            lng = (
-                struct.unpack("<d", ll_fields[2][0][1])[0]
-                if 2 in ll_fields and len(ll_fields[2][0][1]) == 8
-                else 0.0
-            )
-            caption = (
-                ll_fields.get(6, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 6 in ll_fields
-                else None
-            )
-            duration = ll_fields.get(8, [(0, 0)])[0][1] if 8 in ll_fields else 0
-            seq_num = ll_fields.get(7, [(0, 0)])[0][1] if 7 in ll_fields else 0
-            jpeg_thumbnail = (
-                ll_fields.get(16, [(2, b"")])[0][1]
-                if 16 in ll_fields and ll_fields[16][0][1]
-                else None
-            )
+            ll_fields = parse_wire_fields(ll_bytes)
+            lat_b = _wire_bytes(ll_fields, 1)
+            lat = struct.unpack("<d", lat_b)[0] if lat_b is not None and len(lat_b) == 8 else 0.0
+            lng_b = _wire_bytes(ll_fields, 2)
+            lng = struct.unpack("<d", lng_b)[0] if lng_b is not None and len(lng_b) == 8 else 0.0
+            cap_b = _wire_bytes(ll_fields, 6)
+            caption = cap_b.decode("utf-8", errors="replace") if cap_b is not None else None
+            duration = _wire_int(ll_fields, 8)
+            seq_num = _wire_int(ll_fields, 7)
+            jpeg_thumbnail = _wire_bytes(ll_fields, 16) or None
             text_data = caption or f"Live Location: {lat}, {lng}"
             location_info = {
                 "latitude": lat,
@@ -1408,22 +1168,15 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 20 or 26: stickerMessage
-        elif 20 in msg_fields or 26 in msg_fields:
+        elif (
+            stk_payload := _wire_bytes(msg_fields, 20) or _wire_bytes(msg_fields, 26)
+        ) is not None:
             message_type = 20
-            stk_payload = msg_fields[20][0][1] if 20 in msg_fields else msg_fields[26][0][1]
             stk_fields = parse_wire_fields(stk_payload)
-            mimetype = (
-                stk_fields.get(5, [(2, b"image/webp")])[0][1].decode("utf-8", errors="replace")
-                if 5 in stk_fields
-                else "image/webp"
-            )
-            url = (
-                stk_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in stk_fields
-                else ""
-            )
-            file_sha256 = stk_fields.get(2, [(2, b"")])[0][1] if 2 in stk_fields else b""
-            file_length = stk_fields.get(9, [(0, 0)])[0][1] if 9 in stk_fields else 0
+            mimetype = _wire_str(stk_fields, 5, "image/webp")
+            url = _wire_str(stk_fields, 1)
+            file_sha256 = _wire_bytes(stk_fields, 2) or b""
+            file_length = _wire_int(stk_fields, 9)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -1434,48 +1187,31 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 42: buttonsMessage
-        elif 42 in msg_fields:
+        elif (btn_bytes := _wire_bytes(msg_fields, 42)) is not None:
             message_type = 0
-            btn_fields = parse_wire_fields(msg_fields[42][0][1])
-            text_data = (
-                btn_fields.get(6, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 6 in btn_fields
-                else None
-            )
+            btn_fields = parse_wire_fields(btn_bytes)
+            btn_b = _wire_bytes(btn_fields, 6)
+            text_data = btn_b.decode("utf-8", errors="replace") if btn_b is not None else None
 
         # 45: interactiveMessage
-        elif 45 in msg_fields:
+        elif (im_bytes := _wire_bytes(msg_fields, 45)) is not None:
             message_type = 0
-            im_fields = parse_wire_fields(msg_fields[45][0][1])
-            if 1 in im_fields and isinstance(im_fields[1][0][1], bytes):
-                body_fields = parse_wire_fields(im_fields[1][0][1])
-                text_data = (
-                    body_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                    if 1 in body_fields
-                    else None
-                )
+            im_fields = parse_wire_fields(im_bytes)
+            if (body_bytes := _wire_bytes(im_fields, 1)) is not None:
+                body_fields = parse_wire_fields(body_bytes)
+                tb = _wire_bytes(body_fields, 1)
+                text_data = tb.decode("utf-8", errors="replace") if tb is not None else None
 
         # 16, 46, 48, 56: reactionMessage (Tag 16 standard, 46 official, 48 backwards-compat, 56 encReactionMessage)
         elif any(t in msg_fields for t in (16, 46, 48, 56)):
             message_type = 25
             rx_tag = next(t for t in (16, 46, 48, 56) if t in msg_fields)
-            react_payload = msg_fields[rx_tag][0][1]
-            react_fields = parse_wire_fields(react_payload)
-            target_key = (
-                parse_message_key(react_fields[1][0][1])
-                if 1 in react_fields and isinstance(react_fields[1][0][1], bytes)
-                else {}
-            )
-            text_data = (
-                react_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 2 in react_fields and isinstance(react_fields[2][0][1], bytes)
-                else ""
-            )
-            sender_ts_raw = (
-                react_fields.get(4, [(0, 0)])[0][1]
-                if 4 in react_fields
-                else (react_fields.get(3, [(0, 0)])[0][1] if 3 in react_fields else 0)
-            )
+            react_payload = _wire_bytes(msg_fields, rx_tag)
+            react_fields = parse_wire_fields(react_payload) if react_payload is not None else {}
+            rk_b = _wire_bytes(react_fields, 1)
+            target_key = parse_message_key(rk_b) if rk_b is not None else {}
+            text_data = _wire_str(react_fields, 2)
+            sender_ts_raw = _wire_int(react_fields, 4) or _wire_int(react_fields, 3)
             sender_ts = (
                 sender_ts_raw * 1000
                 if 0 < sender_ts_raw < 10000000000
@@ -1504,10 +1240,12 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                     nested_tag = next(
                         (t for t in (49, 60, 64, 93, 111) if t in inner_candidate), None
                     )
-                    if nested_tag is not None and isinstance(
-                        inner_candidate[nested_tag][0][1], bytes
-                    ):
-                        poll_fields = parse_wire_fields(inner_candidate[nested_tag][0][1])
+                    if (
+                        nested_b := _wire_bytes(inner_candidate, nested_tag)
+                        if nested_tag is not None
+                        else None
+                    ) is not None:
+                        poll_fields = parse_wire_fields(nested_b)
                     elif 2 in inner_candidate and any(
                         isinstance(opt[1], bytes) for opt in inner_candidate.get(2, [])
                     ):
@@ -1548,11 +1286,7 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 if isinstance(opt_tuple[1], bytes):
                     try:
                         opt_f = parse_wire_fields(opt_tuple[1])
-                        opt_name = (
-                            opt_f.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                            if 1 in opt_f
-                            else ""
-                        )
+                        opt_name = _wire_str(opt_f, 1)
                         if opt_name:
                             options.append(opt_name)
                     except Exception:
@@ -1642,21 +1376,13 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 66: ptvMessage (Push-To-Video / Video Note)
-        elif 66 in msg_fields:
+        elif (ptv_bytes := _wire_bytes(msg_fields, 66)) is not None:
             message_type = 28
-            ptv_fields = parse_wire_fields(msg_fields[66][0][1])
-            mimetype = (
-                ptv_fields.get(2, [(2, b"video/mp4")])[0][1].decode("utf-8", errors="replace")
-                if 2 in ptv_fields
-                else "video/mp4"
-            )
-            url = (
-                ptv_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in ptv_fields
-                else ""
-            )
-            file_sha256 = ptv_fields.get(3, [(2, b"")])[0][1] if 3 in ptv_fields else b""
-            file_length = ptv_fields.get(4, [(0, 0)])[0][1] if 4 in ptv_fields else 0
+            ptv_fields = parse_wire_fields(ptv_bytes)
+            mimetype = _wire_str(ptv_fields, 2, "video/mp4")
+            url = _wire_str(ptv_fields, 1)
+            file_sha256 = _wire_bytes(ptv_fields, 3) or b""
+            file_length = _wire_int(ptv_fields, 4)
             media_info = {
                 "mime_type": mimetype,
                 "file_size": file_length,
@@ -1667,19 +1393,11 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             }
 
         # 75: eventMessage (Scheduled Calendar Event)
-        elif 75 in msg_fields:
+        elif (ev_bytes := _wire_bytes(msg_fields, 75)) is not None:
             message_type = 0
-            ev_fields = parse_wire_fields(msg_fields[75][0][1])
-            title = (
-                ev_fields.get(1, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 1 in ev_fields
-                else ""
-            )
-            desc = (
-                ev_fields.get(2, [(2, b"")])[0][1].decode("utf-8", errors="replace")
-                if 2 in ev_fields
-                else ""
-            )
+            ev_fields = parse_wire_fields(ev_bytes)
+            title = _wire_str(ev_fields, 1)
+            desc = _wire_str(ev_fields, 2)
             text_data = (
                 f"📅 {title}" + (f" - {desc}" if desc else "") if title else (desc or "📅 Event")
             )
@@ -1836,9 +1554,7 @@ def extract_messages_from_proto_frame(data: bytes) -> list[dict]:
                 conv_fields = parse_wire_fields(conv_bytes)
             except (ValueError, Exception):
                 continue
-            conv_id = ""
-            if 1 in conv_fields:
-                conv_id = conv_fields[1][0][1].decode("utf-8", errors="replace")
+            conv_id = _wire_str(conv_fields, 1)
 
             # Repeated HistorySyncMsg records (field 2 of Conversation)
             for hsm_tuple in conv_fields.get(2, []):
@@ -1919,13 +1635,13 @@ def resolve_e2e_key(e2e_key: object, logger: logging.Logger) -> object:
         logger.error("wa-crypt-tools is required to decrypt incremental backups.")
         raise
 
-    key_obj = KeyFactory.new(e2e_key)
+    key_obj = KeyFactory.new(e2e_key)  # ty: ignore[invalid-argument-type]
     if key_obj is None and os.path.isfile(e2e_key):
         try:
             with open(e2e_key, encoding="utf-8") as f:
                 hex_candidate = f.read().strip()
             if len(hex_candidate) == 64:
-                key_obj = KeyFactory.new(hex_candidate)
+                key_obj = KeyFactory.new(hex_candidate)  # ty: ignore[invalid-argument-type]
         except OSError:
             pass
 
@@ -2313,7 +2029,7 @@ def apply_entity_modifications(
                 sql = f"INSERT INTO jid ({', '.join(insert_cols)}) VALUES ({', '.join('?' for _ in insert_cols)})"
                 cur.execute(sql, [filtered_copy[c] for c in insert_cols])
                 new_id = cur.lastrowid
-                if jid_id_map is not None and "_id" in filtered:
+                if jid_id_map is not None and "_id" in filtered and new_id is not None:
                     jid_id_map[filtered["_id"]] = new_id
             count += 1
             continue
@@ -2884,7 +2600,7 @@ class PendingAddOn:
 
 def get_reaction_add_on_type(
     conn: sqlite3.Connection,
-    schema_cache: dict[str, set[str]] | None,
+    schema_cache: dict[str, Any] | None,
 ) -> int:
     """Introspect host schema to find native message_add_on_type for reactions (56 or 1)."""
     if schema_cache is not None and "_reaction_add_on_type" in schema_cache:
@@ -2998,9 +2714,9 @@ def apply_embedded_reactions(
     chat_row_id: int | None,
     is_group: bool,
     embedded_reactions: list[ReactionRecord | dict],
-    schema_cache: dict[str, set[str]] | None,
+    schema_cache: dict[str, Any] | None,
     logger: logging.Logger,
-    jid_cache: dict[str, int],
+    jid_cache: dict[str, int] | None,
 ) -> int:
     """Apply embedded reactions from WMI Tag 41 to message_add_on and message_add_on_reaction."""
     add_on_cols = get_table_columns(conn, "message_add_on", schema_cache)
@@ -3130,11 +2846,11 @@ def apply_embedded_poll_votes(
     conn: sqlite3.Connection,
     parent_row_id: int,
     embedded_votes: list[dict],
-    schema_cache: dict[str, set[str]] | None,
+    schema_cache: dict[str, Any] | None,
     logger: logging.Logger,
     chat_row_id: int | None,
     is_group: bool,
-    jid_cache: dict[str, int],
+    jid_cache: dict[str, int] | None,
 ) -> None:
     """Apply embedded poll votes from WMI Tag 45 into message_add_on and message_add_on_poll_vote."""
     add_on_cols = get_table_columns(conn, "message_add_on", schema_cache)
@@ -3250,11 +2966,11 @@ def apply_poll_creation(
     conn: sqlite3.Connection,
     msg_row_id: int,
     poll_info: dict,
-    schema_cache: dict[str, set[str]] | None,
+    schema_cache: dict[str, Any] | None,
     logger: logging.Logger,
     chat_row_id: int | None,
     is_group: bool,
-    jid_cache: dict[str, int],
+    jid_cache: dict[str, int] | None,
 ) -> None:
     """Insert message_poll and message_poll_option records for a poll message, and apply embedded votes."""
     poll_cols = get_table_columns(conn, "message_poll", schema_cache)
@@ -3626,10 +3342,10 @@ def apply_protocol_record(
     from_me: int,
     timestamp: int,
     key_cache: dict[str, int],
-    schema_cache: dict[str, set[str]] | None,
+    schema_cache: dict[str, Any] | None,
     logger: logging.Logger,
     chat_row_id: int | None,
-    jid_cache: dict[str, int],
+    jid_cache: dict[str, int] | None,
 ) -> bool:
     """Apply protocol revoke or edit updates to an existing message, recording edit add-ons. Returns True if applied, False otherwise."""
     cur = conn.cursor()
@@ -4382,6 +4098,7 @@ def resolve_or_create_jid(
         f"INSERT INTO jid ({', '.join(insert_cols)}) VALUES ({', '.join('?' for _ in insert_cols)})"
     )
     cur.execute(sql, vals)
+    assert cur.lastrowid is not None
     jid_id = int(cur.lastrowid)
     if jid_cache is not None:
         jid_cache[canonical_jid] = jid_id
@@ -4561,6 +4278,7 @@ def resolve_or_create_chat(
             cur.execute("INSERT INTO chat (jid_row_id, hidden) VALUES (?, 0)", (jid_row_id,))
         else:
             cur.execute("INSERT INTO chat (jid_row_id) VALUES (?)", (jid_row_id,))
+        assert cur.lastrowid is not None
         chat_id = int(cur.lastrowid)
 
     if chat_cache is not None:
@@ -5231,6 +4949,7 @@ def apply_messages_bin(
                 "status": msg["status"],
             }
             cur.execute(sql_insert_msg, [row_map[c] for c in target_msg_cols])
+            assert cur.lastrowid is not None
             msg_row_id = cur.lastrowid
             inserted += 1
             if msg_key:
@@ -6306,7 +6025,8 @@ def apply_increment_folder(
             header = json.load(f)
 
     # Extract backup creation timestamp defensively from header.json (flat or nested)
-    header_obj = header.get("header") if isinstance(header.get("header"), dict) else {}
+    raw_header_obj = header.get("header")
+    header_obj = raw_header_obj if isinstance(raw_header_obj, dict) else {}
     backup_timestamp = (
         header.get("creation_date")
         if header.get("creation_date") is not None
@@ -6318,9 +6038,8 @@ def apply_increment_folder(
         backup_timestamp = None
 
     # Inspect sequence ceiling for message table from sequences.json before deletions
-    seq_name = (
-        header.get("sequences") if isinstance(header.get("sequences"), str) else "sequences.json"
-    )
+    raw_seq_name = header.get("sequences")
+    seq_name = raw_seq_name if isinstance(raw_seq_name, str) else "sequences.json"
     seq_path = os.path.join(inc_dir, seq_name)
     max_msg_seq = None
     if os.path.isfile(seq_path):
@@ -6430,11 +6149,8 @@ def apply_increment_folder(
                 )
 
         # Step 5: Sequence roll-forward (align sequence ceilings after message replay & deletions)
-        seq_name = (
-            header.get("sequences")
-            if isinstance(header.get("sequences"), str)
-            else "sequences.json"
-        )
+        raw_seq_name = header.get("sequences")
+        seq_name = raw_seq_name if isinstance(raw_seq_name, str) else "sequences.json"
         seq_path = os.path.join(inc_dir, seq_name)
         if os.path.isfile(seq_path):
             stats["sequences_updated"] += apply_sequences(conn, seq_path, logger)

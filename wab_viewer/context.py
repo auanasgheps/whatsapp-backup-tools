@@ -266,7 +266,7 @@ class ViewerContext:
 
     def get_wa(self) -> sqlite3.Connection | None:
         """Return thread-local SQLite connection to the WhatsApp source DB with ancillary attaches."""
-        if self.source_type is None:
+        if self.source_type is None or self.wa_db_path is None:
             return None
         conn = getattr(self.wa_local, "conn", None)
         if (
@@ -340,6 +340,8 @@ class ViewerContext:
 
     def _init_ios_connection(self, conn: sqlite3.Connection) -> None:
         """Attach ancillary iOS databases and populate the temporary contact resolution table."""
+        if not self.wa_db_path:
+            return
         conn.execute(
             "CREATE TEMP TABLE IF NOT EXISTS _ios_contacts "
             "(jid TEXT PRIMARY KEY, full_name TEXT, phone_number TEXT, "

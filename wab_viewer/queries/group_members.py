@@ -109,7 +109,7 @@ def _group_members_android(conn, chat_id: str) -> list:
                     for r in rows
                 ]
                 members.sort(
-                    key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower())
+                    key=lambda m: (not m["is_creator"], not m["is_admin"], str(m["name"]).lower())
                 )
                 return members
         except sqlite3.OperationalError as e:
@@ -190,7 +190,9 @@ def _group_members_android(conn, chat_id: str) -> list:
                 }
                 for r in rows
             ]
-            members.sort(key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower()))
+            members.sort(
+                key=lambda m: (not m["is_creator"], not m["is_admin"], str(m["name"]).lower())
+            )
             return members
     except sqlite3.OperationalError as e:
         if "no such table" not in str(e).lower() and "no such column" not in str(e).lower():
@@ -305,7 +307,7 @@ def _group_members_ios(conn, chat_id: str) -> list:
             }
             for r in fetched_rows
         ]
-        members.sort(key=lambda m: (not m["is_creator"], not m["is_admin"], m["name"].lower()))
+        members.sort(key=lambda m: (not m["is_creator"], not m["is_admin"], str(m["name"]).lower()))
         return members
 
     try:

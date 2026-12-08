@@ -255,14 +255,11 @@ class TestSystemEventsFormatting:
                 "Alice",
                 [],
                 "Group description updated",
-                False,  # type: ignore
+                False,
             )
             == "Group description updated"
         )
-        assert (
-            format_ios_system_event(99999, "Alice", [], "12345", False)  # type: ignore
-            == "Group event"
-        )
+        assert format_ios_system_event(99999, "Alice", [], "12345", False) == "Group event"
 
 
 # ---------------------------------------------------------------------------
@@ -920,6 +917,7 @@ class TestReactionsAndPollsHydration:
         conn.close()
 
         poll = rows[0]["poll"]
+        assert isinstance(poll, dict)
         assert poll["question"] == "What is your preference?"
         assert poll["multiple_answers"] is False
         assert poll["total_votes"] == 3
@@ -954,6 +952,7 @@ class TestReactionsAndPollsHydration:
         conn.close()
 
         poll = rows[0]["poll"]
+        assert isinstance(poll, dict)
         assert poll["question"] == "Lunch plan?"
         assert poll["multiple_answers"] is False
         assert poll["total_votes"] == 1

@@ -81,7 +81,7 @@ class TestMediaTypeFromPath:
         assert viewer_hydration._media_type_from_path("foo/document.pdf") == "document"
 
     def test_none_returns_text(self):
-        assert viewer_hydration._media_type_from_path(None) == "text"
+        assert viewer_hydration._media_type_from_path(None) == "text"  # ty: ignore[invalid-argument-type]
 
     def test_empty_string_returns_document(self):
         # No extension → falls through to "document"

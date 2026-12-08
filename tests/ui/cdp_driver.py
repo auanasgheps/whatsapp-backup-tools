@@ -15,6 +15,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 
 class SimpleWS:
@@ -128,7 +129,7 @@ class CDPSession:
         self.cdp_port = cdp_port
         self._next_id = 100
 
-    def evaluate(self, expr: str, timeout: float) -> dict | list | str | int | float | bool | None:
+    def evaluate(self, expr: str, timeout: float) -> Any:
         """Evaluate an async or sync JavaScript expression and await the result."""
         req_id = self._next_id
         self._next_id += 1

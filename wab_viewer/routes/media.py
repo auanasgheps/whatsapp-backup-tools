@@ -58,7 +58,7 @@ def api_media():
     types_raw = request.args.get("types")
     is_archived_only = request.args.get("archived") == "1"
     conn = ctx.get_wa()
-    if conn is None:
+    if conn is None or ctx.source_type is None:
         return jsonify([])
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
     extra = ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
@@ -239,7 +239,7 @@ def api_media():
             ORDER BY timestamp_ms DESC
         """
         raw_rows = [dict(r) for r in conn.execute(stage2_sql, cand_ids + type_params).fetchall()]
-        if raw_rows:
+        if raw_rows and ctx.source_type is not None:
             _hydrate_quoted_rows(raw_rows, ctx.source_type, conn)
             _hydrate_link_preview_rows(raw_rows, ctx.source_type)
             _hydrate_live_photos(raw_rows, ctx.source_type, conn)
@@ -339,7 +339,7 @@ def api_media_links():
     before = request.args.get("before")
     limit = request.args.get("limit")
     conn = ctx.get_wa()
-    if conn is None:
+    if conn is None or ctx.source_type is None:
         return jsonify([])
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
     if ctx.source_type == "android":
@@ -368,7 +368,8 @@ def api_media_links():
         f"{select} WHERE {chat_pred} AND {is_link} {ts_clause} ORDER BY {ts_col} DESC {lim_clause}"
     )
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-    _hydrate_link_preview_rows(rows, ctx.source_type)
+    if ctx.source_type is not None:
+        _hydrate_link_preview_rows(rows, ctx.source_type)
     for r in rows:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
@@ -382,7 +383,7 @@ def api_media_documents():
     chat_id = request.args.get("chat_id", "")
     chat_type = request.args.get("chat_type", "")
     conn = ctx.get_wa()
-    if conn is None:
+    if conn is None or ctx.source_type is None:
         return jsonify([])
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
     if ctx.source_type == "android":
@@ -398,7 +399,8 @@ def api_media_documents():
     sql = f"{select} WHERE {chat_pred} AND {is_doc} ORDER BY {ts_col} DESC"
     rows = [dict(r) for r in conn.execute(sql, chat_params).fetchall()]
     _hydrate_quoted_rows(rows, ctx.source_type, conn)
-    _hydrate_link_preview_rows(rows, ctx.source_type)
+    if ctx.source_type is not None:
+        _hydrate_link_preview_rows(rows, ctx.source_type)
     _hydrate_live_photos(rows, ctx.source_type, conn)
     for r in rows:
         r.pop("audio_waveform", None)
