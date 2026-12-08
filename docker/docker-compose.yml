@@ -1,6 +1,7 @@
 services:
   viewer:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-viewer
     environment:
       WAB_MODE: viewer
       WAB_PORT: ${WAB_PORT:-5000}
@@ -14,6 +15,7 @@ services:
 
   archiver:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-archiver
     environment:
       WAB_MODE: archiver
       WAB_CONFIG: ${WAB_CONFIG:-/config/config.toml}
@@ -21,4 +23,5 @@ services:
       - "${WAB_SOURCE_HOST_PATH:-./WhatsApp}:/source/WhatsApp:ro"
       - "${WAB_ARCHIVE_HOST_PATH:-./archive}:/archive"
       - "${WAB_CONFIG_HOST_PATH:-./config}:/config"
+    restart: "no"
     profiles: ["archive"]

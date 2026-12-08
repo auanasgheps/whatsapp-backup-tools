@@ -100,6 +100,7 @@ Or, if you prefer to paste a self-contained Compose configuration directly (e.g.
 services:
   viewer:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-viewer
     environment:
       WAB_MODE: viewer
       # WAB_PORT: 5000
@@ -112,6 +113,7 @@ services:
 
   archiver:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-archiver
     environment:
       WAB_MODE: archiver
       # WAB_CONFIG: /config/config.toml
@@ -119,6 +121,7 @@ services:
       - /path/to/WhatsApp:/source/WhatsApp:ro
       - /path/to/my-archive:/archive
       - /path/to/config:/config
+    restart: "no"
     profiles: ["archive"]
 ```
 
@@ -130,6 +133,7 @@ If you manage your stack purely through Docker Compose (e.g. Portainer, Dockge, 
 services:
   viewer:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-viewer
     environment:
       WAB_MODE: viewer
     ports:
