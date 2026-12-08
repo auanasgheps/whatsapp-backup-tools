@@ -1808,3 +1808,165 @@ class TestVcardExtraction:
 
         names = sorted(p.name for p in (tmp_path / "Contacts").rglob("*.vcf"))
         assert names == ["Doctor Smith.vcf", "Doctor Smith_1.vcf"]
+
+
+class TestMsgstoreAutoDetection:
+    """Tests for --msgstore folder support and --wa-root auto-detection."""
+
+    @staticmethod
+    def _make_args(tmp_path, wa_roots, msgstore=None):
+        return argparse.Namespace(
+            output=str(tmp_path / "out"),
+            wa_roots=[str(r) for r in wa_roots],
+            msgstore=msgstore,
+            from_adb=False,
+            ios_backup=None,
+            ios_contacts=None,
+            contacts=None,
+            e2e_key=None,
+            dry_run=True,
+        )
+
+    def test_auto_detects_in_wa_root_databases(self, tmp_path, logger):
+        wa_root = tmp_path / "WhatsApp"
+        db_dir = wa_root / "Databases"
+        db_dir.mkdir(parents=True)
+        crypt15 = db_dir / "msgstore.db.crypt15"
+        crypt15.write_bytes(b"enc")
+        args = self._make_args(tmp_path, [wa_root])
+
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert args.msgstore == str(crypt15)
+
+    def test_auto_detects_latest_rotated_base(self, tmp_path, logger):
+        wa_root = tmp_path / "WhatsApp"
+        db_dir = wa_root / "Databases"
+        db_dir.mkdir(parents=True)
+        (db_dir / "msgstore-2026-01-01.db.crypt15").write_bytes(b"old")
+        (db_dir / "msgstore-2026-01-02.db.crypt15").write_bytes(b"mid")
+        latest = db_dir / "msgstore-2026-01-02.1.db.crypt15"
+        latest.write_bytes(b"new")
+        args = self._make_args(tmp_path, [wa_root])
+
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert args.msgstore == str(latest)
+
+    def test_auto_detects_ios_chat_storage_in_wa_root(self, tmp_path, logger):
+        wa_root = tmp_path / "AppDomainGroup"
+        wa_root.mkdir()
+        chat_db = wa_root / "ChatStorage.sqlite"
+        chat_db.write_bytes(b"sqlite")
+        args = self._make_args(tmp_path, [wa_root])
+
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert args.msgstore == str(chat_db)
+
+    def test_explicit_msgstore_folder_resolves_base_and_precedence(self, tmp_path, logger):
+        wa_root = tmp_path / "WhatsApp"
+        (wa_root / "Databases").mkdir(parents=True)
+        (wa_root / "Databases" / "msgstore.db").write_bytes(b"wa-root-db")
+
+        custom_dir = tmp_path / "CustomBackup"
+        custom_dir.mkdir()
+        custom_db = custom_dir / "msgstore.db.crypt15"
+        custom_db.write_bytes(b"custom-db")
+
+        args = self._make_args(tmp_path, [wa_root], msgstore=str(custom_dir))
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert args.msgstore == str(custom_db)
+
+    def test_explicit_msgstore_folder_empty_errors_clearly(self, tmp_path, logger):
+        empty_dir = tmp_path / "EmptyDir"
+        empty_dir.mkdir()
+        args = self._make_args(tmp_path, [tmp_path], msgstore=str(empty_dir))
+
+        with (
+            patch.object(logger, "error") as mock_error,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            wa._prepare_input(args, None, logger)
+
+        assert exc_info.value.code == 1
+        assert "No msgstore database found in folder" in mock_error.call_args[0][0]
+
+    def test_explicit_msgstore_file_from_config_takes_precedence(self, tmp_path, logger):
+        wa_root = tmp_path / "WhatsApp"
+        (wa_root / "Databases").mkdir(parents=True)
+        (wa_root / "Databases" / "msgstore.db").write_bytes(b"wa-root-db")
+
+        explicit_file = tmp_path / "explicit.db"
+        explicit_file.write_bytes(b"explicit")
+        cfg = tmp_path / "config.toml"
+        cfg_out = str(tmp_path / "out").replace("\\", "/")
+        cfg_wa = str(wa_root).replace("\\", "/")
+        cfg_msg = str(explicit_file).replace("\\", "/")
+        cfg.write_text(
+            f'output = "{cfg_out}"\nwa_root = "{cfg_wa}"\nmsgstore = "{cfg_msg}"\n',
+            encoding="utf-8",
+        )
+
+        with patch("sys.argv", ["wa", "--config", str(cfg)]):
+            args = wa.parse_args()
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert os.path.normpath(args.msgstore) == os.path.normpath(str(explicit_file))
+
+    def test_fallback_to_cwd_msgstore(self, tmp_path, monkeypatch, logger):
+        wa_root = tmp_path / "WhatsApp"
+        wa_root.mkdir()
+        cwd_db = tmp_path / "msgstore.db"
+        cwd_db.write_bytes(b"cwd")
+        monkeypatch.chdir(tmp_path)
+
+        args = self._make_args(tmp_path, [wa_root])
+        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+            wa._prepare_input(args, None, logger)
+
+        assert args.msgstore == "msgstore.db"
+
+    def test_missing_msgstore_everywhere_errors_clearly(self, tmp_path, monkeypatch, logger):
+        wa_root = tmp_path / "WhatsApp"
+        wa_root.mkdir()
+        monkeypatch.chdir(tmp_path)
+        args = self._make_args(tmp_path, [wa_root])
+
+        with (
+            patch.object(logger, "error") as mock_error,
+            pytest.raises(SystemExit) as exc_info,
+        ):
+            wa._prepare_input(args, None, logger)
+
+        assert exc_info.value.code == 1
+        err_msg = mock_error.call_args[0][0]
+        assert "No --msgstore database specified" in err_msg
+        assert "--from-adb" in err_msg
+
+    def test_auto_detected_msgstore_triggers_increment_discovery(self, tmp_path, logger):
+        wa_root = tmp_path / "WhatsApp"
+        db_dir = wa_root / "Databases"
+        db_dir.mkdir(parents=True)
+        base = db_dir / "msgstore.db.crypt15"
+        inc1 = db_dir / "msgstore-increment-1-2026-01-01.db.crypt15"
+        base.write_bytes(b"base")
+        inc1.write_bytes(b"inc1")
+
+        args = self._make_args(tmp_path, [wa_root])
+        with (
+            patch(
+                "wab_archiver.increment_merger.find_increment_files", return_value=[str(inc1)]
+            ) as mock_find,
+            patch("wab_archiver.main.decrypt_msgstore", side_effect=SystemExit(0)),
+            pytest.raises(SystemExit),
+        ):
+            wa._prepare_input(args, None, logger)
+
+        mock_find.assert_called_once_with(str(db_dir), str(base))
