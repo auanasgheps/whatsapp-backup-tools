@@ -4,19 +4,21 @@ Version 0.90 is another packed release for _WhatsApp Backup Tools_!
 
 The suite welcomes a new tool: **WhatsApp Sweeper** (`wab-sweeper`) which assist you to safely reclaim storage on your Android phone.
 
-The Viewer now features Global & Per-Chat Statistics, a Contact Management with vCard/CSV import, Communities & Group Hierarchies, and Multi-Language Support. 
+E2E encrypted backups on iOS are now supported, albeit the extraction procedure requires more steps than regular backups and is limited to MacOS.
+
+The Viewer now features Global & Per-Chat Statistics, Contact Management with vCard/CSV import, Communities & Group Hierarchies, and Multi-Language Support. 
+The Viewer has reached complete feature parity with WhatsApp Web (where possible)!
+
 Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the official Docker Images and Compose template.
-
-We now have reached feature parity with WhatsApp Web (where possible)!
-
-E2E encrypted backups on iOS are now supported, albeit the extraction procedure requires more steps than regular backups.
-
 ---
 
 #### **Release highlights:**
 
 > 🧹 **WhatsApp Sweeper (`wab-sweeper`) — Reclaim Android Storage Safely**:
 > Free up gigabytes on your Android phone by removing media files that are already safely verified in your archive, with checksum verification, dry-run mode by default, cross-chat and starred-message protection, one-command undo, and precision restoration back to your phone whenever you need them.
+
+> 🔐 **iOS End-to-End Encrypted iCloud Backups**:
+> Extract and archive WhatsApp data directly from End-to-End Encrypted iCloud backups using your 64-character encryption key, assisted by an interactive macOS helper that downloads and verifies your backup files.
 
 > 📊 **Global & Per-Chat Statistics Dashboards**:
 > Dive into your messaging history with rich analytics across your entire archive or individual conversations. Featuring 7×24 activity heatmaps, conversation streaks, top active group members, largest groups, call summaries, and storage savings from duplicate media linking.
@@ -35,9 +37,6 @@ E2E encrypted backups on iOS are now supported, albeit the extraction procedure 
 
 > 🐳 **Official Docker Images & Backup Monitoring**:
 > Run the Viewer or Archiver in Docker with zero-config environment variables (`WAB_MODE`, `WAB_ARCHIVE_DIR`, `WAB_PORT`, `WAB_CONFIG`), a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
-
-> 🔐 **iOS End-to-End Encrypted iCloud Backups**:
-> Extract and archive WhatsApp data directly from End-to-End Encrypted iCloud backups using your 64-character encryption key, assisted by an interactive macOS helper that downloads and verifies your backup files.
 
 ---
 
@@ -66,9 +65,6 @@ E2E encrypted backups on iOS are now supported, albeit the extraction procedure 
 
 #### ✨ New Tool
 - **Android Media Sweeper & Precision Restitution (`wab-sweeper`)**: Safely reclaim storage on your Android device by removing media files that are verified in your archive—and restore them back to your phone anytime. Includes a 4-gate verification pipeline with checksum checks, dry-run mode by default, interactive safety confirmations, cross-chat forwarding protection, starred and preserved message protection, filters by chat/age/size/media type, target free-space quotas, and one-command undo (`wab-sweeper undo --last`).
-
-#### ⚡ Improvements
-- **Android Undo After Contact Rename**: `wab-sweeper undo --last` continues to locate and restore swept media files even if a contact's folder was renamed in the Viewer afterward.
 
 ---
 
@@ -99,7 +95,6 @@ E2E encrypted backups on iOS are now supported, albeit the extraction procedure 
 - **First-Frame Video Previews in Chat View**: Videos and circular video notes in the chat timeline now reliably show their first-frame preview before playback.
 - **Group Active Member Accuracy**: Excluded former group members from active participation totals so group participation percentages remain accurate.
 - **Group Read Receipt Deduplication**: Fixed duplicate participant entries in group message read and delivery receipts across both Android and iOS backups.
-- **Statistics Accuracy & Local Time Alignment**: Fixed Global Statistics to consistently respect the "Include archived chats" toggle, aligned activity heatmaps and timelines to your local timezone, fixed average words-per-message calculations, and resolved duplicate 1:1 contact entries in top chat rankings.
 - **iOS Pinned Chat Detection**: Fixed detection of pinned chats in iPhone backups that use WhatsApp's far-future timestamp sentinel.
 
 ---
