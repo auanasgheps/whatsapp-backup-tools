@@ -15,6 +15,8 @@
  <a href="#installation--quick-start"><img src="https://img.shields.io/badge/backups-Android%20%26%20iOS-25D366.svg" alt="Mobile Backups"></a>
 <a href="https://github.com/auanasgheps/whatsapp-backup-tools/tree/master/tests"><img src="https://img.shields.io/badge/tests-1000%2B%20passed-brightgreen" alt="Tests Count"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+</p>
+
 
 <p align="center">
   <a href="#features">Features</a> •
