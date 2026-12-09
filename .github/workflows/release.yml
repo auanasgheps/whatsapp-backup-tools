@@ -30,9 +30,13 @@ on:
         required: false
         type: boolean
         default: false
+      tag:
+        description: 'Tag name for GitHub Release (required when dispatching from a branch)'
+        required: false
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -67,8 +71,13 @@ jobs:
         id: tag_meta
         shell: bash
         run: |
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+          tag=""
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             tag="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            tag="${{ inputs.tag }}"
+          fi
+          if [[ -n "$tag" ]]; then
             if [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*(\.post[0-9]+)?$ ]]; then
               echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
             else
@@ -146,6 +155,15 @@ jobs:
           name: python-package-distributions
           path: dist/
 
+      - name: Validate release tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" != refs/tags/* && -z "${{ inputs.tag }}" ]]; then
+            echo "::error::Creating a GitHub Release via workflow_dispatch from a branch requires the 'tag' input."
+            exit 1
+          fi
+
       - name: Prepare release notes
         id: notes
         shell: bash
@@ -184,6 +202,7 @@ jobs:
         if: steps.notes.outputs.has_custom_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           files: dist/*
           body_path: ${{ steps.notes.outputs.body_path }}
           draft: ${{ inputs.draft || false }}
@@ -193,6 +212,7 @@ jobs:
         if: steps.notes.outputs.has_custom_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           files: dist/*
           body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
