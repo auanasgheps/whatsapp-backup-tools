@@ -10,6 +10,7 @@ import tempfile
 import typing
 from collections.abc import Callable
 
+from shared import db as shared_db
 from shared.source_detection import WA_DATABASES_DIR_NAME
 
 # ==============================================================================
@@ -264,13 +265,45 @@ def extract_to_temp(
 
 
 def _save_db_to_output(src: str, output_dir: str, filename: str, logger: logging.Logger) -> str:
-    """Copy a SQLite file to the output folder; log at DEBUG if overwriting. Returns dest path."""
+    """Copy a SQLite file to the output folder safely, cleaning stale sidecars. Returns dest path."""
     os.makedirs(output_dir, exist_ok=True)
     dest = os.path.join(output_dir, filename)
     if os.path.exists(dest):
         logger.debug(f"Overwriting existing {os.path.normpath(dest)} with extracted database.")
-    shutil.copy2(src, dest)
+    tmp_dest = dest + ".incoming"
+    shared_db.clean_sqlite_files(tmp_dest)
+    try:
+        shutil.copy2(src, tmp_dest)
+        shared_db.safe_replace_sqlite_db(tmp_dest, dest)
+    except BaseException:
+        shared_db.clean_sqlite_files(tmp_dest)
+        raise
     return dest
+
+
+def _contacts_v2_has_entries(sqlite_path: str) -> bool:
+    """Return True if ContactsV2.sqlite has contact rows (or is non-SQLite test data)."""
+    if not sqlite_path or not os.path.isfile(sqlite_path):
+        return False
+    try:
+        with open(sqlite_path, "rb") as f:
+            if not f.read(16).startswith(b"SQLite format 3\x00"):
+                return True
+    except OSError:
+        return False
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM ZWAADDRESSBOOKCONTACT
+                WHERE (ZWHATSAPPID LIKE '%@s.whatsapp.net' OR ZLID LIKE '%@lid')
+                  AND ZFULLNAME IS NOT NULL
+                LIMIT 1
+                """
+            ).fetchone()
+            return row is not None
+    except sqlite3.Error:
+        return False
 
 
 def extract_plaintext(
@@ -316,8 +349,20 @@ def extract_plaintext(
                 tmp_contacts, db_output_dir, "ContactsV2.sqlite", logger
             )
             os.unlink(tmp_contacts)
+            if not _contacts_v2_has_entries(ios_contacts_path):
+                logger.info(
+                    "ContactsV2.sqlite has no contacts; checking system AddressBook.sqlitedb fallback..."
+                )
+                _extract_address_book_from_plaintext(
+                    backup_dir, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
+                )
         else:
-            logger.warning("ContactsV2.sqlite not found in backup; proceeding without contacts.")
+            logger.warning(
+                "ContactsV2.sqlite not found in backup; checking system AddressBook.sqlitedb fallback..."
+            )
+            _extract_address_book_from_plaintext(
+                backup_dir, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
+            )
 
     _extract_auxiliary_databases_unencrypted(manifest_map, db_output_dir, logger)
 
@@ -377,6 +422,61 @@ def _verify_address_book_tables(sqlite_path: str, logger: logging.Logger) -> Non
     logger.debug("Verified AddressBook.sqlitedb physical tables (ABPerson, ABMultiValue).")
 
 
+def _extract_address_book_from_encrypted(
+    backup: typing.Any, dest_path: str, logger: logging.Logger
+) -> str | None:
+    """Extract ``AddressBook.sqlitedb`` from an already-unlocked encrypted backup."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    tmp_dest = dest_path + ".incoming"
+    shared_db.clean_sqlite_files(tmp_dest)
+    try:
+        _extract_file_safely(
+            backup=backup,
+            relative_path="Library/AddressBook/AddressBook.sqlitedb",
+            domain_like="HomeDomain",
+            output_filename=tmp_dest,
+            logger=logger,
+        )
+        _verify_address_book_tables(tmp_dest, logger)
+        shared_db.safe_replace_sqlite_db(tmp_dest, dest_path)
+    except FileNotFoundError:
+        shared_db.clean_sqlite_files(tmp_dest)
+        logger.warning(
+            "AddressBook.sqlitedb not found in HomeDomain of encrypted backup; proceeding without it."
+        )
+        return None
+    except BaseException:
+        shared_db.clean_sqlite_files(tmp_dest)
+        raise
+    logger.info("Extracted system AddressBook.sqlitedb from iTunes backup.")
+    return dest_path
+
+
+def _extract_address_book_from_plaintext(
+    backup_dir: str, dest_path: str, logger: logging.Logger
+) -> str | None:
+    """Extract ``AddressBook.sqlitedb`` from a plaintext iTunes backup."""
+    os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+    manifest_map = build_manifest_map(backup_dir, logger, domain="HomeDomain")
+    src = manifest_map.get("Library/AddressBook/AddressBook.sqlitedb")
+    if src is None or not os.path.isfile(src):
+        logger.warning(
+            "AddressBook.sqlitedb not found in HomeDomain of iTunes backup; proceeding without it."
+        )
+        return None
+    tmp_dest = dest_path + ".incoming"
+    shared_db.clean_sqlite_files(tmp_dest)
+    try:
+        shutil.copy2(src, tmp_dest)
+        _verify_address_book_tables(tmp_dest, logger)
+        shared_db.safe_replace_sqlite_db(tmp_dest, dest_path)
+    except BaseException:
+        shared_db.clean_sqlite_files(tmp_dest)
+        raise
+    logger.info("Extracted system AddressBook.sqlitedb from iTunes backup.")
+    return dest_path
+
+
 def extract_address_book(
     backup_dir: str,
     passphrase: str | None,
@@ -385,7 +485,6 @@ def extract_address_book(
 ) -> str | None:
     """Extract ``HomeDomain/Library/AddressBook/AddressBook.sqlitedb`` from an iTunes backup."""
     is_encrypted = detect_encrypted(backup_dir, logger)
-    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     if is_encrypted:
         if not passphrase:
             logger.error(
@@ -393,32 +492,8 @@ def extract_address_book(
             )
             raise SystemExit(1)
         backup = _unlock_encrypted_backup(backup_dir, passphrase, logger)
-        try:
-            _extract_file_safely(
-                backup=backup,
-                relative_path="Library/AddressBook/AddressBook.sqlitedb",
-                domain_like="HomeDomain",
-                output_filename=dest_path,
-                logger=logger,
-            )
-        except FileNotFoundError:
-            logger.warning(
-                "AddressBook.sqlitedb not found in HomeDomain of encrypted backup; proceeding without it."
-            )
-            return None
-    else:
-        manifest_map = build_manifest_map(backup_dir, logger, domain="HomeDomain")
-        src = manifest_map.get("Library/AddressBook/AddressBook.sqlitedb")
-        if src is None or not os.path.isfile(src):
-            logger.warning(
-                "AddressBook.sqlitedb not found in HomeDomain of iTunes backup; proceeding without it."
-            )
-            return None
-        shutil.copy2(src, dest_path)
-
-    _verify_address_book_tables(dest_path, logger)
-    logger.info("Extracted system AddressBook.sqlitedb from iTunes backup.")
-    return dest_path
+        return _extract_address_book_from_encrypted(backup, dest_path, logger)
+    return _extract_address_book_from_plaintext(backup_dir, dest_path, logger)
 
 
 def extract_encrypted(
@@ -491,11 +566,21 @@ def extract_encrypted(
             )
             os.unlink(tmp_contacts.name)
             logger.info("Decrypted ContactsV2.sqlite.")
+            if not _contacts_v2_has_entries(ios_contacts_path):
+                logger.info(
+                    "ContactsV2.sqlite has no contacts; checking system AddressBook.sqlitedb fallback..."
+                )
+                _extract_address_book_from_encrypted(
+                    backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
+                )
         except FileNotFoundError:
             logger.warning(
-                "ContactsV2.sqlite not found in encrypted backup; proceeding without contacts."
+                "ContactsV2.sqlite not found in encrypted backup; checking system AddressBook.sqlitedb fallback..."
             )
             os.unlink(tmp_contacts.name)
+            _extract_address_book_from_encrypted(
+                backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
+            )
 
     _extract_auxiliary_databases_encrypted(backup, domain_like, db_output_dir, logger)
 

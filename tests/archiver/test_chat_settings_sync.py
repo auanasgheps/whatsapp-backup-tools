@@ -18,7 +18,7 @@ def test_pull_chat_settings_handles_missing_and_success(tmp_path):
         mock_run.return_value = SimpleNamespace(returncode=1, stdout=b"", stderr=b"No such file")
         assert adb_extractor.pull_chat_settings(str(tmp_path), False, logger) is None
 
-    def _fake_pull(cmd, check=False, capture_output=True):
+    def _fake_pull(cmd, check=False, capture_output=True, **_kwargs):
         dest = cmd[3]
         with open(dest, "wb") as f:
             f.write(b"fake-crypt15")

@@ -1128,7 +1128,7 @@ class TestPullMsgstoreAndIncrements:
         remote_base = "/storage/Databases/msgstore.db.crypt15"
         remote_incs = ["/storage/Databases/msgstore-increment-1.db.crypt15"]
 
-        def _fake_run(cmd, check=True, stderr=None):
+        def _fake_run(cmd, check=True, stderr=None, **_kwargs):
             if cmd[2] == remote_incs[0]:
                 raise subprocess.CalledProcessError(1, cmd, stderr=b"increment pull failed")
             return MagicMock(returncode=0)
@@ -1488,3 +1488,21 @@ class TestPullMediaAdvancedScenarios:
         assert skipped == 0
         assert conflicts == []
         conn.close()
+
+
+def test_enumerate_remote_backup_files_sorts_rotated_bases_numerically(logger):
+    ls_output = "\n".join(
+        [
+            "msgstore-2026-10-10.9.db.crypt15",
+            "msgstore-2026-10-10.10.db.crypt15",
+            "msgstore-2026-10-10.2.db.crypt15",
+        ]
+    )
+    mock_res = MagicMock(returncode=0, stdout=ls_output.encode("utf-8"))
+    with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res) as mock_run:
+        base_file, incs = adb.enumerate_remote_backup_files(False, logger)
+
+    assert base_file is not None
+    assert base_file.endswith("msgstore-2026-10-10.10.db.crypt15")
+    assert incs == []
+    assert "ls -1 '" in mock_run.call_args[0][0][2]

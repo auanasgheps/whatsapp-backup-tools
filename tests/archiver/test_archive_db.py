@@ -360,3 +360,35 @@ class TestResolveGroupFolder:
         folder = arc.resolve_group_folder("1", "Chat: Family/Work", index)  # ty: ignore[invalid-argument-type]
         assert "/" not in folder
         assert ":" not in folder
+
+
+class TestUserLockedContacts:
+    def test_save_contacts_to_db_respects_is_user_locked(self, tmp_path):
+        conn = arc.open_archive_db(str(tmp_path))
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES ('15550101', 'Custom Alice (0015550101)', 'Custom Alice', 1)"
+        )
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES ('15550102', 'Old Bob (0015550102)', 'Old Bob', 0)"
+        )
+        conn.commit()
+
+        assert arc.load_locked_contacts(conn) == {"15550101"}
+
+        arc.save_contacts_to_db(
+            conn,
+            {
+                "15550101": ("Overwritten (0015550101)", "Overwritten"),
+                "15550102": ("New Bob (0015550102)", "New Bob"),
+                "15550103": ("Carol (0015550103)", "Carol"),
+            },
+        )
+        conn.commit()
+
+        loaded = arc.load_contacts_from_db(conn)
+        assert loaded["15550101"] == ("Custom Alice (0015550101)", "Custom Alice")
+        assert loaded["15550102"] == ("New Bob (0015550102)", "New Bob")
+        assert loaded["15550103"] == ("Carol (0015550103)", "Carol")
+        conn.close()

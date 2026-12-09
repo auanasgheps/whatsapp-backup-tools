@@ -237,7 +237,9 @@ def validate_backup_plist(wa_root: Path, logger: logging.Logger) -> dict:
         payload_sum = sum(
             p.stat().st_size
             for p in wa_root.iterdir()
-            if p.is_file() and (p.name.endswith(".enc") or p.name.endswith(".tar"))
+            if p.is_file()
+            and not p.name.startswith("._")
+            and (p.name.endswith(".enc") or p.name.endswith(".tar"))
         )
         if reported_s != payload_sum:
             logger.debug(
@@ -592,7 +594,11 @@ def stage_e2e_backup(
     auxiliary_dbs: dict[str, Path] = {}
     chat_storage_path: Path | None = None
 
-    enc_files = sorted(p for p in wa_root.iterdir() if p.is_file() and p.name.endswith(".enc"))
+    enc_files = sorted(
+        p
+        for p in wa_root.iterdir()
+        if p.is_file() and not p.name.startswith("._") and p.name.endswith(".enc")
+    )
     logger.info("Decrypting %d E2E standalone files...", len(enc_files))
     for enc_path in enc_files:
         plain_name = enc_path.name[:-4]
@@ -608,7 +614,11 @@ def stage_e2e_backup(
     if chat_storage_path is None or not chat_storage_path.is_file():
         raise E2EBackupError("Decryption completed without producing ChatStorage.sqlite.")
 
-    tar_files = sorted(p for p in wa_root.iterdir() if p.is_file() and p.name.endswith(".tar"))
+    tar_files = sorted(
+        p
+        for p in wa_root.iterdir()
+        if p.is_file() and not p.name.startswith("._") and p.name.endswith(".tar")
+    )
     pending_links: list[tuple[str, str]] = []
     seen_paths: set[str] = set()
     total_entries = 0

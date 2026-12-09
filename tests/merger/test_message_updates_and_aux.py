@@ -593,3 +593,59 @@ def test_case_b_quoted_thumbnail_from_media_hash_and_mentions_filtering(tmp_path
         == 0
     )
     conn.close()
+
+
+def test_case_a_message_media_updates_in_place_preserving_extra_columns(tmp_path):
+    """Case A update modifies message_media in place instead of wiping extra columns via INSERT OR REPLACE."""
+    db_path = tmp_path / "msgstore.db"
+    conn = _make_full_aux_db(db_path)
+    conn.execute("ALTER TABLE message_media ADD COLUMN width INTEGER")
+    conn.execute("ALTER TABLE message_media ADD COLUMN height INTEGER")
+
+    conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data, status) "
+        "VALUES (77, 1, 1, 'IMG_UPD_KEY', 0, 1729000000000, 1, 'Initial', 4)"
+    )
+    conn.execute(
+        "INSERT INTO message_media (_id, message_row_id, chat_row_id, file_path, file_size, mime_type, width, height) "
+        "VALUES (555, 77, 1, 'Media/WhatsApp Images/existing.jpg', 4096, 'image/jpeg', 1920, 1080)"
+    )
+    conn.commit()
+
+    img_msg = build_field(
+        3,
+        2,
+        build_field(1, 2, b"https://example.com/updated.enc")
+        + build_field(2, 2, b"image/jpeg")
+        + build_field(3, 2, b"Updated caption")
+        + build_field(4, 0, 0),
+    )
+    key_bytes = (
+        build_field(1, 2, b"15550101@s.whatsapp.net")
+        + build_field(2, 0, 1)
+        + build_field(3, 2, b"IMG_UPD_KEY")
+    )
+    wmi = (
+        build_field(1, 2, key_bytes)
+        + build_field(2, 2, img_msg)
+        + build_field(3, 0, 1729000010)
+        + build_field(4, 0, 4)
+    )
+    frame = build_history_sync_frame("15550101@s.whatsapp.net", [wmi])
+    bin_path = tmp_path / "messages.bin"
+    bin_path.write_bytes(frame)
+
+    increment_merger.apply_messages_bin(conn, str(bin_path), logger, {}, {}, {})
+
+    row = conn.execute(
+        "SELECT _id, file_path, file_size, message_url, width, height "
+        "FROM message_media WHERE message_row_id = 77"
+    ).fetchone()
+    assert row is not None
+    assert row[0] == 555  # in-place UPDATE preserved PK
+    assert row[1] == "Media/WhatsApp Images/existing.jpg"
+    assert row[2] == 4096  # file_size=0 in update did not wipe existing 4096
+    assert row[3] == "https://example.com/updated.enc"
+    assert row[4] == 1920
+    assert row[5] == 1080
+    conn.close()

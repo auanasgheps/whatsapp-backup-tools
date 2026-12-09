@@ -1013,6 +1013,92 @@ def hydrate_ios_mentions_for_preservation(
             r["mentions"] = json.dumps(m_dict, ensure_ascii=False, separators=(",", ":"))
 
 
+def _hydrate_android_polls(
+    conn: sqlite3.Connection,
+    extracted_rows: list[dict],
+    tables: set[str],
+    db_prefix: str,
+) -> None:
+    """Hydrate interactive poll options, vote totals, and selectable count onto extracted rows."""
+    if "message_poll_option" not in tables or not extracted_rows:
+        return
+    poll_rows = [r for r in extracted_rows if r.get("media_type") == "poll"]
+    if not poll_rows:
+        return
+
+    poll_msg_ids = [r["msg_id"] for r in poll_rows]
+    has_poll = "message_poll" in tables
+    has_add_on_votes = (
+        "message_add_on_poll_vote_selected_option" in tables and "message_add_on" in tables
+    )
+
+    for i in range(0, len(poll_msg_ids), 900):
+        chunk = poll_msg_ids[i : i + 900]
+        ph = ",".join("?" * len(chunk))
+        opt_sql = f"""
+            SELECT _id, message_row_id, option_name, COALESCE(vote_total, 0) AS votes
+            FROM {db_prefix}message_poll_option
+            WHERE message_row_id IN ({ph})
+            ORDER BY message_row_id, _id ASC
+        """
+        opts_by_msg: dict[int, list[dict]] = {}
+        opt_ids: list[int] = []
+        with contextlib.suppress(sqlite3.OperationalError):
+            for opt_r in conn.execute(opt_sql, chunk).fetchall():
+                opt_ids.append(opt_r[0])
+                opts_by_msg.setdefault(opt_r[1], []).append(
+                    {
+                        "id": opt_r[0],
+                        "name": opt_r[2] or "",
+                        "votes": int(opt_r[3] or 0),
+                    }
+                )
+
+        addon_votes_by_opt: dict[int, int] = {}
+        if has_add_on_votes and opt_ids:
+            for j in range(0, len(opt_ids), 900):
+                opt_chunk = opt_ids[j : j + 900]
+                opt_ph = ",".join("?" * len(opt_chunk))
+                with contextlib.suppress(sqlite3.OperationalError):
+                    v_rows = conn.execute(
+                        f"""
+                        SELECT ps.message_poll_option_id, COUNT(DISTINCT ps.message_add_on_row_id)
+                        FROM {db_prefix}message_add_on_poll_vote_selected_option ps
+                        WHERE ps.message_poll_option_id IN ({opt_ph})
+                        GROUP BY ps.message_poll_option_id
+                        """,
+                        opt_chunk,
+                    ).fetchall()
+                    for vr in v_rows:
+                        addon_votes_by_opt[vr[0]] = vr[1]
+
+        poll_meta: dict[int, int] = {}
+        if has_poll:
+            p_sql = f"""
+                SELECT message_row_id, selectable_options_count
+                FROM {db_prefix}message_poll
+                WHERE message_row_id IN ({ph})
+            """
+            with contextlib.suppress(sqlite3.OperationalError):
+                for p_r in conn.execute(p_sql, chunk).fetchall():
+                    poll_meta[p_r[0]] = int(p_r[1] or 1)
+
+        for r in poll_rows:
+            mid = r["msg_id"]
+            if mid in opts_by_msg:
+                options = opts_by_msg[mid]
+                for o in options:
+                    o["votes"] = max(o["votes"], addon_votes_by_opt.get(o["id"], 0))
+                total_votes = sum(o["votes"] for o in options)
+                sel_count = poll_meta.get(mid, 1)
+                poll_payload = {
+                    "selectable_options_count": sel_count,
+                    "options": [{"name": o["name"], "votes": o["votes"]} for o in options],
+                    "total_votes": total_votes,
+                }
+                r["poll_data"] = json.dumps(poll_payload, ensure_ascii=False, separators=(",", ":"))
+
+
 def diff_and_extract_android(
     old_db_path: str, new_db_path: str, archive_db_path: str, logger: logging.Logger
 ) -> list[dict]:
@@ -1271,11 +1357,21 @@ def diff_and_extract_android(
             if (has_view_once and has_mvom_state)
             else "CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END"
         )
+        ma_cols = (
+            {r[1] for r in conn.execute("PRAGMA old_db.table_info(message_association)").fetchall()}
+            if has_association
+            else set()
+        )
+        has_valid_association = {
+            "parent_message_row_id",
+            "child_message_row_id",
+            "association_type",
+        }.issubset(ma_cols)
         album_id_expr = (
             "(SELECT p_m.key_id FROM old_db.message_association ma "
             "JOIN old_db.message p_m ON p_m._id = ma.parent_message_row_id "
             "WHERE ma.child_message_row_id = m._id AND ma.association_type = 13 LIMIT 1)"
-            if has_association
+            if has_valid_association
             else "NULL"
         )
 
@@ -1773,97 +1869,7 @@ def diff_and_extract_android(
 
             # 4. Hydrate interactive poll options and vote counts
             if has_poll_option and extracted_rows:
-                poll_rows = [r for r in extracted_rows if r.get("media_type") == "poll"]
-                if poll_rows:
-                    poll_msg_ids = [r["msg_id"] for r in poll_rows]
-                    has_add_on_votes = (
-                        "message_add_on_poll_vote_selected_option" in old_tables
-                        and "message_add_on" in old_tables
-                    )
-                    for i in range(0, len(poll_msg_ids), 900):
-                        chunk = poll_msg_ids[i : i + 900]
-                        ph = ",".join("?" * len(chunk))
-                        opt_sql = f"""
-                            SELECT _id, message_row_id, option_name, COALESCE(vote_total, 0) AS votes
-                            FROM old_db.message_poll_option
-                            WHERE message_row_id IN ({ph})
-                            ORDER BY message_row_id, _id ASC
-                        """
-                        opts_by_msg: dict[int, list[dict]] = {}
-                        opt_ids: list[int] = []
-                        with contextlib.suppress(sqlite3.OperationalError):
-                            for opt_r in conn.execute(opt_sql, chunk).fetchall():
-                                opt_ids.append(opt_r[0])
-                                opts_by_msg.setdefault(opt_r[1], []).append(
-                                    {
-                                        "id": opt_r[0],
-                                        "name": opt_r[2] or "",
-                                        "votes": int(opt_r[3] or 0),
-                                    }
-                                )
-
-                        addon_votes_by_opt: dict[int, int] = {}
-                        voter_counts: dict[int, int] = {}
-                        if has_add_on_votes and opt_ids:
-                            for j in range(0, len(opt_ids), 900):
-                                opt_chunk = opt_ids[j : j + 900]
-                                opt_ph = ",".join("?" * len(opt_chunk))
-                                with contextlib.suppress(sqlite3.OperationalError):
-                                    v_rows = conn.execute(
-                                        f"""
-                                        SELECT ps.message_poll_option_id, COUNT(DISTINCT ps.message_add_on_row_id)
-                                        FROM old_db.message_add_on_poll_vote_selected_option ps
-                                        WHERE ps.message_poll_option_id IN ({opt_ph})
-                                        GROUP BY ps.message_poll_option_id
-                                        """,
-                                        opt_chunk,
-                                    ).fetchall()
-                                    for vr in v_rows:
-                                        addon_votes_by_opt[vr[0]] = vr[1]
-
-                            with contextlib.suppress(sqlite3.OperationalError):
-                                vc_rows = conn.execute(
-                                    f"""
-                                    SELECT parent_message_row_id, COUNT(DISTINCT _id)
-                                    FROM old_db.message_add_on
-                                    WHERE parent_message_row_id IN ({ph}) AND message_add_on_type = 67
-                                    GROUP BY parent_message_row_id
-                                    """,
-                                    chunk,
-                                ).fetchall()
-                                for vcr in vc_rows:
-                                    voter_counts[vcr[0]] = vcr[1]
-
-                        poll_meta: dict[int, int] = {}
-                        if has_poll:
-                            p_sql = f"""
-                                SELECT message_row_id, selectable_options_count
-                                FROM old_db.message_poll
-                                WHERE message_row_id IN ({ph})
-                            """
-                            with contextlib.suppress(sqlite3.OperationalError):
-                                for p_r in conn.execute(p_sql, chunk).fetchall():
-                                    poll_meta[p_r[0]] = int(p_r[1] or 1)
-
-                        for r in poll_rows:
-                            mid = r["msg_id"]
-                            if mid in opts_by_msg:
-                                options = opts_by_msg[mid]
-                                for o in options:
-                                    actual_cnt = max(o["votes"], addon_votes_by_opt.get(o["id"], 0))
-                                    o["votes"] = actual_cnt
-                                total_votes = sum(o["votes"] for o in options)
-                                sel_count = poll_meta.get(mid, 1)
-                                poll_payload = {
-                                    "selectable_options_count": sel_count,
-                                    "options": [
-                                        {"name": o["name"], "votes": o["votes"]} for o in options
-                                    ],
-                                    "total_votes": total_votes,
-                                }
-                                r["poll_data"] = json.dumps(
-                                    poll_payload, ensure_ascii=False, separators=(",", ":")
-                                )
+                _hydrate_android_polls(conn, extracted_rows, old_tables, "old_db.")
 
             # 5. Hydrate pinned status and expiry
             if has_pin and has_add_on and extracted_rows:
@@ -2680,7 +2686,12 @@ def diff_and_extract_ios(
             arch_p.parent.parent if arch_p.parent.name == "Whatsapp Databases" else arch_p.parent
         )
         old_db_dir = Path(old_db_path).resolve().parent
-        old_ext_path = old_db_dir / "ExtChatDatabase.sqlite"
+        old_ext_rotated = old_db_dir / "ExtChatDatabase.sqlite.old"
+        old_ext_path = (
+            old_ext_rotated
+            if (old_db_path.endswith(".old") and old_ext_rotated.is_file())
+            else (old_db_dir / "ExtChatDatabase.sqlite")
+        )
         has_old_ext_album = False
         if old_ext_path.exists():
             try:
@@ -3399,10 +3410,17 @@ def diff_and_extract_ios_calls(
 
     old_dir = os.path.dirname(old_db_path)
     new_dir = os.path.dirname(new_db_path)
-    old_call_db = os.path.join(old_dir, "CallHistory.sqlite")
+    old_call_rotated = os.path.join(old_dir, "CallHistory.sqlite.old")
+    old_call_db = (
+        old_call_rotated
+        if (old_db_path.endswith(".old") and os.path.isfile(old_call_rotated))
+        else os.path.join(old_dir, "CallHistory.sqlite")
+    )
     new_call_db = os.path.join(new_dir, "CallHistory.sqlite")
 
-    if not os.path.isfile(old_call_db):
+    if not os.path.isfile(old_call_db) or not os.path.isfile(new_call_db):
+        return []
+    if os.path.abspath(old_call_db) == os.path.abspath(new_call_db):
         return []
 
     with contextlib.closing(sqlite3.connect(old_call_db)) as conn:
@@ -3414,9 +3432,8 @@ def diff_and_extract_ios_calls(
         if "ZWACDCALLEVENT" not in tables:
             return []
 
-        has_new_call_db = os.path.isfile(new_call_db)
-        if has_new_call_db:
-            conn.execute("ATTACH DATABASE ? AS new_call_db", (new_call_db,))
+        has_new_call_db = True
+        conn.execute("ATTACH DATABASE ? AS new_call_db", (new_call_db,))
 
         has_arch = os.path.isfile(archive_db_path)
         if has_arch:
@@ -4042,6 +4059,8 @@ def preserve_incremental_deletions(
     has_jid = "jid" in tables
     has_message_text = "message_text" in tables
     has_message_thumbnail = "message_thumbnail" in tables
+    has_audio_data = "audio_data" in tables
+    ad_wave_col = "ad.waveform" if has_audio_data else "NULL"
 
     msg_cols = (
         {r[1] for r in conn.execute("PRAGMA table_info(message)").fetchall()}
@@ -4144,11 +4163,21 @@ def preserve_incremental_deletions(
         if (has_view_once and has_mvom_state)
         else "CASE WHEN m.message_type IN (42, 43, 82) THEN 1 ELSE 0 END"
     )
+    ma_cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(message_association)").fetchall()}
+        if has_association
+        else set()
+    )
+    has_valid_association = {
+        "parent_message_row_id",
+        "child_message_row_id",
+        "association_type",
+    }.issubset(ma_cols)
     album_id_expr = (
         "(SELECT p_m.key_id FROM message_association ma "
         "JOIN message p_m ON p_m._id = ma.parent_message_row_id "
         "WHERE ma.child_message_row_id = m._id AND ma.association_type = 13 LIMIT 1)"
-        if has_association
+        if has_valid_association
         else "NULL"
     )
 
@@ -4215,6 +4244,7 @@ def preserve_incremental_deletions(
     edit_join = (
         "LEFT JOIN message_edit_info mei ON mei.message_row_id = m._id" if has_edit_info else ""
     )
+    ad_join = "LEFT JOIN audio_data ad ON ad.message_row_id = m._id" if has_audio_data else ""
     jm_join = (
         "LEFT JOIN jid_map jm ON jm.lid_row_id = m.sender_jid_row_id\n"
         "LEFT JOIN jid j2 ON j2._id = jm.jid_row_id"
@@ -4352,6 +4382,7 @@ def preserve_incremental_deletions(
                 {chat_gjid_expr} AS _chat_group_jid_id,
                 {chat_ephemeral_expr} AS _chat_ephemeral_duration,
                 {chat_archived_expr} AS _chat_is_archived,
+                {ad_wave_col} AS waveform,
                 {is_forwarded_expr} AS is_forwarded,
                 {is_freq_forwarded_expr} AS is_frequently_forwarded,
                 {is_broadcast_expr} AS is_broadcast,
@@ -4377,6 +4408,7 @@ def preserve_incremental_deletions(
             {mv_join}
             {mvom_join}
             {edit_join}
+            {ad_join}
             WHERE m._id IN ({ph})
               AND m.message_type NOT IN (15, 64)
               AND NOT (m.message_type = 7 AND (m.text_data IS NULL OR TRIM(m.text_data) = ''))
@@ -4424,33 +4456,7 @@ def preserve_incremental_deletions(
                 if op and op in path_to_archive:
                     row["archive_path"] = path_to_archive[op]
 
-    if "message_poll_option" in tables:
-        poll_rows = [r for r in extracted_rows if r.get("media_type") == "poll"]
-        if poll_rows:
-            poll_msg_ids = [r["msg_id"] for r in poll_rows]
-            for i in range(0, len(poll_msg_ids), 900):
-                chunk = poll_msg_ids[i : i + 900]
-                ph = ",".join("?" * len(chunk))
-                opt_sql = f"""
-                    SELECT _id, message_row_id, option_name, COALESCE(vote_total, 0) AS votes
-                    FROM message_poll_option
-                    WHERE message_row_id IN ({ph})
-                    ORDER BY message_row_id, _id ASC
-                """
-                opts_by_msg: dict[int, list[dict]] = {}
-                with contextlib.suppress(sqlite3.OperationalError):
-                    for opt_r in conn.execute(opt_sql, chunk).fetchall():
-                        opts_by_msg.setdefault(opt_r[1], []).append(
-                            {
-                                "id": opt_r[0],
-                                "name": opt_r[2] or "",
-                                "votes": int(opt_r[3] or 0),
-                            }
-                        )
-                for row in poll_rows:
-                    opts = opts_by_msg.get(row["msg_id"])
-                    if opts:
-                        row["poll_data"] = json.dumps({"options": opts})
+    _hydrate_android_polls(conn, extracted_rows, tables, "")
 
     if has_add_on and extracted_rows:
         all_m_ids = [r["msg_id"] for r in extracted_rows]

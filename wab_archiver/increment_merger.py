@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import sqlite3
 import struct
 import zipfile
@@ -3446,7 +3445,7 @@ def apply_protocol_record(
                         }
                         v_cols = [c for c in mm_map if c in media_cols]
                         cur.execute(
-                            f"INSERT OR REPLACE INTO message_media ({', '.join(v_cols)}) VALUES ({', '.join('?' for _ in v_cols)})",
+                            f"INSERT INTO message_media ({', '.join(v_cols)}) VALUES ({', '.join('?' for _ in v_cols)})",
                             [mm_map[c] for c in v_cols],
                         )
             edit_cols = get_table_columns(conn, "message_edit_info", schema_cache)
@@ -4286,6 +4285,101 @@ def resolve_or_create_chat(
     return chat_id
 
 
+def _upsert_user_receipts(
+    cur: sqlite3.Cursor,
+    conn: sqlite3.Connection,
+    msg_row_id: int,
+    user_receipts: list[dict],
+    fallback_jid_row_id: int | None,
+    schema_cache: dict[str, set[str]] | None,
+    jid_cache: dict[str, int] | None,
+    logger: logging.Logger,
+) -> None:
+    """Update existing receipt_user rows or insert clean ones without UNIQUE collisions."""
+    ru_cols = get_table_columns(conn, "receipt_user", schema_cache)
+    if not ru_cols:
+        return
+    for ur in user_receipts:
+        ur_jid = ur.get("user_jid", "")
+        if ur_jid and not is_valid_jid_string(ur_jid):
+            continue
+        if ur_jid:
+            try:
+                ur_jid_id = resolve_or_create_jid(conn, ur_jid, logger, jid_cache)
+            except ValueError:
+                continue
+        else:
+            if fallback_jid_row_id is None:
+                continue
+            ur_jid_id = fallback_jid_row_id
+        cur.execute(
+            """
+            UPDATE receipt_user
+            SET receipt_timestamp = COALESCE(?, receipt_timestamp),
+                read_timestamp = COALESCE(?, read_timestamp),
+                played_timestamp = COALESCE(?, played_timestamp)
+            WHERE message_row_id = ? AND receipt_user_jid_row_id = ?
+            """,
+            (
+                ur.get("receipt_timestamp"),
+                ur.get("read_timestamp"),
+                ur.get("played_timestamp"),
+                msg_row_id,
+                ur_jid_id,
+            ),
+        )
+        if cur.rowcount == 0:
+            cur.execute(
+                "INSERT INTO receipt_user (message_row_id, receipt_user_jid_row_id, receipt_timestamp, read_timestamp, played_timestamp) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    msg_row_id,
+                    ur_jid_id,
+                    ur.get("receipt_timestamp"),
+                    ur.get("read_timestamp"),
+                    ur.get("played_timestamp"),
+                ),
+            )
+
+
+def _upsert_message_media(
+    cur: sqlite3.Cursor,
+    msg_row_id: int,
+    media_row_map: dict[str, object],
+    target_media_cols: list[str],
+    sql_insert_media: str,
+) -> None:
+    """Update an existing message_media row in place or insert when absent."""
+    update_cols = [c for c in target_media_cols if c != "message_row_id"]
+    if update_cols:
+        set_clauses: list[str] = []
+        update_vals: list[object] = []
+        for col in update_cols:
+            val = media_row_map[col]
+            if col in ("file_path", "file_hash", "media_name", "message_url", "mime_type"):
+                set_clauses.append(f"{col} = COALESCE(NULLIF(?, ''), {col})")
+            elif col == "file_size":
+                set_clauses.append(f"{col} = COALESCE(NULLIF(?, 0), {col})")
+            else:
+                set_clauses.append(f"{col} = ?")
+            update_vals.append(val)
+        update_vals.append(msg_row_id)
+        cur.execute(
+            f"UPDATE message_media SET {', '.join(set_clauses)} WHERE message_row_id = ?",
+            update_vals,
+        )
+        if cur.rowcount > 0:
+            return
+    else:
+        existing = cur.execute(
+            "SELECT 1 FROM message_media WHERE message_row_id = ?",
+            (msg_row_id,),
+        ).fetchone()
+        if existing is not None:
+            return
+    cur.execute(sql_insert_media, [media_row_map[c] for c in target_media_cols])
+
+
 def apply_messages_bin(
     conn: sqlite3.Connection,
     messages_bin_path: str,
@@ -4518,48 +4612,22 @@ def apply_messages_bin(
                     conn, msg["key_id"], key_cache
                 )
                 if existing_id:
-                    ru_cols = get_table_columns(conn, "receipt_user", schema_cache)
-                    if ru_cols:
-                        for ur in msg["user_receipts"]:
-                            ur_jid = ur.get("user_jid", "")
-                            if ur_jid and not is_valid_jid_string(ur_jid):
-                                continue
-                            try:
-                                ur_jid_id = (
-                                    resolve_or_create_jid(conn, ur_jid, logger, jid_cache)
-                                    if ur_jid
-                                    else resolve_or_create_jid(conn, remote_jid, logger, jid_cache)
-                                )
-                            except ValueError:
-                                continue
-                            cur.execute(
-                                """
-                                UPDATE receipt_user
-                                SET receipt_timestamp = COALESCE(?, receipt_timestamp),
-                                    read_timestamp = COALESCE(?, read_timestamp),
-                                    played_timestamp = COALESCE(?, played_timestamp)
-                                WHERE message_row_id = ? AND receipt_user_jid_row_id = ?
-                                """,
-                                (
-                                    ur.get("receipt_timestamp"),
-                                    ur.get("read_timestamp"),
-                                    ur.get("played_timestamp"),
-                                    existing_id,
-                                    ur_jid_id,
-                                ),
-                            )
-                            if cur.rowcount == 0:
-                                cur.execute(
-                                    "INSERT INTO receipt_user (message_row_id, receipt_user_jid_row_id, receipt_timestamp, read_timestamp, played_timestamp) "
-                                    "VALUES (?, ?, ?, ?, ?)",
-                                    (
-                                        existing_id,
-                                        ur_jid_id,
-                                        ur.get("receipt_timestamp"),
-                                        ur.get("read_timestamp"),
-                                        ur.get("played_timestamp"),
-                                    ),
-                                )
+                    try:
+                        fallback_jid_id: int | None = resolve_or_create_jid(
+                            conn, remote_jid, logger, jid_cache
+                        )
+                    except ValueError:
+                        fallback_jid_id = None
+                    _upsert_user_receipts(
+                        cur,
+                        conn,
+                        existing_id,
+                        msg["user_receipts"],
+                        fallback_jid_id,
+                        schema_cache,
+                        jid_cache,
+                        logger,
+                    )
             if msg.get("from_me") and msg.get("status", 0) > 0 and msg.get("key_id"):
                 existing_id = key_cache.get(msg["key_id"]) or find_message_row_id(
                     conn, msg["key_id"], key_cache
@@ -4839,9 +4907,8 @@ def apply_messages_bin(
                     "file_hash": file_hash_str,
                     "transferred": 1,
                 }
-                cur.execute(
-                    f"INSERT OR REPLACE INTO message_media ({', '.join(target_media_cols)}) VALUES ({', '.join('?' for _ in target_media_cols)})",
-                    [media_row_map[c] for c in target_media_cols],
+                _upsert_message_media(
+                    cur, msg_row_id, media_row_map, target_media_cols, sql_insert_media
                 )
                 if has_audio_data_table and media.get("waveform"):
                     try:
@@ -5330,48 +5397,16 @@ def apply_messages_bin(
 
         # Insert user receipts if present
         if msg.get("user_receipts") and msg_row_id:
-            ru_cols = get_table_columns(conn, "receipt_user", schema_cache)
-            if ru_cols:
-                for ur in msg["user_receipts"]:
-                    ur_jid = ur.get("user_jid", "")
-                    if ur_jid and not is_valid_jid_string(ur_jid):
-                        continue
-                    try:
-                        ur_jid_id = (
-                            resolve_or_create_jid(conn, ur_jid, logger, jid_cache)
-                            if ur_jid
-                            else chat_jid_row_id
-                        )
-                    except ValueError:
-                        continue
-                    cur.execute(
-                        """
-                        UPDATE receipt_user
-                        SET receipt_timestamp = COALESCE(?, receipt_timestamp),
-                            read_timestamp = COALESCE(?, read_timestamp),
-                            played_timestamp = COALESCE(?, played_timestamp)
-                        WHERE message_row_id = ? AND receipt_user_jid_row_id = ?
-                        """,
-                        (
-                            ur.get("receipt_timestamp"),
-                            ur.get("read_timestamp"),
-                            ur.get("played_timestamp"),
-                            msg_row_id,
-                            ur_jid_id,
-                        ),
-                    )
-                    if cur.rowcount == 0:
-                        cur.execute(
-                            "INSERT INTO receipt_user (message_row_id, receipt_user_jid_row_id, receipt_timestamp, read_timestamp, played_timestamp) "
-                            "VALUES (?, ?, ?, ?, ?)",
-                            (
-                                msg_row_id,
-                                ur_jid_id,
-                                ur.get("receipt_timestamp"),
-                                ur.get("read_timestamp"),
-                                ur.get("played_timestamp"),
-                            ),
-                        )
+            _upsert_user_receipts(
+                cur,
+                conn,
+                msg_row_id,
+                msg["user_receipts"],
+                chat_jid_row_id,
+                schema_cache,
+                jid_cache,
+                logger,
+            )
 
         # Apply embedded reactions from WMI Tag 41 if present
         if msg.get("embedded_reactions") and msg_row_id:
@@ -5609,32 +5644,30 @@ def apply_messages_bin(
                                 )
 
                             if msg_item.get("user_receipts"):
-                                ru_cols = get_table_columns(conn, "receipt_user", schema_cache)
-                                if ru_cols:
-                                    for ur in msg_item["user_receipts"]:
-                                        ur_jid = ur.get("user_jid", "")
-                                        if ur_jid and not is_valid_jid_string(ur_jid):
-                                            continue
-                                        try:
-                                            ur_jid_id = (
-                                                resolve_or_create_jid(
-                                                    conn, ur_jid, logger, jid_cache
-                                                )
-                                                if ur_jid
-                                                else fb_chat_id
-                                            )
-                                        except ValueError:
-                                            continue
-                                        cur.execute(
-                                            "INSERT INTO receipt_user (message_row_id, receipt_user_jid_row_id, receipt_timestamp, read_timestamp, played_timestamp) VALUES (?, ?, ?, ?, ?)",
-                                            (
-                                                m_id,
-                                                ur_jid_id,
-                                                ur.get("receipt_timestamp"),
-                                                ur.get("read_timestamp"),
-                                                ur.get("played_timestamp"),
-                                            ),
+                                fb_chat_jid_row = cur.execute(
+                                    "SELECT jid_row_id FROM chat WHERE _id = ?",
+                                    (fb_chat_id,),
+                                ).fetchone()
+                                fb_chat_jid_id: int | None = (
+                                    int(fb_chat_jid_row[0])
+                                    if fb_chat_jid_row and fb_chat_jid_row[0] is not None
+                                    else None
+                                )
+                                if fb_chat_jid_id is None and msg_item.get("remote_jid"):
+                                    with contextlib.suppress(ValueError):
+                                        fb_chat_jid_id = resolve_or_create_jid(
+                                            conn, msg_item["remote_jid"], logger, jid_cache
                                         )
+                                _upsert_user_receipts(
+                                    cur,
+                                    conn,
+                                    m_id,
+                                    msg_item["user_receipts"],
+                                    fb_chat_jid_id,
+                                    schema_cache,
+                                    jid_cache,
+                                    logger,
+                                )
 
                             if msg_item.get("media_info") and sql_insert_media:
                                 media = msg_item["media_info"]
@@ -6544,8 +6577,7 @@ def merge_increments(
         return 0
 
     staging_output_path = output_db_path + ".merging"
-    db.clean_sqlite_files(staging_output_path)
-    shutil.copy2(base_db_path, staging_output_path)
+    db.backup_sqlite_db(base_db_path, staging_output_path)
 
     total_inserted = 0
     total_deleted = 0

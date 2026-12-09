@@ -486,3 +486,51 @@ def test_run_interactive_checks_only_pending_placeholder_bytes_on_home(tmp_path:
         )
 
     assert checked_home_bytes == [0]
+
+
+def test_run_interactive_handles_eof_and_partial_cleanup_note(tmp_path: Path) -> None:
+    mobile_docs = tmp_path / "Mobile Documents"
+    _create_backup_dir(
+        mobile_docs,
+        "57T9237FN3~net~whatsapp~WhatsApp",
+        "15550100",
+        files={"ChatStorage.sqlite.enc": b"db-data"},
+    )
+    outputs: list[str] = []
+
+    with (
+        patch.object(Path, "home", return_value=tmp_path),
+        pytest.raises(helper.HelperError, match="EOF"),
+    ):
+        helper.run_interactive(
+            platform="darwin",
+            mobile_docs_root=mobile_docs,
+            input_fn=lambda _: (_ for _ in ()).throw(EOFError()),
+            output_fn=outputs.append,
+            poll_interval=0.0,
+            stall_timeout=10.0,
+        )
+
+    assert any("Interrupted during discovery." in line for line in outputs)
+
+    outputs.clear()
+    partial_dir = tmp_path / "PartialOut"
+    partial_dir.mkdir()
+    with (
+        patch.object(Path, "home", return_value=tmp_path),
+        patch.object(helper, "prompt_output_dir", return_value=partial_dir),
+        patch.object(
+            helper, "copy_and_verify_backup", side_effect=helper.HelperError("mid-copy fail")
+        ),
+        pytest.raises(helper.HelperError, match="mid-copy fail"),
+    ):
+        helper.run_interactive(
+            platform="darwin",
+            mobile_docs_root=mobile_docs,
+            input_fn=lambda _: "y",
+            output_fn=outputs.append,
+            poll_interval=0.0,
+            stall_timeout=10.0,
+        )
+
+    assert any("Partial output folder" in line for line in outputs)

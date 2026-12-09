@@ -1877,3 +1877,52 @@ def test_preserve_deleted_messages_aborts_on_account_mismatch(tmp_path: Path) ->
         str(old_db), str(new_db), str(tmp_path), str(arch_db), "android", _TEST_LOGGER
     )
     assert res == preservation.PreservationResult(0, 0)
+
+
+def test_decrypt_msgstore_dry_run_preserve_deleted_is_readonly(tmp_path: Path, monkeypatch) -> None:
+    """Verify _decrypt_msgstore_if_needed with dry_run=True leaves output databases and caches untouched."""
+    from wab_archiver import archive_db
+    from wab_archiver import main as wa
+
+    out_dir = tmp_path / "archive_out"
+    db_dir = out_dir / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+    live_db = db_dir / "msgstore.db"
+    live_bytes = b"SQLite format 3\x00_LIVE_DB_UNTOUCHED"
+    live_db.write_bytes(live_bytes)
+
+    arch_conn = archive_db.open_archive_db(str(out_dir))
+    arch_conn.execute(
+        "INSERT INTO recent_messages (chat_id, chat_type, msg_id, timestamp_ms, sender, from_me, text_body) "
+        "VALUES ('15550101', 'contact', 1, 1000, 'Alice', 0, 'Cached')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    fake_crypt = tmp_path / "msgstore.db.crypt15"
+    fake_crypt.write_bytes(b"enc")
+
+    def _fake_decrypt(_src, _key, dst, _logger):
+        import contextlib
+
+        with contextlib.closing(sqlite3.connect(dst)) as c:
+            c.execute("CREATE TABLE message (_id INTEGER PRIMARY KEY)")
+            c.commit()
+        return dst
+
+    monkeypatch.setattr(wa, "decrypt_msgstore", _fake_decrypt)
+
+    args = argparse.Namespace(
+        output=str(out_dir),
+        msgstore=str(fake_crypt),
+        e2e_key="0" * 64,
+        preserve_deleted=True,
+        dry_run=True,
+    )
+    wa._decrypt_msgstore_if_needed(args, _TEST_LOGGER)
+
+    assert live_db.read_bytes() == live_bytes
+    assert not (out_dir / "preserved_messages.db").exists()
+    assert args.msgstore != str(live_db)
+    with sqlite3.connect(out_dir / ".wa_media_archiver.db") as check_conn:
+        assert check_conn.execute("SELECT COUNT(*) FROM recent_messages").fetchone()[0] == 1

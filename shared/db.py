@@ -242,6 +242,19 @@ def safe_replace_sqlite_db(src: str, dst: str) -> None:
                 os.replace(src_sidecar, dst_sidecar)
 
 
+def backup_sqlite_db(src_path: str, dst_path: str) -> None:
+    """Copy a SQLite database via the online backup API so WAL pages are preserved."""
+    clean_sqlite_files(dst_path)
+    parent = os.path.dirname(os.path.abspath(dst_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with (
+        contextlib.closing(sqlite3.connect(src_path)) as src_conn,
+        contextlib.closing(sqlite3.connect(dst_path)) as dst_conn,
+    ):
+        src_conn.backup(dst_conn)
+
+
 def ensure_long_path(path: str) -> str:
     """Ensure path is safe for Windows extended-length file I/O (>260 chars)."""
     if sys.platform == "win32" and len(path) >= 240 and not path.startswith("\\\\?\\"):

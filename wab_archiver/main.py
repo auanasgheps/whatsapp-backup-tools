@@ -2615,8 +2615,13 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             logger.error("Encrypted backup/increments detected but no --e2e-key provided. Exiting.")
             raise SystemExit(1)
 
-        db_dir = os.path.join(args.output, "Whatsapp Databases")
-        os.makedirs(db_dir, exist_ok=True)
+        is_dry_run = bool(getattr(args, "dry_run", False))
+        if is_dry_run:
+            db_dir = tempfile.mkdtemp(prefix="wab_dry_db_")
+            atexit.register(shutil.rmtree, db_dir, ignore_errors=True)
+        else:
+            db_dir = os.path.join(args.output, "Whatsapp Databases")
+            os.makedirs(db_dir, exist_ok=True)
         decrypted_db = os.path.join(db_dir, "msgstore.db")
         old_db = os.path.join(db_dir, "msgstore.db.old")
         incoming_db = os.path.join(db_dir, "msgstore.db.incoming")
@@ -2634,7 +2639,7 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
                     if is_encrypted:
                         decrypt_msgstore(args.msgstore, args.e2e_key, base_decrypted, logger)
                     else:
-                        shutil.copy2(args.msgstore, base_decrypted)
+                        db.backup_sqlite_db(args.msgstore, base_decrypted)
 
                     increment_merger.merge_increments(
                         base_decrypted,
@@ -2643,7 +2648,11 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
                         incoming_db,
                         merge_staging_dir,
                         logger,
-                        args.output if getattr(args, "preserve_deleted", False) else None,
+                        (
+                            args.output
+                            if (getattr(args, "preserve_deleted", False) and not is_dry_run)
+                            else None
+                        ),
                     )
                 finally:
                     _clean_sqlite_files(base_decrypted)
@@ -2653,9 +2662,17 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             _clean_sqlite_files(incoming_db)
             raise
 
-        has_previous_db = os.path.isfile(decrypted_db)
+        has_previous_db = (not is_dry_run) and os.path.isfile(decrypted_db)
 
-        if getattr(args, "preserve_deleted", False):
+        if is_dry_run:
+            if getattr(args, "preserve_deleted", False):
+                logger.info(
+                    "Preserve-deleted: [DRY RUN] Skipping database preservation (0 messages preserved across 0 chats)."
+                )
+                args._preservation_stats = preservation.PreservationResult(messages=0, chats=0)
+            _safe_replace_sqlite_db(incoming_db, decrypted_db)
+            args.msgstore = decrypted_db
+        elif getattr(args, "preserve_deleted", False):
             if has_previous_db:
                 _clean_sqlite_files(old_db)
                 _safe_replace_sqlite_db(decrypted_db, old_db)
@@ -2696,20 +2713,21 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             args.msgstore = decrypted_db
 
         # Clear stale viewer caches in archive db if present
-        archive_db_path = os.path.join(args.output, ".wa_media_archiver.db")
-        if os.path.exists(archive_db_path):
-            with contextlib.closing(sqlite3.connect(archive_db_path)) as arc_c:
-                try:
-                    arc_c.execute("DELETE FROM recent_messages")
-                    arc_c.execute("DELETE FROM reactions_cache")
-                    arc_c.commit()
-                except sqlite3.OperationalError:
-                    pass
+        if not is_dry_run:
+            archive_db_path = os.path.join(args.output, ".wa_media_archiver.db")
+            if os.path.exists(archive_db_path):
+                with contextlib.closing(sqlite3.connect(archive_db_path)) as arc_c:
+                    try:
+                        arc_c.execute("DELETE FROM recent_messages")
+                        arc_c.execute("DELETE FROM reactions_cache")
+                        arc_c.commit()
+                    except sqlite3.OperationalError:
+                        pass
 
         # Only after successful merge and rotation, clean up temporary staging diff files
         if os.path.exists(merge_staging_dir):
             shutil.rmtree(merge_staging_dir, ignore_errors=True)
-        if staged_incs:
+        if staged_incs and not is_dry_run:
             for sf in staged_incs:
                 with contextlib.suppress(OSError):
                     os.remove(sf)
@@ -2825,7 +2843,7 @@ def _sync_chat_settings_db(args: argparse.Namespace, logger: logging.Logger) -> 
                 return
             decrypt_msgstore(src, e2e_key, incoming, logger)
         else:
-            shutil.copy2(src, incoming)
+            db.backup_sqlite_db(src, incoming)
         _safe_replace_sqlite_db(incoming, dest)
         logger.info("Synced chatsettingsbackup.db for pinned chat metadata.")
     except BaseException:
@@ -2973,21 +2991,57 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
     # iOS backup mode
     # -------------------------------------------------------------------------
     if args.ios_backup:
-        existing_chat_storage = os.path.join(
-            args.output, "Whatsapp Databases", "ChatStorage.sqlite"
-        )
-        old_ios_db = os.path.join(args.output, "Whatsapp Databases", "ChatStorage.sqlite.old")
+        ios_db_dir = os.path.join(args.output, "Whatsapp Databases")
+        existing_chat_storage = os.path.join(ios_db_dir, "ChatStorage.sqlite")
+        old_ios_db = os.path.join(ios_db_dir, "ChatStorage.sqlite.old")
         has_previous_ios_db = os.path.isfile(existing_chat_storage)
+        is_dry_run = bool(getattr(args, "dry_run", False))
 
         is_encrypted = backup_reader.detect_encrypted(args.ios_backup, logger)
         if is_encrypted and not args.ios_password:
             logger.error("Your iPhone backup is encrypted. Re-run with --ios-password <password>.")
             raise SystemExit(1)
 
-        if getattr(args, "preserve_deleted", False):
+        if is_dry_run:
+            extraction_root = tempfile.mkdtemp(prefix="wab_dry_ios_")
+            atexit.register(shutil.rmtree, extraction_root, ignore_errors=True)
+            if is_encrypted:
+                msgstore_path, ios_contacts_path, media_resolver = backup_reader.extract_encrypted(
+                    args.ios_backup,
+                    args.ios_password,
+                    extraction_root,
+                    args.ios_contacts,
+                    args.business,
+                    logger,
+                )
+            else:
+                manifest_map, msgstore_path, ios_contacts_path = backup_reader.extract_plaintext(
+                    args.ios_backup,
+                    extraction_root,
+                    args.ios_contacts,
+                    args.business,
+                    logger,
+                )
+                media_resolver = lambda fp: manifest_map.get(fp)  # noqa: E731
+            if getattr(args, "preserve_deleted", False):
+                logger.info(
+                    "Preserve-deleted: [DRY RUN] Skipping database preservation (0 messages preserved across 0 chats)."
+                )
+                args._preservation_stats = preservation.PreservationResult(messages=0, chats=0)
+        elif getattr(args, "preserve_deleted", False):
             if has_previous_ios_db:
-                _clean_sqlite_files(old_ios_db)
-                _safe_replace_sqlite_db(existing_chat_storage, old_ios_db)
+                rotated_dbs: list[tuple[str, str]] = []
+                for db_name in (
+                    "ChatStorage.sqlite",
+                    "CallHistory.sqlite",
+                    "ExtChatDatabase.sqlite",
+                ):
+                    live_p = os.path.join(ios_db_dir, db_name)
+                    old_p = live_p + ".old"
+                    _clean_sqlite_files(old_p)
+                    if os.path.isfile(live_p):
+                        _safe_replace_sqlite_db(live_p, old_p)
+                        rotated_dbs.append((live_p, old_p))
 
                 try:
                     if is_encrypted:
@@ -3026,12 +3080,15 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                     logger.error(
                         f"Preservation failed ({e}). Restoring previous database from {old_ios_db}."
                     )
-                    _clean_sqlite_files(existing_chat_storage)
-                    with contextlib.suppress(OSError):
-                        _safe_replace_sqlite_db(old_ios_db, existing_chat_storage)
+                    for live_p, old_p in rotated_dbs:
+                        _clean_sqlite_files(live_p)
+                        if os.path.isfile(old_p):
+                            with contextlib.suppress(OSError):
+                                _safe_replace_sqlite_db(old_p, live_p)
                     raise
                 finally:
-                    _clean_sqlite_files(old_ios_db)
+                    for _, old_p in rotated_dbs:
+                        _clean_sqlite_files(old_p)
             else:
                 logger.info(
                     "Preserve-deleted: First run detected in output directory; establishing baseline database snapshot (0 messages preserved across 0 chats)."
@@ -3192,20 +3249,18 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                     )
 
             staging_dir = args.staging
-            conn_for_pull = archive_db.open_archive_db(args.output)
-            try:
-                pulled, skipped, conflicts = adb_extractor.pull_media(
-                    staging_dir,
-                    args.business,
-                    conn_for_pull,
-                    logger,
-                    target_paths,
-                )
-            except (RuntimeError, KeyboardInterrupt) as e:
-                logger.error(f"ADB media pull stopped: {e}")
-                conn_for_pull.close()
-                raise SystemExit(1)
-            conn_for_pull.close()
+            with contextlib.closing(archive_db.open_archive_db(args.output)) as conn_for_pull:
+                try:
+                    pulled, skipped, conflicts = adb_extractor.pull_media(
+                        staging_dir,
+                        args.business,
+                        conn_for_pull,
+                        logger,
+                        target_paths,
+                    )
+                except (RuntimeError, KeyboardInterrupt) as e:
+                    logger.error(f"ADB media pull stopped: {e}")
+                    raise SystemExit(1) from e
 
             if conflicts:
                 report_path = os.path.join(args.output, "adb_conflicts_report.csv")
@@ -3370,8 +3425,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                     old_db = dest_db + ".old"
                     _clean_sqlite_files(old_db)
                     _safe_replace_sqlite_db(dest_db, old_db)
-                    _clean_sqlite_files(dest_db)
-                    shutil.copy2(args.msgstore, dest_db)
+                    db.backup_sqlite_db(args.msgstore, dest_db)
                     try:
                         pres_stats = preservation.preserve_deleted_messages(
                             old_db,
@@ -3398,8 +3452,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 )
                 pres_stats = preservation.PreservationResult(messages=0, chats=0)
                 if os.path.abspath(args.msgstore) != os.path.abspath(dest_db):
-                    _clean_sqlite_files(dest_db)
-                    shutil.copy2(args.msgstore, dest_db)
+                    db.backup_sqlite_db(args.msgstore, dest_db)
                     args.msgstore = dest_db
         else:
             logger.info(
@@ -3419,36 +3472,40 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 
                 number_map = ios_handler.build_ios_number_map(cursor, logger)
 
+                prefer_staged = bool(
+                    getattr(args, "_is_e2e_mode", False) or getattr(args, "dry_run", False)
+                )
+                staged_dir = os.path.dirname(os.path.abspath(args.msgstore))
+                live_db_dir = os.path.join(args.output, "Whatsapp Databases")
+
                 if not contacts and ios_contacts_path:
                     contacts = ios_handler.load_ios_contacts(ios_contacts_path, logger)
 
-                if not contacts:
-                    staged_ab = os.path.join(
-                        os.path.dirname(os.path.abspath(args.msgstore)),
-                        "AddressBook.sqlitedb",
-                    )
-                    live_ab = os.path.join(
-                        args.output, "Whatsapp Databases", "AddressBook.sqlitedb"
-                    )
-                    if getattr(args, "_is_e2e_mode", False) and os.path.isfile(staged_ab):
+                if not any(k != "0" for k in contacts):
+                    staged_ab = os.path.join(staged_dir, "AddressBook.sqlitedb")
+                    live_ab = os.path.join(live_db_dir, "AddressBook.sqlitedb")
+                    if prefer_staged and os.path.isfile(staged_ab):
                         addr_book_path = staged_ab
                     else:
                         addr_book_path = live_ab
                     if os.path.isfile(addr_book_path):
-                        contacts = ios_handler.load_ios_address_book_contacts(
+                        ab_contacts = ios_handler.load_ios_address_book_contacts(
                             addr_book_path, logger
                         )
+                        for k, v in ab_contacts.items():
+                            contacts.setdefault(k, v)
 
                 if ios_contacts_path:
                     lid_map = ios_handler.load_ios_lid_map(ios_contacts_path, logger)
                     for lid_key, phone_val in lid_map.items():
                         number_map.setdefault(lid_key, phone_val)
 
-                lid_db_path = os.path.join(args.output, "Whatsapp Databases", "LID.sqlite")
-                if not os.path.isfile(lid_db_path) and getattr(args, "_is_e2e_mode", False):
-                    lid_db_path = os.path.join(
-                        os.path.dirname(os.path.abspath(args.msgstore)), "LID.sqlite"
-                    )
+                staged_lid_db = os.path.join(staged_dir, "LID.sqlite")
+                live_lid_db = os.path.join(live_db_dir, "LID.sqlite")
+                if prefer_staged and os.path.isfile(staged_lid_db):
+                    lid_db_path = staged_lid_db
+                else:
+                    lid_db_path = live_lid_db
                 if os.path.isfile(lid_db_path):
                     lid_db_map = ios_handler.load_ios_lid_db_map(lid_db_path, logger)
                     for lid_key, phone_val in lid_db_map.items():
@@ -3456,11 +3513,10 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 
                 pushname_map = ios_handler.build_ios_pushname_map(cursor, logger)
 
-                candidate_dirs = [
-                    os.path.join(args.output, "Whatsapp Databases"),
-                    args.output,
-                    os.path.dirname(os.path.abspath(args.msgstore)),
-                ]
+                if prefer_staged:
+                    candidate_dirs = [staged_dir, live_db_dir, args.output]
+                else:
+                    candidate_dirs = [live_db_dir, args.output, staged_dir]
                 if args.wa_roots:
                     candidate_dirs.extend(args.wa_roots)
                 ext_db_path = ios_handler.find_ios_ext_db(candidate_dirs)
