@@ -50,7 +50,7 @@
     if (otherVal > 0 && remainingChats > 0) {
       slices.push({
         isOther: true,
-        name: t('stats.other_chats').replace('{n}', remainingChats.toLocaleString()),
+        name: t('stats.other_chats', { n: remainingChats.toLocaleString() }),
         value: otherVal,
         pct: (otherVal / total) * 100,
         color: 'var(--pie-color-other)',
@@ -137,7 +137,7 @@
       if (slices.length === 1 || sweep >= 359.95) {
         const midR = (rOuter + rInner) / 2;
         const ringW = rOuter - rInner;
-        return `<circle class="stats-pie-slice" data-slice-idx="${idx}" cx="${cx}" cy="${cy}" r="${midR}" fill="none" stroke="${s.color}" stroke-width="${ringW}" tabindex="0" role="button" aria-label="${esc(label)}"></circle>`;
+        return `<circle class="stats-pie-slice is-full-ring" data-slice-idx="${idx}" cx="${cx}" cy="${cy}" r="${midR}" fill="none" stroke="${s.color}" stroke-width="${ringW}" tabindex="0" role="button" aria-label="${esc(label)}"></circle>`;
       }
       const dPath = _donutArcPath(cx, cy, rOuter, rInner, startDeg, endDeg);
       return `<path class="stats-pie-slice" data-slice-idx="${idx}" d="${dPath}" fill="${s.color}" tabindex="0" role="button" aria-label="${esc(label)}"></path>`;

@@ -424,13 +424,15 @@
         scrollLoader = document.createElement('div');
         scrollLoader.className = 'gallery-scroll-loading';
         const typeKey = activeTypes.size === 1 ? [...activeTypes][0] : 'total';
-        const typePlural = MEDIA_TYPE_PLURALS[typeKey] || 'media';
-        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>Loading older ${typePlural}…</span>`;
+        const pillKey = `gallery.pills.${typeKey}_other`;
+        const typePlural = t(pillKey) !== pillKey ? t(pillKey) : t('gallery.pills.total_other');
+        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_type', { type: typePlural }))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(scrollLoader, sentinel);
       }
     }
 
+    let wasAborted = false;
     try {
       const typesParam = activeTypes.size > 0
         ? '&types=' + encodeURIComponent([...activeTypes].join(','))
@@ -463,20 +465,23 @@
       _syncMonthHeaders();
     } catch (err) {
       if (err.name === 'AbortError') {
+        wasAborted = true;
         return;
       }
       if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
       console.error('Failed to load gallery page:', err);
     } finally {
+      const superseded = (galleryCurrentAbortController && galleryCurrentAbortController !== controller) || gen !== galleryOpenGen;
       if (galleryCurrentAbortController === controller) {
         galleryCurrentAbortController = null;
       }
       if (scrollLoader) scrollLoader.remove();
+      if (superseded) return;
       const filterLoader = grid ? grid.querySelector('.gallery-filter-loading:not(.gallery-checking-loading)') : null;
       if (filterLoader) filterLoader.remove();
       _setStatPillsLoading(false);
       galleryLoadingMore = false;
-      if (gen === galleryOpenGen && document.getElementById('media-gallery').classList.contains('open')) {
+      if (document.getElementById('media-gallery').classList.contains('open')) {
         _syncGalleryNotices();
       }
       if (!archiveViewActive) {
@@ -484,7 +489,7 @@
       }
 
       // Resolve fast scrolling race condition: if still near bottom going down, continue loading
-      if (grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
+      if (!wasAborted && grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
         const distFromBottom = grid.scrollHeight - (grid.scrollTop + grid.clientHeight);
         if (distFromBottom <= 800 || galleryPendingScrollCheck) {
           galleryPendingScrollCheck = false;

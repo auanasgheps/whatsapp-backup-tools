@@ -207,7 +207,12 @@
     "type_unavailable": "{type} indisponible",
     "play_pause": "Lecture / Pause",
     "play_audio": "Lire l'audio",
-    "open_link": "Ouvrir le lien : {title}"
+    "open_link": "Ouvrir le lien : {title}",
+    "live_duration_hr": "{n} h",
+    "live_duration_hrs": "{n} h",
+    "live_duration_min": "{n} min",
+    "live_shared_for": "Partagé pendant {duration}",
+    "live_ended_at": "Terminé à {time}"
   },
   "gallery": {
     "title": "Médias",
@@ -252,7 +257,8 @@
       "vcard_one": "contact",
       "vcard_other": "contacts",
       "missing": "({count} manquant)"
-    }
+    },
+    "loading_older_type": "Chargement des {type} plus anciens…"
   },
   "search": {
     "searching": "Recherche…",
@@ -358,7 +364,8 @@
     "no_receipt_data": "Aucune donnée de confirmation disponible.",
     "delivered": "Distribué",
     "read": "Lu",
-    "backup_prefix": "Sauvegarde {date}"
+    "backup_prefix": "Sauvegarde {date}",
+    "read_time_not_stored": "Lu (heure non enregistrée)"
   },
   "settings": {
     "title": "Paramètres",

@@ -226,9 +226,9 @@ function renderGalleryItem(msg) {
         toggleGalleryAudioPlayback(cell, src);
       });
     } else if (mt === 'link') {
-      const urlMatch = (msg.text_body || '').match(/https?:\/\/[^\s<>"]+/);
+      const urlMatch = (msg.text_body || '').match(/https?:\/\/[^\s<>"]+/i);
       const rawUrl = msg.link_url || (urlMatch ? urlMatch[0] : '') || msg.text_body || '';
-      const url = rawUrl.replace(/[.,;:!?)'"]+$/, '');
+      const url = sanitizeHttpUrl(rawUrl.replace(/[.,;:!?)'"]+$/, ''));
       const domain = extractDomain(url);
 
       cell.classList.add('gallery-link-card', 'gallery-rich-link-card');
@@ -237,7 +237,7 @@ function renderGalleryItem(msg) {
       mediaBox.className = 'gallery-rich-link-media';
 
       if (msg.has_thumbnail && msg.msg_id) {
-        cell.dataset.src = API + '/thumbnail/' + msg.msg_id;
+        cell.dataset.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
         cell.dataset.hydrated = 'false';
         const img = document.createElement('img');
         img.className = 'gallery-thumb gallery-rich-link-thumb';
@@ -265,6 +265,9 @@ function renderGalleryItem(msg) {
       titleEl.href = url || '#';
       titleEl.target = '_blank';
       titleEl.rel = 'noopener noreferrer';
+      if (!url) {
+        titleEl.addEventListener('click', e => e.preventDefault());
+      }
       titleEl.title = titleText;
       titleEl.textContent = titleText;
       titleEl.setAttribute('aria-label', t('media.open_link', { title: titleText }));
@@ -280,7 +283,7 @@ function renderGalleryItem(msg) {
 
       const metaEl = document.createElement('div');
       metaEl.className = 'gallery-rich-link-meta';
-      const dateStr = new Date(msg.timestamp_ms).toLocaleDateString(undefined, {
+      const dateStr = new Date(msg.timestamp_ms).toLocaleDateString(getActiveLang(), {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
@@ -294,7 +297,7 @@ function renderGalleryItem(msg) {
       cell.appendChild(body);
       cell.addEventListener('click', e => {
         if (!e.target.closest('a') && !e.target.closest('.gallery-goto')) {
-          if (url && url !== '#') window.open(url, '_blank');
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
         }
       });
     } else if (mt === 'document') {
@@ -307,14 +310,14 @@ function renderGalleryItem(msg) {
       meta.textContent = (localizeSender(msg.sender) || t('common.you')) + ' · ' + new Date(msg.timestamp_ms).toLocaleDateString(getActiveLang(), {year:'numeric', month:'short', day:'numeric'});
       cell.appendChild(name);
       cell.appendChild(meta);
-      cell.addEventListener('click', () => window.open(src, '_blank'));
+      cell.addEventListener('click', () => window.open(src, '_blank', 'noopener,noreferrer'));
     } else if (mt === 'vcard') {
       const d = document.createElement('div');
       d.className = 'gallery-doc';
       d.innerHTML = '<span style="font-size:28px">📇</span><span>' + esc(cleanName || msg.text_body || 'Contact') + '</span>';
       d.addEventListener('click', () => {
         if (msg.archive_path) {
-          window.open(src, '_blank');
+          window.open(src, '_blank', 'noopener,noreferrer');
         } else {
           closeMediaGallery();
           jumpToMessage(msg, 'default');
@@ -325,7 +328,7 @@ function renderGalleryItem(msg) {
       const d = document.createElement('div');
       d.className = 'gallery-doc';
       d.innerHTML = '<span style="font-size:28px">📄</span><span>' + esc(cleanName || 'file') + '</span>';
-      d.addEventListener('click', () => window.open(src, '_blank'));
+      d.addEventListener('click', () => window.open(src, '_blank', 'noopener,noreferrer'));
       cell.appendChild(d);
     }
 

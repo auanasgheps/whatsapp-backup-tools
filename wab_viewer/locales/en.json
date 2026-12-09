@@ -207,7 +207,12 @@
     "type_unavailable": "{type} unavailable",
     "play_pause": "Play / Pause",
     "play_audio": "Play audio",
-    "open_link": "Open link: {title}"
+    "open_link": "Open link: {title}",
+    "live_duration_hr": "{n} hr",
+    "live_duration_hrs": "{n} hrs",
+    "live_duration_min": "{n} min",
+    "live_shared_for": "Shared for {duration}",
+    "live_ended_at": "Ended at {time}"
   },
   "gallery": {
     "title": "Media",
@@ -252,7 +257,8 @@
       "vcard_one": "contact",
       "vcard_other": "contacts",
       "missing": "({count} missing)"
-    }
+    },
+    "loading_older_type": "Loading older {type}…"
   },
   "search": {
     "searching": "Searching…",
@@ -358,7 +364,8 @@
     "no_receipt_data": "No receipt data available.",
     "delivered": "Delivered",
     "read": "Read",
-    "backup_prefix": "Backup {date}"
+    "backup_prefix": "Backup {date}",
+    "read_time_not_stored": "Read (time not stored)"
   },
   "settings": {
     "title": "Settings",

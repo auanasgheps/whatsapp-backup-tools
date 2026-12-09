@@ -296,7 +296,7 @@ function renderMedia(msg) {
       img.className = 'location-map-thumb';
       img.loading = 'lazy';
       img.alt = msg.location_name || (isLive ? 'Live Location' : 'Location map');
-      img.src = API + '/thumbnail/' + msg.msg_id;
+      img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
       img.addEventListener('error', fallbackVector, { once: true });
       mapHeader.appendChild(img);
     } else {
@@ -355,18 +355,20 @@ function renderMedia(msg) {
         const dur = Number(msg.live_location_share_duration) || 0;
         if (dur >= 3600) {
           const hrs = Math.round((dur / 3600) * 10) / 10;
-          durStr = hrs + (hrs === 1 ? ' hr' : ' hrs');
+          durStr = t(hrs === 1 ? 'media.live_duration_hr' : 'media.live_duration_hrs', { n: hrs });
         } else if (dur > 0) {
-          durStr = Math.round(dur / 60) + ' min';
+          durStr = t('media.live_duration_min', { n: Math.round(dur / 60) });
         }
 
         let endStr = '';
         if (msg.timestamp_ms && dur > 0) {
           const endDate = new Date(Number(msg.timestamp_ms) + dur * 1000);
-          endStr = 'Ended at ' + endDate.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+          endStr = t('media.live_ended_at', {
+            time: endDate.toLocaleTimeString(getActiveLang(), { hour: '2-digit', minute: '2-digit' }),
+          });
         }
 
-        const summary = [durStr ? ('Shared for ' + durStr) : '', endStr].filter(Boolean).join(' · ');
+        const summary = [durStr ? t('media.live_shared_for', { duration: durStr }) : '', endStr].filter(Boolean).join(' · ');
         if (summary) {
           timeInfo.textContent = summary;
           details.appendChild(timeInfo);

@@ -13,7 +13,7 @@
 
   function fmtReceipt(ts) {
     if (!ts) return '—';
-    return new Date(ts).toLocaleString(undefined, {
+    return new Date(ts).toLocaleString(getActiveLang(), {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
   }
@@ -22,7 +22,7 @@
   // longer store the precise read time. Show that state instead of a blank dash.
   function fmtRead(entry) {
     if (entry.read_ts) return fmtReceipt(entry.read_ts);
-    if (entry.read_known) return '<span class="msg-details-na">Read (time not stored)</span>';
+    if (entry.read_known) return `<span class="msg-details-na">${esc(t('details.read_time_not_stored'))}</span>`;
     return '—';
   }
 

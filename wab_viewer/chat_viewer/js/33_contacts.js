@@ -14,14 +14,16 @@
     const btn = document.getElementById('contacts-mgmt-btn');
     if (pane) pane.style.display = 'none';
     if (btn) btn.classList.remove('active');
-    if (currentChat) {
-      const hdr = document.getElementById('chat-header');
-      const scroll = document.getElementById('message-scroll');
-      if (hdr) hdr.style.display = 'flex';
-      if (scroll) scroll.style.display = 'flex';
-    } else {
-      const empty = document.getElementById('empty-pane');
-      if (empty) empty.style.display = 'flex';
+    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
+      if (currentChat) {
+        const hdr = document.getElementById('chat-header');
+        const scroll = document.getElementById('message-scroll');
+        if (hdr) hdr.style.display = 'flex';
+        if (scroll) scroll.style.display = 'flex';
+      } else {
+        const empty = document.getElementById('empty-pane');
+        if (empty) empty.style.display = 'flex';
+      }
     }
   }
 
@@ -31,8 +33,28 @@
     scroll.querySelectorAll('video, audio').forEach(el => {
       try {
         el.pause();
+        const curSrc = el.getAttribute('src');
+        if (curSrc && !el.dataset.stashedSrc) {
+          el.dataset.stashedSrc = curSrc;
+        }
         el.removeAttribute('src');
         el.load();
+      } catch (_) {}
+    });
+  }
+
+  function _restoreActiveChatMedia() {
+    const scroll = document.getElementById('message-scroll');
+    if (!scroll) return;
+    scroll.querySelectorAll('video, audio').forEach(el => {
+      const stashed = el.dataset.stashedSrc;
+      if (!stashed) return;
+      try {
+        delete el.dataset.stashedSrc;
+        if (!el.getAttribute('src')) {
+          el.setAttribute('src', stashed);
+          el.load();
+        }
       } catch (_) {}
     });
   }
@@ -52,6 +74,11 @@
 
     if (typeof closeGlobalStats === 'function') closeGlobalStats();
     if (typeof closeChatStats === 'function') closeChatStats();
+    if (typeof closeChatMenu === 'function') closeChatMenu();
+    if (typeof closeChatInfo === 'function') closeChatInfo();
+    if (typeof closeChatStarred === 'function') closeChatStarred();
+    if (typeof closeMediaGallery === 'function') closeMediaGallery();
+    if (typeof hideMsgDetails === 'function') hideMsgDetails();
 
     const hdr = document.getElementById('chat-header');
     const scroll = document.getElementById('message-scroll');
@@ -406,12 +433,15 @@
     });
   }
 
+  let _confirmModalGen = 0;
+
   async function _openConfirmModal(updates) {
     const modal = document.getElementById('contacts-confirm-modal');
     const body = document.getElementById('contacts-confirm-body');
     const applyBtn = document.getElementById('contacts-confirm-apply');
     if (!modal || !body || !applyBtn) return;
 
+    const gen = ++_confirmModalGen;
     _contactsPendingUpdates = updates;
     body.innerHTML = `<div class="contacts-subline">${esc(t('common.loading'))}</div>`;
     applyBtn.disabled = true;
@@ -424,6 +454,7 @@
         body: JSON.stringify({ updates }),
       });
       const data = await res.json();
+      if (gen !== _confirmModalGen || modal.style.display !== 'flex') return;
       if (!res.ok) throw new Error(data.error || t('contacts.preview_failed'));
 
       const previews = data.previews || [];
@@ -453,11 +484,13 @@
         ${sweeperNote}`;
       applyBtn.disabled = Boolean(data.has_collision);
     } catch (err) {
+      if (gen !== _confirmModalGen) return;
       body.innerHTML = `<div class="contacts-error-box">${esc(err.message)}</div>`;
     }
   }
 
   function _closeConfirmModal() {
+    _confirmModalGen++;
     const modal = document.getElementById('contacts-confirm-modal');
     if (modal) modal.style.display = 'none';
   }
@@ -484,8 +517,23 @@
       _contactsPendingUpdates = [];
       _closeConfirmModal();
       await _loadContactsData(false);
-      if (typeof loadChats === 'function') loadChats();
+      if (typeof loadChats === 'function') await loadChats();
+      if (typeof currentChat !== 'undefined' && currentChat && typeof selectChat === 'function') {
+        const updatedChat = (typeof allChats !== 'undefined' ? allChats.find(c => c.id === currentChat.id && c.type === currentChat.type) : null) || currentChat;
+        const pane = document.getElementById('pane-contacts');
+        const wasContactsOpen = pane && pane.style.display === 'flex';
+        await selectChat(updatedChat, typeof _findChatListItem === 'function' ? _findChatListItem(updatedChat.id, updatedChat.type) : null);
+        if (wasContactsOpen && pane && pane.style.display === 'flex') {
+          const hdr = document.getElementById('chat-header');
+          const scroll = document.getElementById('message-scroll');
+          if (hdr) hdr.style.display = 'none';
+          if (scroll) scroll.style.display = 'none';
+        }
+      } else {
+        _restoreActiveChatMedia();
+      }
     } catch (err) {
+      _restoreActiveChatMedia();
       if (body) {
         body.insertAdjacentHTML('beforeend', `<div class="contacts-error-box">${esc(err.message)}</div>`);
       }
@@ -512,16 +560,21 @@
     body.querySelector('#contacts-import-file')?.addEventListener('change', _handleImportFileSelected);
   }
 
+  let _importParseGen = 0;
+
   function _closeImportModal() {
+    _importParseGen++;
     const modal = document.getElementById('contacts-import-modal');
     if (modal) modal.style.display = 'none';
   }
 
   async function _handleImportFileSelected(e) {
     const file = e.target.files?.[0];
+    const modal = document.getElementById('contacts-import-modal');
     const body = document.getElementById('contacts-import-body');
     const reviewBtn = document.getElementById('contacts-import-review-btn');
     if (!file || !body || !reviewBtn) return;
+    const gen = ++_importParseGen;
 
     const fd = new FormData();
     fd.append('file', file);
@@ -530,6 +583,7 @@
     try {
       const res = await fetch(API + '/contacts/import/parse', { method: 'POST', body: fd });
       const data = await res.json();
+      if (gen !== _importParseGen || !modal || modal.style.display !== 'flex') return;
       if (!res.ok) throw new Error(data.error || t('contacts.import_parse_failed'));
       _contactsImportParsed = data;
 
@@ -580,6 +634,7 @@
 
       reviewBtn.style.display = (unsavedHtml || conflictHtml || savedHtml) ? 'inline-flex' : 'none';
     } catch (err) {
+      if (gen !== _importParseGen) return;
       body.innerHTML = `<div class="contacts-error-box">${esc(err.message)}</div>`;
       reviewBtn.style.display = 'none';
     }
@@ -592,7 +647,7 @@
     });
     if (_contactsImportParsed && Array.isArray(_contactsImportParsed.conflicts)) {
       _contactsImportParsed.conflicts.forEach(cf => {
-        const picked = document.querySelector(`input[name="imp-conflict-${cf.number}"]:checked`);
+        const picked = document.querySelector(`input[name="${CSS.escape('imp-conflict-' + cf.number)}"]:checked`);
         if (picked && picked.value) {
           selected.push({ number: cf.number, new_display_name: picked.value });
         }
@@ -625,10 +680,4 @@
   });
   document.getElementById('contacts-import-modal')?.addEventListener('click', e => {
     if (e.target.id === 'contacts-import-modal') _closeImportModal();
-  });
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      _closeConfirmModal();
-      _closeImportModal();
-    }
   });

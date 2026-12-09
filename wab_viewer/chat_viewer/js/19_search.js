@@ -1,6 +1,8 @@
 // ---- sidebar search -------------------------------------------------------
 
   let searchTimer = null;
+  let _globalSearchGen = 0;
+  let _chatSearchGen = 0;
   const searchInputEl = document.getElementById('search-input');
   const searchClearBtn = document.getElementById('search-clear');
 
@@ -78,14 +80,17 @@
     container.classList.add('has-results');
     container.innerHTML = `<div class="sr-section-label">${esc(t('search.searching'))}</div>`;
 
+    const gen = ++_globalSearchGen;
     // Full-text search across indexed chats
     const res = await fetch(API + '/search?' + new URLSearchParams({ q }));
     const data = await res.json();
+    if (gen !== _globalSearchGen) return;
 
     renderSearchResults(q, chatMatches, data.results, data.indexed_count);
   }
 
   function clearSearchResults() {
+    _globalSearchGen++;
     document.getElementById('search-results').classList.remove('has-results');
     document.getElementById('search-results').innerHTML = '';
   }
@@ -152,7 +157,12 @@
             const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
             if (bubble) {
               bubble.classList.add('search-jump-highlight');
-              bubble.addEventListener('animationend', () => bubble.classList.remove('search-jump-highlight'), { once: true });
+              const cleanup = () => {
+                clearTimeout(fallbackTimer);
+                bubble.classList.remove('search-jump-highlight');
+              };
+              const fallbackTimer = setTimeout(cleanup, 1200);
+              bubble.addEventListener('animationend', cleanup, { once: true });
             }
           }
         }
@@ -229,11 +239,14 @@
 
   async function doChatSearch(q) {
     if (!currentChat) return;
+    const gen = ++_chatSearchGen;
+    const reqChat = currentChat;
     const nav = document.getElementById('chat-search-nav');
     const count = document.getElementById('chat-search-count');
     const statusRes = await fetch(API + '/chat-index-status?chat_id=' +
-      encodeURIComponent(currentChat.id) + '&chat_type=' + encodeURIComponent(currentChat.type));
+      encodeURIComponent(reqChat.id) + '&chat_type=' + encodeURIComponent(reqChat.type));
     const statusData = await statusRes.json();
+    if (gen !== _chatSearchGen || currentChat !== reqChat) return;
     if (statusData.status !== 'done') {
       nav.style.display = 'flex';
       count.textContent = t('search.not_ready');
@@ -245,9 +258,10 @@
     count.textContent = t('search.searching');
     document.getElementById('search-prev').disabled = true;
     document.getElementById('search-next').disabled = true;
-    const params = new URLSearchParams({ q, chat_id: currentChat.id, chat_type: currentChat.type });
+    const params = new URLSearchParams({ q, chat_id: reqChat.id, chat_type: reqChat.type });
     const res = await fetch(API + '/search?' + params);
     const data = await res.json();
+    if (gen !== _chatSearchGen || currentChat !== reqChat) return;
     chatSearchResults = data.results;
     chatSearchIdx = chatSearchResults.length > 0 ? 0 : -1;
     updateChatSearchNav();
@@ -255,6 +269,7 @@
   }
 
   function clearChatSearch() {
+    _chatSearchGen++;
     chatSearchResults = [];
     chatSearchIdx = -1;
     document.getElementById('chat-search-nav').style.display = 'none';

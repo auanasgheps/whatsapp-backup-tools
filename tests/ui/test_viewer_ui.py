@@ -1337,8 +1337,16 @@ def test_media_gallery_filter_rapid_toggle_stress(browser: CDPSession) -> None:
                     pill.click();
                 }
             }
-            // Allow a short moment for DOM settlement
-            await new Promise(r => setTimeout(r, 100));
+            // Allow DOM and in-flight gallery fetch to settle
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (
+                    document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="video"]:not(.type-hidden)').length > 0 &&
+                    !document.querySelector('#media-gallery-grid .gallery-filter-loading')
+                ) {
+                    break;
+                }
+            }
 
             const visibleVideos = document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="video"]:not(.type-hidden)');
             const visibleNonVideos = document.querySelectorAll('#media-gallery-grid .gallery-item:not([data-type="video"]):not(.type-hidden)');
@@ -5077,6 +5085,19 @@ def test_group_all_mention_highlight_and_i18n(browser, ui_server_url) -> None:
     assert int(res["grpResult"]["fontWeight"]) >= 600
     assert res["contactHasMention"] is False
 
+    # Reload page so the shared browser session resets its active locale from German back to default
+    browser.evaluate("setTimeout(() => location.reload(), 10);", 5.0)
+    for _ in range(80):
+        try:
+            if browser.evaluate(
+                "window.INITIAL_LOCALE !== 'de' && !!document.querySelector('#chat-list .chat-item')",
+                5.0,
+            ):
+                break
+        except Exception:
+            pass
+        time.sleep(0.1)
+
 
 def test_avatar_initials_strip_unwanted_characters(browser) -> None:
     """getInitials strips parentheses, punctuation, and decorative emojis around words."""
@@ -5411,3 +5432,220 @@ def test_stats_chart_hover_tooltips(browser) -> None:
             """,
             5.0,
         )
+
+
+def test_single_slice_media_share_donut_stroke_width(browser) -> None:
+    """A 100% single-slice Media Share donut preserves its 34px ring width instead of 2px CSS override."""
+    res = browser.evaluate(
+        """
+        (async () => {
+            const origFetch = window.fetch;
+            window.fetch = async (url, opts) => {
+                const resp = await origFetch(url, opts);
+                if (typeof url === 'string' && url.includes('/api/global-stats/storage')) {
+                    const data = await resp.json();
+                    data.media_distribution = {
+                        by_size: [
+                            { chat_id: '1001', chat_type: 'contact', name: 'Solo', bytes: 1048576, count: 4 }
+                        ],
+                        by_count: [
+                            { chat_id: '1001', chat_type: 'contact', name: 'Solo', bytes: 1048576, count: 4 }
+                        ],
+                        total_bytes: 1048576,
+                        total_count: 4,
+                    };
+                    return new Response(JSON.stringify(data), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                return resp;
+            };
+            try {
+                const btn = document.getElementById('global-stats-btn');
+                if (!btn) return { ok: false, reason: 'missing global-stats-btn' };
+                btn.click();
+                let circle = null;
+                for (let i = 0; i < 60; i++) {
+                    circle = document.querySelector('#gs-media-share circle.stats-pie-slice');
+                    if (circle) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                if (!circle) return { ok: false, reason: 'no circle rendered' };
+                const cs = getComputedStyle(circle);
+                return {
+                    ok: true,
+                    hasFullRingClass: circle.classList.contains('is-full-ring'),
+                    strokeWidth: parseFloat(cs.strokeWidth),
+                };
+            } finally {
+                window.fetch = origFetch;
+                const gc = document.getElementById('global-stats-close-btn');
+                if (gc) gc.click();
+            }
+        })()
+        """,
+        15.0,
+    )
+    assert res["ok"], res
+    assert res["hasFullRingClass"] is True
+    assert res["strokeWidth"] >= 30.0, f"Expected ~34px ring width, got {res['strokeWidth']}"
+
+
+def test_settings_modal_closes_on_escape(browser) -> None:
+    """Pressing Escape closes #settings-modal when open."""
+    res = browser.evaluate(
+        """
+        (() => {
+            const btn = document.getElementById('settings-btn');
+            const modal = document.getElementById('settings-modal');
+            if (!btn || !modal) return { ok: false };
+            btn.click();
+            const opened = modal.classList.contains('open');
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            const closedAfterEsc = !modal.classList.contains('open');
+            return { ok: true, opened, closedAfterEsc };
+        })()
+        """,
+        10.0,
+    )
+    assert res["ok"]
+    assert res["opened"] is True
+    assert res["closedAfterEsc"] is True
+
+
+def test_contact_update_restores_media_src_and_reloads_chat(browser) -> None:
+    """Contact Management pauses/stashes active media src, restores on error, and reloads chat on success."""
+    res = browser.evaluate(
+        """
+        (async () => {
+            const firstChat = document.querySelector('#chat-list .chat-item');
+            if (!firstChat) return { ok: false, reason: 'no chat' };
+            firstChat.click();
+            for (let i = 0; i < 40; i++) {
+                if (document.querySelector('#message-scroll .msg-row')) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+            const scroll = document.getElementById('message-scroll');
+            const fakeVid = document.createElement('video');
+            fakeVid.setAttribute('src', '/api/media/test_dummy.mp4');
+            scroll.appendChild(fakeVid);
+
+            const origFetch = window.fetch;
+            let applyMode = 'error';
+            window.fetch = async (url, opts) => {
+                if (typeof url === 'string' && url.endsWith('/api/contacts/preview-update')) {
+                    return new Response(
+                        JSON.stringify({
+                            has_collision: false,
+                            sweeper_active: false,
+                            previews: [{
+                                number: '15550101',
+                                old_display_name: 'Old Name',
+                                new_display_name: 'New Name',
+                                old_folder: 'Old',
+                                new_folder: 'New',
+                                folder_exists_on_disk: false,
+                                collision: false,
+                            }],
+                        }),
+                        { status: 200, headers: { 'Content-Type': 'application/json' } }
+                    );
+                }
+                if (typeof url === 'string' && url.endsWith('/api/contacts/apply')) {
+                    if (applyMode === 'error') {
+                        return new Response(JSON.stringify({ error: 'simulated failure' }), {
+                            status: 500,
+                            headers: { 'Content-Type': 'application/json' },
+                        });
+                    }
+                    return new Response(JSON.stringify({ ok: true, updated: 1 }), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                return origFetch(url, opts);
+            };
+            try {
+                const mgmtBtn = document.getElementById('contacts-mgmt-btn');
+                if (!mgmtBtn) return { ok: false, reason: 'missing contacts-mgmt-btn' };
+                mgmtBtn.click();
+
+                let editBtn = null;
+                for (let i = 0; i < 60; i++) {
+                    editBtn = document.querySelector('#contacts-pane-body [data-edit-num]');
+                    if (editBtn) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                if (!editBtn) return { ok: false, reason: 'no editable contact row' };
+                editBtn.click();
+
+                const nameInput = document.querySelector('#contacts-pane-body .contacts-inline-input');
+                if (!nameInput) return { ok: false, reason: 'no inline input' };
+                nameInput.value = 'Updated Test Name';
+
+                const saveBtn = document.querySelector('#contacts-pane-body [data-save-num]');
+                if (!saveBtn) return { ok: false, reason: 'no save button' };
+                saveBtn.click();
+
+                const applyBtn = document.getElementById('contacts-confirm-apply');
+                for (let i = 0; i < 40; i++) {
+                    if (applyBtn && !applyBtn.disabled) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+
+                // 1. Trigger error -> stashed src must be restored on fakeVid
+                applyMode = 'error';
+                applyBtn.click();
+                for (let i = 0; i < 40; i++) {
+                    if (!applyBtn.disabled && fakeVid.getAttribute('src')) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                const restoredOnError = fakeVid.getAttribute('src');
+
+                // 2. Trigger success -> currentChat reloads (clearing fakeVid and rendering fresh rows)
+                applyMode = 'ok';
+                applyBtn.click();
+                const modal = document.getElementById('contacts-confirm-modal');
+                for (let i = 0; i < 60; i++) {
+                    if (modal && modal.style.display === 'none' && !scroll.contains(fakeVid) && document.querySelectorAll('#message-scroll .msg-row').length > 0) {
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                return {
+                    ok: true,
+                    restoredOnError,
+                    fakeStillPresent: scroll.contains(fakeVid),
+                    reloadedRows: document.querySelectorAll('#message-scroll .msg-row').length,
+                    modalHidden: modal ? modal.style.display === 'none' : true,
+                };
+            } finally {
+                window.fetch = origFetch;
+                fakeVid.remove();
+                const closeBtn = document.getElementById('contacts-close-btn');
+                if (closeBtn) closeBtn.click();
+            }
+        })()
+        """,
+        20.0,
+    )
+    assert res["ok"], res
+    assert res["restoredOnError"] == "/api/media/test_dummy.mp4"
+    assert res["fakeStillPresent"] is False
+    assert res["reloadedRows"] > 0
+    assert res["modalHidden"] is True
+
+
+def test_search_punctuation_does_not_fail(browser, ui_server_url) -> None:
+    """FTS5 punctuation queries in search return HTTP 200 without errors."""
+    import json as _json
+    import urllib.parse
+    import urllib.request
+
+    for q in ["hello! (world)", '"quoted"', "foo-bar:baz*?", "C++"]:
+        url = f"{ui_server_url}/api/search?q={urllib.parse.quote(q)}"
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            assert resp.status == 200
+            data = _json.loads(resp.read().decode("utf-8"))
+            assert "results" in data

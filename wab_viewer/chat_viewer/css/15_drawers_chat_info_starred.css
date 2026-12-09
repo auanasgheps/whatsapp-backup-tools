@@ -483,14 +483,14 @@
       font-weight: 600;
       padding: 2px 7px;
       border-radius: 999px;
-      background: rgba(0, 168, 132, 0.14);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
       color: var(--accent);
-      border: 1px solid rgba(0, 168, 132, 0.28);
+      border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
       white-space: nowrap;
     }
     .chat-info-role-pill.is-creator {
-      background: rgba(0, 168, 132, 0.22);
-      border-color: rgba(0, 168, 132, 0.45);
+      background: color-mix(in srgb, var(--accent) 22%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 45%, transparent);
     }
     .chat-info-card-title-row {
       display: flex;
