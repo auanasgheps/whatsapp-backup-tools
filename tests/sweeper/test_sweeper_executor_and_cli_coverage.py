@@ -302,13 +302,13 @@ class TestCliCommandsAndEntryPoint:
 
         # Undo dry-run then --execute with --config, then no undoable left
         assert run_cli(["undo", "--last", "--config", str(cfg_path)]) == 0
-        assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute"]) == 0
-        assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute"]) == 0
+        assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute", "--yes"]) == 0
+        assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute", "--yes"]) == 0
 
     def test_module_main_entry_point(self, tmp_path: Path, monkeypatch):
         out = tmp_path / "m_cfg.toml"
         monkeypatch.setattr(sys, "argv", ["wab-sweeper", "init-config", "--output", str(out)])
-        with pytest.raises(SystemExit) if False else pytest.MonkeyPatch().context():
-            # __main__.py calls main() without sys.exit; verify it executes cleanly
+        with pytest.raises(SystemExit) as exc_info:
             runpy.run_module("wab_sweeper", run_name="__main__")
+        assert exc_info.value.code == 0
         assert out.is_file()

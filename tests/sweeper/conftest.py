@@ -112,7 +112,7 @@ class FakeAndroidDevice:
                 dst_p.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src_p), str(dst_p))
             elif line.startswith("chmod "):
-                parts = shlex.split(line)
+                parts = shlex.split(line.split("2>/dev/null")[0])
                 mode = parts[1]
                 target = parts[-1]
                 self._chmod_calls.append((mode, target))

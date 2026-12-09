@@ -25,59 +25,74 @@ def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
     """Open or initialize .wab-sweeper.db in archive_dir with safe durability and tuning PRAGMAs."""
     db_path = os.path.join(archive_dir, SWEEPER_DB_NAME)
     conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA cache_size = -32000")
-    conn.execute("PRAGMA temp_store = MEMORY")
-    conn.execute("PRAGMA mmap_size = 268435456")
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("PRAGMA cache_size = -32000")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("PRAGMA mmap_size = 268435456")
 
-    conn.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS adb_sweep_state (
-            sweep_id       TEXT NOT NULL,
-            device_serial  TEXT NOT NULL,
-            remote_path    TEXT NOT NULL,
-            archive_path   TEXT NOT NULL,
-            chat_jid       TEXT,
-            size_bytes     INTEGER NOT NULL,
-            status         TEXT NOT NULL,
-            created_at     TEXT NOT NULL,
-            completed_at   TEXT,
-            undone_at      TEXT,
-            PRIMARY KEY (sweep_id, remote_path, device_serial)
-        );
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS adb_sweep_state (
+                sweep_id       TEXT NOT NULL,
+                device_serial  TEXT NOT NULL,
+                remote_path    TEXT NOT NULL,
+                archive_path   TEXT NOT NULL,
+                chat_jid       TEXT,
+                size_bytes     INTEGER NOT NULL,
+                status         TEXT NOT NULL,
+                created_at     TEXT NOT NULL,
+                completed_at   TEXT,
+                undone_at      TEXT,
+                config_hash    TEXT,
+                PRIMARY KEY (sweep_id, remote_path, device_serial)
+            );
 
-        CREATE INDEX IF NOT EXISTS idx_sweep_state_status
-            ON adb_sweep_state(device_serial, status, created_at);
+            CREATE INDEX IF NOT EXISTS idx_sweep_state_status
+                ON adb_sweep_state(device_serial, status, created_at);
 
-        CREATE TABLE IF NOT EXISTS adb_restore_state (
-            restore_id     TEXT NOT NULL,
-            device_serial  TEXT NOT NULL,
-            remote_path    TEXT NOT NULL,
-            archive_path   TEXT NOT NULL,
-            size_bytes     INTEGER NOT NULL,
-            status         TEXT NOT NULL,
-            created_at     TEXT NOT NULL,
-            completed_at   TEXT,
-            PRIMARY KEY (restore_id, remote_path, device_serial)
-        );
+            CREATE TABLE IF NOT EXISTS adb_restore_state (
+                restore_id     TEXT NOT NULL,
+                device_serial  TEXT NOT NULL,
+                remote_path    TEXT NOT NULL,
+                archive_path   TEXT NOT NULL,
+                size_bytes     INTEGER NOT NULL,
+                status         TEXT NOT NULL,
+                created_at     TEXT NOT NULL,
+                completed_at   TEXT,
+                PRIMARY KEY (restore_id, remote_path, device_serial)
+            );
 
-        CREATE INDEX IF NOT EXISTS idx_restore_state_status
-            ON adb_restore_state(device_serial, status, created_at);
-        """
-    )
+            CREATE INDEX IF NOT EXISTS idx_restore_state_status
+                ON adb_restore_state(device_serial, status, created_at);
+            """
+        )
 
-    if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
-        conn.execute("PRAGMA user_version = 1")
-    conn.commit()
+        sweep_cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(adb_sweep_state)").fetchall()
+            if len(row) > 1
+        }
+        if sweep_cols and "config_hash" not in sweep_cols:
+            conn.execute("ALTER TABLE adb_sweep_state ADD COLUMN config_hash TEXT")
 
-    check = conn.execute("PRAGMA quick_check").fetchall()
-    if [tuple(r) for r in check] != [("ok",)]:
-        raise sqlite3.DatabaseError(f"Sweeper DB integrity check failed: {check}")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
+            conn.execute("PRAGMA user_version = 2")
+        conn.commit()
+
+        check = conn.execute("PRAGMA quick_check").fetchall()
+        if [tuple(r) for r in check] != [("ok",)]:
+            raise sqlite3.DatabaseError(f"Sweeper DB integrity check failed: {check}")
+    except Exception:
+        close_fn = getattr(conn, "close", None)
+        if callable(close_fn):
+            close_fn()
+        raise
 
     return conn
 
@@ -95,6 +110,7 @@ def create_sweep_batch(
     device_serial: str,
     entries: list[dict[str, Any]],
     created_at: str,
+    config_hash: str | None = None,
 ) -> None:
     """Stage candidate sweep entries atomically inside a transaction."""
     try:
@@ -103,9 +119,9 @@ def create_sweep_batch(
             """
             INSERT INTO adb_sweep_state (
                 sweep_id, device_serial, remote_path, archive_path,
-                chat_jid, size_bytes, status, created_at
+                chat_jid, size_bytes, status, created_at, config_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, 'staged', ?)
+            VALUES (?, ?, ?, ?, ?, ?, 'staged', ?, ?)
             ON CONFLICT(sweep_id, remote_path, device_serial) DO NOTHING
             """,
             [
@@ -117,6 +133,7 @@ def create_sweep_batch(
                     item["chat_jid"],
                     item["size_bytes"],
                     created_at,
+                    config_hash,
                 )
                 for item in entries
             ],
@@ -148,7 +165,8 @@ def get_staged_sweep_entries(
     """Return all 'staged' entries for a given sweep_id and device_serial."""
     rows = conn.execute(
         """
-        SELECT sweep_id, device_serial, remote_path, archive_path, chat_jid, size_bytes, status
+        SELECT sweep_id, device_serial, remote_path, archive_path, chat_jid,
+               size_bytes, status, config_hash
         FROM adb_sweep_state
         WHERE sweep_id = ? AND device_serial = ? AND status = 'staged'
         ORDER BY rowid ASC
@@ -156,6 +174,22 @@ def get_staged_sweep_entries(
         (sweep_id, device_serial),
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def get_sweep_config_hash(
+    conn: sqlite3.Connection, sweep_id: str, device_serial: str
+) -> str | None:
+    """Return the stored config_hash for sweep_id if recorded, else None."""
+    row = conn.execute(
+        """
+        SELECT config_hash
+        FROM adb_sweep_state
+        WHERE sweep_id = ? AND device_serial = ? AND config_hash IS NOT NULL
+        LIMIT 1
+        """,
+        (sweep_id, device_serial),
+    ).fetchone()
+    return str(row["config_hash"]) if row and row["config_hash"] else None
 
 
 def mark_sweep_entries_status(

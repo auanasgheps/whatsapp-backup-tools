@@ -215,6 +215,7 @@ class TestSweeperDbAndReports:
         class _BadConn:
             def __init__(self) -> None:
                 self.row_factory = None
+                self.closed = False
 
             def execute(self, sql: str):
                 class _Cur:
@@ -222,6 +223,8 @@ class TestSweeperDbAndReports:
                         return (1,)
 
                     def fetchall(self_inner):
+                        if "table_info" in sql:
+                            return [(0, "config_hash", "TEXT", 0, None, 0)]
                         return [("corrupt page 1",)]
 
                 return _Cur()
@@ -232,9 +235,14 @@ class TestSweeperDbAndReports:
             def commit(self) -> None:
                 pass
 
-        monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: _BadConn())
+            def close(self) -> None:
+                self.closed = True
+
+        bad_conn = _BadConn()
+        monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: bad_conn)
         with pytest.raises(sqlite3.DatabaseError, match="Sweeper DB integrity check failed"):
             open_sweeper_db(str(tmp_path))
+        assert bad_conn.closed is True
 
     def test_restore_state_and_empty_noop_helpers(self, tmp_path: Path):
         conn = open_sweeper_db(str(tmp_path))

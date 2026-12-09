@@ -56,6 +56,7 @@ class SweeperConfig:
     exclude_sent: bool
     sweep_preserved: bool
     chat: ChatTarget | None
+    business: bool | None = None
 
 
 def _subtract_months(dt: datetime, months: int) -> datetime:
@@ -138,10 +139,18 @@ def load_config(config_path: str) -> SweeperConfig:
         raise ValueError("Configuration [general].dry_run must be a boolean.")
 
     log_raw = general.get("log")
+    if log_raw is not None and not isinstance(log_raw, str):
+        raise ValueError("Configuration [general].log must be a string path.")
     log_path = _normalize_path(log_raw) if isinstance(log_raw, str) and log_raw.strip() else None
 
     device_raw = general.get("device")
+    if device_raw is not None and not isinstance(device_raw, str):
+        raise ValueError("Configuration [general].device must be a string serial.")
     device = device_raw.strip() if isinstance(device_raw, str) and device_raw.strip() else None
+
+    business_raw = general.get("business")
+    if business_raw is not None and not isinstance(business_raw, bool):
+        raise ValueError("Configuration [general].business must be a boolean.")
 
     android_user_id = general.get("android_user_id", 0)
     if (
@@ -260,6 +269,7 @@ def load_config(config_path: str) -> SweeperConfig:
         exclude_sent=exclude_sent,
         sweep_preserved=sweep_preserved,
         chat=chat_target,
+        business=business_raw,
     )
 
 
