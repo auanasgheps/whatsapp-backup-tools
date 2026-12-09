@@ -41,6 +41,34 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 
 ---
 
+### 🚀 How to Upgrade
+
+#### Python (pip)
+
+```bash
+pip install --upgrade whatsapp-backup-tools
+```
+
+> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install --upgrade whatsapp-backup-tools` instead.
+
+#### Docker
+
+Pull the latest image:
+
+```bash
+docker pull ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+```
+
+If you are using Docker Compose, update and recreate your containers:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+See the [Docker Guide](docs/docker.md) for full setup instructions.
+
+---
+
 ### 📁 WhatsApp Archiver
 
 #### ✨ New Features
@@ -98,15 +126,3 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 - **Group Active Member Accuracy**: Excluded former group members from active participation totals so group participation percentages remain accurate.
 - **Group Read Receipt Deduplication**: Fixed duplicate participant entries in group message read and delivery receipts across both Android and iOS backups.
 - **iOS Pinned Chat Detection**: Fixed detection of pinned chats in iPhone backups that use WhatsApp's far-future timestamp sentinel.
-
----
-
-### 🚀 How to Upgrade
-
-Update to the latest version using pip:
-
-```bash
-pip install --upgrade whatsapp-backup-tools
-```
-
-> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install --upgrade whatsapp-backup-tools` instead.
