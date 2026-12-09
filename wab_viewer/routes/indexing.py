@@ -81,8 +81,11 @@ def api_index_clear():
     with ctx.indexing_lock:
         if ctx.bulk_index_state["running"]:
             return jsonify({"error": "indexing in progress"}), 409
-    _clear_fts_index(ctx.get_cache())
-    ctx.get_cache().execute("VACUUM")
+    with ctx.cache_write_lock:
+        cache = ctx.get_cache()
+        _clear_fts_index(cache)
+        cache.commit()
+        cache.execute("VACUUM")
     return jsonify({"ok": True})
 
 
@@ -101,14 +104,15 @@ def api_index_optimize():
             sz += wal_path.stat().st_size
         return sz
 
-    size_before = _calc_size()
-    c = ctx.get_cache()
-    c.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('optimize')")
-    c.commit()
-    c.execute("VACUUM")
-    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    c.execute("PRAGMA optimize")
-    size_after = _calc_size()
+    with ctx.cache_write_lock:
+        size_before = _calc_size()
+        c = ctx.get_cache()
+        c.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('optimize')")
+        c.commit()
+        c.execute("VACUUM")
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA optimize")
+        size_after = _calc_size()
     return jsonify(
         {
             "ok": True,
@@ -136,11 +140,13 @@ def api_preferences_post():
         return jsonify({"error": "unknown preference key"}), 400
     if value not in VALID_PREF_VALUES[key]:
         return jsonify({"error": f"invalid value for {key}"}), 400
-    ctx.get_cache().execute(
-        "INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)",
-        (key, value),
-    )
-    ctx.get_cache().commit()
+    with ctx.cache_write_lock:
+        cache = ctx.get_cache()
+        cache.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES (?, ?)",
+            (key, value),
+        )
+        cache.commit()
     return jsonify({"ok": True})
 
 

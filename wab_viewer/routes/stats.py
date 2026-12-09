@@ -35,10 +35,14 @@ def _read_global_cache(
         if mem_key in ctx.stats_lru_cache:
             return ctx.stats_lru_cache[mem_key]
         try:
-            row = ctx.cache_conn.execute(
-                "SELECT payload_json FROM stats_cache WHERE cache_key = ? AND fingerprint = ?",
-                (cache_key, fingerprint),
-            ).fetchone()
+            row = (
+                ctx.get_cache()
+                .execute(
+                    "SELECT payload_json FROM stats_cache WHERE cache_key = ? AND fingerprint = ?",
+                    (cache_key, fingerprint),
+                )
+                .fetchone()
+            )
         except sqlite3.OperationalError:
             return None
         if row is None:
@@ -57,7 +61,8 @@ def _write_global_cache(
     with ctx.stats_cache_lock:
         ctx.stats_lru_cache[mem_key] = payload
         try:
-            ctx.cache_conn.execute(
+            cache = ctx.get_cache()
+            cache.execute(
                 """
                 INSERT INTO stats_cache (cache_key, fingerprint, payload_json, updated_at)
                 VALUES (?, ?, ?, ?)
@@ -68,7 +73,7 @@ def _write_global_cache(
                 """,
                 (cache_key, fingerprint, encoded, now_ts),
             )
-            ctx.cache_conn.commit()
+            cache.commit()
         except sqlite3.OperationalError:
             pass
 

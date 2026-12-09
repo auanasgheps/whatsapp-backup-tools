@@ -278,12 +278,33 @@ def _get_localized_all_mention_re() -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9_])@(?:{alts})(?!\w)", re.IGNORECASE)
 
 
+_FTS_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
+
+
+def _sanitize_fts_query(fts_q: str) -> str:
+    """Quote tokens as safe FTS5 literals while preserving operators and trailing '*' prefix."""
+    cleaned = fts_q.replace("\x00", "")
+    parts: list[str] = []
+    for tok in cleaned.split():
+        if tok in _FTS_OPERATORS:
+            parts.append(tok)
+            continue
+        if tok.endswith("*") and len(tok) > 1:
+            stem = tok[:-1]
+            if any(ch.isalnum() for ch in stem):
+                parts.append(f'"{stem.replace(chr(34), chr(34) * 2)}"*')
+                continue
+        parts.append(f'"{tok.replace(chr(34), chr(34) * 2)}"')
+    return " ".join(parts)
+
+
 def _prepare_fts_search_query(q: str) -> tuple[str, bool]:
     """Normalize @mention syntax for FTS5 and rewrite localized @all tags to 'all'."""
     loc_re = _get_localized_all_mention_re()
     has_all_mention = bool(loc_re.search(q))
     fts_q = loc_re.sub("all", q)
     fts_q = _BARE_AT_PREFIX_RE.sub("", fts_q).strip()
+    fts_q = _sanitize_fts_query(fts_q)
     return fts_q, has_all_mention
 
 
@@ -347,7 +368,7 @@ def api_search():
         return jsonify({"error": f"Invalid search query: {e}"}), 400
 
     if not idx_rows:
-        indexed_count = ctx.get_cache().execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0]
+        indexed_count = fts_conn.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0]
         return jsonify({"results": [], "indexed_count": indexed_count})
 
     rowids = [r["rowid"] for r in idx_rows]

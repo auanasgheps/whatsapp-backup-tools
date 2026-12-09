@@ -16,7 +16,9 @@ from ._common import (
 )
 from ._dialects import (
     ANDROID_MEDIA_CASE,
+    ANDROID_MEDIA_TYPES,
     IOS_MEDIA_CASE,
+    IOS_MEDIA_TYPES,
     android_archived_predicate,
     android_chat_id_expr,
     android_chat_name_expr,
@@ -95,7 +97,7 @@ def _query_android_global_storage(
         JOIN chat c ON c._id = m.chat_row_id
         JOIN message_media mm ON mm.message_row_id = m._id
         WHERE {hidden_pred} AND {arch_pred}
-          AND m.message_type IN (1, 2, 3, 9, 13, 20)
+          AND m.message_type IN {ANDROID_MEDIA_TYPES}
         GROUP BY media_type
         ORDER BY logical_bytes DESC
         """
@@ -113,7 +115,7 @@ def _query_android_global_storage(
                 JOIN chat c ON c._id = m.chat_row_id
                 JOIN message_media mm ON mm.message_row_id = m._id
                 WHERE {hidden_pred} AND {arch_pred}
-                  AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                  AND m.message_type IN {ANDROID_MEDIA_TYPES}
                   {extra_pred}
                 GROUP BY m.chat_row_id
                 ORDER BY {order_col} DESC
@@ -145,7 +147,7 @@ def _query_android_global_storage(
         JOIN chat c ON c._id = m.chat_row_id
         JOIN message_media mm ON mm.message_row_id = m._id
         WHERE {hidden_pred} AND {arch_pred}
-          AND m.message_type IN (1, 2, 3, 9, 13, 20)
+          AND m.message_type IN {ANDROID_MEDIA_TYPES}
         """
     ).fetchone()
     dist_chat_count = int(dist_chat_count_row["cnt"] or 0) if dist_chat_count_row else 0
@@ -215,7 +217,7 @@ def _query_android_global_storage(
                 JOIN chat c ON c._id = m.chat_row_id
                 LEFT JOIN message_media mm ON mm.message_row_id = m._id
                 WHERE {hidden_pred} AND {arch_pred}
-                  AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                  AND m.message_type IN {ANDROID_MEDIA_TYPES}
             )
             """
         ).fetchone()
@@ -256,7 +258,7 @@ def _query_ios_global_storage(
         FROM ZWAMESSAGE m
         JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
         JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-        WHERE {arch_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+        WHERE {arch_pred} AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
         GROUP BY media_type
         ORDER BY logical_bytes DESC
         """
@@ -276,7 +278,7 @@ def _query_ios_global_storage(
             JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
             LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
             WHERE {arch_pred}
-              AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+              AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
               {extra_pred}
             GROUP BY cs.Z_PK
             ORDER BY {order_col} DESC
@@ -293,7 +295,7 @@ def _query_ios_global_storage(
         JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
         JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
         WHERE {arch_pred}
-          AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+          AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
         """
     ).fetchone()
     dist_chat_count = int(dist_chat_count_row["cnt"] or 0) if dist_chat_count_row else 0
@@ -342,7 +344,7 @@ def _query_ios_global_storage(
                 JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
                 LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
                 WHERE {arch_pred}
-                  AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                  AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
             )
             """
         ).fetchone()

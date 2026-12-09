@@ -82,6 +82,45 @@ def _load_android_business_chats(conn: sqlite3.Connection, ctx: Any) -> dict[int
     return biz_map
 
 
+def _load_ios_business_chats(conn: sqlite3.Connection, ctx: Any) -> dict[str, str | None]:
+    """Load ZCHATSESSION Z_PK -> business_name from iOS business system events (38, 61, 69)."""
+    biz_map: dict[str, str | None] = {}
+    if not ctx.caps.has_ios_group_event:
+        return biz_map
+    try:
+        rows = conn.execute(
+            """
+            SELECT ZCHATSESSION, ZTEXT
+            FROM ZWAMESSAGE
+            WHERE ZMESSAGETYPE IN (6, 10)
+              AND ZGROUPEVENTTYPE IN (38, 61, 69)
+            ORDER BY ZMESSAGEDATE DESC
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return biz_map
+    for row in rows:
+        cid = row[0]
+        if cid is None:
+            continue
+        cid_str = str(cid)
+        bname: str | None = None
+        raw_txt = (row[1] or "").strip()
+        if raw_txt.startswith("{"):
+            try:
+                bdata = json.loads(raw_txt)
+                raw_bname = bdata.get("verified_biz_name") or bdata.get("business_name")
+                if raw_bname:
+                    bname = str(raw_bname).strip() or None
+            except (json.JSONDecodeError, AttributeError):
+                pass
+        if cid_str not in biz_map:
+            biz_map[cid_str] = bname
+        elif not biz_map[cid_str] and bname:
+            biz_map[cid_str] = bname
+    return biz_map
+
+
 def _query_android_chats(conn: sqlite3.Connection, ctx: Any) -> list[dict[str, Any]]:
     j_s_is_lid = (
         "(j_s.server IS NOT NULL AND j_s.server = 'lid')" if ctx.caps.has_jid_server else "0"
@@ -395,6 +434,17 @@ def _query_ios_chats(conn: sqlite3.Connection, ctx: Any) -> list[sqlite3.Row]:
         else "NULL AS group_arch_desc,"
     )
 
+    ic_ident_join = (
+        "LEFT JOIN _ios_contacts ic_ident ON ic_ident.jid = cs.ZCONTACTIDENTIFIER"
+        if ctx.caps.has_cs_ident
+        else ""
+    )
+    biz_name_expr = (
+        "COALESCE(NULLIF(ic.business_name, ''), NULLIF(ic_ident.business_name, ''))"
+        if ctx.caps.has_cs_ident
+        else "ic.business_name"
+    )
+
     return conn.execute(f"""
         SELECT
             CAST(cs.Z_PK AS TEXT)                               AS id,
@@ -403,7 +453,7 @@ def _query_ios_chats(conn: sqlite3.Connection, ctx: Any) -> list[sqlite3.Row]:
             {ios_last_msg_text_col}                             AS last_msg_proto,
             {ios_cs_last_date_col}                              AS cs_last_msg_date,
             COALESCE(ic.disappearing_duration, 0)               AS contact_ephemeral_duration,
-            ic.business_name                                    AS contact_business_name,
+            {biz_name_expr}                                     AS contact_business_name,
             CASE WHEN cs.ZGROUPINFO IS NOT NULL THEN 'group'
                  ELSE 'contact' END                            AS type,
             CASE WHEN cs.ZGROUPINFO IS NOT NULL THEN ''
@@ -437,6 +487,7 @@ def _query_ios_chats(conn: sqlite3.Connection, ctx: Any) -> list[sqlite3.Row]:
         FROM ZWACHATSESSION cs
         {gi_join}
         LEFT JOIN _ios_contacts ic ON ic.jid = cs.ZCONTACTJID
+        {ic_ident_join}
         LEFT JOIN arch.contacts con
               ON con.number = ({ios_phone_expr})
         LEFT JOIN arch.contacts con_lid
@@ -707,6 +758,7 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
         return enrich_chats_with_communities(result, None, ctx)
 
     ios_contacts_map: dict[str, tuple[str | None, str | None]] = {}
+    ios_biz_map: dict[str, str | None] = {}
     android_p_map: dict[int, list[str]] = {}
     android_poll_mids: set[int] = set()
     android_vom_mids: set[int] = set()
@@ -725,6 +777,7 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
     else:
         rows = _query_ios_chats(conn, ctx)
         ios_contacts_map = _load_ios_system_contacts(conn, rows)
+        ios_biz_map = _load_ios_business_chats(conn, ctx)
 
     result = []
     for r in rows:
@@ -756,7 +809,11 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
             d["is_pinned"] = is_pin
             d["pinned_time"] = p_time
             bname = str(contact_biz).strip() if contact_biz else None
-            d["is_business"] = d.get("type") == "contact" and bool(bname)
+            cid_str = str(d.get("id", ""))
+            has_biz_ev = cid_str in ios_biz_map
+            if not bname and has_biz_ev:
+                bname = ios_biz_map.get(cid_str)
+            d["is_business"] = d.get("type") == "contact" and (bool(bname) or has_biz_ev)
             d["business_name"] = bname if d["is_business"] else None
             group_direct_desc = d.pop("group_direct_desc", None)
             group_picture_id = d.pop("group_picture_id", None)

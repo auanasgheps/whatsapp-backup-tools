@@ -460,7 +460,7 @@ def _query_ios_chat_overview(
             COUNT(*) AS total_messages,
             COUNT(DISTINCT CASE WHEN m.ZMESSAGEDATE > 0 THEN date({ts_expr}, 'unixepoch', 'localtime') END) AS active_days,
             CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN {ts_expr} * 1000 END) AS INTEGER) AS first_ts_ms,
-            CAST(MAX({ts_expr} * 1000) AS INTEGER) AS last_ts_ms,
+            CAST(MAX(CASE WHEN m.ZMESSAGEDATE > 0 THEN {ts_expr} * 1000 END) AS INTEGER) AS last_ts_ms,
             COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 14 THEN 1 ELSE 0 END), 0) AS deleted_count,
             COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 3 THEN {dur_expr} ELSE 0 END), 0) AS voice_duration_s
         FROM ZWAMESSAGE m
@@ -481,11 +481,13 @@ def _query_ios_chat_overview(
         chat_params,
     ).fetchall()
 
+    cs_cols = table_columns(conn, "ZWACHATSESSION")
+    ident_col = ", ZCONTACTIDENTIFIER" if "ZCONTACTIDENTIFIER" in cs_cols else ""
     jid_row = conn.execute(
-        "SELECT ZCONTACTJID FROM ZWACHATSESSION WHERE Z_PK = CAST(? AS INTEGER)",
+        f"SELECT ZCONTACTJID{ident_col} FROM ZWACHATSESSION WHERE Z_PK = CAST(? AS INTEGER)",
         (chat_id,),
     ).fetchone()
-    chat_jids = [jid_row["ZCONTACTJID"]] if jid_row and jid_row["ZCONTACTJID"] else []
+    chat_jids = list(dict.fromkeys(v for v in jid_row if v)) if jid_row else []
     calls = _query_ios_calls_summary(ctx, chat_jids, None)
 
     voice_durs: list[int] = []

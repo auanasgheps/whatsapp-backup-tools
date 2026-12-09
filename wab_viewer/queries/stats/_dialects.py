@@ -7,12 +7,15 @@ import sqlite3
 from ..sql_builder import _clean_user_sql
 from ._common import table_columns
 
+ANDROID_MEDIA_TYPES = "(1, 2, 3, 9, 13, 20, 28, 42, 43, 81, 82)"
+IOS_MEDIA_TYPES = "(1, 2, 3, 8, 11, 15, 38, 39, 53, 54)"
+
 ANDROID_MEDIA_CASE = """
 CASE
     WHEN m.message_type = 15 THEN 'deleted'
     WHEN m.message_type IN (42, 43, 82, 83) THEN 'view_once'
     WHEN m.message_type = 1 THEN 'image'
-    WHEN m.message_type = 3 THEN 'video'
+    WHEN m.message_type IN (3, 28, 81) THEN 'video'
     WHEN m.message_type = 2 THEN 'audio'
     WHEN m.message_type = 9 THEN 'document'
     WHEN m.message_type = 20 THEN 'sticker'
@@ -27,9 +30,9 @@ END
 IOS_MEDIA_CASE = """
 CASE
     WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
-    WHEN m.ZMESSAGETYPE IN (38, 39) THEN 'view_once'
+    WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN 'view_once'
     WHEN m.ZMESSAGETYPE = 1 THEN 'image'
-    WHEN m.ZMESSAGETYPE = 2 THEN 'video'
+    WHEN m.ZMESSAGETYPE IN (2, 54) THEN 'video'
     WHEN m.ZMESSAGETYPE = 3 THEN 'audio'
     WHEN m.ZMESSAGETYPE = 8 THEN 'document'
     WHEN m.ZMESSAGETYPE = 15 THEN 'sticker'
@@ -52,13 +55,23 @@ def android_archived_predicate(conn: sqlite3.Connection, include_archived: bool)
     return "1=1"
 
 
+def ios_archived_col_name(conn: sqlite3.Connection) -> str | None:
+    """Return the archived column name on `ZWACHATSESSION` (`ZARCHIVED` or `ZISARCHIVED`)."""
+    cols = table_columns(conn, "ZWACHATSESSION")
+    if "ZARCHIVED" in cols:
+        return "ZARCHIVED"
+    if "ZISARCHIVED" in cols:
+        return "ZISARCHIVED"
+    return None
+
+
 def ios_archived_predicate(conn: sqlite3.Connection, include_archived: bool) -> str:
     """Return SQL predicate filtering archived iOS chats unless `include_archived` is True."""
     if include_archived:
         return "1=1"
-    cols = table_columns(conn, "ZWACHATSESSION")
-    if "ZARCHIVED" in cols:
-        return "COALESCE(cs.ZARCHIVED, 0) = 0"
+    col = ios_archived_col_name(conn)
+    if col:
+        return f"COALESCE(cs.{col}, 0) = 0"
     return "1=1"
 
 

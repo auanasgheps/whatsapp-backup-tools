@@ -49,6 +49,27 @@ _CHAT_VIEWER_DIR = Path(__file__).resolve().parents[1] / "chat_viewer"
 _NON_GALLERY_TYPES = ("text", "service", "deleted", "poll", "location", "live_location")
 
 
+def _parse_optional_int(raw: str | None) -> int | None:
+    """Parse an optional integer query parameter (accepting numeric strings), returning None if invalid."""
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(float(raw))
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_optional_limit(raw: str | None, max_limit: int = 500) -> int | None:
+    """Parse an optional positive integer limit clamped to [1, max_limit], returning None if invalid."""
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+    except (ValueError, TypeError):
+        return None
+    return max(1, min(val, max_limit))
+
+
 @bp.route("/api/media")
 def api_media():
     ctx = get_viewer_context()
@@ -201,7 +222,8 @@ def api_media():
     id_col = "m._id" if ctx.source_type == "android" else "m.Z_PK"
 
     rows: list[dict] = []
-    curr_before = int(before) if (before is not None and before != "") else None
+    before_val = _parse_optional_int(before)
+    curr_before = before_val
     seen_ids: set = set()
     while len(rows) < GALLERY_PAGE_SIZE:
         batch_ts_clause = f"AND {ts_col} < ?" if curr_before is not None else ""
@@ -271,7 +293,7 @@ def api_media():
                 pres,
                 chat_id=chat_id,
                 chat_type=chat_type,
-                before=int(before) if before else None,
+                before=before_val,
                 after=None,
                 before_inclusive=False,
                 after_inclusive=False,
@@ -355,14 +377,16 @@ def api_media_links():
 
     params = list(chat_params)
     ts_clause = ""
-    if before:
+    before_val = _parse_optional_int(before)
+    if before_val is not None:
         ts_clause = f"AND {ts_col} < ?"
-        params.append(int(before))
+        params.append(before_val)
 
     lim_clause = ""
-    if limit:
+    limit_val = _parse_optional_limit(limit)
+    if limit_val is not None:
         lim_clause = "LIMIT ?"
-        params.append(int(limit))
+        params.append(limit_val)
 
     sql = (
         f"{select} WHERE {chat_pred} AND {is_link} {ts_clause} ORDER BY {ts_col} DESC {lim_clause}"
@@ -643,15 +667,36 @@ def serve_media(p):
     content_type, _ = mimetypes.guess_type(str(safe))
 
     if range_hdr:
+        if file_size <= 0:
+            resp = Response("416 Range Not Satisfiable", 416)
+            resp.headers["Content-Range"] = f"bytes */{file_size}"
+            return resp
         try:
             units, range_spec = range_hdr.split("=", 1)
-            if units.strip() != "bytes":
-                return "416 Range Not Satisfiable", 416
-            start_b, end_b = range_spec.strip().split("-")
-            start = int(start_b) if start_b else 0
-            end = int(end_b) if end_b else file_size - 1
+            if units.strip().lower() != "bytes":
+                raise ValueError("unsupported range unit")
+            spec = range_spec.strip()
+            if "," in spec:
+                raise ValueError("multipart ranges not supported")
+            start_b, end_b = spec.split("-")
+            if not start_b and not end_b:
+                raise ValueError("empty range spec")
+            if not start_b:
+                suffix_len = int(end_b)
+                if suffix_len <= 0:
+                    raise ValueError("non-positive suffix range")
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            else:
+                start = int(start_b)
+                end = int(end_b) if end_b else file_size - 1
+                if start < 0 or start >= file_size or end < start:
+                    raise ValueError("range out of bounds")
+                end = min(end, file_size - 1)
         except (ValueError, AttributeError):
-            return "416 Range Not Satisfiable", 416
+            resp = Response("416 Range Not Satisfiable", 416)
+            resp.headers["Content-Range"] = f"bytes */{file_size}"
+            return resp
 
         length = end - start + 1
         with open(safe, "rb") as f:
@@ -710,9 +755,10 @@ def api_thumbnail(msg_id):
                 if prefer_quoted and "quoted_thumbnail" in pres_cols and row["quoted_thumbnail"]:
                     return Response(bytes(row["quoted_thumbnail"]), mimetype="image/jpeg")
                 if "archive_path" in pres_cols and row["archive_path"]:
-                    cand = (ctx.output_root / row["archive_path"]).resolve()
-                    if cand.exists():
-                        try:
+                    try:
+                        root_resolved = ctx.output_root.resolve()
+                        cand = (ctx.output_root / row["archive_path"]).resolve()
+                        if cand.is_relative_to(root_resolved) and cand.exists():
                             data = cand.read_bytes()
                             if data:
                                 mime = "image/jpeg"
@@ -721,8 +767,8 @@ def api_thumbnail(msg_id):
                                 elif cand.suffix.lower() == ".webp":
                                     mime = "image/webp"
                                 return Response(data, mimetype=mime)
-                        except OSError:
-                            pass
+                    except (OSError, ValueError):
+                        pass
                 if "service_metadata" in pres_cols and row["service_metadata"]:
                     try:
                         sm = (
@@ -1041,30 +1087,30 @@ def api_thumbnail(msg_id):
                     )
                 )
                 if thumb_path:
-                    cand_paths = [
-                        (
-                            ctx.output_root
-                            / "Whatsapp Databases"
-                            / ".thumbnails"
-                            / Path(thumb_path).name
-                        ).resolve(),
-                        (ctx.output_root / thumb_path).resolve(),
-                        (ctx.output_root / "Message" / thumb_path).resolve(),
+                    root_resolved = ctx.output_root.resolve()
+                    raw_cands = [
+                        ctx.output_root
+                        / "Whatsapp Databases"
+                        / ".thumbnails"
+                        / Path(thumb_path).name,
+                        ctx.output_root / thumb_path,
+                        ctx.output_root / "Message" / thumb_path,
                     ]
                     for app_domain in (
                         "AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared",
                         "AppDomainGroup-group.net.whatsapp.WhatsApp.shared",
                     ):
-                        cand_paths.append((ctx.output_root / app_domain / thumb_path).resolve())
+                        raw_cands.append(ctx.output_root / app_domain / thumb_path)
 
-                    for cand in cand_paths:
-                        if cand.exists():
-                            try:
+                    for raw_cand in raw_cands:
+                        try:
+                            cand = raw_cand.resolve()
+                            if cand.is_relative_to(root_resolved) and cand.exists():
                                 thumb_bytes = cand.read_bytes()
                                 if thumb_bytes:
                                     break
-                            except OSError:
-                                pass
+                        except (OSError, ValueError):
+                            pass
 
                     if not thumb_bytes:
                         try:
@@ -1079,12 +1125,9 @@ def api_thumbnail(msg_id):
                             ).fetchone()
                             if ac_row and ac_row["archive_path"]:
                                 cand_ac = (ctx.output_root / ac_row["archive_path"]).resolve()
-                                if cand_ac.exists():
-                                    try:
-                                        thumb_bytes = cand_ac.read_bytes()
-                                    except OSError:
-                                        pass
-                        except sqlite3.OperationalError:
+                                if cand_ac.is_relative_to(root_resolved) and cand_ac.exists():
+                                    thumb_bytes = cand_ac.read_bytes()
+                        except (sqlite3.OperationalError, OSError, ValueError):
                             pass
 
         if not thumb_bytes and "ZMETADATA" in ctx.caps.mi_cols:

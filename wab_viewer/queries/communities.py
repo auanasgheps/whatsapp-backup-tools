@@ -761,7 +761,11 @@ def enrich_chats_with_communities(
             chat["community_member_count"] = None
 
     for root_id, root in roots_by_id.items():
-        if root["is_virtual"] and root_id not in present_ids:
+        if root_id not in present_ids and (
+            root["is_virtual"]
+            or root_id in max_ts_by_parent
+            or bool(unjoined_by_parent_id.get(root_id))
+        ):
             chats.append(
                 {
                     "id": root_id,
@@ -786,7 +790,7 @@ def enrich_chats_with_communities(
                     "community_id": None,
                     "community_name": None,
                     "is_joined": True,
-                    "is_virtual": True,
+                    "is_virtual": bool(root.get("is_virtual")),
                     "community_member_count": root.get("member_count"),
                 }
             )
