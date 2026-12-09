@@ -232,7 +232,9 @@ adb shell content query \
 
 Pass the file to the archiver with `--contacts`.
 
-> 💡 This command runs directly across Linux, macOS, and Windows (PowerShell or cmd.exe) without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
+> 💡 This command runs directly on Linux, macOS, and Windows **Command Prompt (`cmd.exe`)** without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
+>
+> ⚠️ **Windows users:** Use **Command Prompt (`cmd.exe`)** rather than **Windows PowerShell**. Windows PowerShell 5.1 intercepts `adb` output using the legacy console codepage and writes the redirected file as UTF-16 LE, which corrupts emojis and non-ASCII contact names. (If you must use PowerShell, run `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` first, or use `cmd /c "adb shell content query ... > wa_contacts"`.)
 >
 > Alternatively, `--contacts` also accepts a plain text or CSV file with lines formatted as `phone_number,contact_name` (e.g. `+15551234567, Alice` or `15551234567, Alice`).
 
