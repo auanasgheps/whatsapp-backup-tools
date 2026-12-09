@@ -119,6 +119,7 @@ services:
   wab-archiver:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
     container_name: wab-archiver
+    init: true
     command: ["sleep", "infinity"]
     environment:
       WAB_MODE: archiver
@@ -150,6 +151,7 @@ services:
   wab-archiver:
     image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
     container_name: wab-archiver
+    init: true
     command: ["sleep", "infinity"]
     environment:
       WAB_MODE: archiver
