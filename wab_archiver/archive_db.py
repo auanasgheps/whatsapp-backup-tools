@@ -360,13 +360,8 @@ def sync_group_names(
                     os.rename(old_path, new_path)
                     logger.info(f"RENAMED group folder: {old_folder} -> {new_folder}")
                     if conn is not None:
-                        old_prefix = f"Groups/{old_folder}/"
-                        new_prefix = f"Groups/{new_folder}/"
-                        conn.execute(
-                            "UPDATE archive_copies "
-                            "SET archive_path = ? || SUBSTR(archive_path, ?) "
-                            "WHERE archive_path LIKE ? ESCAPE '\\'",
-                            (new_prefix, len(old_prefix) + 1, f"{_escape_like(old_prefix)}%"),
+                        _rename_archive_copy_prefix(
+                            conn, f"Groups/{old_folder}/", f"Groups/{new_folder}/"
                         )
         else:
             logger.debug(
@@ -388,6 +383,28 @@ def resolve_group_folder(chat_row_id: int, chat_subject: str | None, group_index
     folder = _unique_group_name(desired, existing)
     group_index[key] = {"folder": folder, "subject": chat_subject or ""}
     return folder
+
+
+def _rename_archive_copy_prefix(conn: sqlite3.Connection, old_prefix: str, new_prefix: str) -> None:
+    """Rewrite archive_path prefix in archive_copies, dropping rows already present at target."""
+    like_pattern = f"{_escape_like(old_prefix)}%"
+    prefix_offset = len(old_prefix) + 1
+    conn.execute(
+        "DELETE FROM archive_copies "
+        "WHERE archive_path LIKE ? ESCAPE '\\' "
+        "AND EXISTS ("
+        "  SELECT 1 FROM archive_copies AS existing "
+        "  WHERE existing.original_path = archive_copies.original_path "
+        "    AND existing.archive_path = ? || SUBSTR(archive_copies.archive_path, ?)"
+        ")",
+        (like_pattern, new_prefix, prefix_offset),
+    )
+    conn.execute(
+        "UPDATE archive_copies "
+        "SET archive_path = ? || SUBSTR(archive_path, ?) "
+        "WHERE archive_path LIKE ? ESCAPE '\\'",
+        (new_prefix, prefix_offset, like_pattern),
+    )
 
 
 def sync_folder_names(
@@ -434,18 +451,17 @@ def sync_folder_names(
                     os.rename(old_path, new_path)
                     logger.info(f"RENAMED contact folder: {old_folder} -> {new_folder}")
                     if conn is not None:
-                        old_prefix = f"Contacts/{old_folder}/"
-                        new_prefix = f"Contacts/{new_folder}/"
-                        conn.execute(
-                            "UPDATE archive_copies "
-                            "SET archive_path = ? || SUBSTR(archive_path, ?) "
-                            "WHERE archive_path LIKE ? ESCAPE '\\'",
-                            (new_prefix, len(old_prefix) + 1, f"{_escape_like(old_prefix)}%"),
+                        _rename_archive_copy_prefix(
+                            conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
                         )
         else:
             logger.debug(
                 f"Folder name changed but no folder on disk yet: {old_folder} -> {new_folder}"
             )
+            if not dry_run and conn is not None and os.path.exists(new_path):
+                _rename_archive_copy_prefix(
+                    conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
+                )
 
         updated_index[canonical] = (new_folder, display_name)
 

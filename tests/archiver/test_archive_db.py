@@ -293,6 +293,86 @@ class TestSyncFolderNames:
         assert "222" in result
         assert result["222"][0] == "Alice (00222)"
 
+    def test_rename_deduplicates_colliding_archive_copies(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Pap├á (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_dup.jpg",
+            b"m1",
+            "Contacts/Pap├á (00111)/2024/Received/dup.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        arc.record_file_archived(
+            cur,
+            "orig_dup.jpg",
+            b"m1",
+            "Contacts/Papà (00111)/2024/Received/dup.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        arc.record_file_archived(
+            cur,
+            "orig_only_old.jpg",
+            b"m2",
+            "Contacts/Pap├á (00111)/2024/Received/only_old.jpg",
+            200,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("Pap├á (00111)", "Pap├á")}
+        result = arc.sync_folder_names(
+            {"111": "Papà"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["111"] == ("Papà (00111)", "Papà")
+        assert (contacts_root / "Papà (00111)").exists()
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {
+            "Contacts/Papà (00111)/2024/Received/dup.jpg",
+            "Contacts/Papà (00111)/2024/Received/only_old.jpg",
+        }
+        conn.close()
+
+    def test_reconciles_archive_copies_when_folder_already_renamed_on_disk(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Papà (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_photo.jpg",
+            b"m1",
+            "Contacts/Pap├á (00111)/2024/Received/photo.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("Pap├á (00111)", "Pap├á")}
+        result = arc.sync_folder_names(
+            {"111": "Papà"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["111"] == ("Papà (00111)", "Papà")
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/Papà (00111)/2024/Received/photo.jpg"}
+        conn.close()
+
 
 class TestSyncGroupNames:
     def test_unchanged_subject_leaves_folder_intact(self, tmp_path, logger):
