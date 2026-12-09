@@ -369,6 +369,20 @@ class TestLoadAndroidContacts:
             for r in caplog.records
         )
 
+    @pytest.mark.parametrize(
+        "encoding",
+        ["utf-16", "utf-16-le", "utf-16-be", "utf-8-sig"],
+    )
+    def test_parses_utf16_and_bom_encodings(self, tmp_path, logger, encoding):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice, data1=+15551234567, data4=+15551234567, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_bytes(text.encode(encoding))
+        result = android_handler.load_contacts(str(f), logger)
+        assert result == {"15551234567": "Alice", "0": "WhatsApp"}
+
 
 class TestValidateWaRoot:
     def test_valid_root_passes(self, tmp_path, logger):
