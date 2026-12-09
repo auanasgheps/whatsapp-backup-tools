@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import posixpath
+import sqlite3
+import subprocess
 import uuid
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,6 +41,7 @@ from .sweeper_db import (
     get_latest_incomplete_sweep_id,
     get_pending_restore_entries,
     get_staged_sweep_entries,
+    get_sweep_config_hash,
     get_undo_candidates,
     mark_restore_entry_status,
     mark_sweep_entries_status,
@@ -96,6 +102,44 @@ def _verify_no_active_backup(device_serial: str, package_name: str, logger: logg
         )
 
 
+def _sweep_config_hash(cfg: SweeperConfig, plan: SweepPlan) -> str:
+    """Compute a deterministic hash of the sweep scope and policy settings."""
+    payload = {
+        "media_root": plan.media_root,
+        "package_name": plan.package_name,
+        "android_user_id": cfg.android_user_id,
+        "older_than": cfg.older_than,
+        "keep_last": cfg.keep_last,
+        "target_free_bytes": cfg.target_free_bytes,
+        "sort_by": cfg.sort_by,
+        "min_file_size_bytes": cfg.min_file_size_bytes,
+        "include_types": sorted(cfg.include_types),
+        "protect_starred": cfg.protect_starred,
+        "exclude_sent": cfg.exclude_sent,
+        "sweep_preserved": cfg.sweep_preserved,
+        "chat_jid": cfg.chat.jid if cfg.chat else None,
+        "chat_sweep_shared": cfg.chat.sweep_shared if cfg.chat else None,
+    }
+    encoded = json.dumps(payload, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def _cleanup_sweeper_conn(
+    conn: sqlite3.Connection, exc_occurred: bool, logger: logging.Logger
+) -> None:
+    """Finalize and close the sweeper DB connection without masking active errors."""
+    try:
+        if exc_occurred:
+            try:
+                finalize_sweeper_db(conn)
+            except Exception as fin_err:
+                logger.warning(f"Sweeper DB finalization failed during error cleanup: {fin_err}")
+        else:
+            finalize_sweeper_db(conn)
+    finally:
+        conn.close()
+
+
 def execute_sweep(
     cfg: SweeperConfig,
     plan: SweepPlan,
@@ -109,56 +153,88 @@ def execute_sweep(
     deleted_paths: list[str] = []
     failed_paths: list[str] = []
     sweep_id = ""
+    config_hash = _sweep_config_hash(cfg, plan)
+    succeeded = False
+    swept_report: str | None = None
+    skipped_report: str | None = None
 
     try:
-        # Resume incomplete sweep if staged rows exist for this device, else create a new batch
+        # Resume incomplete sweep only if it matches the active config; otherwise close it out.
         existing_id = get_latest_incomplete_sweep_id(conn, plan.device_serial)
+        resume_existing = False
         if existing_id:
-            sweep_id = existing_id
-            logger.info(f"Resuming interrupted sweep batch '{sweep_id}'...")
-            staged_rows = get_staged_sweep_entries(conn, sweep_id, plan.device_serial)
+            staged_rows = get_staged_sweep_entries(conn, existing_id, plan.device_serial)
+            existing_config_hash = get_sweep_config_hash(conn, existing_id, plan.device_serial)
             remote_set = {c.remote_path for c in plan.candidates}
+            staged_paths = {r["remote_path"] for r in staged_rows}
             reconciled_deleted = [
                 r["remote_path"]
                 for r in staged_rows
                 if r["remote_path"] not in plan.remote_paths_on_device
             ]
-            reconciled_failed = [
-                r["remote_path"]
-                for r in staged_rows
-                if r["remote_path"] in plan.remote_paths_on_device
-                and r["remote_path"] not in remote_set
-            ]
             now_iso = datetime.now(UTC).isoformat()
             mark_sweep_entries_status(
-                conn, sweep_id, plan.device_serial, reconciled_deleted, "deleted", now_iso
+                conn, existing_id, plan.device_serial, reconciled_deleted, "deleted", now_iso
             )
-            mark_sweep_entries_status(
-                conn, sweep_id, plan.device_serial, reconciled_failed, "failed", now_iso
-            )
-            to_delete = [r["remote_path"] for r in staged_rows if r["remote_path"] in remote_set]
-            # Also stage any new candidates not yet in this sweep_id
-            staged_paths = {r["remote_path"] for r in staged_rows}
-            new_entries = [
-                {
-                    "remote_path": c.remote_path,
-                    "archive_path": c.archive_path,
-                    "chat_jid": c.chat_jid,
-                    "size_bytes": c.size_bytes,
-                }
-                for c in plan.candidates
-                if c.remote_path not in staged_paths
-            ]
-            if new_entries:
-                create_sweep_batch(
-                    conn,
-                    sweep_id,
-                    plan.device_serial,
-                    new_entries,
-                    datetime.now(UTC).isoformat(),
+
+            if existing_config_hash is not None:
+                resume_existing = existing_config_hash == config_hash
+            else:
+                chat_matches = cfg.chat is None or all(
+                    r["chat_jid"] == cfg.chat.jid for r in staged_rows
                 )
-                to_delete.extend(e["remote_path"] for e in new_entries)
-        else:
+                has_unmatched_new = any(rp not in staged_paths for rp in remote_set)
+                resume_existing = chat_matches and not has_unmatched_new
+
+            if resume_existing:
+                sweep_id = existing_id
+                logger.info(f"Resuming interrupted sweep batch '{sweep_id}'...")
+                reconciled_failed = [
+                    r["remote_path"]
+                    for r in staged_rows
+                    if r["remote_path"] in plan.remote_paths_on_device
+                    and r["remote_path"] not in remote_set
+                ]
+                mark_sweep_entries_status(
+                    conn, sweep_id, plan.device_serial, reconciled_failed, "failed", now_iso
+                )
+                to_delete = [
+                    r["remote_path"] for r in staged_rows if r["remote_path"] in remote_set
+                ]
+                new_entries = [
+                    {
+                        "remote_path": c.remote_path,
+                        "archive_path": c.archive_path,
+                        "chat_jid": c.chat_jid,
+                        "size_bytes": c.size_bytes,
+                    }
+                    for c in plan.candidates
+                    if c.remote_path not in staged_paths
+                ]
+                if new_entries:
+                    create_sweep_batch(
+                        conn,
+                        sweep_id,
+                        plan.device_serial,
+                        new_entries,
+                        datetime.now(UTC).isoformat(),
+                        config_hash=config_hash,
+                    )
+                    to_delete.extend(e["remote_path"] for e in new_entries)
+            else:
+                reconciled_failed = [
+                    r["remote_path"]
+                    for r in staged_rows
+                    if r["remote_path"] in plan.remote_paths_on_device
+                ]
+                mark_sweep_entries_status(
+                    conn, existing_id, plan.device_serial, reconciled_failed, "failed", now_iso
+                )
+                logger.info(
+                    f"Closed out incomplete sweep batch '{existing_id}' from a different config."
+                )
+
+        if not resume_existing:
             sweep_id = f"sweep_{ts_tag}_{uuid.uuid4().hex[:8]}"
             entries = [
                 {
@@ -170,7 +246,12 @@ def execute_sweep(
                 for c in plan.candidates
             ]
             create_sweep_batch(
-                conn, sweep_id, plan.device_serial, entries, datetime.now(UTC).isoformat()
+                conn,
+                sweep_id,
+                plan.device_serial,
+                entries,
+                datetime.now(UTC).isoformat(),
+                config_hash=config_hash,
             )
             to_delete = [c.remote_path for c in plan.candidates]
 
@@ -181,6 +262,21 @@ def execute_sweep(
             for rp in to_delete
             if not is_protected_system_path(rp) and rp.startswith(norm_media_prefix)
         ]
+        safe_target_set = set(safe_targets)
+        excluded_targets = [rp for rp in to_delete if rp not in safe_target_set]
+        if excluded_targets:
+            logger.warning(
+                f"Excluded {len(excluded_targets)} unsafe/protected staged path(s) from deletion."
+            )
+            mark_sweep_entries_status(
+                conn,
+                sweep_id,
+                plan.device_serial,
+                excluded_targets,
+                "failed",
+                datetime.now(UTC).isoformat(),
+            )
+            failed_paths.extend(excluded_targets)
 
         adb.set_usb_wake_lock(plan.device_serial, True, logger)
         try:
@@ -232,38 +328,45 @@ def execute_sweep(
             _prune_empty_leaf_dirs(plan.device_serial, deleted_paths, plan.media_root, logger)
         finally:
             adb.set_usb_wake_lock(plan.device_serial, False, logger)
+
+        succeeded = True
     finally:
-        try:
-            finalize_sweeper_db(conn)
-        finally:
-            conn.close()
+        _cleanup_sweeper_conn(conn, not succeeded, logger)
 
-    deleted_set = set(deleted_paths)
-    swept_rows = [
-        {
-            "remote_path": c.remote_path,
-            "archive_path": c.archive_path,
-            "file_size_bytes": c.size_bytes,
-            "file_hash": c.file_hash_hex,
-            "chat_jid": c.chat_jid,
-            "message_timestamp": c.message_timestamp_ms,
-            "shared_chats": ";".join(c.shared_chats),
-        }
-        for c in plan.candidates
-        if c.remote_path in deleted_set
-    ]
-    skipped_rows = [
-        {
-            "remote_path": s.remote_path,
-            "reason": s.reason,
-            "file_size_bytes": s.file_size_bytes,
-            "details": s.details,
-        }
-        for s in plan.skipped
-    ]
-
-    swept_report = write_swept_media_report(cfg.archive_dir, ts_tag, swept_rows)
-    skipped_report = write_unprotected_skipped_report(cfg.archive_dir, ts_tag, skipped_rows)
+        deleted_set = set(deleted_paths)
+        swept_rows = [
+            {
+                "remote_path": c.remote_path,
+                "archive_path": c.archive_path,
+                "file_size_bytes": c.size_bytes,
+                "file_hash": c.file_hash_hex,
+                "chat_jid": c.chat_jid,
+                "message_timestamp": c.message_timestamp_ms,
+                "shared_chats": ";".join(c.shared_chats),
+            }
+            for c in plan.candidates
+            if c.remote_path in deleted_set
+        ]
+        skipped_rows = [
+            {
+                "remote_path": s.remote_path,
+                "reason": s.reason,
+                "file_size_bytes": s.file_size_bytes,
+                "details": s.details,
+            }
+            for s in plan.skipped
+        ]
+        if succeeded:
+            swept_report = write_swept_media_report(cfg.archive_dir, ts_tag, swept_rows)
+            skipped_report = write_unprotected_skipped_report(cfg.archive_dir, ts_tag, skipped_rows)
+        else:
+            try:
+                swept_report = write_swept_media_report(cfg.archive_dir, ts_tag, swept_rows)
+                skipped_report = write_unprotected_skipped_report(
+                    cfg.archive_dir, ts_tag, skipped_rows
+                )
+            except Exception as rep_err:
+                logger.warning(f"Failed to write partial sweep reports on error: {rep_err}")
 
     return {
         "sweep_id": sweep_id,
@@ -298,8 +401,32 @@ def _check_remote_quota(
     logger: logging.Logger,
 ) -> None:
     """Verify device has required_bytes + 1.0 GiB safety buffer free before pushing."""
-    probe_path = media_root
-    free_kb = adb.get_remote_free_kb(device_serial, probe_path, logger)
+    probe_path = media_root.rstrip("/") or "/"
+    free_kb: int | None = None
+    last_err: Exception | None = None
+    while True:
+        try:
+            free_kb = adb.get_remote_free_kb(device_serial, probe_path, logger)
+            break
+        except subprocess.CalledProcessError as e:
+            stderr = e.stderr.decode(errors="replace") if e.stderr else ""
+            if "device offline" in stderr or "device not found" in stderr:
+                raise
+            last_err = e
+        except RuntimeError as e:
+            last_err = e
+
+        if probe_path == "/":
+            break
+        parent = posixpath.dirname(probe_path)
+        probe_path = parent if parent and parent != probe_path else "/"
+
+    if free_kb is None:
+        assert last_err is not None
+        raise last_err
+    if probe_path != (media_root.rstrip("/") or "/"):
+        logger.debug(f"Quota check probed existing ancestor '{probe_path}' for '{media_root}'.")
+
     free_bytes = free_kb * 1024
     needed_with_buffer = required_bytes + _STORAGE_SAFETY_BUFFER_BYTES
     if free_bytes < needed_with_buffer:
@@ -315,13 +442,18 @@ def _apply_permissions_and_timestamps(
     restored_items: list[dict[str, Any]],
     logger: logging.Logger,
 ) -> None:
-    """Batch chmod 664 and best-effort touch -d on restored files."""
+    """Batch best-effort chmod 664 and touch -d on restored files."""
     if not restored_items:
         return
     for idx in range(0, len(restored_items), _DELETE_BATCH_SIZE):
         chunk = restored_items[idx : idx + _DELETE_BATCH_SIZE]
-        chmod_lines = [f"chmod 664 -- {_sh_quote(item['remote_path'])}" for item in chunk]
-        adb.run_adb_shell_script(device_serial, "\n".join(chmod_lines) + "\n", logger)
+        chmod_lines = [
+            f"chmod 664 -- {_sh_quote(item['remote_path'])} 2>/dev/null || true" for item in chunk
+        ]
+        try:
+            adb.run_adb_shell_script(device_serial, "\n".join(chmod_lines) + "\n", logger)
+        except Exception as e:
+            logger.debug(f"Best-effort permissions restoration warning (non-fatal): {e}")
 
         touch_lines = []
         for item in chunk:
@@ -364,6 +496,8 @@ def _push_items_to_device(
     ts_tag = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     conflicts: list[dict[str, Any]] = []
     verified_items: list[dict[str, Any]] = []
+    conflict_report: str | None = None
+    succeeded = False
 
     adb.set_usb_wake_lock(device_serial, True, logger)
     try:
@@ -384,9 +518,29 @@ def _push_items_to_device(
                     )
                 raise FileNotFoundError(f"Local archive file missing for restore: {abs_local}")
 
+            local_md5 = hashing.file_md5(abs_local)
+            if item.get("exif_stamped") or not expected_md5:
+                verify_md5 = local_md5
+            else:
+                if local_md5 != expected_md5:
+                    if restore_conn is not None and restore_id is not None:
+                        mark_restore_entry_status(
+                            restore_conn,
+                            restore_id,
+                            device_serial,
+                            rp,
+                            "failed",
+                            datetime.now(UTC).isoformat(),
+                        )
+                    raise RuntimeError(
+                        f"Local archive file MD5 mismatch before push for '{abs_local}': "
+                        f"expected {expected_md5.hex()}, got {local_md5.hex()}"
+                    )
+                verify_md5 = expected_md5
+
             if rp in remote_paths_existing:
                 remote_md5_bytes = adb.remote_md5_for_device(rp, md5_binary, device_serial, logger)
-                if expected_md5 and remote_md5_bytes == expected_md5:
+                if remote_md5_bytes == verify_md5:
                     # Already present and identical on device — skip silently
                     if restore_conn is not None and restore_id is not None:
                         mark_restore_entry_status(
@@ -432,7 +586,7 @@ def _push_items_to_device(
                 )
 
             pushed_md5 = adb.remote_md5_for_device(rp, md5_binary, device_serial, logger)
-            if expected_md5 and pushed_md5 != expected_md5:
+            if pushed_md5 != verify_md5:
                 if restore_conn is not None and restore_id is not None:
                     mark_restore_entry_status(
                         restore_conn,
@@ -444,7 +598,7 @@ def _push_items_to_device(
                     )
                 raise RuntimeError(
                     f"Post-push MD5 verification failed for '{rp}': "
-                    f"expected {expected_md5.hex()}, got {pushed_md5.hex()}"
+                    f"expected {verify_md5.hex()}, got {pushed_md5.hex()}"
                 )
 
             verified_items.append(item)
@@ -460,11 +614,23 @@ def _push_items_to_device(
             if on_verified is not None:
                 on_verified(rp)
 
-        _apply_permissions_and_timestamps(device_serial, verified_items, logger)
+        succeeded = True
     finally:
+        if verified_items:
+            try:
+                _apply_permissions_and_timestamps(device_serial, verified_items, logger)
+            except Exception as perm_err:
+                logger.warning(f"Best-effort permissions/timestamp application failed: {perm_err}")
         adb.set_usb_wake_lock(device_serial, False, logger)
+        if conflicts:
+            if succeeded:
+                conflict_report = write_restore_conflicts_report(archive_dir, ts_tag, conflicts)
+            else:
+                try:
+                    conflict_report = write_restore_conflicts_report(archive_dir, ts_tag, conflicts)
+                except Exception as rep_err:
+                    logger.warning(f"Failed to write restore conflicts report on error: {rep_err}")
 
-    conflict_report = write_restore_conflicts_report(archive_dir, ts_tag, conflicts)
     return [item["remote_path"] for item in verified_items], (
         [{"report": conflict_report, "count": len(conflicts)}] if conflict_report else []
     )
@@ -482,6 +648,7 @@ def execute_restore(
     _verify_no_active_backup(device_serial, package_name, logger)
     conn = open_sweeper_db(cfg.archive_dir)
     ts_tag = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    succeeded = False
     try:
         existing_id = get_latest_incomplete_restore_id(conn, device_serial)
         if existing_id:
@@ -513,16 +680,14 @@ def execute_restore(
             restore_id,
             None,
         )
+        succeeded = True
         return {
             "restore_id": restore_id,
             "restored_count": len(restored_paths),
             "conflicts": conflict_info,
         }
     finally:
-        try:
-            finalize_sweeper_db(conn)
-        finally:
-            conn.close()
+        _cleanup_sweeper_conn(conn, not succeeded, logger)
 
 
 def execute_undo_last(
@@ -531,14 +696,17 @@ def execute_undo_last(
     android_user_id: int,
     logger: logging.Logger,
     dry_run: bool,
+    business_override: bool | None = None,
 ) -> dict[str, Any]:
     """Idempotently reverse the most recent completed sweep_id in .wab-sweeper.db."""
-    arc_conn = open_readonly_sqlite(os.path.join(archive_dir, ".wa_media_archiver.db"))
-    try:
-        is_business, bound_serial = detect_business_and_serial(arc_conn)
+    with closing(
+        open_readonly_sqlite(os.path.join(archive_dir, ".wa_media_archiver.db"))
+    ) as arc_conn:
+        detected_business, bound_serial = detect_business_and_serial(arc_conn)
+        is_business = business_override if business_override is not None else detected_business
         catalog_rows = arc_conn.execute(
             """
-            SELECT f.original_path, f.md5, ac.archive_path, ac.timestamp_ms
+            SELECT f.original_path, f.md5, ac.archive_path, ac.timestamp_ms, ac.exif_stamped
             FROM files f
             JOIN archive_copies ac ON ac.original_path = f.original_path
             """
@@ -549,20 +717,21 @@ def execute_undo_last(
             arc_p = str(r["archive_path"]).replace("\\", "/")
             md5_b = bytes(r["md5"]) if r["md5"] is not None else b""
             ts_val = r["timestamp_ms"]
-            md5_by_archive[arc_p] = (md5_b, ts_val)
+            exif_st = int(r["exif_stamped"] or 0)
+            md5_by_archive[arc_p] = (md5_b, ts_val, exif_st)
             orig_p = str(r["original_path"]).replace("\\", "/")
-            by_original_path[orig_p] = (arc_p, md5_b, ts_val)
-    finally:
-        arc_conn.close()
+            by_original_path[orig_p] = (arc_p, md5_b, ts_val, exif_st)
 
     device_serial = adb.resolve_connected_device(preferred_device or bound_serial, logger)
     sdk_level = adb.get_android_sdk_level(device_serial, logger)
     media_root, package_name = build_remote_media_root(android_user_id, is_business, sdk_level)
 
     conn = open_sweeper_db(archive_dir)
+    succeeded = False
     try:
         sweep_id = get_last_undoable_sweep_id(conn, device_serial)
         if not sweep_id:
+            succeeded = True
             return {
                 "sweep_id": None,
                 "restored_count": 0,
@@ -571,6 +740,7 @@ def execute_undo_last(
             }
         candidates = get_undo_candidates(conn, sweep_id, device_serial)
         if dry_run:
+            succeeded = True
             return {
                 "sweep_id": sweep_id,
                 "restored_count": 0,
@@ -583,7 +753,7 @@ def execute_undo_last(
         for row in candidates:
             arc_rel = str(row["archive_path"]).replace("\\", "/")
             abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
-            expected_md5, ts_ms = md5_by_archive.get(arc_rel, (b"", None))
+            expected_md5, ts_ms, exif_st = md5_by_archive.get(arc_rel, (b"", None, 0))
             if not os.path.isfile(abs_arc):
                 remote_norm = str(row["remote_path"]).replace("\\", "/")
                 media_idx = remote_norm.find("Media/")
@@ -591,22 +761,25 @@ def execute_undo_last(
                     orig_rel = remote_norm[media_idx:]
                     fallback = by_original_path.get(orig_rel)
                     if fallback is not None:
-                        fb_arc, fb_md5, fb_ts = fallback
+                        fb_arc, fb_md5, fb_ts, fb_exif = fallback
                         fb_abs = _resolve_safe_archive_path(archive_dir, fb_arc)
                         if os.path.isfile(fb_abs):
                             arc_rel = fb_arc
                             abs_arc = fb_abs
                             expected_md5 = fb_md5
                             ts_ms = fb_ts
-            if not expected_md5 and os.path.isfile(abs_arc):
+                            exif_st = fb_exif
+            if (exif_st != 0 or not expected_md5) and os.path.isfile(abs_arc):
                 expected_md5 = hashing.file_md5(abs_arc)
+            size_bytes = os.path.getsize(abs_arc) if os.path.isfile(abs_arc) else row["size_bytes"]
             items.append(
                 {
                     "remote_path": row["remote_path"],
                     "archive_path": arc_rel,
                     "abs_archive_path": abs_arc,
-                    "size_bytes": row["size_bytes"],
+                    "size_bytes": size_bytes,
                     "expected_md5": expected_md5,
+                    "exif_stamped": exif_st,
                     "timestamp_ms": ts_ms,
                 }
             )
@@ -630,6 +803,7 @@ def execute_undo_last(
             None,
             _mark_one_undone,
         )
+        succeeded = True
         return {
             "sweep_id": sweep_id,
             "restored_count": len(restored_paths),
@@ -637,7 +811,4 @@ def execute_undo_last(
             "conflicts": conflict_info,
         }
     finally:
-        try:
-            finalize_sweeper_db(conn)
-        finally:
-            conn.close()
+        _cleanup_sweeper_conn(conn, not succeeded, logger)

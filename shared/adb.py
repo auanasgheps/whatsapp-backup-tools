@@ -274,11 +274,13 @@ def probe_md5_binary_for_device(device_serial: str | None, logger: logging.Logge
         timeout=_ADB_TIMEOUT,
     )
     path = result.stdout.decode(errors="replace").strip().splitlines()
-    if not path or result.returncode == 127:
+    if result.returncode != 0 or not path:
         raise RuntimeError(
             "Neither md5sum nor md5 found on device — cannot verify file hashes over ADB."
         )
-    binary = os.path.basename(path[0])
+    binary = os.path.basename(path[0].strip())
+    if binary not in ("md5sum", "md5"):
+        raise RuntimeError(f"Unexpected md5 binary probe output from device: {path[0]!r}")
     logger.debug(f"md5 binary on device: {binary}")
     return binary
 
@@ -355,9 +357,9 @@ def enumerate_remote_files_for_device(
     )
     result = _run_adb(cmd, logger)
     entries = []
-    for line in result.stdout.decode(errors="replace").splitlines():
-        line = line.strip()
-        if not line:
+    for raw_line in result.stdout.decode(errors="replace").splitlines():
+        line = raw_line.rstrip("\r")
+        if not line.strip():
             continue
         if "Permission denied" in line or "No such file or directory" in line:
             logger.debug(f"find: skipped inaccessible path: {line}")
@@ -367,7 +369,7 @@ def enumerate_remote_files_for_device(
             continue
         remote_path, size_str = parts
         try:
-            entries.append((remote_path.strip(), int(size_str.strip())))
+            entries.append((remote_path, int(size_str.strip())))
         except ValueError:
             logger.debug(f"find: could not parse size in line: {line!r}")
     logger.info(f"Found {len(entries)} files on device.")

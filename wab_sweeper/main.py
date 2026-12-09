@@ -226,17 +226,37 @@ def _confirm_restore_execution(items: list[dict[str, Any]], yes: bool) -> bool:
     return entered == "CONFIRM"
 
 
-def _apply_cli_overrides(cfg: SweeperConfig, args: argparse.Namespace) -> SweeperConfig:
-    device = args.device if getattr(args, "device", None) else cfg.device
-    sweep_preserved = cfg.sweep_preserved or bool(getattr(args, "sweep_preserved", False))
-    chat = cfg.chat
-    if chat is not None and getattr(args, "sweep_shared", False):
-        from dataclasses import replace
+def _confirm_undo_execution(sweep_id: str, candidate_count: int, yes: bool) -> bool:
+    if yes:
+        return True
+    prompt = (
+        f"Type 'CONFIRM' to restore {candidate_count:,} file(s) from sweep "
+        f"'{sweep_id}' to device (or Ctrl+C to abort): "
+    )
+    try:
+        entered = input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return entered == "CONFIRM"
 
-        chat = replace(chat, sweep_shared=True)
+
+def _apply_cli_overrides(cfg: SweeperConfig, args: argparse.Namespace) -> SweeperConfig:
     from dataclasses import replace
 
-    return replace(cfg, device=device, sweep_preserved=sweep_preserved, chat=chat)
+    device = args.device if getattr(args, "device", None) else cfg.device
+    sweep_preserved = cfg.sweep_preserved or bool(getattr(args, "sweep_preserved", False))
+    business = True if getattr(args, "business", False) else cfg.business
+    chat = cfg.chat
+    if chat is not None and getattr(args, "sweep_shared", False):
+        chat = replace(chat, sweep_shared=True)
+
+    return replace(
+        cfg,
+        device=device,
+        sweep_preserved=sweep_preserved,
+        chat=chat,
+        business=business,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -270,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sweep.add_argument(
         "--sweep-preserved", action="store_true", help="Allow sweeping preserved media"
     )
+    p_sweep.add_argument("--business", action="store_true", help="Target WhatsApp Business")
     p_sweep.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
 
     p_restore = sub.add_parser(
@@ -287,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_restore.add_argument("--yes", "-y", action="store_true", help="Skip interactive confirmation")
     p_restore.add_argument("--device", default=None, help="Override target ADB device serial")
+    p_restore.add_argument("--business", action="store_true", help="Target WhatsApp Business")
     p_restore.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
 
     p_undo = sub.add_parser("undo", help="Rollback the most recent sweep run")
@@ -298,9 +320,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_undo.add_argument(
         "--execute", action="store_true", help="Actually restore files (default: dry-run)"
     )
+    p_undo.add_argument("--yes", "-y", action="store_true", help="Skip interactive confirmation")
     p_undo.add_argument("--device", default=None, help="Target ADB device serial")
+    p_undo.add_argument("--business", action="store_true", help="Target WhatsApp Business")
     p_undo.add_argument(
-        "--android-user-id", type=int, default=0, help="Android user ID (default: 0)"
+        "--android-user-id",
+        type=int,
+        default=None,
+        help="Android user ID (default: config value or 0)",
     )
     p_undo.add_argument("--verbose", "-v", action="store_true", help="Enable debug logging")
 
@@ -332,10 +359,14 @@ def run_cli(argv: list[str]) -> int:
         if not adb.check_adb(logger):
             return 1
         plan = plan_sweep(cfg, logger)
-        do_execute = bool(args.execute) or not cfg.dry_run
+        do_execute = bool(args.execute)
         print(_render_sweep_summary(cfg, plan, do_execute))
 
         if not do_execute:
+            if not cfg.dry_run:
+                logger.info(
+                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                )
             write_dry_run_skipped_report(cfg.archive_dir, plan)
             print("Dry-run complete. Re-run with '--execute' to delete eligible files.")
             return 0
@@ -362,9 +393,13 @@ def run_cli(argv: list[str]) -> int:
         if not adb.check_adb(logger):
             return 1
         device_serial, media_root, package_name, items = plan_restore(cfg, logger)
-        do_execute = bool(args.execute) or not cfg.dry_run
+        do_execute = bool(args.execute)
         print(_render_restore_summary(cfg, device_serial, media_root, items, do_execute))
         if not do_execute:
+            if not cfg.dry_run:
+                logger.info(
+                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                )
             print("Dry-run complete. Re-run with '--execute' to push files to device.")
             return 0
         if not items:
@@ -382,34 +417,72 @@ def run_cli(argv: list[str]) -> int:
         log_path = None
         android_user_id = args.android_user_id
         preferred_device = args.device
+        business_override: bool | None = True if args.business else None
         cfg_dry_run = True
         if args.config:
             cfg = load_config(args.config)
             archive_dir = cfg.archive_dir
             log_path = cfg.log_path
-            android_user_id = cfg.android_user_id
+            if android_user_id is None:
+                android_user_id = cfg.android_user_id
             preferred_device = preferred_device or cfg.device
+            if business_override is None:
+                business_override = cfg.business
             cfg_dry_run = cfg.dry_run
-        do_execute = bool(args.execute) or not cfg_dry_run
+        if android_user_id is None:
+            android_user_id = 0
+        if android_user_id < 0:
+            parser.error("--android-user-id must be a non-negative integer.")
+        do_execute = bool(args.execute)
         logger = _setup_logger(log_path, args.verbose)
         if not adb.check_adb(logger):
+            return 1
+        if not do_execute:
+            if not cfg_dry_run:
+                logger.info(
+                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                )
+            result = execute_undo_last(
+                archive_dir,
+                preferred_device,
+                android_user_id,
+                logger,
+                True,
+                business_override=business_override,
+            )
+            if not result["sweep_id"]:
+                print("No undoable sweep found in .wab-sweeper.db.")
+                return 0
+            print(
+                f"[DRY-RUN] Would undo sweep '{result['sweep_id']}': "
+                f"{result['candidate_count']:,} file(s) to restore."
+            )
+            return 0
+
+        preview = execute_undo_last(
+            archive_dir,
+            preferred_device,
+            android_user_id,
+            logger,
+            True,
+            business_override=business_override,
+        )
+        if not preview["sweep_id"]:
+            print("No undoable sweep found in .wab-sweeper.db.")
+            return 0
+        if preview["candidate_count"] > 0 and not _confirm_undo_execution(
+            preview["sweep_id"], preview["candidate_count"], args.yes
+        ):
+            print("Undo aborted by user. Zero device mutations performed.")
             return 1
         result = execute_undo_last(
             archive_dir,
             preferred_device,
             android_user_id,
             logger,
-            not do_execute,
+            False,
+            business_override=business_override,
         )
-        if not result["sweep_id"]:
-            print("No undoable sweep found in .wab-sweeper.db.")
-            return 0
-        if not do_execute:
-            print(
-                f"[DRY-RUN] Would undo sweep '{result['sweep_id']}': "
-                f"{result['candidate_count']:,} file(s) to restore."
-            )
-            return 0
         print(
             f"Undo of sweep '{result['sweep_id']}' complete: "
             f"{result['restored_count']:,} file(s) restored."

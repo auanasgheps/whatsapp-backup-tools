@@ -7,12 +7,13 @@ import os
 import posixpath
 import sqlite3
 import unicodedata
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from shared import adb
+from shared import adb, hashing
 
 from .config import SweeperConfig, parse_duration_to_cutoff_ms
 from .sweeper_db import open_readonly_sqlite
@@ -295,11 +296,31 @@ def _load_chat_identities(
     return identities
 
 
+def _resolve_archive_db_path(archive_dir: str, db_filename: str) -> str:
+    """Resolve an archive database path, checking 'Whatsapp Databases/' before root."""
+    wa_db_candidate = os.path.join(archive_dir, "Whatsapp Databases", db_filename)
+    if os.path.isfile(wa_db_candidate):
+        return wa_db_candidate
+    return os.path.join(archive_dir, db_filename)
+
+
+def _open_archive_dbs(
+    stack: ExitStack, archive_dir: str
+) -> tuple[sqlite3.Connection, sqlite3.Connection]:
+    """Open .wa_media_archiver.db and msgstore.db read-only, managed by stack."""
+    arc_conn = stack.enter_context(
+        closing(open_readonly_sqlite(os.path.join(archive_dir, ".wa_media_archiver.db")))
+    )
+    msg_conn = stack.enter_context(
+        closing(open_readonly_sqlite(_resolve_archive_db_path(archive_dir, "msgstore.db")))
+    )
+    return arc_conn, msg_conn
+
+
 def list_archive_chats(archive_dir: str, search: str | None) -> list[ChatSummary]:
     """List chats in the archive with media counts and sizes, optionally filtered by search."""
-    arc_conn = open_readonly_sqlite(os.path.join(archive_dir, ".wa_media_archiver.db"))
-    msg_conn = open_readonly_sqlite(os.path.join(archive_dir, "msgstore.db"))
-    try:
+    with ExitStack() as stack:
+        arc_conn, msg_conn = _open_archive_dbs(stack, archive_dir)
         identities = _load_chat_identities(arc_conn, msg_conn)
 
         archived_sizes: dict[str, int] = {}
@@ -353,9 +374,6 @@ def list_archive_chats(archive_dir: str, search: str | None) -> list[ChatSummary
 
         summaries.sort(key=lambda s: (-s.total_bytes, s.display_name.casefold()))
         return summaries
-    finally:
-        arc_conn.close()
-        msg_conn.close()
 
 
 def validate_safety_handshake(
@@ -392,11 +410,10 @@ def validate_safety_handshake(
 
 def _load_preserved_paths(archive_dir: str) -> set[str]:
     """Load original_path and archive_path strings from preserved_messages.db if present."""
-    pres_path = os.path.join(archive_dir, "preserved_messages.db")
+    pres_path = _resolve_archive_db_path(archive_dir, "preserved_messages.db")
     if not os.path.isfile(pres_path):
         return set()
-    conn = open_readonly_sqlite(pres_path)
-    try:
+    with closing(open_readonly_sqlite(pres_path)) as conn:
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
@@ -412,8 +429,6 @@ def _load_preserved_paths(archive_dir: str) -> set[str]:
             if row["archive_path"]:
                 protected.add(str(row["archive_path"]).replace("\\", "/"))
         return protected
-    finally:
-        conn.close()
 
 
 def _resolve_safe_archive_path(archive_dir: str, arc_rel: str) -> str:
@@ -501,11 +516,11 @@ def _load_msgstore_media_refs(
 
 def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
     """Execute Phase 1: Remote inventory, Safety Handshake, and 4-Gate Verification."""
-    arc_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, ".wa_media_archiver.db"))
-    msg_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, "msgstore.db"))
-    try:
+    with ExitStack() as stack:
+        arc_conn, msg_conn = _open_archive_dbs(stack, cfg.archive_dir)
         identities = validate_safety_handshake(cfg, arc_conn, msg_conn)
-        is_business, bound_serial = detect_business_and_serial(arc_conn)
+        detected_business, bound_serial = detect_business_and_serial(arc_conn)
+        is_business = cfg.business if cfg.business is not None else detected_business
         preferred_serial = cfg.device or bound_serial
         device_serial = adb.resolve_connected_device(preferred_serial, logger)
         sdk_level = adb.get_android_sdk_level(device_serial, logger)
@@ -518,9 +533,6 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
         catalog = _load_archive_catalog(arc_conn, cfg.archive_dir)
         refs_by_path, archive_latest_ts_ms = _load_msgstore_media_refs(msg_conn, identities)
         preserved_paths = _load_preserved_paths(cfg.archive_dir)
-    finally:
-        arc_conn.close()
-        msg_conn.close()
 
     now_ms = int(datetime.now(UTC).timestamp() * 1000)
     stale_days: float | None = None
@@ -591,12 +603,12 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
                 continue
 
         # Gate 2: Local Physical Durability
-        valid_copy = None
-        for copy in cat_entry["copies"]:
-            if os.path.isfile(copy["abs_path"]) and os.path.getsize(copy["abs_path"]) > 0:
-                valid_copy = copy
-                break
-        if valid_copy is None:
+        existing_copies = [
+            copy
+            for copy in cat_entry["copies"]
+            if os.path.isfile(copy["abs_path"]) and os.path.getsize(copy["abs_path"]) > 0
+        ]
+        if not existing_copies:
             skipped.append(
                 SkippedItem(
                     remote_path=remote_path,
@@ -606,6 +618,7 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
                 )
             )
             continue
+        valid_copy = existing_copies[0]
 
         # Policy filters: time, size, category, exclude_sent, starred, preserved, shared
         if cfg.min_file_size_bytes is not None and remote_size < cfg.min_file_size_bytes:
@@ -673,18 +686,49 @@ def plan_sweep(cfg: SweeperConfig, logger: logging.Logger) -> SweepPlan:
 
         # Gate 4: Content Invariance & EXIF-Stamp Awareness
         expected_md5: bytes = cat_entry["md5"]
-        if valid_copy["exif_stamped"] == 0:
-            local_size = os.path.getsize(valid_copy["abs_path"])
-            if local_size != remote_size:
-                skipped.append(
-                    SkippedItem(
-                        remote_path=remote_path,
-                        reason="hash_mismatch",
-                        file_size_bytes=remote_size,
-                        details=f"Size mismatch (remote={remote_size}, archive={local_size})",
-                    )
+        if not expected_md5:
+            skipped.append(
+                SkippedItem(
+                    remote_path=remote_path,
+                    reason="hash_mismatch",
+                    file_size_bytes=remote_size,
+                    details="Archive catalog MD5 is missing",
                 )
-                continue
+            )
+            continue
+
+        verified_copy = None
+        any_size_match = False
+        for copy in existing_copies:
+            if copy["exif_stamped"] != 0:
+                verified_copy = copy
+                break
+            if os.path.getsize(copy["abs_path"]) == remote_size:
+                any_size_match = True
+                if hashing.file_md5(copy["abs_path"]) == expected_md5:
+                    verified_copy = copy
+                    break
+
+        if verified_copy is None:
+            if not any_size_match:
+                local_size = os.path.getsize(valid_copy["abs_path"])
+                details = f"Size mismatch (remote={remote_size}, archive={local_size})"
+            else:
+                local_md5 = hashing.file_md5(valid_copy["abs_path"])
+                details = (
+                    f"Local archive file MD5 mismatch (archive_disk={local_md5.hex()}, "
+                    f"catalog={expected_md5.hex()})"
+                )
+            skipped.append(
+                SkippedItem(
+                    remote_path=remote_path,
+                    reason="hash_mismatch",
+                    file_size_bytes=remote_size,
+                    details=details,
+                )
+            )
+            continue
+        valid_copy = verified_copy
 
         primary_chat = (
             cfg.chat.jid if cfg.chat is not None else (chat_jids[0] if chat_jids else "unknown")
@@ -794,11 +838,11 @@ def plan_restore(
     """Plan a precision restore: find archived files matching config missing on device."""
     if cfg.older_than is not None or cfg.keep_last is not None:
         logger.info("Ignoring sweep retention filters (older_than / keep_last) during restore.")
-    arc_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, ".wa_media_archiver.db"))
-    msg_conn = open_readonly_sqlite(os.path.join(cfg.archive_dir, "msgstore.db"))
-    try:
+    with ExitStack() as stack:
+        arc_conn, msg_conn = _open_archive_dbs(stack, cfg.archive_dir)
         identities = validate_safety_handshake(cfg, arc_conn, msg_conn)
-        is_business, bound_serial = detect_business_and_serial(arc_conn)
+        detected_business, bound_serial = detect_business_and_serial(arc_conn)
+        is_business = cfg.business if cfg.business is not None else detected_business
         preferred_serial = cfg.device or bound_serial
         device_serial = adb.resolve_connected_device(preferred_serial, logger)
         sdk_level = adb.get_android_sdk_level(device_serial, logger)
@@ -808,9 +852,6 @@ def plan_restore(
         remote_files = adb.enumerate_remote_files_for_device(media_root, device_serial, logger)
         catalog = _load_archive_catalog(arc_conn, cfg.archive_dir)
         refs_by_path, _ = _load_msgstore_media_refs(msg_conn, identities)
-    finally:
-        arc_conn.close()
-        msg_conn.close()
 
     remote_by_orig: dict[str, str] = {}
     for rp, _ in remote_files:
@@ -823,12 +864,12 @@ def plan_restore(
         if orig_path in remote_by_orig:
             continue
 
-        valid_copy = None
-        for copy in cat_entry["copies"]:
-            if os.path.isfile(copy["abs_path"]) and os.path.getsize(copy["abs_path"]) > 0:
-                valid_copy = copy
-                break
-        if valid_copy is None:
+        existing_copies = [
+            copy
+            for copy in cat_entry["copies"]
+            if os.path.isfile(copy["abs_path"]) and os.path.getsize(copy["abs_path"]) > 0
+        ]
+        if not existing_copies:
             continue
 
         msg_refs = refs_by_path.get(orig_path, [])
@@ -855,17 +896,44 @@ def plan_restore(
         if norm_rel in (".", "..") or norm_rel.startswith("../") or norm_rel.startswith("/"):
             raise ValueError(f"Unsafe relative media path for restore: {orig_path!r}")
         target_remote_path = f"{media_root}/{norm_rel}"
-        size_bytes = os.path.getsize(valid_copy["abs_path"])
-        if cfg.min_file_size_bytes is not None and size_bytes < cfg.min_file_size_bytes:
+
+        catalog_md5: bytes = cat_entry["md5"]
+        selected_copy = None
+        expected_md5 = b""
+        for copy in existing_copies:
+            size_bytes = os.path.getsize(copy["abs_path"])
+            if cfg.min_file_size_bytes is not None and size_bytes < cfg.min_file_size_bytes:
+                continue
+            disk_md5 = hashing.file_md5(copy["abs_path"])
+            if copy["exif_stamped"] != 0:
+                selected_copy = copy
+                expected_md5 = disk_md5
+                break
+            if not catalog_md5 or disk_md5 == catalog_md5:
+                selected_copy = copy
+                expected_md5 = catalog_md5 or disk_md5
+                break
+        if selected_copy is None:
+            if any(
+                cfg.min_file_size_bytes is None
+                or os.path.getsize(c["abs_path"]) >= cfg.min_file_size_bytes
+                for c in existing_copies
+            ):
+                logger.warning(
+                    f"Skipping restore of '{orig_path}': local archive copy failed MD5 integrity check."
+                )
             continue
+
+        size_bytes = os.path.getsize(selected_copy["abs_path"])
         restore_items.append(
             {
                 "remote_path": target_remote_path,
-                "archive_path": valid_copy["archive_path"],
-                "abs_archive_path": valid_copy["abs_path"],
+                "archive_path": selected_copy["archive_path"],
+                "abs_archive_path": selected_copy["abs_path"],
                 "size_bytes": size_bytes,
-                "expected_md5": cat_entry["md5"],
-                "timestamp_ms": valid_copy["timestamp_ms"],
+                "expected_md5": expected_md5,
+                "exif_stamped": selected_copy["exif_stamped"],
+                "timestamp_ms": selected_copy["timestamp_ms"],
             }
         )
 
