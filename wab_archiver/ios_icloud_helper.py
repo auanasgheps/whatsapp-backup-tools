@@ -703,7 +703,7 @@ def run_interactive(
         collected = copy_and_verify_backup(selected, snapshots, dest_dir, output_fn)
         print_next_steps(dest_dir, collected, output_fn)
         return dest_dir
-    except KeyboardInterrupt as exc:
+    except (KeyboardInterrupt, EOFError) as exc:
         output_fn("")
         output_fn(f"Interrupted during {stage}.")
         if dest_dir is not None and dest_dir.exists():
@@ -711,7 +711,16 @@ def run_interactive(
                 f"  Partial output folder may exist and is incomplete: {dest_dir}\n"
                 "  Delete it before running the helper again."
             )
+        if isinstance(exc, EOFError):
+            raise HelperError(f"Input stream ended unexpectedly (EOF) during {stage}.") from exc
         raise SystemExit(130) from exc
+    except HelperError:
+        if dest_dir is not None and dest_dir.exists():
+            output_fn(
+                f"  Partial output folder may exist and is incomplete: {dest_dir}\n"
+                "  Delete it before running the helper again."
+            )
+        raise
 
 
 def main() -> int:

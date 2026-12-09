@@ -475,3 +475,54 @@ def test_post_pass_quote_reconciliation_via_edit_info_and_thumbnail_backfill(tmp
     ).fetchone()
     assert mqm_thumb is not None and mqm_thumb[0] == b"\xff\xd8\xff\xe0BACKFILL_THUMB"
     conn.close()
+
+
+def test_pass2_deferred_edit_fallback_empty_receipt_jid_and_unique_collision(tmp_path):
+    """Pass 2 fallback edit with empty user_jid uses chat.jid_row_id (not chat._id) and updates on UNIQUE collision."""
+    db_path = tmp_path / "msgstore.db"
+    conn = _make_pass2_full_db(db_path)
+
+    # Create a UNIQUE constraint on receipt_user(message_row_id, receipt_user_jid_row_id)
+    # and make chat._id (10) != chat.jid_row_id (1)
+    conn.execute("DELETE FROM chat")
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_ru_unique ON receipt_user(message_row_id, receipt_user_jid_row_id)"
+    )
+    conn.execute("INSERT INTO chat (_id, jid_row_id, hidden, sort_timestamp) VALUES (10, 1, 1, 0)")
+    conn.commit()
+
+    edited_conv = build_field(1, 2, b"Edited text with empty receipt jid")
+    # Build two user_receipt entries with empty user_jid (one with receipt_ts, second with read_ts)
+    # to trigger both the chat.jid_row_id fallback and the UNIQUE collision UPDATE path.
+    wmi_edit = _build_protocol_edit_wmi(
+        "15550101@s.whatsapp.net",
+        "EDIT_FB_EMPTY_JID",
+        "MISSING_TARGET_EMPTY_JID",
+        edited_conv,
+        1,
+        1729000600,
+        1729000600000,
+        user_receipts=[
+            {"user_jid": "", "receipt_timestamp": 1729000601000},
+            {"user_jid": "", "read_timestamp": 1729000602000},
+        ],
+    )
+
+    frame = build_history_sync_frame("15550101@s.whatsapp.net", [wmi_edit])
+    bin_path = tmp_path / "messages.bin"
+    bin_path.write_bytes(frame)
+
+    count = increment_merger.apply_messages_bin(conn, str(bin_path), logger, {}, {}, {})
+    assert count == 1
+
+    m_id = conn.execute("SELECT _id FROM message WHERE key_id = 'EDIT_FB_EMPTY_JID'").fetchone()[0]
+    ru_rows = conn.execute(
+        "SELECT receipt_user_jid_row_id, receipt_timestamp, read_timestamp "
+        "FROM receipt_user WHERE message_row_id = ?",
+        (m_id,),
+    ).fetchall()
+    assert len(ru_rows) == 1
+    assert ru_rows[0][0] == 1  # chat.jid_row_id, NOT chat._id (10)
+    assert ru_rows[0][1] == 1729000601000
+    assert ru_rows[0][2] == 1729000602000
+    conn.close()

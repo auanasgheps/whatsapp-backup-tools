@@ -298,7 +298,7 @@ other_file.txt
 
     pulled_cmds = []
 
-    def mock_subprocess_run(cmd, check, stderr):
+    def mock_subprocess_run(cmd, check, stderr, **_kwargs):
         pulled_cmds.append(cmd)
         # Create destination file
         dest = cmd[3]

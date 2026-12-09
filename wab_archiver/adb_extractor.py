@@ -55,6 +55,9 @@ from shared.adb import (
 from shared.adb import (
     probe_md5_binary as probe_md5_binary,
 )
+from shared.adb import (
+    sh_quote as sh_quote,
+)
 
 from .increment_merger import filter_active_increments
 from .progress import ProgressReporter
@@ -88,6 +91,7 @@ def pull_msgstore(output_dir: str, business: bool = False, logger=None) -> str:
             ["adb", "pull", remote, dest],
             check=True,
             stderr=subprocess.PIPE,
+            timeout=_ADB_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         if logger:
@@ -122,7 +126,7 @@ def enumerate_remote_backup_files(
     logger.info(f"Checking for database backups in {remote_dir}...")
     try:
         result = _run_adb(
-            ["adb", "shell", f'ls -1 "{remote_dir}"'],
+            ["adb", "shell", f"ls -1 {sh_quote(remote_dir)}"],
             logger,
         )
     except Exception as e:
@@ -131,11 +135,11 @@ def enumerate_remote_backup_files(
 
     lines = result.stdout.decode(errors="replace").splitlines()
     base_file = None
-    rotated_base_candidates = []
+    rotated_base_candidates: list[tuple[str, int, str]] = []
     remote_inc_candidates = []
     inc_pattern = re.compile(r"msgstore-increment-(\d+)")
     rotated_base_pattern = re.compile(
-        r"^msgstore-(\d{4}-\d{2}-\d{2}(?:\.\d+)?)\.db\.crypt(?:14|15)$"
+        r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$"
     )
 
     for raw_line in lines:
@@ -144,14 +148,20 @@ def enumerate_remote_backup_files(
             continue
         if line in ("msgstore.db.crypt15", "msgstore.db.crypt14"):
             base_file = f"{remote_dir}/{line}"
-        elif rotated_base_pattern.match(line):
-            rotated_base_candidates.append(f"{remote_dir}/{line}")
-        elif inc_pattern.search(line) and (line.endswith(".crypt15") or line.endswith(".crypt14")):
-            remote_inc_candidates.append(f"{remote_dir}/{line}")
+        else:
+            rot_match = rotated_base_pattern.match(line)
+            if rot_match:
+                rotated_base_candidates.append(
+                    (rot_match.group(1), int(rot_match.group(2) or 0), f"{remote_dir}/{line}")
+                )
+            elif inc_pattern.search(line) and (
+                line.endswith(".crypt15") or line.endswith(".crypt14")
+            ):
+                remote_inc_candidates.append(f"{remote_dir}/{line}")
 
     if base_file is None and rotated_base_candidates:
-        rotated_base_candidates.sort()
-        base_file = rotated_base_candidates[-1]
+        rotated_base_candidates.sort(key=lambda item: (item[0], item[1]))
+        base_file = rotated_base_candidates[-1][2]
 
     sorted_inc_paths = filter_active_increments(remote_inc_candidates, base_file)
 
@@ -190,6 +200,7 @@ def pull_msgstore_and_increments(
             ["adb", "pull", base_remote, local_base],
             check=True,
             stderr=subprocess.PIPE,
+            timeout=_ADB_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         stderr = e.stderr.decode(errors="replace").strip() if e.stderr else ""
@@ -206,6 +217,7 @@ def pull_msgstore_and_increments(
                 ["adb", "pull", inc_remote, local_inc],
                 check=True,
                 stderr=subprocess.PIPE,
+                timeout=_ADB_TIMEOUT,
             )
             local_increments.append(local_inc)
         except subprocess.CalledProcessError as e:
@@ -228,8 +240,9 @@ def pull_chat_settings(output_dir: str, business: bool, logger: logging.Logger) 
                 ["adb", "pull", remote, dest],
                 check=False,
                 capture_output=True,
+                timeout=_ADB_TIMEOUT,
             )
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             return None
         if res.returncode == 0 and os.path.isfile(dest):
             logger.info(f"Pulled {filename} from device Backups/.")
@@ -258,6 +271,7 @@ def pull_contacts(output_dir: str, logger=None) -> str:
             ],
             capture_output=True,
             check=True,
+            timeout=_ADB_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
         if logger:

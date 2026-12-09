@@ -384,3 +384,13 @@ def test_tar_security_and_trailer_checks(tmp_path: Path) -> None:
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32),
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32),
         )
+
+
+def test_stage_e2e_backup_ignores_appledouble_files(tmp_path: Path) -> None:
+    e2e_dir, _ = _create_synthetic_e2e_dir(tmp_path)
+    (e2e_dir / "._ChatStorage.sqlite.enc").write_bytes(b"appledouble-enc")
+    (e2e_dir / "._Media.tar").write_bytes(b"appledouble-tar")
+    staging = tmp_path / "staging_ad"
+
+    result = ios_e2e_reader.stage_e2e_backup(e2e_dir, _TEST_KEY_HEX, staging, _TEST_LOGGER)
+    assert result.chat_storage_path.is_file()

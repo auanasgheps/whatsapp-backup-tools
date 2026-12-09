@@ -321,3 +321,143 @@ def test_ios_v4_preservation_with_and_without_ext(tmp_path: Path) -> None:
     )
     by_s_ext = {r["stanza_id"]: r for r in rows_with_ext}
     assert by_s_ext["S_IOS_1"]["album_id"] == "S_IOS_ALBUM"
+
+
+def test_preserve_incremental_deletions_v4_fields_and_full_poll_hydration(tmp_path: Path) -> None:
+    import json
+
+    out_root = tmp_path / "inc_archive"
+    out_root.mkdir(parents=True)
+    with archive_db.open_archive_db(str(out_root)):
+        pass
+
+    msg_db = tmp_path / "staging_msgstore.db"
+    _create_android_msgstore(msg_db, populate_old=True)
+    with sqlite3.connect(msg_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE audio_data (message_row_id INTEGER PRIMARY KEY, waveform BLOB);
+            CREATE TABLE message_poll (message_row_id INTEGER PRIMARY KEY, selectable_options_count INTEGER);
+            CREATE TABLE message_poll_option (_id INTEGER PRIMARY KEY, message_row_id INTEGER, option_name TEXT, vote_total INTEGER);
+            CREATE TABLE message_add_on (_id INTEGER PRIMARY KEY, parent_message_row_id INTEGER, message_add_on_type INTEGER);
+            CREATE TABLE message_add_on_poll_vote_selected_option (message_add_on_row_id INTEGER, message_poll_option_id INTEGER);
+
+            INSERT INTO message VALUES (20, 1, 0, 'K_AUD', 0, 15000, 2, '', 0, 0, 0);
+            INSERT INTO audio_data VALUES (20, X'01020304');
+
+            INSERT INTO message VALUES (21, 1, 1, 'K_POLL', 0, 16000, 66, 'Lunch?', 0, 0, 0);
+            INSERT INTO message_poll VALUES (21, 2);
+            INSERT INTO message_poll_option VALUES (1, 21, 'Pizza', 1), (2, 21, 'Sushi', 0);
+            INSERT INTO message_add_on VALUES (501, 21, 67), (502, 21, 67);
+            INSERT INTO message_add_on_poll_vote_selected_option VALUES (501, 1), (502, 1), (502, 2);
+            """
+        )
+        conn.commit()
+
+        count = preservation.preserve_incremental_deletions(
+            conn, [10, 11, 13, 14, 20, 21], str(out_root), _LOGGER
+        )
+    assert count == 6
+
+    with preservation.open_preservation_db(str(out_root)) as pconn:
+        by_stanza = {
+            r["stanza_id"]: dict(r)
+            for r in pconn.execute("SELECT * FROM preserved_messages").fetchall()
+        }
+        assert by_stanza["K_FWD"]["is_forwarded"] == 1
+        assert by_stanza["K_FWD"]["quoted_thumbnail"] == b"\xff\xd8\xff\xe0QTHUMB\xff\xd9"
+        assert by_stanza["K_REV_FF"]["is_frequently_forwarded"] == 1
+        assert by_stanza["K_REV_FF"]["is_broadcast"] == 1
+        assert by_stanza["K_ALBUM_C"]["album_id"] == "K_ALBUM_P"
+        assert by_stanza["K_VO"]["view_once_state"] == 2
+        assert by_stanza["K_AUD"]["waveform"] == b"\x01\x02\x03\x04"
+
+        poll_payload = json.loads(by_stanza["K_POLL"]["poll_data"])
+        assert poll_payload["selectable_options_count"] == 2
+        assert poll_payload["total_votes"] == 3
+        assert poll_payload["options"] == [
+            {"name": "Pizza", "votes": 2},
+            {"name": "Sushi", "votes": 1},
+        ]
+
+
+def test_message_association_legacy_columns_do_not_crash_preservation(tmp_path: Path) -> None:
+    out_root = tmp_path / "legacy_assoc"
+    out_root.mkdir(parents=True)
+    with archive_db.open_archive_db(str(out_root)):
+        pass
+
+    msg_db = tmp_path / "legacy_msgstore.db"
+    with sqlite3.connect(msg_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL, subject TEXT);
+            CREATE TABLE message (
+                _id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL,
+                key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER,
+                message_type INTEGER, text_data TEXT
+            );
+            CREATE TABLE message_association (message_row_id INTEGER, parent_message_row_id INTEGER);
+            INSERT INTO jid VALUES (1, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+            INSERT INTO chat VALUES (1, 1, NULL);
+            INSERT INTO message VALUES (1, 1, 0, 'K_LEG', 0, 1000, 0, 'Legacy assoc');
+            """
+        )
+        conn.commit()
+        count = preservation.preserve_incremental_deletions(conn, [1], str(out_root), _LOGGER)
+    assert count == 1
+
+
+def test_diff_and_extract_ios_calls_requires_distinct_existing_dbs_and_supports_old_suffix(
+    tmp_path: Path,
+) -> None:
+    import contextlib
+
+    arch_db = tmp_path / "arch.db"
+    with contextlib.closing(sqlite3.connect(arch_db)) as ac:
+        ac.execute("CREATE TABLE contacts (number TEXT PRIMARY KEY, display_name TEXT)")
+        ac.commit()
+
+    # Same directory without .old suffix -> same file -> []
+    same_dir = tmp_path / "same"
+    same_dir.mkdir()
+    chat_a = same_dir / "ChatStorage.sqlite"
+    chat_b = same_dir / "ChatStorage2.sqlite"
+    chat_a.touch()
+    chat_b.touch()
+    with contextlib.closing(sqlite3.connect(same_dir / "CallHistory.sqlite")) as cc:
+        cc.executescript(
+            """
+            CREATE TABLE ZWACDCALLEVENT (Z_PK INTEGER PRIMARY KEY, ZCALLIDSTRING TEXT, ZDATE REAL, ZDURATION REAL);
+            INSERT INTO ZWACDCALLEVENT VALUES (1, 'call_same', 700000000.0, 10.0);
+            """
+        )
+        cc.commit()
+    assert (
+        preservation.diff_and_extract_ios_calls(str(chat_a), str(chat_b), str(arch_db), _LOGGER)
+        == []
+    )
+
+    # With .old rotation in same directory -> distinct files -> extracts deleted call
+    with contextlib.closing(sqlite3.connect(same_dir / "CallHistory.sqlite.old")) as oc:
+        oc.executescript(
+            """
+            CREATE TABLE ZWACDCALLEVENT (Z_PK INTEGER PRIMARY KEY, ZCALLIDSTRING TEXT, ZDATE REAL, ZDURATION REAL);
+            INSERT INTO ZWACDCALLEVENT VALUES (1, 'call_deleted', 700000000.0, 42.0);
+            """
+        )
+        oc.commit()
+    chat_old = same_dir / "ChatStorage.sqlite.old"
+    chat_old.touch()
+    calls = preservation.diff_and_extract_ios_calls(
+        str(chat_old), str(chat_a), str(arch_db), _LOGGER
+    )
+    assert [c["call_id"] for c in calls] == ["call_deleted"]
+
+    # Missing new CallHistory.sqlite -> []
+    (same_dir / "CallHistory.sqlite").unlink()
+    assert (
+        preservation.diff_and_extract_ios_calls(str(chat_old), str(chat_a), str(arch_db), _LOGGER)
+        == []
+    )
