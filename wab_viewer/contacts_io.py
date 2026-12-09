@@ -174,27 +174,30 @@ def _extract_csv_phones(row: dict[str, str], lower_map: dict[str, str]) -> list[
 def parse_csv(raw_bytes: bytes) -> list[ParsedContactEntry]:
     """Parse Google Contacts or Microsoft Outlook/People CSV bytes into contact entries."""
     text = raw_bytes.decode("utf-8", errors="replace").lstrip("\ufeff")
-    reader = csv.DictReader(io.StringIO(text))
-    if not reader.fieldnames:
-        return []
+    try:
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames:
+            return []
 
-    lower_map = {col.strip().lower(): col for col in reader.fieldnames if col}
-    entries: list[ParsedContactEntry] = []
+        lower_map = {col.strip().lower(): col for col in reader.fieldnames if col}
+        entries: list[ParsedContactEntry] = []
 
-    for row in reader:
-        name = _extract_csv_name(row, lower_map)
-        if not name:
-            continue
-        for raw_tel in _extract_csv_phones(row, lower_map):
-            digits = normalize_phone_digits(raw_tel)
-            if len(digits) >= 5:
-                entries.append(
-                    ParsedContactEntry(
-                        name=name,
-                        phone_raw=raw_tel,
-                        digits=digits,
+        for row in reader:
+            name = _extract_csv_name(row, lower_map)
+            if not name:
+                continue
+            for raw_tel in _extract_csv_phones(row, lower_map):
+                digits = normalize_phone_digits(raw_tel)
+                if len(digits) >= 5:
+                    entries.append(
+                        ParsedContactEntry(
+                            name=name,
+                            phone_raw=raw_tel,
+                            digits=digits,
+                        )
                     )
-                )
+    except csv.Error as exc:
+        raise ValueError(f"Invalid CSV file: {exc}") from exc
 
     return entries
 

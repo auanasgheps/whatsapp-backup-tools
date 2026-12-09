@@ -1903,6 +1903,24 @@ def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: l
                     ("is_pinned", lambda r: r["is_pinned"] if "is_pinned" in keys else 0),
                 ]
             )
+        if "is_forwarded" in cur_cols:
+            col_specs.append(
+                (
+                    "is_forwarded",
+                    lambda r: int(r["is_forwarded"] or 0) if "is_forwarded" in keys else 0,
+                )
+            )
+        if "is_frequently_forwarded" in cur_cols:
+            col_specs.append(
+                (
+                    "is_frequently_forwarded",
+                    lambda r: (
+                        int(r["is_frequently_forwarded"] or 0)
+                        if "is_frequently_forwarded" in keys
+                        else 0
+                    ),
+                )
+            )
         if "mentions" in cur_cols:
             col_specs.append(
                 (

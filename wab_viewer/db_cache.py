@@ -341,6 +341,7 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
     _ensure_writable(cache_path)
     try:
         conn = sqlite3.connect(str(cache_path), check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
@@ -870,8 +871,8 @@ def open_and_migrate_archive_db(
     """Open .wa_media_archiver.db, ensure tables/migrations, and report if recent cache cleared."""
     _ensure_writable(archive_db_path)
     archive_conn = sqlite3.connect(str(archive_db_path), check_same_thread=False)
-    archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.execute("PRAGMA busy_timeout = 5000")
+    archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.row_factory = sqlite3.Row
     archive_conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
@@ -921,6 +922,8 @@ def open_and_migrate_archive_db(
             quoted_has_thumb INTEGER NOT NULL DEFAULT 0,
             is_starred     INTEGER NOT NULL DEFAULT 0,
             is_pinned      INTEGER NOT NULL DEFAULT 0,
+            is_forwarded   INTEGER NOT NULL DEFAULT 0,
+            is_frequently_forwarded INTEGER NOT NULL DEFAULT 0,
             mentions       TEXT,
             waveform       BLOB,
             PRIMARY KEY (chat_id, chat_type, msg_id)
@@ -970,6 +973,8 @@ def open_and_migrate_archive_db(
         ("quoted_has_thumb", "INTEGER NOT NULL DEFAULT 0"),
         ("is_starred", "INTEGER NOT NULL DEFAULT 0"),
         ("is_pinned", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_forwarded", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_frequently_forwarded", "INTEGER NOT NULL DEFAULT 0"),
         ("mentions", "TEXT"),
         ("waveform", "BLOB"),
     ):
@@ -987,8 +992,8 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 8:
-        archive_conn.execute("PRAGMA user_version = 8")
+    if arch_user_ver < 9:
+        archive_conn.execute("PRAGMA user_version = 9")
     try:
         archive_conn.execute(
             """UPDATE recent_messages

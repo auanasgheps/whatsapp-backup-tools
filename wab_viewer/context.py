@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from shared import db
 
-from .db_cache import _ensure_jid_map_resolved, _find_ios_db
+from .db_cache import _ensure_jid_map_resolved, _find_ios_db, get_cache_db_path
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -213,8 +213,10 @@ class ViewerContext:
         self.wa_db_path = wa_db_path
         self.archive_db_path = archive_db_path
         self.preserved_db_path = preserved_db_path
+        self.cache_db_path = get_cache_db_path(output_root)
         self.cache_conn = cache_conn
         self.archive_conn = archive_conn
+        self._owner_tid = threading.get_ident()
         self.wa_local = threading.local()
         self.indexing_state = indexing_state
         self.indexing_lock = indexing_lock
@@ -230,6 +232,7 @@ class ViewerContext:
         self.android_communities_cache: dict | None = None
         self.ios_communities_cache: dict | None = None
         self.stats_cache_lock = threading.Lock()
+        self.cache_write_lock = threading.Lock()
         self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()
@@ -239,29 +242,39 @@ class ViewerContext:
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""
-        self.contacts_generation += 1
         self.android_contact_chats_cache = None
         self.ios_contact_chats_cache = None
         with self.stats_cache_lock:
+            self.contacts_generation += 1
             self.stats_lru_cache.clear()
             try:
-                self.cache_conn.execute("DELETE FROM stats_cache")
-                self.cache_conn.commit()
+                cache = self.get_cache()
+                cache.execute("DELETE FROM stats_cache")
+                cache.commit()
             except sqlite3.OperationalError:
                 pass
 
     def get_source_fingerprint(self) -> str:
-        """Return a stable fingerprint of source, archive, and preserved DB mtimes and sizes."""
+        """Return a stable fingerprint of source, archive, and preserved DB mtimes, WAL sidecars, and contacts generation."""
         parts: list[str] = []
         for raw_path in (self.wa_db_path, self.archive_db_path, self.preserved_db_path):
             if not raw_path:
                 parts.append("none")
                 continue
+            p = Path(raw_path)
             try:
-                st = Path(raw_path).stat()
-                parts.append(f"{st.st_mtime_ns}:{st.st_size}")
+                st = p.stat()
+                part = f"{st.st_mtime_ns}:{st.st_size}"
             except OSError:
-                parts.append("missing")
+                part = "missing"
+            wal_p = p.with_name(p.name + "-wal")
+            try:
+                wst = wal_p.stat()
+                part = f"{part}:wal={wst.st_mtime_ns}:{wst.st_size}"
+            except OSError:
+                part = f"{part}:wal=none"
+            parts.append(part)
+        parts.append(f"cg={self.contacts_generation}")
         return "|".join(parts)
 
     def get_wa(self) -> sqlite3.Connection | None:
@@ -287,7 +300,7 @@ class ViewerContext:
             conn.execute("PRAGMA temp_store = MEMORY")
             conn.execute("ATTACH DATABASE ? AS arch", (str(self.archive_db_path),))
             if self.source_type == "android":
-                _ensure_jid_map_resolved(conn, self.archive_conn)
+                _ensure_jid_map_resolved(conn, self.get_archive())
             if self.source_type == "ios":
                 self._init_ios_connection(conn)
             self.wa_local.conn = conn
@@ -865,7 +878,7 @@ class ViewerContext:
         return conn
 
     def close_wa_conn(self, exc: BaseException | None) -> None:
-        """Commit thread-local SQLite connections on Flask appcontext teardown."""
+        """Commit (or roll back on error) thread-local SQLite connections on Flask appcontext teardown."""
         if self.source_type is not None:
             conn = getattr(self.wa_local, "conn", None)
             if conn is not None:
@@ -879,14 +892,54 @@ class ViewerContext:
                 pres_conn.commit()
             except sqlite3.Error:
                 pass
+        for attr in ("cache_conn", "archive_conn"):
+            t_conn = getattr(self.wa_local, attr, None)
+            if t_conn is not None and t_conn.in_transaction:
+                try:
+                    if exc is not None:
+                        t_conn.rollback()
+                    else:
+                        t_conn.commit()
+                except sqlite3.Error:
+                    pass
+        if threading.get_ident() == self._owner_tid:
+            for owner_conn in (self.cache_conn, self.archive_conn):
+                if owner_conn is not None and owner_conn.in_transaction:
+                    try:
+                        if exc is not None:
+                            owner_conn.rollback()
+                        else:
+                            owner_conn.commit()
+                    except sqlite3.Error:
+                        pass
 
     def get_cache(self) -> sqlite3.Connection:
-        """Return shared FTS/preference cache DB connection."""
-        return self.cache_conn
+        """Return thread-local FTS/preference cache DB connection."""
+        if threading.get_ident() == self._owner_tid or not self.cache_db_path.is_file():
+            return self.cache_conn
+        conn = getattr(self.wa_local, "cache_conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.cache_db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA cache_size = -8000")
+            self.wa_local.cache_conn = conn
+        return conn
 
     def get_archive(self) -> sqlite3.Connection:
-        """Return shared `.wa_media_archiver.db` connection."""
-        return self.archive_conn
+        """Return thread-local `.wa_media_archiver.db` connection."""
+        if threading.get_ident() == self._owner_tid or not self.archive_db_path.is_file():
+            return self.archive_conn
+        conn = getattr(self.wa_local, "archive_conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.archive_db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            self.wa_local.archive_conn = conn
+        return conn
 
 
 def get_viewer_context() -> ViewerContext:

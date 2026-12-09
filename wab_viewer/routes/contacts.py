@@ -518,6 +518,9 @@ def _compute_preview_items(
     errors: list[str] = []
 
     for entry in raw_updates:
+        if not isinstance(entry, dict):
+            errors.append("Each contact update must be an object.")
+            continue
         num = _canonical_number(str(entry.get("number") or ""))
         new_name = str(entry.get("new_display_name") or "").strip()
         if not num:
@@ -628,7 +631,9 @@ def api_contacts_apply():
     if len(updates) > 5000:
         return jsonify({"error": "Too many contact updates in a single request (max 5000)."}), 400
     for item in updates:
-        if isinstance(item, dict) and len(str(item.get("new_display_name") or "")) > 200:
+        if not isinstance(item, dict):
+            return jsonify({"error": "Each contact update must be an object."}), 400
+        if len(str(item.get("new_display_name") or "")) > 200:
             return jsonify(
                 {"error": "Contact display name exceeds maximum length (200 chars)."}
             ), 400
@@ -666,7 +671,11 @@ def api_contacts_apply():
                     renamed_on_disk.append((old_path, new_path))
 
             now_ts = int(time.time())
-            pres_conn = _open_optional_rw_db(ctx.output_root / "preserved_messages.db")
+            pres_conn = (
+                _open_optional_rw_db(ctx.preserved_db_path)
+                if ctx.preserved_db_path is not None
+                else None
+            )
             sweeper_conn = _open_optional_rw_db(ctx.output_root / ".wab-sweeper.db")
 
             try:
@@ -789,8 +798,10 @@ def api_contacts_apply():
                 except OSError:
                     pass
         return jsonify({"error": f"Failed to update contacts: {exc}"}), 500
+    finally:
+        if archive_committed:
+            ctx.invalidate_contacts_cache()
 
-    ctx.invalidate_contacts_cache()
     return jsonify({"updated": len(previews), "previews": previews})
 
 

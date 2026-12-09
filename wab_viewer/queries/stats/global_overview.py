@@ -8,10 +8,13 @@ from typing import Any
 from ..sql_builder import _clean_user_sql
 from ._common import APPLE_EPOCH_OFFSET_S, table_columns
 from ._dialects import (
+    ANDROID_MEDIA_TYPES,
+    IOS_MEDIA_TYPES,
     android_archived_predicate,
     android_chat_id_expr,
     android_chat_name_expr,
     android_sender_name_expr,
+    ios_archived_col_name,
     ios_archived_predicate,
     ios_chat_name_expr,
     ios_is_group_expr,
@@ -35,7 +38,7 @@ def query_global_overview(
                 COUNT(*) AS total_messages,
                 COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_messages,
                 COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_messages,
-                COALESCE(SUM(CASE WHEN m.message_type IN (1, 2, 3, 9, 13, 20) THEN 1 ELSE 0 END), 0) AS media_files,
+                COALESCE(SUM(CASE WHEN m.message_type IN {ANDROID_MEDIA_TYPES} THEN 1 ELSE 0 END), 0) AS media_files,
                 MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS min_ts_ms,
                 MAX(m.timestamp) AS max_ts_ms
             FROM message m
@@ -58,7 +61,8 @@ def query_global_overview(
     else:
         arch_pred = ios_archived_predicate(conn, include_archived)
         cs_cols = table_columns(conn, "ZWACHATSESSION")
-        arch_col = "COALESCE(cs.ZARCHIVED, 0)" if "ZARCHIVED" in cs_cols else "0"
+        arch_col_name = ios_archived_col_name(conn)
+        arch_col = f"COALESCE(cs.{arch_col_name}, 0)" if arch_col_name else "0"
         is_grp_expr = ios_is_group_expr(cs_cols)
         msg_row = conn.execute(
             f"""
@@ -66,9 +70,9 @@ def query_global_overview(
                 COUNT(*) AS total_messages,
                 COALESCE(SUM(CASE WHEN NOT ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS dm_messages,
                 COALESCE(SUM(CASE WHEN ({is_grp_expr}) THEN 1 ELSE 0 END), 0) AS group_messages,
-                COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15) THEN 1 ELSE 0 END), 0) AS media_files,
+                COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES} THEN 1 ELSE 0 END), 0) AS media_files,
                 CAST(MIN(CASE WHEN m.ZMESSAGEDATE > 0 THEN (m.ZMESSAGEDATE + {APPLE_EPOCH_OFFSET_S}) * 1000 END) AS INTEGER) AS min_ts_ms,
-                CAST(MAX((m.ZMESSAGEDATE + {APPLE_EPOCH_OFFSET_S}) * 1000) AS INTEGER) AS max_ts_ms
+                CAST(MAX(CASE WHEN m.ZMESSAGEDATE > 0 THEN (m.ZMESSAGEDATE + {APPLE_EPOCH_OFFSET_S}) * 1000 END) AS INTEGER) AS max_ts_ms
             FROM ZWAMESSAGE m
             JOIN ZWACHATSESSION cs ON cs.Z_PK = m.ZCHATSESSION
             WHERE {arch_pred} AND m.ZMESSAGETYPE != 6
@@ -86,14 +90,17 @@ def query_global_overview(
             """
         ).fetchone()
         excluded_jids: list[str] | None = None
-        if not include_archived and "ZARCHIVED" in cs_cols:
-            excluded_jids = [
-                r[0]
-                for r in conn.execute(
-                    "SELECT ZCONTACTJID FROM ZWACHATSESSION "
-                    "WHERE COALESCE(ZARCHIVED, 0) != 0 AND ZCONTACTJID IS NOT NULL"
-                ).fetchall()
-            ]
+        if not include_archived and arch_col_name:
+            ident_sel = ", ZCONTACTIDENTIFIER" if "ZCONTACTIDENTIFIER" in cs_cols else ""
+            excluded_list: list[str] = []
+            for r in conn.execute(
+                f"SELECT ZCONTACTJID{ident_sel} FROM ZWACHATSESSION "
+                f"WHERE COALESCE({arch_col_name}, 0) != 0"
+            ).fetchall():
+                for val in r:
+                    if val:
+                        excluded_list.append(val)
+            excluded_jids = excluded_list
         calls = _query_ios_calls_summary(ctx, None, excluded_jids)
 
     return {

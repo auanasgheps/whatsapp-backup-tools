@@ -21,7 +21,14 @@ from ._common import (
     table_columns,
     table_exists,
 )
-from ._dialects import ANDROID_MEDIA_CASE, IOS_MEDIA_CASE, android_sender_name_expr
+from ._dialects import (
+    ANDROID_MEDIA_CASE,
+    ANDROID_MEDIA_TYPES,
+    IOS_MEDIA_CASE,
+    IOS_MEDIA_TYPES,
+    android_sender_name_expr,
+    ios_sender_jid_expr,
+)
 
 
 def query_chat_timeline(
@@ -159,7 +166,7 @@ def _query_android_chat_storage(
         SELECT {ANDROID_MEDIA_CASE} AS media_type, COUNT(*) AS cnt, COALESCE(SUM({size_expr}), 0) AS bytes
         FROM message m
         JOIN message_media mm ON mm.message_row_id = m._id
-        WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+        WHERE {chat_pred} AND m.message_type IN {ANDROID_MEDIA_TYPES}
         GROUP BY media_type
         ORDER BY bytes DESC
         """,
@@ -191,7 +198,7 @@ def _query_android_chat_storage(
                     ) THEN 1 ELSE 0 END AS has_copy
                 FROM message m
                 LEFT JOIN message_media mm ON mm.message_row_id = m._id
-                WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+                WHERE {chat_pred} AND m.message_type IN {ANDROID_MEDIA_TYPES}
             )
             """,
             chat_params,
@@ -214,7 +221,7 @@ def _query_android_chat_storage(
             LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = m.sender_jid_row_id
             LEFT JOIN jid j2 ON j2._id = jm.jid_row_id
             LEFT JOIN _contacts_resolved con_s ON con_s.clean_number = {_clean_user_sql("COALESCE(j2.user, j.user)")}
-            WHERE {chat_pred} AND m.message_type IN (1, 2, 3, 9, 13, 20)
+            WHERE {chat_pred} AND m.message_type IN {ANDROID_MEDIA_TYPES}
             GROUP BY CASE WHEN m.from_me = 1 THEN '__me__' ELSE COALESCE(j2.user, j.user, CAST(m.sender_jid_row_id AS TEXT)) END
             ORDER BY bytes DESC
             LIMIT 10
@@ -247,7 +254,7 @@ def _query_ios_chat_storage(
         SELECT {IOS_MEDIA_CASE} AS media_type, COUNT(*) AS cnt, COALESCE(SUM({size_expr}), 0) AS bytes
         FROM ZWAMESSAGE m
         JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-        WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+        WHERE {chat_pred} AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
         GROUP BY media_type
         ORDER BY bytes DESC
         """,
@@ -275,7 +282,7 @@ def _query_ios_chat_storage(
                     ) THEN 1 ELSE 0 END AS has_copy
                 FROM ZWAMESSAGE m
                 LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-                WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
+                WHERE {chat_pred} AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
             )
             """,
             chat_params,
@@ -285,20 +292,33 @@ def _query_ios_chat_storage(
 
     top_contributors: list[dict[str, Any]] = []
     if chat_type == "group":
+        sender_jid = ios_sender_jid_expr()
+        gm_cols = (
+            table_columns(conn, "ZWAGROUPMEMBER") if table_exists(conn, "ZWAGROUPMEMBER") else set()
+        )
+        gm_name_arm = "NULLIF(gm.ZCONTACTNAME, '')," if "ZCONTACTNAME" in gm_cols else ""
         contrib_rows = conn.execute(
             f"""
             SELECT
                 CASE
                     WHEN m.ZISFROMME = 1 THEN 'You'
-                    ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), m.ZFROMJID, 'Unknown')
+                    ELSE COALESCE(NULLIF(ic.full_name, ''), NULLIF(ic.phone_number, ''), {gm_name_arm} gm.ZMEMBERJID, m.ZFROMJID, 'Unknown')
                 END AS name,
                 COUNT(*) AS file_count,
                 COALESCE(SUM({size_expr}), 0) AS bytes
             FROM ZWAMESSAGE m
             JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-            LEFT JOIN _ios_contacts ic ON ic.jid = m.ZFROMJID
-            WHERE {chat_pred} AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15)
-            GROUP BY CASE WHEN m.ZISFROMME = 1 THEN '__me__' ELSE COALESCE(m.ZFROMJID, 'unknown') END
+            LEFT JOIN ZWAGROUPMEMBER gm ON gm.Z_PK = m.ZGROUPMEMBER
+            LEFT JOIN _ios_contacts ic ON ic.jid = {sender_jid}
+            WHERE {chat_pred} AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
+            GROUP BY CASE
+                WHEN m.ZISFROMME = 1 THEN '__me__'
+                ELSE COALESCE(
+                    NULLIF(ic.phone_number, ''),
+                    NULLIF(SUBSTR({sender_jid}, 1, INSTR({sender_jid} || '@', '@') - 1), ''),
+                    COALESCE(gm.ZMEMBERJID, m.ZFROMJID, 'unknown')
+                )
+            END
             ORDER BY bytes DESC
             LIMIT 10
             """,

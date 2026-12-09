@@ -328,6 +328,14 @@ class TestIncrementViewerMessages:
             assert len(data1) == 1
             assert data1[0]["text_body"] == "Base message"
 
+        # Wait for Step 1's background _backfill_recent_messages thread to commit before Step 3 clears it
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            with sqlite3.connect(str(archive_path_db)) as ac_wait:
+                if ac_wait.execute("SELECT COUNT(*) FROM recent_messages").fetchone()[0] >= 1:
+                    break
+            time.sleep(0.02)
+
         # Step 2: Incremental backup replay simulates new messages: text message & media message
         wa_conn2 = sqlite3.connect(str(wa_path))
         wa_conn2.execute(
@@ -1877,7 +1885,7 @@ class TestReviewFixRegressions:
         app.config["TESTING"] = True
         with sqlite3.connect(str(arch_path)) as ac:
             uv = ac.execute("PRAGMA user_version").fetchone()[0]
-            assert uv == 8
+            assert uv == 9
             cnt = ac.execute("SELECT COUNT(*) FROM recent_messages").fetchone()[0]
             assert cnt == 0
 
