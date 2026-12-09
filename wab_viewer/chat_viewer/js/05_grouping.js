@@ -225,8 +225,8 @@
     let prevTs = null;
     for (const unit of units) {
       const ts = unit.type === 'group' ? unit.members[0].timestamp_ms : unit.msg.timestamp_ms;
-      const dk = dayKey(ts);
-      if (prevTs === null || dk !== dayKey(prevTs)) {
+      const dk = String(dayKey(ts));
+      if (prevTs === null || dk !== String(dayKey(prevTs))) {
         while (cursor && cursor.classList.contains('date-separator') && cursor.dataset.dayKey !== dk) {
           const stale = cursor;
           cursor = cursor.nextElementSibling;

@@ -63,10 +63,13 @@
 
 .stats-pie-slice {
   cursor: pointer;
-  stroke: var(--surface);
-  stroke-width: 2;
   transition: transform 0.16s ease, opacity 0.16s ease;
   transform-origin: center;
+}
+
+.stats-pie-slice:not(.is-full-ring) {
+  stroke: var(--surface);
+  stroke-width: 2;
 }
 
 .stats-pie-slice.is-dimmed {
@@ -77,10 +80,15 @@
   transform: scale(1.045);
 }
 
-.stats-pie-slice:focus-visible {
+.stats-pie-slice:not(.is-full-ring):focus-visible {
   outline: none;
   stroke: var(--text);
   stroke-width: 2.5;
+}
+
+.stats-pie-slice.is-full-ring:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 
 .stats-pie-center {

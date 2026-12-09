@@ -1,6 +1,7 @@
 // ---- chat starred flyout & count badge -----------------------------------
 
   let _starredBadgePollGen = 0;
+  let _chatStarredGen = 0;
 
   async function updateChatStarredBadge(chatId) {
     const btn = document.getElementById('chat-starred-btn');
@@ -34,6 +35,7 @@
   }
 
   function closeChatStarred() {
+    _chatStarredGen++;
     const drawer = document.getElementById('chat-starred-drawer');
     if (drawer) {
       drawer.classList.remove('open');
@@ -62,13 +64,17 @@
     if (closeBtn) closeBtn.focus();
     body.innerHTML = `<div style="color:var(--text-muted);padding:24px;text-align:center"><div class="chat-info-spinner"></div> ${esc(t('starred.loading'))}</div>`;
 
+    const gen = ++_chatStarredGen;
+    const reqChatId = currentChat.id;
     try {
-      const res = await fetch(`${API}/chat/${encodeURIComponent(currentChat.id)}/starred?limit=100`);
+      const res = await fetch(`${API}/chat/${encodeURIComponent(reqChatId)}/starred?limit=100`);
+      if (gen !== _chatStarredGen || !currentChat || String(currentChat.id) !== String(reqChatId) || !drawer.classList.contains('open')) return;
       if (!res.ok) {
         body.innerHTML = `<div class="starred-empty"><span class="starred-empty-icon">⚠️</span><span>${esc(t('starred.load_failed'))}</span></div>`;
         return;
       }
       const data = await res.json();
+      if (gen !== _chatStarredGen || !currentChat || String(currentChat.id) !== String(reqChatId) || !drawer.classList.contains('open')) return;
       const messages = data.messages || [];
       const count = data.count || messages.length;
       if (headerCount) {

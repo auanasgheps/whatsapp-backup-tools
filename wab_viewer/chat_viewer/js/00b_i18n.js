@@ -78,7 +78,7 @@
     if (params && typeof params === 'object') {
       for (const [k, rawVal] of Object.entries(params)) {
         const val = _resolveSentinel(rawVal);
-        str = str.replace(new RegExp('\\{' + k + '\\}', 'g'), String(val ?? ''));
+        str = str.replace(new RegExp('\\{' + k + '\\}', 'g'), () => String(val ?? ''));
       }
     }
     return str;

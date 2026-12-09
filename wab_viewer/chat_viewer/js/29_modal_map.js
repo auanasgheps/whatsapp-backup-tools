@@ -139,8 +139,20 @@
         return;
       }
       const settingsModal = document.getElementById('settings-modal');
-      if (settingsModal && settingsModal.style.display !== 'none' && settingsModal.style.display !== '') {
+      if (settingsModal && settingsModal.classList.contains('open')) {
         closeSettings();
+        e.preventDefault();
+        return;
+      }
+      const contactsConfirmModal = document.getElementById('contacts-confirm-modal');
+      if (contactsConfirmModal && contactsConfirmModal.style.display === 'flex') {
+        if (typeof _closeConfirmModal === 'function') _closeConfirmModal();
+        e.preventDefault();
+        return;
+      }
+      const contactsImportModal = document.getElementById('contacts-import-modal');
+      if (contactsImportModal && contactsImportModal.style.display === 'flex') {
+        if (typeof _closeImportModal === 'function') _closeImportModal();
         e.preventDefault();
         return;
       }

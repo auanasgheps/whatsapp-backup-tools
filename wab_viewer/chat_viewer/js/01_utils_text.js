@@ -229,7 +229,7 @@
         const mhdr = document.createElement('div');
         mhdr.className = 'gallery-month-header';
         mhdr.dataset.month = mk;
-        mhdr.textContent = new Date(msg.timestamp_ms).toLocaleString('default', { month: 'long' });
+        mhdr.textContent = new Date(msg.timestamp_ms).toLocaleString(getActiveLang(), { month: 'long' });
         grid.appendChild(mhdr);
         lastMonth = mk;
       }
@@ -349,7 +349,7 @@
           monthHdr = document.createElement('div');
           monthHdr.className = 'gallery-month-header';
           monthHdr.dataset.month = mk;
-          monthHdr.textContent = new Date(msg.timestamp_ms).toLocaleString('default', { month: 'long' });
+          monthHdr.textContent = new Date(msg.timestamp_ms).toLocaleString(getActiveLang(), { month: 'long' });
           const olderHdr = [...grid.querySelectorAll('.gallery-month-header')]
             .find(el => parseInt(el.dataset.month) < mk);
           grid.insertBefore(monthHdr, olderHdr || null);
@@ -396,6 +396,11 @@
     }
     result += esc(text.slice(last));
     return result;
+  }
+
+  function sanitizeHttpUrl(url) {
+    const trimmed = String(url || '').trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
   }
 
   const _GROUP_ALL_MENTION_RE = /(^|[^A-Za-z0-9_])@all(?!\w)/g;
@@ -570,4 +575,9 @@
       );
     }
     return result;
+  }
+
+  function sanitizeHttpUrl(url) {
+    const trimmed = String(url || '').trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
   }

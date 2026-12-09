@@ -21,6 +21,7 @@ import importlib.util
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -152,7 +153,14 @@ def run_audit(data_path: Path, sweep_mode: bool, chat_id: str, scroll_steps: int
         daemon=True,
     )
     server_thread.start()
-    time.sleep(1.0)
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{app_port}/api/chats", timeout=1.0) as r:
+                if r.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.05)
 
     profile_dir = REPO_ROOT / ".test_artifacts" / f"audit_profile_{cdp_port}"
     print(f"[2/4] Launching headless browser on CDP port {cdp_port}...")

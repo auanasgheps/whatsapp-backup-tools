@@ -137,7 +137,13 @@
       border: 1px solid rgba(255,255,255,0.28); flex-shrink: 0;
     }
     [data-theme="light"] .chat-bg-swatch { border-color: rgba(0,0,0,0.22); }
-    .swatch-solid, .swatch-doodles { background: var(--bg); }
+    .swatch-solid { background: var(--bg); }
+    .swatch-doodles {
+      background:
+        radial-gradient(circle at 30% 35%, var(--accent) 1.5px, transparent 1.5px),
+        radial-gradient(circle at 70% 68%, var(--accent) 1.5px, transparent 1.5px),
+        var(--surface2);
+    }
     .swatch-tinted { background: #0b1c1f; }
     [data-theme="light"] .swatch-tinted { background: #efeae2; }
     .swatch-geometric { background: #141b24; }

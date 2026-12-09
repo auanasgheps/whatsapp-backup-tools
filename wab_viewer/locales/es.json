@@ -207,7 +207,12 @@
     "type_unavailable": "{type} no disponible",
     "play_pause": "Reproducir / Pausar",
     "play_audio": "Reproducir audio",
-    "open_link": "Abrir enlace: {title}"
+    "open_link": "Abrir enlace: {title}",
+    "live_duration_hr": "{n} h",
+    "live_duration_hrs": "{n} h",
+    "live_duration_min": "{n} min",
+    "live_shared_for": "Compartido durante {duration}",
+    "live_ended_at": "Finalizó a las {time}"
   },
   "gallery": {
     "title": "Archivos",
@@ -252,7 +257,8 @@
       "vcard_one": "contacto",
       "vcard_other": "contactos",
       "missing": "({count} faltantes)"
-    }
+    },
+    "loading_older_type": "Cargando {type} anteriores…"
   },
   "search": {
     "searching": "Buscando…",
@@ -358,7 +364,8 @@
     "no_receipt_data": "No hay datos de confirmación disponibles.",
     "delivered": "Entregado",
     "read": "Leído",
-    "backup_prefix": "Copia {date}"
+    "backup_prefix": "Copia {date}",
+    "read_time_not_stored": "Leído (hora no guardada)"
   },
   "settings": {
     "title": "Ajustes",

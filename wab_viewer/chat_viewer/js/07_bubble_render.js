@@ -151,8 +151,8 @@ function renderBubble(unit) {
         qThumb.decoding = 'async';
         const primaryId = msg.quoted_msg_id || msg.msg_id;
         const fallbackId = (msg.quoted_msg_id && msg.msg_id && msg.quoted_msg_id !== msg.msg_id) ? msg.msg_id : null;
-        const primaryUrl = API + '/thumbnail/' + primaryId + ((!msg.quoted_msg_id && msg.is_preserved) ? '?quoted=1' : '');
-        const fallbackUrl = fallbackId ? (API + '/thumbnail/' + fallbackId + (msg.is_preserved ? '?quoted=1' : '')) : null;
+        const primaryUrl = API + '/thumbnail/' + encodeURIComponent(primaryId) + ((!msg.quoted_msg_id && msg.is_preserved) ? '?quoted=1' : '');
+        const fallbackUrl = fallbackId ? (API + '/thumbnail/' + encodeURIComponent(fallbackId) + (msg.is_preserved ? '?quoted=1' : '')) : null;
         qThumb.src = primaryUrl;
         qThumb.onerror = () => {
           if (fallbackUrl && qThumb.src !== fallbackUrl) {
@@ -405,10 +405,14 @@ function renderBubble(unit) {
 
     const anchor = document.createElement('a');
     anchor.className = 'link-preview-anchor';
-    anchor.href = msg.link_url || '#';
+    const safeUrl = sanitizeHttpUrl(msg.link_url);
+    anchor.href = safeUrl || '#';
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
-    const domain = extractDomain(msg.link_url);
+    if (!safeUrl) {
+      anchor.addEventListener('click', e => e.preventDefault());
+    }
+    const domain = extractDomain(safeUrl);
     const ariaTitle = msg.link_title || domain || t('media.link');
     anchor.setAttribute('aria-label', t('msg.link_preview_aria', { title: ariaTitle }));
 
@@ -417,7 +421,7 @@ function renderBubble(unit) {
       mediaBox.className = 'link-preview-media';
       const img = document.createElement('img');
       img.className = 'link-preview-thumb';
-      img.src = API + '/thumbnail/' + msg.msg_id;
+      img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
       img.alt = '';
       img.loading = 'lazy';
       img.onerror = () => {

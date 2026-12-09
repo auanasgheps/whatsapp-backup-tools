@@ -1,5 +1,9 @@
 function clearVideoProbeQueue() {
-    videoProbeQueue.length = 0;
+    for (let i = videoProbeQueue.length - 1; i >= 0; i--) {
+      if (videoProbeQueue[i].cell) {
+        videoProbeQueue.splice(i, 1);
+      }
+    }
   }
 
   function cancelVideoThumbnail(cell) {

@@ -4,14 +4,23 @@
   let _starredOffset = 0;
   let _starredHasMore = false;
   let _starredLoading = false;
+  let _starredGen = 0;
+  let _starredAbortController = null;
   let _activeStarredMsgId = null;
 
   async function loadStarredList(reset) {
-    if (_starredLoading) return;
+    if (!reset && _starredLoading) return;
+    if (reset && _starredAbortController) {
+      _starredAbortController.abort();
+      _starredAbortController = null;
+    }
+    const gen = ++_starredGen;
+    const controller = new AbortController();
+    _starredAbortController = controller;
     _starredLoading = true;
     const chatListEl = document.getElementById('chat-list');
     if (!chatListEl) {
-      _starredLoading = false;
+      if (gen === _starredGen) _starredLoading = false;
       return;
     }
 
@@ -31,12 +40,12 @@
       });
       if (q) params.set('q', q);
 
-      const res = await fetch(`${API}/starred?${params}`);
+      const res = await fetch(`${API}/starred?${params}`, { signal: controller.signal });
       if (!res.ok) {
         throw new Error(`Server returned HTTP ${res.status} when fetching starred messages`);
       }
       const data = await res.json();
-      if (currentNavTab !== 'starred') return;
+      if (gen !== _starredGen || currentNavTab !== 'starred') return;
 
       const msgs = data.messages || [];
       _starredHasMore = Boolean(data.has_more);
@@ -59,13 +68,16 @@
         chatListEl.appendChild(renderStarredItem(m));
       });
     } catch (err) {
-      if (currentNavTab !== 'starred') return;
+      if (err.name === 'AbortError' || gen !== _starredGen || currentNavTab !== 'starred') return;
       if (reset) {
         chatListEl.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">⭐</span><strong>${esc(t('starred.title'))}</strong><span>${esc(t('starred.load_failed'))}</span></div>`;
       }
       console.error('Failed to load starred bookmarks:', err);
     } finally {
-      _starredLoading = false;
+      if (gen === _starredGen) {
+        _starredLoading = false;
+        if (_starredAbortController === controller) _starredAbortController = null;
+      }
     }
   }
 

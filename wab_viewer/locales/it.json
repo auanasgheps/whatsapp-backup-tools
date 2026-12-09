@@ -207,7 +207,12 @@
     "type_unavailable": "{type} non disponibile",
     "play_pause": "Riproduci / Pausa",
     "play_audio": "Riproduci audio",
-    "open_link": "Apri link: {title}"
+    "open_link": "Apri link: {title}",
+    "live_duration_hr": "{n} h",
+    "live_duration_hrs": "{n} h",
+    "live_duration_min": "{n} min",
+    "live_shared_for": "Condiviso per {duration}",
+    "live_ended_at": "Terminato alle {time}"
   },
   "gallery": {
     "title": "Media",
@@ -252,7 +257,8 @@
       "vcard_one": "contatto",
       "vcard_other": "contatti",
       "missing": "({count} mancanti)"
-    }
+    },
+    "loading_older_type": "Caricamento {type} meno recenti…"
   },
   "search": {
     "searching": "Ricerca in corso…",
@@ -358,7 +364,8 @@
     "no_receipt_data": "Nessun dato di conferma disponibile.",
     "delivered": "Consegnato",
     "read": "Letto",
-    "backup_prefix": "Backup {date}"
+    "backup_prefix": "Backup {date}",
+    "read_time_not_stored": "Letto (ora non salvata)"
   },
   "settings": {
     "title": "Impostazioni",

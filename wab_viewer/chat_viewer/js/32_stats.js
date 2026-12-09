@@ -170,27 +170,31 @@
   }
 
   function closeGlobalStats() {
+    _statsRequestGen++;
     _hideChartTooltip();
     const pane = document.getElementById('pane-global-stats');
     const btn = document.getElementById('global-stats-btn');
     if (pane) pane.style.display = 'none';
     if (btn) btn.classList.remove('active');
-    if (currentChat) {
-      const hdr = document.getElementById('chat-header');
-      const scroll = document.getElementById('message-scroll');
-      if (hdr) hdr.style.display = 'flex';
-      if (scroll) scroll.style.display = 'flex';
-    } else {
-      const empty = document.getElementById('empty-pane');
-      if (empty) empty.style.display = 'flex';
+    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
+      if (currentChat) {
+        const hdr = document.getElementById('chat-header');
+        const scroll = document.getElementById('message-scroll');
+        if (hdr) hdr.style.display = 'flex';
+        if (scroll) scroll.style.display = 'flex';
+      } else {
+        const empty = document.getElementById('empty-pane');
+        if (empty) empty.style.display = 'flex';
+      }
     }
   }
 
   function closeChatStats() {
+    _statsRequestGen++;
     _hideChartTooltip();
     const pane = document.getElementById('pane-chat-stats');
     if (pane) pane.style.display = 'none';
-    if (currentChat) {
+    if ((typeof currentNavTab === 'undefined' || currentNavTab === 'chats') && currentChat) {
       const hdr = document.getElementById('chat-header');
       const scroll = document.getElementById('message-scroll');
       if (hdr) hdr.style.display = 'flex';
@@ -355,8 +359,9 @@
         if (kpis) {
           const cards = kpis.querySelectorAll('.stats-card');
           const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
+          const grpPct = d.total_messages ? 100 - dmPct : 0;
           const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
-          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${100 - dmPct}% ${esc(t('stats.groups_label'))}</div>`;
+          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${grpPct}% ${esc(t('stats.groups_label'))}</div>`;
           mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
           cards[2].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.media_files'))}${_infoTip(t('stats.tip_media_files'), 'left')}</span></div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
           _updateMediaCardSub();
@@ -645,13 +650,15 @@
         if (!isGroup && d.balance) {
           const bCard = body.querySelector('#cs-balance');
           const b = d.balance;
-          const youPct = Math.round((b.you_count / ((b.you_count + b.them_count) || 1)) * 100);
+          const balTotal = b.you_count + b.them_count;
+          const youPct = balTotal ? Math.round((b.you_count / balTotal) * 100) : 0;
+          const themPct = balTotal ? 100 - youPct : 0;
           if (bCard) {
             const hasDivider = youPct > 0 && youPct < 100;
             bCard.innerHTML = `
               <div class="stats-card-header"><div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.conversation_balance'))}</h3>${_infoTip(t('stats.tip_conversation_balance'), 'left')}</div><span id="cs-starters-meta" class="stats-card-meta"></span></div>
-              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them${hasDivider ? ' has-divider' : ''}" style="width:${100 - youPct}%"></div></div>
-              <div class="stats-row-top"><span>${esc(t('common.you'))}: ${b.you_count.toLocaleString()} (${youPct}%) • ${b.you_avg_words} ${esc(t('stats.words_per_msg'))}</span><span>${esc(currentChat.display_name || '')}: ${b.them_count.toLocaleString()} (${100 - youPct}%) • ${b.them_avg_words} ${esc(t('stats.words_per_msg'))}</span></div>`;
+              <div class="stats-balance-track"><div class="stats-balance-you" style="width:${youPct}%"></div><div class="stats-balance-them${hasDivider ? ' has-divider' : ''}" style="width:${themPct}%"></div></div>
+              <div class="stats-row-top"><span>${esc(t('common.you'))}: ${b.you_count.toLocaleString()} (${youPct}%) • ${b.you_avg_words} ${esc(t('stats.words_per_msg'))}</span><span>${esc(currentChat.display_name || '')}: ${b.them_count.toLocaleString()} (${themPct}%) • ${b.them_avg_words} ${esc(t('stats.words_per_msg'))}</span></div>`;
           }
         }
         const lbCard = body.querySelector('#cs-left-bottom');
@@ -785,7 +792,13 @@
       } catch (_) {
         if (gen !== _statsRequestGen) return;
         const kpis = body.querySelector('#cs-kpis');
-        if (kpis) _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+        if (kpis) {
+          _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
+          if (kpis.children[3]) _setCardError(kpis.children[3], t('stats.calls_summary'), loadOverview);
+        }
+        if (!isGroup) _setCardError(body.querySelector('#cs-balance'), t('stats.conversation_balance'), loadOverview);
+        _setCardError(body.querySelector('#cs-left-bottom'), isGroup ? t('stats.most_active_users') : t('stats.calls_summary'), loadOverview);
+        _setCardError(body.querySelector('#cs-right-bottom'), t('stats.media_mix'), loadOverview);
       }
     };
 
@@ -804,10 +817,11 @@
           }
           const sm = body.querySelector('#cs-starters-meta');
           if (sm && d.starters) {
-            const totS = (d.starters.you_starts + d.starters.them_starts) || 1;
-            const yPct = Math.round((d.starters.you_starts / totS) * 100);
+            const totS = d.starters.you_starts + d.starters.them_starts;
+            const yPct = totS ? Math.round((d.starters.you_starts / totS) * 100) : 0;
+            const tPct = totS ? 100 - yPct : 0;
             const themName = (currentChat && currentChat.display_name) ? `${currentChat.display_name} ` : '';
-            sm.innerHTML = `<span class="stats-title-row">${esc(`${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${themName}${100 - yPct}%`)}${_infoTip(t('stats.tip_starters'), 'right')}</span>`;
+            sm.innerHTML = `<span class="stats-title-row">${esc(`${t('stats.starters')}: ${t('common.you')} ${yPct}% / ${themName}${tPct}%`)}${_infoTip(t('stats.tip_starters'), 'right')}</span>`;
           }
         }
         const tlCard = body.querySelector('#cs-timeline');
@@ -926,10 +940,22 @@
                 });
               });
               tlCard.querySelector('#cs-tl-from')?.addEventListener('change', e => {
-                if (e.target.value) { fromYm = e.target.value; rangeKey = 'custom'; _renderTl(); }
+                if (e.target.value) {
+                  fromYm = e.target.value;
+                  if (fromYm < firstYm) fromYm = firstYm;
+                  if (toYm && fromYm > toYm) toYm = fromYm;
+                  rangeKey = 'custom';
+                  _renderTl();
+                }
               });
               tlCard.querySelector('#cs-tl-to')?.addEventListener('change', e => {
-                if (e.target.value) { toYm = e.target.value; rangeKey = 'custom'; _renderTl(); }
+                if (e.target.value) {
+                  toYm = e.target.value;
+                  if (toYm > lastYm) toYm = lastYm;
+                  if (fromYm && toYm < fromYm) fromYm = toYm;
+                  rangeKey = 'custom';
+                  _renderTl();
+                }
               });
               tlCard.querySelector('#cs-tl-group')?.addEventListener('change', e => {
                 groupMode = e.target.value;
@@ -953,7 +979,12 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        const kpis = body.querySelector('#cs-kpis');
+        if (!isGroup && kpis && kpis.children[1]) {
+          _setCardError(kpis.children[1], t('stats.longest_streak'), loadTimeline);
+        }
         _setCardError(body.querySelector('#cs-timeline'), t('stats.activity_over_time'), loadTimeline);
+        _setCardError(body.querySelector('#cs-heatmap'), t('stats.activity_heatmap'), loadTimeline);
       }
     };
 

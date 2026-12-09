@@ -37,8 +37,8 @@ async function _loadAllArchivePages() {
         currentArchiveItems.push(...items);
         before = items[items.length - 1].timestamp_ms;
 
-        // Render newly available archive items
-        buildArchiveView(currentArchiveItems, activeArchiveDir());
+        // Render newly available archive items incrementally without rebuilding open year blocks
+        _appendToArchiveView(items, activeArchiveDir());
         if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
 
         if (items.length < 100) {
@@ -52,7 +52,9 @@ async function _loadAllArchivePages() {
     } finally {
       archiveLoadingAll = false;
       if (archiveViewActive && gen === galleryOpenGen && currentChat && currentChat.id === requestedChatId) {
-        buildArchiveView(currentArchiveItems, activeArchiveDir());
+        if (tree && !tree.querySelector('.archive-year')) {
+          buildArchiveView(currentArchiveItems, activeArchiveDir());
+        }
         if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
         scheduleVisibleVideoExtraction();
       }

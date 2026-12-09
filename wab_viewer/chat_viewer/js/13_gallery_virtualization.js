@@ -355,8 +355,8 @@
   function onGalleryScroll() {
     galleryIsScrolling = true;
     clearTimeout(galleryScrollIdleTimer);
-    // Pause queued tasks while user is actively scrolling
-    videoProbeQueue.length = 0;
+    // Pause queued gallery tasks while user is actively scrolling
+    clearVideoProbeQueue();
 
     const grid = document.getElementById('media-gallery-grid');
     if (grid && !archiveViewActive) {
@@ -402,6 +402,7 @@
       )
     ];
     for (const cell of videoCells) {
+      if (cell.dataset.thumbSrc) continue;
       const archivePath = cell.dataset.archivePath;
       if (!archivePath) continue;
       const img = cell.querySelector('.gallery-thumb');

@@ -4,6 +4,8 @@
   let _callsOffset = 0;
   let _callsHasMore = false;
   let _callsLoading = false;
+  let _callsGen = 0;
+  let _callsAbortController = null;
 
   function filterCallsList(searchQuery) {
     const list = document.getElementById('chat-list');
@@ -31,11 +33,18 @@
   }
 
   async function loadCallsList(reset) {
-    if (_callsLoading) return;
+    if (!reset && _callsLoading) return;
+    if (reset && _callsAbortController) {
+      _callsAbortController.abort();
+      _callsAbortController = null;
+    }
+    const gen = ++_callsGen;
+    const controller = new AbortController();
+    _callsAbortController = controller;
     _callsLoading = true;
     const chatListEl = document.getElementById('chat-list');
     if (!chatListEl) {
-      _callsLoading = false;
+      if (gen === _callsGen) _callsLoading = false;
       return;
     }
 
@@ -55,12 +64,12 @@
       });
       if (q) params.set('q', q);
 
-      const res = await fetch(`${API}/calls?${params}`);
+      const res = await fetch(`${API}/calls?${params}`, { signal: controller.signal });
       if (!res.ok) {
         throw new Error(`Server returned HTTP ${res.status} when fetching calls`);
       }
       const data = await res.json();
-      if (currentNavTab !== 'calls') return;
+      if (gen !== _callsGen || currentNavTab !== 'calls') return;
 
       const calls = data.calls || [];
       _callsHasMore = Boolean(data.has_more);
@@ -83,13 +92,16 @@
         chatListEl.appendChild(renderCallItem(c));
       });
     } catch (err) {
-      if (currentNavTab !== 'calls') return;
+      if (err.name === 'AbortError' || gen !== _callsGen || currentNavTab !== 'calls') return;
       if (reset) {
         chatListEl.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">⚠️</span><strong>${esc(t('calls.error_title'))}</strong><span>${esc(t('common.unavailable'))}</span></div>`;
       }
       console.error('Failed to load call history:', err);
     } finally {
-      _callsLoading = false;
+      if (gen === _callsGen) {
+        _callsLoading = false;
+        if (_callsAbortController === controller) _callsAbortController = null;
+      }
     }
   }
 

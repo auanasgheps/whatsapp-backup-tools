@@ -45,11 +45,14 @@
       }
     } catch (_) {}
   });
-  document.getElementById('settings-close').addEventListener('click', () => {
-    document.getElementById('settings-modal').classList.remove('open');
-  });
+  function closeSettings() {
+    const modal = document.getElementById('settings-modal');
+    if (modal) modal.classList.remove('open');
+  }
+
+  document.getElementById('settings-close').addEventListener('click', closeSettings);
   document.getElementById('settings-modal').addEventListener('click', e => {
-    if (e.target === e.currentTarget) document.getElementById('settings-modal').classList.remove('open');
+    if (e.target === e.currentTarget) closeSettings();
   });
   document.querySelectorAll('.pref-btn').forEach(btn => {
     btn.addEventListener('click', () => {
