@@ -83,12 +83,12 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 #### ⚡ Ingestion & Incremental Merging
 - **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
 - **User Friendly Extraction**: extractions procedures are automated and simplified as much as possible.
-- **Cross-Platform Support**: Works with both Android and iOS , with optional restore mode to reconstruct Android media layouts.
+- **Cross-Platform Support**: Works with Android and iOS (local device backups & E2E iCloud), with optional restore mode to reconstruct Android media layouts.
 - **Smart Identity Tracking**: Automatically detects contact renames, phone number migrations, and groups with identical names across runs.
 
 #### 🛡️ Safety & Preservation
 - **Deleted Message & Chat Preservation**: Seamlessly retains messages and chats deleted from your phone or revoked by senders across backup cycles (`-P`/`--preserve-deleted`), including call logs, interactive polls, shared locations, and progressive edit history.
-- **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), and exports duplicate, missing, and conflicting media CSV audit reports.
+- **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), exports CSV audit reports, and supports webhook monitoring (`--ping-url`).
 
 ### WhatsApp Backup Viewer
 Explore and search your archived chats through a local web UI replicating WhatsApp Web.
@@ -98,18 +98,21 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 </p>
 
 #### 🖥️ WhatsApp Web Experience & Navigation
-- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, contact avatars, customizable font size, and regional date formats. On phones, the chat list and the chat open as two levels like the WhatsApp app, with back navigation.
+- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, 5 customizable chat backgrounds, contact avatars, customizable font size, and regional date formats. On phones, the chat list and chat open as two levels with back navigation.
 - **Multi-Language Interface**: Available in English, German, French, Italian, and Spanish, with automatic browser language detection and manual selection in **Settings**.
-- **Dedicated Navigation Tabs**: Browse **Chats**, **Call History**, **Starred Bookmarks**, and **Archived Chats** from the sidebar, with tab-aware search and instant keyboard shortcuts (`Ctrl+K` / `/`).
-- **Full-Text & Contextual Search**: Search across all chats or within a single conversation, jump directly to matches, or jump to specific dates with the date picker.
+- **Dedicated Navigation & Filters**: Browse **Chats**, **Communities** (with nested Announcement and sub-group trees), **Call History**, **Starred Bookmarks**, and **Archived Chats**, with **Unread** / **Groups** filters, pinned chat indicators, and keyboard shortcuts (`Ctrl+K` / `/`).
+- **Full-Text & Contextual Search**: Search across all chats or within a single conversation (including localized `@all` mentions), jump directly to matches, or jump to specific dates with the date picker.
 
-#### 💬 Rich Timeline & Interactive Messaging
+#### 💬 Rich Timeline & Chat Info
 - **In-Chat Call Bubbles**: Voice and video calls rendered chronologically in chat timelines with call duration, status, and 1-click jump to context.
 - **Interactive WhatsApp Polls**: Native poll cards with option percentages, checkmarks, and an interactive "View votes" popup detailing voter identities.
-- **Pinned Messages Banner Strip**: Authentic banner strip beneath the chat header to cycle through pinned messages and jump directly to them with emerald highlights.
-- **Progressive Edit History**: Inspect original text and edit timestamps for modified messages.
-- **Interactive Mentions & Sender Colors**: Group `@mentions` styled as badges opening 1-to-1 chats, with theme-adaptive participant sender colors.
+- **Pinned Messages, Edits & Tags**: Pinned messages banner strip, progressive edit history, forwarded/frequently forwarded tags, disappearing message timers, and **Business** badges.
+- **Interactive Mentions & Chat Info**: Group `@mentions` opening 1-to-1 chats, participant role pills (`Creator`, `Admin`), **Groups in Common**, and iOS contact bios.
 - **Collapsible Long Messages**: Neatly trimmed long text and media captions with a "Read More" toggle.
+
+#### 📊 Statistics & Contact Management
+- **Global & Per-Chat Statistics**: Interactive activity charts, 7×24 heatmaps, media share donut breakdown, conversation streaks, top group members, and deduplication savings.
+- **Contact Management & Import**: Rename contacts, group multi-number identities (with automatic media folder renaming), and import `.vcf` or `.csv` address books with lock persistence across future archive runs.
 
 #### 🎙️ Media, Voice Waveforms & Video Notes
 - **Voice Message Waveforms**: Authentic sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x` to `2x`), and duration badges.
@@ -118,7 +121,7 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 
 #### 🛡️ Privacy & Flexible Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
-- **Sub-Path & Reverse Proxy Hosting**: Serve under custom base URLs (e.g. `/whatsapp`) behind a reverse proxy via `--base-path`.
+- **Docker & Reverse Proxy Ready**: Official multi-arch Docker image (`ghcr.io/auanasgheps/whatsapp-backup-tools`) and Compose setup, plus `--base-path` sub-path hosting behind reverse proxies.
 - **External Storage Support**: Whitelisted symlinks and Windows NTFS Directory Junctions to keep heavy media folders on secondary hard drives.
 
 ### WhatsApp Backup Sweeper
@@ -263,13 +266,12 @@ wab-archiver archive
 **Android example:**
 ```bash
 wab-archiver archive \
-  --msgstore "/path/to/WhatsApp/Databases/msgstore.db.crypt15" \
-  --e2e-key YOUR_64_CHAR_KEY \
   --wa-root "/path/to/WhatsApp" \
+  --e2e-key YOUR_64_CHAR_KEY \
   --output "/path/to/my-archive" \
   --dry-run
 ```
-*(Alternatively, if your phone is connected via USB, use `--from-adb` to pull and decrypt the database automatically.)*
+*(Automatically detects `msgstore.db[.crypt15]` inside `--wa-root/Databases/`; pass `--msgstore` if your database is stored elsewhere, or use `--from-adb` to pull and decrypt over USB.)*
 
 **iOS example (iTunes / Finder backup):**
 ```bash
@@ -348,7 +350,7 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 - **iOS restore mode is not supported**: Restore mode reconstructs the Android `Media/` folder layout, which is not possible on iOS because Apple locks down app storage.
 - **iOS number change tracking is best-effort**: Unlike Android, iOS backups do not record an explicit number-change table. Saved address book contacts with a single number change consolidate automatically; unsaved contacts or contacts with multiple number changes appear as separate folders.
-- **iOS E2E encrypted backup extracion**: can only be done on MacOS, using a dedicated helper, since the iCloud backup folder is only exposed there.
+- **iOS E2E encrypted backup extraction**: can only be done on macOS, using a dedicated helper, since the iCloud backup folder is only exposed there.
 
 ### Viewer
 

@@ -52,6 +52,7 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 - **iOS System Address Book Contact Matching**: Automatically extracts your iPhone's system Address Book from iTunes/Finder backups so saved contact names appear accurately even when WhatsApp's own contact list is incomplete.
 
 #### ⚡ Improvements
+- **Automatic Database Discovery (`--msgstore` & `--wa-root`)**: `--msgstore` now accepts a folder path and is automatically detected inside your `--wa-root` backup folder when omitted, making CLI commands and config files shorter.
 - **Clearer Restore Command Descriptions**: Updated CLI help and guides to clearly distinguish offline archive reconstruction (`wab-archiver restore`) from restoring media back to a connected Android phone (`wab-sweeper restore`).
 - **iOS Saved Contacts & Push Name Separation**: Keeps iOS display/push names separate from your saved address book so group media filenames stay readable without adding unsaved contacts to your 1-to-1 folders or saved contact list.
 

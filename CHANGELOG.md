@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Contact Lock Persistence**: Migrated `.wa_media_archiver.db` `contacts` table (`PRAGMA user_version = 4`) with `is_user_locked` and `updated_at` so contact names and folder mappings edited or imported in the Viewer are preserved across subsequent archiver runs until explicitly unlocked.
 - **Preservation Engine Schema v4**: Bumped `preserved_messages.db` to `PRAGMA user_version = 4`, preserving `is_forwarded`, `is_frequently_forwarded`, `is_broadcast`, `album_id`, `quoted_thumbnail` (`BLOB`), `view_once_state`, `ephemeral_duration`, and `is_archived` across Android (including incremental deletions and pin hydration) and iOS (with `ExtChatDatabase.sqlite` album grouping and `ZMETADATA` Tag 19 quoted thumbnails).
 - **Android Chat Settings Sync (`chatsettingsbackup.db`)**: Added `pull_chat_settings` and `_sync_chat_settings_db` to pull and decrypt `chatsettingsbackup.db(.crypt15/.crypt14)` alongside `msgstore.db` for pinned chat metadata.
+- **Automatic `--msgstore` Discovery & Folder Input**: Updated `--msgstore` to accept a folder path and auto-detect `msgstore.db(.crypt14/15)` or `ChatStorage.sqlite` inside `--wa-root` (`<root>/Databases/` then `<root>/`) when omitted.
 - **iOS Encrypted Backup & CLI Hardening**: Added compatibility for `iphone-backup-decrypt` v0.11+ `IncorrectPassphraseError` and `BackupNotEncryptedError` exceptions, hardened ADB quoting, and clarified `wab-archiver restore` vs. `wab-sweeper restore` CLI help and documentation.
 
 ### 🧹 WhatsApp Backup Sweeper (`wab-sweeper`) - *New Tool*
@@ -28,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Android Media Management & Precision Restitution CLI (`wab-sweeper`)**:
   - Added `wab_sweeper` (`list-chats`, `init-config`, `sweep`, `restore`, `undo`) and shared ADB transport (`shared/adb.py`) to safely reclaim storage on Android devices by removing media files verified in the archive and restoring them on demand.
   - Enforces a 4-gate verification pipeline (archive DB presence, non-zero local file, remote presence, and MD5 checksum with `exif_stamped` size-bypass awareness) while opening archive databases strictly read-only (`?mode=ro`).
-  - Supports dry-run mode by default, interactive `CONFIRM` / `CONFIRM-SHARED` safety handshakes, cross-chat forwarding protection (`sweep_shared`), starred and preserved message protection, filters (`--chat`, age, size, media type, `keep_last`, `target_free` quota), active WhatsApp backup guards, resumable `.wab-sweeper.db` state with SQLite tuning PRAGMAs and finalization maintenance, precision `restore` back to the device, and idempotent `undo --last` (including support for contacts renamed in the Viewer).
+  - Supports dry-run mode by default, interactive `CONFIRM` / `CONFIRM-SHARED` safety handshakes, cross-chat forwarding protection (`sweep_shared`), starred and preserved message protection, filters (`--chat`, age, size, media type, `keep_last`, `target_free` quota), active WhatsApp backup guards, resumable `.wab-sweeper.db` state with SQLite tuning PRAGMAs and finalization maintenance, precision `restore` back to the device, `--version`, and idempotent `undo --last` (including support for contacts renamed in the Viewer).
 
 ### 🌐 WhatsApp Backup Viewer (`wab-viewer`)
 
@@ -47,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Expanded Chat Info with group role pills (`Creator & Admin`, `Creator`, `Group Admin`), inline participant search, iOS Contact "About" bio & business details, **Groups in Common**, and one-click phone/message copy actions.
 - **Customizable Chat Backgrounds & UI Polish**:
   - Added 5 dual-theme WhatsApp-style chat background presets (`tinted`, `doodles`, `geometric`, `botanical`, `solid`) and reorganized Settings into a 2-column layout with dropdown statistics palette preview.
-  - Fixed first-frame video and circular video note poster previews in chat view, stripped decorative punctuation from avatar initials, and aligned Contact Info rows.
+  - Fixed first-frame video and circular video note poster previews in chat view, stripped decorative punctuation from avatar initials, aligned Contact Info rows, and cleared `.active`/`.dimmed` state on hidden gallery filter pills.
 - **Performance & Modularization**:
   - Implemented incremental DOM reconciliation in `renderWindow()`, `rAF`-gated scroll handling, and serialized LIFO background FTS indexing.
   - Eliminated automatic `/api/chat-info` fetches on 1:1 chat open, deduplicated group read receipts across Android and iOS, fixed iOS pinned chat detection via `ZLASTMESSAGEDATE` sentinel, and optimized global statistics queries to eliminate $O(M \times P)$ correlated subqueries.
@@ -55,8 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐳 Docker & Packaging
 
-- **Official Docker Image & Compose Setup**: Added `Dockerfile`, `docker-entrypoint.sh`, `docker/docker-compose.yml`, `docker/env.example`, and GHCR release publishing, supporting `WAB_MODE` (`viewer` / `archiver`), `WAB_CONFIG`, `WAB_PORT`, and `WAB_ARCHIVE_DIR`, plus Ofelia sidecar scheduling documentation.
-- **Packaging & CI**: Bumped version to `0.90rc1`, added `lzfse` dependency, and updated GitHub Actions CI to install `.[test]`.
+- **Official Docker Image & Compose Setup**: Added `Dockerfile`, `docker-entrypoint.sh`, `docker/docker-compose.yml` (with `wab-viewer` and idle `wab-archiver` services), `docker/env.example`, and GHCR release publishing, supporting `WAB_MODE` (`viewer` / `archiver`), `WAB_CONFIG`, `WAB_PORT`, and `WAB_ARCHIVE_DIR`, plus Ofelia `job-exec` sidecar scheduling documentation.
+- **Packaging & CI**: Bumped version to `0.90`, added `lzfse` dependency, adopted `ty` static type checking across production packages and `tests/`, and updated GitHub Actions CI to install `.[test,lint]`.
 
 ### 🧪 Test Suite & Architecture
 

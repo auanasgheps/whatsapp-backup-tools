@@ -44,7 +44,7 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
 
 # --- Source: Android (Local Files & Folders) ---
-# msgstore = "msgstore.db"              # Path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
+# msgstore = ""                         # Optional: path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
 # e2e_key  = ""                         # 64-char hex key for Android .crypt15 or iOS E2E iCloud backups
 # contacts = ""                         # Path to contacts CSV or exported wa_contacts
 # wa_root  = "/path/to/WhatsApp"        # Single source folder (containing Media/)

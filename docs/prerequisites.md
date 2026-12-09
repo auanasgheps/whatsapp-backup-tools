@@ -38,9 +38,10 @@ pip install whatsapp_backup_tools-x.xx-py3-none-any.whl
 
 > 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` (or `py -m pip install .` if installing from a local clone) instead.
 
-This registers the two unified CLI commands:
+This registers the three unified CLI commands:
 - **`wab-archiver`**: Preserves and organizes media into a structured directory tree.
 - **`wab-viewer`**: Launches the local WebUI chat viewer.
+- **`wab-sweeper`**: Safely reclaims storage on Android devices via ADB after verifying archived copies.
 
 All required core packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are automatically installed.
 
@@ -53,6 +54,7 @@ git clone https://github.com/auanasgheps/whatsapp-backup-tools.git
 cd whatsapp-backup-tools
 python -m wab_archiver --help
 python -m wab_viewer --help
+python -m wab_sweeper --help
 ```
 
 When using manual execution, you must manually install required packages (`pip install flask wa-crypt-tools iphone-backup-decrypt cryptography lzfse`).
