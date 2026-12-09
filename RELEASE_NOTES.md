@@ -10,6 +10,7 @@ The Viewer now features Global & Per-Chat Statistics, Contact Management with vC
 The Viewer has reached complete feature parity with WhatsApp Web (where possible)!
 
 Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the official Docker Images and Compose template.
+
 ---
 
 #### **Release highlights:**
