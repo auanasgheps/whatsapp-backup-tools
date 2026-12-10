@@ -1842,11 +1842,19 @@ def test_media_gallery_archive_view_loads_past_years_when_current_year_has_many_
                     const count2026 = block2026 ? parseInt(block2026.querySelector('.archive-year-count')?.textContent || '0', 10) : 0;
 
                     if (block2025 && count2025 >= 10 && block2026 && count2026 >= 110) {
+                        const gridItems2026 = block2026.querySelectorAll('.archive-year-grid .gallery-item').length;
+                        const monthHeaders2026 = block2026.querySelectorAll('.archive-year-grid .gallery-month-header').length;
+                        const gridItems2025 = block2025.querySelectorAll('.archive-year-grid .gallery-item').length;
                         return {
                             has2026: true,
                             count2026: count2026,
+                            open2026: block2026.classList.contains('open'),
+                            gridItems2026: gridItems2026,
+                            monthHeaders2026: monthHeaders2026,
                             has2025: true,
                             count2025: count2025,
+                            open2025: block2025.classList.contains('open'),
+                            gridItems2025: gridItems2025,
                         };
                     }
                 }
@@ -1867,6 +1875,11 @@ def test_media_gallery_archive_view_loads_past_years_when_current_year_has_many_
         assert archive_res["has2025"] is True
         assert archive_res.get("count2025") == 10
         assert archive_res.get("count2026") == 110
+        assert archive_res.get("open2026") is True
+        assert archive_res.get("gridItems2026", 0) > 0
+        assert archive_res.get("monthHeaders2026", 0) > 0
+        assert archive_res.get("open2025") is False
+        assert archive_res.get("gridItems2025") == 0
 
         browser.capture_screenshot(screenshot_dir / "archive_view_past_years.png", 5.0)
 
