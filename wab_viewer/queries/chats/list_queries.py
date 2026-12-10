@@ -53,28 +53,42 @@ def _load_android_pinned_chats(ctx: Any) -> dict[str, int]:
 
 
 def _load_android_business_chats(conn: sqlite3.Connection, ctx: Any) -> dict[int, str | None]:
-    """Load chat_row_id -> business_name from optional message_system_business_state."""
+    """Load chat_row_id -> business_name from optional message_system_business_state.
+
+    ``privacy_message_type = 1`` denotes a standard/personal account notice (not a
+    business account). Only chats whose latest notice has ``privacy_message_type``
+    other than ``1`` (e.g. ``2``, ``3``, ``5``) are treated as active business chats,
+    and ``business_name`` is resolved from the most recent non-standard notice.
+    """
     biz_map: dict[int, str | None] = {}
     if not ctx.caps.has_msg_sys_biz_state:
         return biz_map
     try:
         rows = conn.execute(
             """
-            SELECT m.chat_row_id, b.business_name
+            SELECT m.chat_row_id, b.privacy_message_type, b.business_name
             FROM message_system_business_state b
             JOIN message m ON m._id = b.message_row_id
             WHERE m.message_type = 7
-            ORDER BY m.timestamp DESC
+            ORDER BY m.timestamp DESC, m._id DESC
             """
         ).fetchall()
     except sqlite3.OperationalError:
         return biz_map
+    non_biz_chats: set[int] = set()
     for row in rows:
         cid = row[0]
         if cid is None:
             continue
         cid_int = int(cid)
-        bname = str(row[1]).strip() if row[1] else None
+        if cid_int in non_biz_chats:
+            continue
+        ptype = row[1]
+        if ptype is None or int(ptype) == 1:
+            if cid_int not in biz_map:
+                non_biz_chats.add(cid_int)
+            continue
+        bname = str(row[2]).strip() if row[2] else None
         if cid_int not in biz_map:
             biz_map[cid_int] = bname or None
         elif not biz_map[cid_int] and bname:

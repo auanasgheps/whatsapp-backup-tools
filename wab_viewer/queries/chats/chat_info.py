@@ -146,21 +146,29 @@ def _populate_android_contact_metadata(
 
     if ctx.caps.has_msg_sys_biz_state:
         try:
-            biz_row = conn.execute(
+            biz_rows = conn.execute(
                 f"""
-                SELECT b.business_name
+                SELECT b.privacy_message_type, b.business_name
                 FROM message m
                 JOIN message_system_business_state b ON b.message_row_id = m._id
                 WHERE {chat_pred} AND m.message_type = 7
-                ORDER BY m.timestamp DESC
-                LIMIT 1
+                ORDER BY m.timestamp DESC, m._id DESC
                 """,
                 chat_params,
-            ).fetchone()
-            if biz_row:
-                meta["is_business"] = True
-                if biz_row["business_name"]:
-                    meta["business_name"] = str(biz_row["business_name"]).strip() or None
+            ).fetchall()
+            if biz_rows:
+                latest_ptype = biz_rows[0]["privacy_message_type"]
+                if latest_ptype is not None and int(latest_ptype) != 1:
+                    meta["is_business"] = True
+                    for biz_row in biz_rows:
+                        ptype = biz_row["privacy_message_type"]
+                        if ptype is None or int(ptype) == 1:
+                            continue
+                        if biz_row["business_name"]:
+                            bname = str(biz_row["business_name"]).strip()
+                            if bname:
+                                meta["business_name"] = bname
+                                break
         except sqlite3.OperationalError:
             pass
 
