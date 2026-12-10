@@ -258,7 +258,11 @@
       "vcard_other": "contacts",
       "missing": "({count} manquant)"
     },
-    "loading_older_type": "Chargement des {type} plus anciens…"
+    "loading_older_type": "Chargement des {type} plus anciens…",
+    "no_type": "Pas de {type} dans cette discussion.",
+    "or_joiner": " ou ",
+    "loading_media": "Chargement des médias…",
+    "checking_media": "Vérification des médias…"
   },
   "search": {
     "searching": "Recherche…",

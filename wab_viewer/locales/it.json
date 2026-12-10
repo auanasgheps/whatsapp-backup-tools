@@ -258,7 +258,11 @@
       "vcard_other": "contatti",
       "missing": "({count} mancanti)"
     },
-    "loading_older_type": "Caricamento {type} meno recenti…"
+    "loading_older_type": "Caricamento {type} meno recenti…",
+    "no_type": "Non ci sono {type} in questa chat.",
+    "or_joiner": " o ",
+    "loading_media": "Caricamento media…",
+    "checking_media": "Verifica media…"
   },
   "search": {
     "searching": "Ricerca in corso…",

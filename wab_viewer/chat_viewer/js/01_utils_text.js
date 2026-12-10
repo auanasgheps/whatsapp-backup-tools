@@ -261,8 +261,8 @@
 
     if (!filtered.length) {
       tree.innerHTML = isDone
-        ? '<div class="archive-empty-notice" style="color:var(--text-muted);padding:16px">No media in this chat.</div>'
-        : '<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>Loading media…</span></div>';
+        ? `<div class="archive-empty-notice" style="color:var(--text-muted);padding:16px">${esc(t('gallery.no_media'))}</div>`
+        : `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
       return;
     }
 

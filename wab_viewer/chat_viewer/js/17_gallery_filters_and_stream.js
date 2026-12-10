@@ -114,7 +114,7 @@
     document.getElementById('media-gallery-title').textContent =
       currentChat.display_name ? t('gallery.title_chat', { name: currentChat.display_name }) : t('gallery.title');
 
-    grid.innerHTML = '<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>Loading media…</span></div>';
+    grid.innerHTML = `<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
     document.getElementById('media-gallery').classList.add('open');
 
     // reset pagination state
@@ -225,7 +225,7 @@
             if (targetAvailable === 'link') {
               const loader = document.createElement('div');
               loader.className = 'gallery-filter-loading';
-              loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading links…</span>';
+              loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: _galleryTypePlural('link') }))}</span>`;
               const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
               grid.insertBefore(loader, sentinel);
               _loadMoreLinks();
@@ -257,7 +257,7 @@
       if (activeTypes.size === 1 && activeTypes.has('link')) {
         const loader = document.createElement('div');
         loader.className = 'gallery-filter-loading';
-        loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading links…</span>';
+        loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: _galleryTypePlural('link') }))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(loader, sentinel);
         _loadMoreLinks();
@@ -285,7 +285,7 @@
           if (!grid.querySelector('.gallery-filter-loading')) {
             const loader = document.createElement('div');
             loader.className = 'gallery-filter-loading gallery-checking-loading';
-            loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Checking media…</span>';
+            loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.checking_media'))}</span>`;
             const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
             grid.insertBefore(loader, sentinel);
           }
@@ -349,10 +349,10 @@
     const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
     const type = activeTypes.size === 1 ? [...activeTypes][0] : null;
     const typeLabel = type
-      ? (MEDIA_TYPE_PLURALS[type] || type + 's')
+      ? _galleryTypePlural(type)
       : (activeTypes.size > 0
-          ? [...activeTypes].map(t => MEDIA_TYPE_PLURALS[t] || t + 's').join(' or ')
-          : 'media');
+          ? [...activeTypes].map(mt => _galleryTypePlural(mt)).join(t('gallery.or_joiner'))
+          : _galleryTypePlural('total'));
 
     let totalExpected = 0;
     if (currentGalleryStats) {
@@ -390,13 +390,13 @@
       const notice = document.createElement('div');
       notice.className = 'gallery-empty-notice';
       notice.textContent = (currentGalleryStats && currentGalleryStats.total === 0)
-        ? 'No media in this chat.'
-        : `No ${typeLabel} in this chat.`;
+        ? t('gallery.no_media')
+        : t('gallery.no_type', { type: typeLabel });
       grid.insertBefore(notice, sentinel);
     } else if (isAllDone && visibleCount > 0) {
       const notice = document.createElement('div');
       notice.className = 'gallery-end-notice';
-      notice.textContent = `All ${visibleCount} ${typeLabel} loaded`;
+      notice.textContent = t('gallery.all_loaded', { count: visibleCount, type: typeLabel });
       grid.insertBefore(notice, sentinel);
     }
   }
@@ -424,9 +424,7 @@
         scrollLoader = document.createElement('div');
         scrollLoader.className = 'gallery-scroll-loading';
         const typeKey = activeTypes.size === 1 ? [...activeTypes][0] : 'total';
-        const pillKey = `gallery.pills.${typeKey}_other`;
-        const typePlural = t(pillKey) !== pillKey ? t(pillKey) : t('gallery.pills.total_other');
-        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_type', { type: typePlural }))}</span>`;
+        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_type', { type: _galleryTypePlural(typeKey) }))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(scrollLoader, sentinel);
       }
@@ -622,7 +620,7 @@
         if (archiveViewActive) {
           const tree = document.getElementById('media-archive-tree');
           if (tree && !currentArchiveItems.length) {
-            tree.innerHTML = '<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>Loading all items…</span></div>';
+            tree.innerHTML = `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_items'))}</span></div>`;
           }
         }
 
@@ -631,7 +629,7 @@
           grid.querySelectorAll('.gallery-filter-loading, .gallery-scroll-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
           const loader = document.createElement('div');
           loader.className = 'gallery-filter-loading';
-          loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading all items…</span>';
+          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_items'))}</span>`;
           grid.innerHTML = '';
           grid.appendChild(loader);
           if (gallerySentinel) {
@@ -719,10 +717,10 @@
         const hasMatchingInGrid = Boolean(grid.querySelector(`.gallery-item[data-type="${type}"]:not(.type-hidden), .gallery-link-card[data-type="${type}"]:not(.type-hidden)`));
         const totalExpected = currentGalleryStats?.by_type?.[type]?.count || 0;
         if (!hasMatchingInGrid && totalExpected > 0) {
-          const typeName = MEDIA_TYPE_PLURALS[type] || type + 's';
+          const typeName = _galleryTypePlural(type);
           const loader = document.createElement('div');
           loader.className = 'gallery-filter-loading';
-          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>Loading ${typeName}…</span>`;
+          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: typeName }))}</span>`;
           const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
           grid.insertBefore(loader, sentinel);
           _setStatPillsLoading(true);

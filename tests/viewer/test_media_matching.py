@@ -1090,7 +1090,7 @@ class TestStickerSupport:
         assert "allMediaStreamLoaded" in js
         assert "streamHasFilteredTail" in js
         assert "allMediaStreamLoaded && !streamHasFilteredTail" in js
-        assert "Loading all items" in js
+        assert "t('gallery.loading_items')" in js
         assert "allMediaStreamLoaded = true" in js
 
     def test_gallery_link_viewport_hydration_and_stream_consolidation(self):

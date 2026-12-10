@@ -176,3 +176,17 @@ def test_group_mention_all_translations() -> None:
     for lang, label in expected.items():
         data = json.loads((_LOCALES_DIR / f"{lang}.json").read_text(encoding="utf-8"))
         assert data["msg"]["mention_all"] == label
+
+
+def test_gallery_notices_and_loaders_use_i18n_keys() -> None:
+    from wab_viewer.chat_viewer.builder import assemble_app_js
+
+    js = assemble_app_js()
+    assert "t('gallery.all_loaded'" in js
+    assert "t('gallery.no_type'" in js
+    assert "t('gallery.or_joiner')" in js
+    assert "t('gallery.loading_media')" in js
+    assert "t('gallery.checking_media')" in js
+    assert "t('gallery.loading_older_links')" in js
+    assert "All ${visibleCount}" not in js
+    assert "No ${typeLabel} in this chat." not in js
