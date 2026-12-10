@@ -1946,3 +1946,225 @@ class TestVoiceWaveform:
             assert data_at[0]["msg_id"] == 401
             assert "audio_waveform" not in data_at[0]
             assert data_at[0]["waveform"] == list(dummy_wave)
+
+    def test_android_archive_copies_backslash_and_prefix_matching_in_count_and_archived(
+        self, tmp_path
+    ):
+        """Android archive_copies backslash and WhatsApp/ prefix variants match in count and archived=1."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.executescript("""
+            INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550101', '15550101@s.whatsapp.net');
+            INSERT INTO chat (_id, jid_row_id, sort_timestamp) VALUES (1, 1, 1700000000000);
+            INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, key_id)
+            VALUES (501, 1, 0, 1700000001000, 1, 'KEY_501');
+            INSERT INTO message_media (message_row_id, chat_row_id, file_path, media_name)
+            VALUES (501, 1, 'Media/WhatsApp Images/IMG-501.jpg', 'IMG-501.jpg');
+        """)
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            (
+                "WhatsApp\\Media\\WhatsApp Images\\IMG-501.jpg",
+                "Contacts/15550101/2023/Received/IMG-501.jpg",
+            ),
+        )
+        wa_conn.commit()
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            counts = client.get("/api/media/count?chat_id=15550101&chat_type=contact").get_json()
+            archived = client.get(
+                "/api/media?chat_id=15550101&chat_type=contact&types=all&archived=1"
+            ).get_json()
+
+        assert counts["archived"] == 1
+        assert counts["by_type"]["image"]["count"] == 1
+        assert counts["by_type"]["image"]["missing"] == 0
+        assert len(archived) == 1
+        assert archived[0]["msg_id"] == 501
+        assert archived[0]["archive_path"] == "Contacts/15550101/2023/Received/IMG-501.jpg"
+
+    def test_media_links_includes_preserved_links_and_matches_count(self, tmp_path):
+        """/api/media/links returns preserved links alongside live links and matches /api/media/count."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        wa_conn.executescript("""
+            INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550102', '15550102@s.whatsapp.net');
+            INSERT INTO chat (_id, jid_row_id, sort_timestamp) VALUES (1, 1, 1700000000000);
+            INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, text_data, key_id)
+            VALUES (601, 1, 0, 1700000002000, 0, 'See https://example.com/live', 'LINK_LIVE_1');
+        """)
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        pres_db = tmp_path / "preserved_messages.db"
+        with sqlite3.connect(str(pres_db)) as pres_conn:
+            pres_conn.executescript("""
+                CREATE TABLE preserved_messages (
+                    rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    msg_id INTEGER, stanza_id TEXT, chat_id TEXT, chat_type TEXT,
+                    timestamp_ms INTEGER, sender TEXT, from_me INTEGER,
+                    media_type TEXT, text_body TEXT, archive_path TEXT, original_path TEXT,
+                    is_view_once INTEGER DEFAULT 0
+                );
+                INSERT INTO preserved_messages (
+                    rowid, msg_id, stanza_id, chat_id, chat_type, timestamp_ms,
+                    sender, from_me, media_type, text_body
+                ) VALUES (
+                    1, 9001, 'LINK_PRES_1', '15550102', 'contact', 1700000001000,
+                    'Alice', 0, 'link', 'Old https://example.com/preserved'
+                );
+            """)
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            counts = client.get("/api/media/count?chat_id=15550102&chat_type=contact").get_json()
+            links = client.get("/api/media/links?chat_id=15550102&chat_type=contact").get_json()
+
+        assert counts["by_type"]["link"]["count"] == 2
+        assert len(links) == 2
+        assert {r["msg_id"] for r in links} == {601, -1}
+
+    def test_api_media_returns_preserved_photos_beyond_100_newer_preserved_texts(self, tmp_path):
+        """Preserved photos are not buried behind >100 newer preserved text messages."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        wa_conn.executescript("""
+            INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550103', '15550103@s.whatsapp.net');
+            INSERT INTO chat (_id, jid_row_id, sort_timestamp) VALUES (1, 1, 1700000000000);
+        """)
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        pres_db = tmp_path / "preserved_messages.db"
+        with sqlite3.connect(str(pres_db)) as pres_conn:
+            pres_conn.executescript("""
+                CREATE TABLE preserved_messages (
+                    rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    msg_id INTEGER, stanza_id TEXT, chat_id TEXT, chat_type TEXT,
+                    timestamp_ms INTEGER, sender TEXT, from_me INTEGER,
+                    media_type TEXT, text_body TEXT, archive_path TEXT, original_path TEXT,
+                    is_view_once INTEGER DEFAULT 0
+                );
+            """)
+            for idx in range(110):
+                pres_conn.execute(
+                    "INSERT INTO preserved_messages (msg_id, stanza_id, chat_id, chat_type, timestamp_ms, sender, from_me, media_type, text_body) "
+                    "VALUES (?, ?, '15550103', 'contact', ?, 'Alice', 0, 'text', ?)",
+                    (1000 + idx, f"TXT_{idx}", 1700000100000 + idx, f"Text {idx}"),
+                )
+            pres_conn.execute(
+                "INSERT INTO preserved_messages (msg_id, stanza_id, chat_id, chat_type, timestamp_ms, sender, from_me, media_type, archive_path) "
+                "VALUES (5000, 'IMG_OLD', '15550103', 'contact', 1700000001000, 'Alice', 0, 'image', 'Contacts/15550103/2023/Received/IMG-OLD.jpg')"
+            )
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            imgs = client.get(
+                "/api/media?chat_id=15550103&chat_type=contact&types=image"
+            ).get_json()
+
+        assert len(imgs) == 1
+        assert imgs[0]["archive_path"] == "Contacts/15550103/2023/Received/IMG-OLD.jpg"
+
+    def test_api_media_same_timestamp_cursor_pagination(self, tmp_path):
+        """Cursor pagination with before + before_id returns all items sharing a timestamp without skipping."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        wa_conn.executescript("""
+            INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550104', '15550104@s.whatsapp.net');
+            INSERT INTO chat (_id, jid_row_id, sort_timestamp) VALUES (1, 1, 1700000000000);
+        """)
+        for idx in range(1, 106):
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, key_id) "
+                "VALUES (?, 1, 0, 1700000005000, 1, ?)",
+                (idx, f"SAME_TS_{idx}"),
+            )
+            wa_conn.execute(
+                "INSERT INTO message_media (message_row_id, chat_row_id, file_path, media_name) "
+                "VALUES (?, 1, ?, ?)",
+                (idx, f"Media/WhatsApp Images/IMG-{idx}.jpg", f"IMG-{idx}.jpg"),
+            )
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            page1 = client.get(
+                "/api/media?chat_id=15550104&chat_type=contact&types=image"
+            ).get_json()
+            assert len(page1) == 100
+            tail = page1[-1]
+            page2 = client.get(
+                f"/api/media?chat_id=15550104&chat_type=contact&types=image"
+                f"&before={tail['timestamp_ms']}&before_id={tail['msg_id']}"
+            ).get_json()
+
+        assert len(page2) == 5
+        all_ids = {r["msg_id"] for r in page1} | {r["msg_id"] for r in page2}
+        assert len(all_ids) == 105
+
+    def test_preserved_unarchived_view_once_excluded_consistently(self, tmp_path):
+        """Unarchived preserved view-once items are excluded from both /api/media and /api/media/count."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        wa_conn.executescript("""
+            INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550105', '15550105@s.whatsapp.net');
+            INSERT INTO chat (_id, jid_row_id, sort_timestamp) VALUES (1, 1, 1700000000000);
+        """)
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        pres_db = tmp_path / "preserved_messages.db"
+        with sqlite3.connect(str(pres_db)) as pres_conn:
+            pres_conn.executescript("""
+                CREATE TABLE preserved_messages (
+                    rowid INTEGER PRIMARY KEY AUTOINCREMENT,
+                    msg_id INTEGER, stanza_id TEXT, chat_id TEXT, chat_type TEXT,
+                    timestamp_ms INTEGER, sender TEXT, from_me INTEGER,
+                    media_type TEXT, text_body TEXT, archive_path TEXT, original_path TEXT,
+                    is_view_once INTEGER DEFAULT 0
+                );
+                INSERT INTO preserved_messages (
+                    rowid, msg_id, stanza_id, chat_id, chat_type, timestamp_ms,
+                    sender, from_me, media_type, archive_path, is_view_once
+                ) VALUES
+                    (1, 7001, 'VO_UNARCH', '15550105', 'contact', 1700000001000, 'Alice', 0, 'image', NULL, 1),
+                    (2, 7002, 'VO_ARCH', '15550105', 'contact', 1700000002000, 'Alice', 0, 'image', 'Contacts/15550105/2023/Received/VO.jpg', 1);
+            """)
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            counts = client.get("/api/media/count?chat_id=15550105&chat_type=contact").get_json()
+            imgs = client.get(
+                "/api/media?chat_id=15550105&chat_type=contact&types=image"
+            ).get_json()
+
+        assert counts["total"] == 1
+        assert counts["by_type"]["image"]["count"] == 1
+        assert len(imgs) == 1
+        assert imgs[0]["msg_id"] == -2

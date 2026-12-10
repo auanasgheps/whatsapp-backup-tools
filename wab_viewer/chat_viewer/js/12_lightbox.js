@@ -400,14 +400,11 @@ function isLightboxMedia(m) {
       nextBtn.title = t('common.next');
       nextBtn.addEventListener('click', async e => {
         e.stopPropagation();
-        let i = _nextLightboxIndex(lightboxIndex, 1);
+        const i = _nextLightboxIndex(lightboxIndex, 1);
         if (i !== -1) {
           lightboxIndex = i; openLightboxAt(lightboxIndex, 1);
-        } else if (lightboxContext === 'gallery' && !galleryAllLoaded) {
-          const oldest = currentGalleryItems[currentGalleryItems.length - 1]?.timestamp_ms;
-          await _loadGalleryPage(oldest);
-          i = _nextLightboxIndex(lightboxIndex, 1);
-          if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, 1); }
+        } else {
+          await _paginateGalleryLightboxAndAdvance();
         }
       });
       lb.appendChild(nextBtn);
@@ -458,13 +455,49 @@ function isLightboxMedia(m) {
     const nextBtn = lb.querySelector('.lb-arrow.next');
     if (nextBtn) {
       nextBtn.disabled = _nextLightboxIndex(index, 1) === -1 &&
-        (lightboxContext !== 'gallery' || galleryAllLoaded);
+        (lightboxContext !== 'gallery' || _isGalleryLightboxExhausted());
     }
 
     const stage = lb.querySelector('.lb-stage');
     const seq = ++lightboxNavSeq;
     _transitionLightboxMedia(lb, stage, msg, isNewLb ? 0 : dir, seq);
     _preloadAdjacentLightboxMedia(index);
+  }
+
+  function _isGalleryLightboxExhausted() {
+    if (archiveViewActive) return archiveAllLoaded;
+    if (activeTypes.size === 0) return galleryAllLoaded;
+    const typesKey = [...activeTypes].sort().join(',');
+    return typesAllLoaded.has(typesKey);
+  }
+
+  async function _paginateGalleryLightboxAndAdvance() {
+    if (lightboxContext !== 'gallery' || _isGalleryLightboxExhausted()) return;
+    const curMsg = lightboxItems[lightboxIndex];
+    const curId = curMsg ? (curMsg.msg_id ?? curMsg.id) : null;
+    if (archiveViewActive) {
+      await _loadAllArchivePages();
+    } else {
+      const grid = document.getElementById('media-gallery-grid');
+      const cursor = _getOldestCursorForActiveTypes(grid);
+      await _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
+    }
+    const cells = _getGalleryLightboxCells();
+    if (cells.length) {
+      lightboxItems = cells.map(c => c._msg);
+      if (curId != null) {
+        const preservedIdx = cells.findIndex(c => (c._msg?.msg_id ?? c._msg?.id) === curId);
+        if (preservedIdx !== -1) lightboxIndex = preservedIdx;
+      }
+    }
+    const nextIdx = _nextLightboxIndex(lightboxIndex, 1);
+    if (nextIdx !== -1) {
+      lightboxIndex = nextIdx;
+      openLightboxAt(lightboxIndex, 1);
+    } else {
+      const nextBtn = document.querySelector('#img-lightbox .lb-arrow.next');
+      if (nextBtn) nextBtn.disabled = _isGalleryLightboxExhausted();
+    }
   }
 
   function showLightbox(msg) {

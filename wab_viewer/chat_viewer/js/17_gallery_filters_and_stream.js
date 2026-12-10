@@ -117,6 +117,7 @@
     resetGalleryScrollState(grid);
     grid.innerHTML = `<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
     document.getElementById('media-gallery').classList.add('open');
+    document.getElementById('media-gallery-close')?.focus();
 
     // reset pagination state
     currentGalleryItems = [];
@@ -178,8 +179,8 @@
           if (activeTypes.size === 1 && activeTypes.has('link')) {
             _loadMoreLinks();
           } else {
-            const oldest = _getOldestTimestampForActiveTypes(grid);
-            _loadGalleryPage(oldest);
+            const cursor = _getOldestCursorForActiveTypes(grid);
+            _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
           }
         }
       }, { root: grid, threshold: 0.1 });
@@ -402,7 +403,7 @@
     }
   }
 
-  async function _loadGalleryPage(before) {
+  async function _loadGalleryPage(before, beforeId = null) {
     if (galleryLoadingMore) return;
     const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
     if (typesAllLoaded.has(typesKey)) return;
@@ -439,7 +440,8 @@
       const url = API + '/media?chat_id=' + encodeURIComponent(currentChat.id) +
                   '&chat_type=' + encodeURIComponent(currentChat.type) +
                   typesParam +
-                  (before != null ? '&before=' + before : '');
+                  (before != null ? '&before=' + before : '') +
+                  (beforeId != null ? '&before_id=' + beforeId : '');
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error('Failed to fetch media');
       const items = await res.json();
@@ -508,21 +510,17 @@
   document.getElementById('media-archive-tree').addEventListener('scroll', onGalleryScroll, { passive: true });
   document.addEventListener('keydown', async e => {
     if (document.getElementById('img-lightbox')) {
-      if (e.key === 'Escape') { _closeLb(); return; }
       if (e.key === 'ArrowLeft') {
         const i = _nextLightboxIndex(lightboxIndex, -1);
         if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, -1); }
         return;
       }
       if (e.key === 'ArrowRight') {
-        let i = _nextLightboxIndex(lightboxIndex, 1);
+        const i = _nextLightboxIndex(lightboxIndex, 1);
         if (i !== -1) {
           lightboxIndex = i; openLightboxAt(lightboxIndex, 1);
-        } else if (lightboxContext === 'gallery' && !galleryAllLoaded) {
-          const oldest = currentGalleryItems[currentGalleryItems.length - 1]?.timestamp_ms;
-          await _loadGalleryPage(oldest);
-          i = _nextLightboxIndex(lightboxIndex, 1);
-          if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, 1); }
+        } else {
+          await _paginateGalleryLightboxAndAdvance();
         }
         return;
       }
@@ -546,12 +544,14 @@
   }
 
   function _makeStatPill(label, count, type, missing) {
-    const span = document.createElement('span');
-    span.className = 'gallery-stat';
-    span.dataset.type = type || 'total';
-    span.innerHTML = _formatStatPillHtml(label, count, missing);
-    span.addEventListener('click', () => _toggleTypeFilter(type));
-    return span;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gallery-stat';
+    btn.dataset.type = type || 'total';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.innerHTML = _formatStatPillHtml(label, count, missing);
+    btn.addEventListener('click', () => _toggleTypeFilter(type));
+    return btn;
   }
 
   function _isDefaultActiveState() {
@@ -617,13 +617,15 @@
         if (galleryCurrentAbortController) {
           galleryCurrentAbortController.abort();
           galleryCurrentAbortController = null;
+          galleryLoadingMore = false;
         }
 
         if (archiveViewActive) {
-          const tree = document.getElementById('media-archive-tree');
-          if (tree && !currentArchiveItems.length) {
-            tree.innerHTML = `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_items'))}</span></div>`;
-          }
+          allMediaStreamLoaded = false;
+          streamHasFilteredTail = true;
+          buildArchiveView(currentArchiveItems, activeArchiveDir());
+          if (!archiveAllLoaded) _loadAllArchivePages();
+          return;
         }
 
         if (grid) {
@@ -735,6 +737,13 @@
       }
     }
 
+    const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
+    if (!archiveViewActive && !typesAllLoaded.has(typesKey) && galleryCurrentAbortController) {
+      galleryCurrentAbortController.abort();
+      galleryCurrentAbortController = null;
+      galleryLoadingMore = false;
+    }
+
     const gen = ++galleryBackfillGen;
     if (activeTypes.size === 1 && activeTypes.has('link')) {
       _loadMoreLinks();
@@ -835,6 +844,7 @@
         pill.classList.toggle('active', activeTypes.has(t));
         pill.classList.toggle('dimmed', !activeTypes.has(t));
       }
+      pill.setAttribute('aria-pressed', pill.classList.contains('active') ? 'true' : 'false');
     });
   }
 

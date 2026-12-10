@@ -378,7 +378,7 @@ HTML_TEMPLATE = (
   </div>
 </div>
 
-<div id="media-gallery">
+<div id="media-gallery" role="dialog" aria-modal="true" aria-labelledby="media-gallery-title">
   <div id="media-gallery-header">
     <span id="media-gallery-title" data-i18n="gallery.title">Media</span>
     <div id="media-view-switcher" style="display:none">

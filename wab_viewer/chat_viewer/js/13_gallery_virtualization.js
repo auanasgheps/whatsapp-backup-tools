@@ -181,10 +181,15 @@
     if (!grid) return;
     const linkCells = [...grid.querySelectorAll('.gallery-item[data-type="link"]')];
     let oldestTs = Infinity;
+    let oldestId = null;
     if (linkCells.length > 0) {
       for (let i = linkCells.length - 1; i >= 0; i--) {
         const ts = parseInt(linkCells[i].dataset.ts || '0', 10);
-        if (ts > 0 && ts < oldestTs) oldestTs = ts;
+        if (ts > 0 && ts < oldestTs) {
+          oldestTs = ts;
+          const id = parseInt(linkCells[i].dataset.msgId || '', 10);
+          oldestId = !isNaN(id) ? id : null;
+        }
       }
     }
     const gen = galleryOpenGen;
@@ -205,7 +210,9 @@
     }
 
     try {
-      const beforeParam = (oldestTs !== Infinity && oldestTs > 0) ? '&before=' + oldestTs : '';
+      const beforeParam = (oldestTs !== Infinity && oldestTs > 0)
+        ? '&before=' + oldestTs + (oldestId != null ? '&before_id=' + oldestId : '')
+        : '';
       const qs = 'chat_id=' + encodeURIComponent(currentChat.id) +
                  '&chat_type=' + encodeURIComponent(currentChat.type) +
                  '&limit=30' + beforeParam;
@@ -232,7 +239,7 @@
     }
   }
 
-  function _getOldestTimestampForActiveTypes(grid) {
+  function _getOldestCursorForActiveTypes(grid) {
     if (!grid) return null;
     const isDocOrLinkOnly = activeTypes.size === 1 && (activeTypes.has('document') || activeTypes.has('link'));
     let selector = '.gallery-item:not([data-prepopulated="true"])';
@@ -245,7 +252,10 @@
     if (!items.length) return null;
     for (let i = items.length - 1; i >= 0; i--) {
       const ts = parseInt(items[i].dataset.ts || '0', 10);
-      if (ts > 0) return ts;
+      if (ts > 0) {
+        const id = parseInt(items[i].dataset.msgId || '', 10);
+        return { ts, id: !isNaN(id) ? id : null };
+      }
     }
     return null;
   }
@@ -295,8 +305,8 @@
     }
 
     if (visibleCount < expectedCount && !typesAllLoaded.has(typesKey)) {
-      const oldestTs = _getOldestTimestampForActiveTypes(grid);
-      await _loadGalleryPage(oldestTs);
+      const cursor = _getOldestCursorForActiveTypes(grid);
+      await _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
     }
 
     visibleCount = 0;
@@ -310,23 +320,6 @@
     if (visibleCount >= expectedCount && expectedCount > 0) {
       typesAllLoaded.add(typesKey);
       _syncGalleryNotices();
-    }
-  }
-
-  async function _loadGalleryPageForType(type) {
-    const grid = document.getElementById('media-gallery-grid');
-    if (!grid || !currentChat) return;
-    try {
-      const url = API + '/media?chat_id=' + encodeURIComponent(currentChat.id) +
-                  '&chat_type=' + encodeURIComponent(currentChat.type) +
-                  '&types=' + encodeURIComponent(type);
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const items = await res.json();
-      currentGalleryItems.push(...items);
-      _insertGalleryGridBatch(grid, items);
-    } catch (e) {
-      console.warn('Failed to fetch gallery items for type', type, e);
     }
   }
 
@@ -350,15 +343,15 @@
     if (typesAllLoaded.has(typesKey)) return;
     if (activeTypes.size === 0 && galleryAllLoaded) return;
 
-    const oldestTs = _getOldestTimestampForActiveTypes(grid);
-    if (oldestTs == null) {
+    const cursor = _getOldestCursorForActiveTypes(grid);
+    if (cursor == null) {
       _loadGalleryPage(null);
       return;
     }
 
     const distFromBottom = grid.scrollHeight - (grid.scrollTop + grid.clientHeight);
     if (distFromBottom <= 800 || grid.scrollHeight <= grid.clientHeight) {
-      _loadGalleryPage(oldestTs);
+      _loadGalleryPage(cursor.ts, cursor.id);
     }
   }
 

@@ -55,6 +55,66 @@ def _query_preserved_messages(
         """
         rows = pres_conn.execute(sql, [chat_id] + type_params + [limit]).fetchall()
 
+    return _hydrate_preserved_rows(rows)
+
+
+def _query_preserved_media(
+    pres_conn: sqlite3.Connection,
+    chat_id: str,
+    chat_type: str | None,
+    media_types: set[str] | None,
+    include_voice: bool,
+    include_audio: bool,
+    archived_only: bool,
+    before_ts: int | None,
+    before_id: int | None,
+    limit: int,
+) -> list[dict]:
+    """Query preserved media/link rows with SQL-level type, archive, and cursor filters."""
+    clauses = ["chat_id = ?"]
+    params: list[Any] = [chat_id]
+    if chat_type:
+        clauses.append("chat_type = ?")
+        params.append(chat_type)
+    if archived_only:
+        clauses.append("archive_path IS NOT NULL AND archive_path != ''")
+    if media_types is not None:
+        if not media_types:
+            return []
+        sorted_types = sorted(media_types)
+        placeholders = ", ".join("?" for _ in sorted_types)
+        clauses.append(f"media_type IN ({placeholders})")
+        params.extend(sorted_types)
+        if "audio" in media_types:
+            vn_expr = (
+                "(LOWER(COALESCE(archive_path, original_path, '')) LIKE '%voice notes%' "
+                "OR LOWER(COALESCE(archive_path, original_path, '')) LIKE '%.opus')"
+            )
+            if include_voice and not include_audio:
+                clauses.append(f"(media_type != 'audio' OR {vn_expr})")
+            elif include_audio and not include_voice:
+                clauses.append(f"(media_type != 'audio' OR NOT {vn_expr})")
+    if before_ts is not None:
+        if before_id is not None:
+            clauses.append("(timestamp_ms < ? OR (timestamp_ms = ? AND -rowid < ?))")
+            params.extend([before_ts, before_ts, before_id])
+        else:
+            clauses.append("timestamp_ms < ?")
+            params.append(before_ts)
+
+    where_sql = " AND ".join(clauses)
+    sql = f"""
+        SELECT rowid, * FROM preserved_messages
+        WHERE {where_sql}
+        ORDER BY timestamp_ms DESC, rowid ASC LIMIT ?
+    """
+    params.append(limit)
+    rows = pres_conn.execute(sql, params).fetchall()
+    return _hydrate_preserved_rows(rows)
+
+
+def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
+    """Hydrate raw preserved_messages SQLite rows into viewer message dicts."""
     result = []
     for r in rows:
         d = dict(r)

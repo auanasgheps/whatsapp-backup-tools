@@ -10,7 +10,9 @@ function closeMediaGallery() {
       currentGalleryAudio = null;
       currentGalleryAudioCell = null;
     }
-    document.getElementById('media-gallery').classList.remove('open');
+    const galleryEl = document.getElementById('media-gallery');
+    const wasOpen = galleryEl ? galleryEl.classList.contains('open') : false;
+    if (galleryEl) galleryEl.classList.remove('open');
     if (galleryObserver) { galleryObserver.disconnect(); galleryObserver = null; }
     if (gallerySentinel) { gallerySentinel.remove(); gallerySentinel = null; }
     const loaders = document.querySelectorAll('.gallery-filter-loading, .gallery-scroll-loading, .gallery-end-notice, .gallery-empty-notice');
@@ -29,6 +31,9 @@ function closeMediaGallery() {
     clearVideoProbeQueue();
     clearTimeout(galleryScrollIdleTimer);
     galleryIsScrolling = false;
+    if (wasOpen) {
+      document.getElementById('media-btn')?.focus();
+    }
   }
 
   function _sanitizeMediaName(name) {

@@ -256,8 +256,7 @@
     const filtered = items.filter(m => m.archive_path &&
       (direction === null || archiveSegments(m.archive_path).direction === direction));
 
-    const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
-    const isDone = archiveAllLoaded || (activeTypes.size === 0 && galleryAllLoaded) || typesAllLoaded.has(typesKey);
+    const isDone = archiveAllLoaded;
 
     if (!filtered.length) {
       tree.innerHTML = isDone
@@ -297,13 +296,24 @@
     block._populated = false;
     const hdr = document.createElement('div');
     hdr.className = 'archive-year-header';
+    hdr.setAttribute('role', 'button');
+    hdr.setAttribute('tabindex', '0');
+    hdr.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     hdr.innerHTML =
       `<span class="archive-year-chevron">&#9658;</span><span>${year}</span>` +
       `<span class="archive-year-count" style="margin-left:auto;font-weight:400;color:var(--text-muted);font-size:12px">0</span>`;
-    hdr.addEventListener('click', () => {
-      block.classList.toggle('open');
-      if (block.classList.contains('open') && !block._populated) {
+    const toggleYear = () => {
+      const nowOpen = block.classList.toggle('open');
+      hdr.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
+      if (nowOpen && !block._populated) {
         _populateArchiveYear(block);
+      }
+    };
+    hdr.addEventListener('click', toggleYear);
+    hdr.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleYear();
       }
     });
     const grid = document.createElement('div');
@@ -339,6 +349,10 @@
       }
 
       block._messages = block._messages || [];
+      const mid = msg.msg_id ?? msg.id;
+      if (mid != null && block._messages.some(m => (m.msg_id ?? m.id) === mid)) {
+        continue;
+      }
       block._messages.push(msg);
 
       const countEl = block.querySelector('.archive-year-count');
@@ -346,6 +360,9 @@
 
       if (block.classList.contains('open') && block._populated) {
         const grid = block.querySelector('.archive-year-grid');
+        if (mid != null && grid.querySelector(`.gallery-item[data-msg-id="${mid}"]`)) {
+          continue;
+        }
         const mk = monthKey(msg.timestamp_ms);
         let monthHdr = grid.querySelector(`.gallery-month-header[data-month="${mk}"]`);
         if (!monthHdr) {
@@ -399,11 +416,6 @@
     }
     result += esc(text.slice(last));
     return result;
-  }
-
-  function sanitizeHttpUrl(url) {
-    const trimmed = String(url || '').trim();
-    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
   }
 
   const _GROUP_ALL_MENTION_RE = /(^|[^A-Za-z0-9_])@all(?!\w)/g;

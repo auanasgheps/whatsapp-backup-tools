@@ -35,7 +35,7 @@ from ..hydration import (
 from ..locales_loader import DEFAULT_LANGUAGE, load_locale, resolve_request_lang, server_t
 from ..preserved import (
     _merge_messages,
-    _query_preserved_messages,
+    _query_preserved_media,
 )
 from ..queries.sql_builder import (
     _ANDROID_HD_DEDUP_CLAUSE,
@@ -76,25 +76,11 @@ def api_media():
     chat_id = request.args.get("chat_id", "")
     chat_type = request.args.get("chat_type", "")
     before = request.args.get("before")
+    before_id = request.args.get("before_id")
     types_raw = request.args.get("types")
     is_archived_only = request.args.get("archived") == "1"
-    conn = ctx.get_wa()
-    if conn is None or ctx.source_type is None:
-        return jsonify([])
-    select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
-    extra = ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
-    if ctx.source_type == "android":
-        chat_pred, chat_params = _resolve_android_chat_filter(
-            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
-        )
-        is_media, ts_col = ctx.queries.android_is_media, ctx.queries.android_ts
-        is_link = ctx.queries.android_is_link
-        is_doc = ctx.queries.android_is_document_undownloaded
-    else:
-        chat_pred, chat_params = _ios_chat_filter(chat_id)
-        is_media, ts_col = ctx.queries.ios_is_media, ctx.queries.ios_ts
-        is_link = ctx.queries.ios_is_link
-        is_doc = ctx.queries.ios_is_document_undownloaded
+    before_val = _parse_optional_int(before)
+    before_id_val = _parse_optional_int(before_id)
 
     types_set = (
         {t.strip().lower() for t in types_raw.split(",") if t.strip()} if types_raw else set()
@@ -110,223 +96,259 @@ def api_media():
         media_types.add("audio")
     has_media = has_all or bool(media_types) or not types_set
 
-    cand_clauses = []
-    if has_media:
-        if not has_all and media_types:
-            ext_conds = []
-            for mt in media_types:
-                if mt == "video":
-                    if ctx.source_type == "android":
-                        ext_conds.append(
-                            f"((m.message_type IN (3, 28, 43, 81) OR (COALESCE(m.message_type, 0) != 9 AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mp4' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mov' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.3gp' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mkv'))) AND NOT COALESCE(({ctx.queries.android_gif_cond}), 0))"
+    rows: list[dict] = []
+    conn = ctx.get_wa()
+    if conn is not None and ctx.source_type is not None:
+        select = (
+            ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
+        )
+        extra = (
+            ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
+        )
+        if ctx.source_type == "android":
+            chat_pred, chat_params = _resolve_android_chat_filter(
+                conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+            )
+            is_media, ts_col = ctx.queries.android_is_media, ctx.queries.android_ts
+            is_link = ctx.queries.android_is_link
+            is_doc = ctx.queries.android_is_document_undownloaded
+        else:
+            chat_pred, chat_params = _ios_chat_filter(chat_id)
+            is_media, ts_col = ctx.queries.ios_is_media, ctx.queries.ios_ts
+            is_link = ctx.queries.ios_is_link
+            is_doc = ctx.queries.ios_is_document_undownloaded
+
+        cand_clauses = []
+        if has_media:
+            if not has_all and media_types:
+                ext_conds = []
+                for mt in media_types:
+                    if mt == "video":
+                        if ctx.source_type == "android":
+                            ext_conds.append(
+                                f"((m.message_type IN (3, 28, 43, 81) OR (COALESCE(m.message_type, 0) != 9 AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mp4' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mov' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.3gp' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mkv'))) AND NOT COALESCE(({ctx.queries.android_gif_cond}), 0))"
+                            )
+                        else:
+                            ext_conds.append(
+                                "((m.ZMESSAGETYPE IN (2, 39, 54) OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mp4' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mov' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.3gp' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mkv'))) AND m.ZMESSAGETYPE != 11)"
+                            )
+                    elif mt == "gif":
+                        is_gif = (
+                            f"({ctx.queries.android_gif_cond} AND COALESCE(m.message_type, 0) != 9)"
+                            if ctx.source_type == "android"
+                            else "((LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.gif' OR m.ZMESSAGETYPE = 11) AND COALESCE(m.ZMESSAGETYPE, 0) != 8)"
                         )
-                    else:
-                        ext_conds.append(
-                            "((m.ZMESSAGETYPE IN (2, 39, 54) OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mp4' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mov' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.3gp' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mkv'))) AND m.ZMESSAGETYPE != 11)"
-                        )
-                elif mt == "gif":
-                    is_gif = (
-                        f"({ctx.queries.android_gif_cond} AND COALESCE(m.message_type, 0) != 9)"
-                        if ctx.source_type == "android"
-                        else "((LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.gif' OR m.ZMESSAGETYPE = 11) AND COALESCE(m.ZMESSAGETYPE, 0) != 8)"
-                    )
-                    ext_conds.append(is_gif)
-                elif mt == "image":
-                    if ctx.source_type == "android":
-                        ext_conds.append(
-                            "(m.message_type IN (1, 42) OR (COALESCE(m.message_type, 0) NOT IN (2, 3, 4, 5, 9, 13, 14, 15, 16, 20, 28, 43, 64, 66, 81, 82) AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.jpg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.jpeg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.png' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.heic' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.heif')))"
-                        )
-                    else:
-                        ext_conds.append(
-                            "(m.ZMESSAGETYPE IN (1, 38) OR (COALESCE(m.ZMESSAGETYPE, 0) NOT IN (2, 3, 4, 5, 6, 7, 8, 10, 11, 14, 15, 16, 39, 46, 53, 54) AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.jpg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.jpeg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.png' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.heic' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.heif')))"
-                        )
-                elif mt == "audio":
-                    if ctx.source_type == "android":
-                        ext_conds.append(
-                            "(m.message_type IN (2, 82) OR (COALESCE(m.message_type, 0) != 9 AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.opus' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.m4a' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mp3' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.ogg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.aac')))"
-                        )
-                    else:
-                        ext_conds.append(
-                            "(m.ZMESSAGETYPE IN (3, 53) OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.m4a' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mp3' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.ogg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.aac')))"
-                        )
-                elif mt == "sticker":
-                    if ctx.source_type == "android":
-                        ext_conds.append(
-                            "(m.message_type = 20 OR (COALESCE(m.message_type, 0) != 9 AND (mm.file_path LIKE '%sticker%' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.webp' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.was')))"
-                        )
-                    else:
-                        ext_conds.append(
-                            "(m.ZMESSAGETYPE = 15 OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.webp' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.was')))"
-                        )
-                elif mt == "vcard":
-                    if ctx.source_type == "android":
-                        ext_conds.append("m.message_type IN (4, 14)")
-                    else:
-                        ext_conds.append("m.ZMESSAGETYPE = 4")
-            if ext_conds:
-                prune_sql = " OR ".join(ext_conds)
-                cand_clauses.append(f"({is_media} AND ({prune_sql}))")
+                        ext_conds.append(is_gif)
+                    elif mt == "image":
+                        if ctx.source_type == "android":
+                            ext_conds.append(
+                                "(m.message_type IN (1, 42) OR (COALESCE(m.message_type, 0) NOT IN (2, 3, 4, 5, 9, 13, 14, 15, 16, 20, 28, 43, 64, 66, 81, 82) AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.jpg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.jpeg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.png' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.heic' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.heif')))"
+                            )
+                        else:
+                            ext_conds.append(
+                                "(m.ZMESSAGETYPE IN (1, 38) OR (COALESCE(m.ZMESSAGETYPE, 0) NOT IN (2, 3, 4, 5, 6, 7, 8, 10, 11, 14, 15, 16, 39, 46, 53, 54) AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.jpg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.jpeg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.png' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.heic' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.heif')))"
+                            )
+                    elif mt == "audio":
+                        if ctx.source_type == "android":
+                            ext_conds.append(
+                                "(m.message_type IN (2, 82) OR (COALESCE(m.message_type, 0) != 9 AND (LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.opus' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.m4a' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.mp3' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.ogg' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.aac')))"
+                            )
+                        else:
+                            ext_conds.append(
+                                "(m.ZMESSAGETYPE IN (3, 53) OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.m4a' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.mp3' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.ogg' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.aac')))"
+                            )
+                    elif mt == "sticker":
+                        if ctx.source_type == "android":
+                            ext_conds.append(
+                                "(m.message_type = 20 OR (COALESCE(m.message_type, 0) != 9 AND (mm.file_path LIKE '%sticker%' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.webp' OR LOWER(COALESCE(ac.archive_path, mm.file_path, mm.media_name, '')) LIKE '%.was')))"
+                            )
+                        else:
+                            ext_conds.append(
+                                "(m.ZMESSAGETYPE = 15 OR (COALESCE(m.ZMESSAGETYPE, 0) != 8 AND (LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.webp' OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.was')))"
+                            )
+                    elif mt == "vcard":
+                        if ctx.source_type == "android":
+                            ext_conds.append("m.message_type IN (4, 14)")
+                        else:
+                            ext_conds.append("m.ZMESSAGETYPE = 4")
+                if ext_conds:
+                    prune_sql = " OR ".join(ext_conds)
+                    cand_clauses.append(f"({is_media} AND ({prune_sql}))")
+                else:
+                    cand_clauses.append(f"({is_media})")
             else:
                 cand_clauses.append(f"({is_media})")
-        else:
-            cand_clauses.append(f"({is_media})")
-    if has_link:
-        cand_clauses.append(f"({is_link})")
-    if has_doc:
-        cand_clauses.append(
-            f"({is_doc} OR (m.message_type IN (8, 9)))"
-            if ctx.source_type == "android"
-            else f"({is_doc} OR (m.ZMESSAGETYPE = 8))"
-        )
-
-    if not cand_clauses:
-        return jsonify([])
-
-    cand_pred = " OR ".join(cand_clauses)
-
-    if has_all:
-        non_gal_placeholders = ", ".join("?" for _ in _NON_GALLERY_TYPES)
-        type_filter = f"media_type NOT IN ({non_gal_placeholders})"
-        type_params = list(_NON_GALLERY_TYPES)
-    elif not types_set:
-        non_default = list(_NON_GALLERY_TYPES) + ["link", "document"]
-        non_def_placeholders = ", ".join("?" for _ in non_default)
-        type_filter = f"media_type NOT IN ({non_def_placeholders})"
-        type_params = non_default
-    else:
-        filter_types = set(types_set)
-        if "voice" in filter_types:
-            filter_types.remove("voice")
-            filter_types.add("audio")
-        placeholders = ", ".join("?" for _ in filter_types)
-        type_filter = f"media_type IN ({placeholders})"
-        type_params = list(filter_types)
-
-    if has_voice and not has_audio and not has_all:
-        type_filter = f"({type_filter}) AND is_voice_note = 1"
-    elif has_audio and not has_voice and not has_all:
-        type_filter = f"({type_filter}) AND is_voice_note = 0"
-
-    if ctx.source_type == "android" and ctx.caps.has_android_hd:
-        hd_dedup_clause = _ANDROID_HD_DEDUP_CLAUSE
-    elif ctx.source_type == "ios" and ctx.caps.has_ios_hd:
-        hd_dedup_clause = _IOS_HD_DEDUP_CLAUSE
-    else:
-        hd_dedup_clause = ""
-
-    id_select = (
-        ctx.queries.android_media_id_select
-        if ctx.source_type == "android"
-        else ctx.queries.ios_media_id_select
-    )
-    id_col = "m._id" if ctx.source_type == "android" else "m.Z_PK"
-
-    rows: list[dict] = []
-    before_val = _parse_optional_int(before)
-    curr_before = before_val
-    seen_ids: set = set()
-    while len(rows) < GALLERY_PAGE_SIZE:
-        batch_ts_clause = f"AND {ts_col} < ?" if curr_before is not None else ""
-        batch_params = list(chat_params)
-        if curr_before is not None:
-            batch_params.append(curr_before)
-        needed = GALLERY_PAGE_SIZE - len(rows)
-        batch_limit = max(needed, GALLERY_PAGE_SIZE)
-
-        archived_clause = "AND ac.archive_path IS NOT NULL" if is_archived_only else ""
-
-        # Stage 1: Fast candidate ID selection (scans indexed table with limit)
-        stage1_sql = f"""
-            {id_select}
-            WHERE {chat_pred} {extra} {hd_dedup_clause} {archived_clause} AND ({cand_pred}) {batch_ts_clause}
-            ORDER BY {ts_col} DESC
-            LIMIT ?
-        """
-        id_rows = conn.execute(stage1_sql, batch_params + [batch_limit]).fetchall()
-        if not id_rows:
-            break
-        cand_ids = [r[0] for r in id_rows]
-
-        # Stage 2: Targeted hydration of selected IDs with full joins
-        ph = ", ".join("?" for _ in cand_ids)
-        stage2_type_filter = (
-            f"({type_filter}) AND archive_path IS NOT NULL" if is_archived_only else type_filter
-        )
-        stage2_sql = f"""
-            SELECT * FROM (
-                {select}
-                WHERE {id_col} IN ({ph})
+        if has_link:
+            cand_clauses.append(f"({is_link})")
+        if has_doc:
+            cand_clauses.append(
+                f"({is_doc} OR (m.message_type IN (8, 9)))"
+                if ctx.source_type == "android"
+                else f"({is_doc} OR (m.ZMESSAGETYPE = 8))"
             )
-            WHERE {stage2_type_filter}
-            ORDER BY timestamp_ms DESC
-        """
-        raw_rows = [dict(r) for r in conn.execute(stage2_sql, cand_ids + type_params).fetchall()]
-        if raw_rows and ctx.source_type is not None:
-            _hydrate_quoted_rows(raw_rows, ctx.source_type, conn)
-            _hydrate_link_preview_rows(raw_rows, ctx.source_type)
-            _hydrate_live_photos(raw_rows, ctx.source_type, conn)
-            for r in raw_rows:
-                mid = r.get("msg_id")
-                if mid and mid in seen_ids:
-                    continue
-                if r.get("is_live_photo_video"):
-                    continue
-                if r.get("is_view_once") and not r.get("archive_path"):
-                    continue
-                if mid:
-                    seen_ids.add(mid)
-                rows.append(r)
-                if len(rows) >= GALLERY_PAGE_SIZE:
-                    break
-        if len(id_rows) < batch_limit:
-            break
-        last_ts = id_rows[-1][1]
-        if curr_before is not None and last_ts >= curr_before:
-            curr_before = curr_before - 1
+
+        if not cand_clauses:
+            return jsonify([])
+
+        cand_pred = " OR ".join(cand_clauses)
+
+        if has_all:
+            non_gal_placeholders = ", ".join("?" for _ in _NON_GALLERY_TYPES)
+            type_filter = f"media_type NOT IN ({non_gal_placeholders})"
+            type_params = list(_NON_GALLERY_TYPES)
+        elif not types_set:
+            non_default = list(_NON_GALLERY_TYPES) + ["link", "document"]
+            non_def_placeholders = ", ".join("?" for _ in non_default)
+            type_filter = f"media_type NOT IN ({non_def_placeholders})"
+            type_params = non_default
         else:
-            curr_before = last_ts
+            filter_types = set(types_set)
+            if "voice" in filter_types:
+                filter_types.remove("voice")
+                filter_types.add("audio")
+            placeholders = ", ".join("?" for _ in filter_types)
+            type_filter = f"media_type IN ({placeholders})"
+            type_params = list(filter_types)
+
+        if has_voice and not has_audio and not has_all:
+            type_filter = f"({type_filter}) AND is_voice_note = 1"
+        elif has_audio and not has_voice and not has_all:
+            type_filter = f"({type_filter}) AND is_voice_note = 0"
+
+        if ctx.source_type == "android" and ctx.caps.has_android_hd:
+            hd_dedup_clause = _ANDROID_HD_DEDUP_CLAUSE
+        elif ctx.source_type == "ios" and ctx.caps.has_ios_hd:
+            hd_dedup_clause = _IOS_HD_DEDUP_CLAUSE
+        else:
+            hd_dedup_clause = ""
+
+        id_select = (
+            ctx.queries.android_media_id_select
+            if ctx.source_type == "android"
+            else ctx.queries.ios_media_id_select
+        )
+        id_col = "m._id" if ctx.source_type == "android" else "m.Z_PK"
+
+        curr_before = before_val
+        curr_before_id = before_id_val
+        seen_ids: set = set()
+        while len(rows) < GALLERY_PAGE_SIZE:
+            batch_ts_clause = ""
+            batch_params = list(chat_params)
+            if curr_before is not None:
+                if curr_before_id is not None:
+                    batch_ts_clause = f"AND ({ts_col} < ? OR ({ts_col} = ? AND {id_col} < ?))"
+                    batch_params.extend([curr_before, curr_before, curr_before_id])
+                else:
+                    batch_ts_clause = f"AND {ts_col} < ?"
+                    batch_params.append(curr_before)
+            needed = GALLERY_PAGE_SIZE - len(rows)
+            batch_limit = max(needed, GALLERY_PAGE_SIZE)
+
+            archived_clause = "AND ac.archive_path IS NOT NULL" if is_archived_only else ""
+
+            # Stage 1: Fast candidate ID selection (scans indexed table with limit)
+            stage1_sql = f"""
+                {id_select}
+                WHERE {chat_pred} {extra} {hd_dedup_clause} {archived_clause} AND ({cand_pred}) {batch_ts_clause}
+                ORDER BY {ts_col} DESC, {id_col} DESC
+                LIMIT ?
+            """
+            id_rows = conn.execute(stage1_sql, batch_params + [batch_limit]).fetchall()
+            if not id_rows:
+                break
+            cand_ids = [r[0] for r in id_rows]
+
+            # Stage 2: Targeted hydration of selected IDs with full joins
+            ph = ", ".join("?" for _ in cand_ids)
+            stage2_type_filter = (
+                f"({type_filter}) AND archive_path IS NOT NULL" if is_archived_only else type_filter
+            )
+            stage2_sql = f"""
+                SELECT * FROM (
+                    {select}
+                    WHERE {id_col} IN ({ph})
+                )
+                WHERE {stage2_type_filter}
+                ORDER BY timestamp_ms DESC, msg_id DESC
+            """
+            raw_rows = [
+                dict(r) for r in conn.execute(stage2_sql, cand_ids + type_params).fetchall()
+            ]
+            if raw_rows and ctx.source_type is not None:
+                _hydrate_quoted_rows(raw_rows, ctx.source_type, conn)
+                _hydrate_link_preview_rows(raw_rows, ctx.source_type)
+                _hydrate_live_photos(raw_rows, ctx.source_type, conn)
+                for r in raw_rows:
+                    mid = r.get("msg_id")
+                    if mid and mid in seen_ids:
+                        continue
+                    if r.get("is_live_photo_video"):
+                        continue
+                    if r.get("is_view_once") and not r.get("archive_path"):
+                        continue
+                    if mid:
+                        seen_ids.add(mid)
+                    rows.append(r)
+                    if len(rows) >= GALLERY_PAGE_SIZE:
+                        break
+            if len(id_rows) < batch_limit:
+                break
+            last_id, last_ts = id_rows[-1][0], id_rows[-1][1]
+            if curr_before is not None and (
+                last_ts > curr_before
+                or (
+                    last_ts == curr_before
+                    and curr_before_id is not None
+                    and last_id >= curr_before_id
+                )
+            ):
+                curr_before = curr_before - 1
+                curr_before_id = None
+            else:
+                curr_before = last_ts
+                curr_before_id = last_id
 
     pres = ctx.get_preserved()
     if pres is not None:
         try:
-            pres_rows = _query_preserved_messages(
+            if has_all:
+                pres_types = {
+                    "image",
+                    "video",
+                    "audio",
+                    "gif",
+                    "sticker",
+                    "document",
+                    "vcard",
+                    "link",
+                }
+            elif not types_set:
+                pres_types = {"image", "video", "audio", "gif", "sticker", "vcard"}
+            else:
+                pres_types = set(media_types)
+                if has_link:
+                    pres_types.add("link")
+                if has_doc:
+                    pres_types.add("document")
+
+            pres_rows = _query_preserved_media(
                 pres,
                 chat_id=chat_id,
                 chat_type=chat_type,
-                before=before_val,
-                after=None,
-                before_inclusive=False,
-                after_inclusive=False,
+                media_types=pres_types,
+                include_voice=has_voice,
+                include_audio=has_audio,
+                archived_only=is_archived_only,
+                before_ts=before_val,
+                before_id=before_id_val,
                 limit=GALLERY_PAGE_SIZE,
             )
-            filtered_pres = []
-            for pr in pres_rows:
-                if is_archived_only and not pr.get("archive_path"):
-                    continue
-                pt = pr.get("media_type")
-                if pt in _NON_GALLERY_TYPES:
-                    continue
-                if has_all:
-                    if pt in (
-                        "image",
-                        "video",
-                        "audio",
-                        "gif",
-                        "sticker",
-                        "document",
-                        "vcard",
-                        "link",
-                    ):
-                        filtered_pres.append(pr)
-                elif not types_set:
-                    if pt in ("image", "video", "audio", "gif", "sticker", "vcard"):
-                        filtered_pres.append(pr)
-                elif pt in types_set or (pt == "audio" and (has_voice or has_audio)):
-                    if has_voice and not has_audio and not pr.get("is_voice_note"):
-                        continue
-                    if has_audio and not has_voice and pr.get("is_voice_note"):
-                        continue
-                    filtered_pres.append(pr)
+            filtered_pres = [
+                pr
+                for pr in pres_rows
+                if not (pr.get("is_view_once") and not pr.get("archive_path"))
+            ]
             if filtered_pres:
                 rows = _merge_messages(
                     rows, filtered_pres, descending=True, limit=GALLERY_PAGE_SIZE
@@ -359,41 +381,82 @@ def api_media_links():
     chat_id = request.args.get("chat_id", "")
     chat_type = request.args.get("chat_type", "")
     before = request.args.get("before")
+    before_id = request.args.get("before_id")
     limit = request.args.get("limit")
-    conn = ctx.get_wa()
-    if conn is None or ctx.source_type is None:
-        return jsonify([])
-    select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
-    if ctx.source_type == "android":
-        chat_pred, chat_params = _resolve_android_chat_filter(
-            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
-        )
-        is_link = ctx.queries.android_is_link
-        ts_col = ctx.queries.android_ts
-    else:
-        chat_pred, chat_params = _ios_chat_filter(chat_id)
-        is_link = ctx.queries.ios_is_link
-        ts_col = ctx.queries.ios_ts
-
-    params = list(chat_params)
-    ts_clause = ""
     before_val = _parse_optional_int(before)
-    if before_val is not None:
-        ts_clause = f"AND {ts_col} < ?"
-        params.append(before_val)
-
-    lim_clause = ""
+    before_id_val = _parse_optional_int(before_id)
     limit_val = _parse_optional_limit(limit)
-    if limit_val is not None:
-        lim_clause = "LIMIT ?"
-        params.append(limit_val)
 
-    sql = (
-        f"{select} WHERE {chat_pred} AND {is_link} {ts_clause} ORDER BY {ts_col} DESC {lim_clause}"
-    )
-    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-    if ctx.source_type is not None:
-        _hydrate_link_preview_rows(rows, ctx.source_type)
+    rows: list[dict] = []
+    conn = ctx.get_wa()
+    if conn is not None and ctx.source_type is not None:
+        select = (
+            ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
+        )
+        extra = (
+            ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
+        )
+        if ctx.source_type == "android":
+            chat_pred, chat_params = _resolve_android_chat_filter(
+                conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+            )
+            is_link = ctx.queries.android_is_link
+            ts_col = ctx.queries.android_ts
+            id_col = "m._id"
+        else:
+            chat_pred, chat_params = _ios_chat_filter(chat_id)
+            is_link = ctx.queries.ios_is_link
+            ts_col = ctx.queries.ios_ts
+            id_col = "m.Z_PK"
+
+        params = list(chat_params)
+        ts_clause = ""
+        if before_val is not None:
+            if before_id_val is not None:
+                ts_clause = f"AND ({ts_col} < ? OR ({ts_col} = ? AND {id_col} < ?))"
+                params.extend([before_val, before_val, before_id_val])
+            else:
+                ts_clause = f"AND {ts_col} < ?"
+                params.append(before_val)
+
+        lim_clause = ""
+        if limit_val is not None:
+            lim_clause = "LIMIT ?"
+            params.append(limit_val)
+
+        sql = (
+            f"{select} WHERE {chat_pred} {extra} AND {is_link} {ts_clause} "
+            f"ORDER BY {ts_col} DESC, {id_col} DESC {lim_clause}"
+        )
+        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+        if rows:
+            _hydrate_link_preview_rows(rows, ctx.source_type)
+
+    pres = ctx.get_preserved()
+    if pres is not None:
+        try:
+            pres_rows = _query_preserved_media(
+                pres,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                media_types={"link"},
+                include_voice=False,
+                include_audio=False,
+                archived_only=False,
+                before_ts=before_val,
+                before_id=before_id_val,
+                limit=limit_val or 500,
+            )
+            if pres_rows:
+                rows = _merge_messages(
+                    rows,
+                    pres_rows,
+                    descending=True,
+                    limit=limit_val or (len(rows) + len(pres_rows)),
+                )
+        except Exception:
+            pass
+
     for r in rows:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
@@ -439,160 +502,168 @@ def api_media_count():
     chat_id = request.args.get("chat_id", "")
     chat_type = request.args.get("chat_type", "")
     conn = ctx.get_wa()
-    if conn is None:
+    pres = ctx.get_preserved()
+    if conn is None and pres is None:
         return jsonify({})
 
     cache_key = (chat_id, chat_type)
     if cache_key in ctx.media_counts_cache:
         return jsonify(ctx.media_counts_cache[cache_key])
 
-    if ctx.source_type == "android":
-        chat_pred, chat_params = _resolve_android_chat_filter(
-            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
-        )
-        mvom_join = (
-            "LEFT JOIN message_view_once_media mvom ON mvom.message_row_id = m._id"
-            if ctx.caps.has_message_view_once_media
-            else ""
-        )
-        mvom_or = (
-            " OR mvom.message_row_id IS NOT NULL" if ctx.caps.has_message_view_once_media else ""
-        )
-        mrev_join = (
-            "LEFT JOIN message_revoked mrev ON mrev.message_row_id = m._id"
-            if ctx.caps.has_message_revoked
-            else ""
-        )
-        mrev_pred = "mrev.message_row_id IS NOT NULL" if ctx.caps.has_message_revoked else "0"
-        android_origin_check = "m.origin = 1" if ctx.caps.has_msg_origin else "0"
-        android_file_path = "mm.file_path"
-        android_voice_cond = (
-            f"(m.message_type IN (2, 82) AND ({android_origin_check} "
-            f"OR COALESCE(ac.archive_path, {android_file_path}, '') LIKE '%Voice Notes%' "
-            f"OR LOWER(COALESCE(ac.archive_path, {android_file_path}, '')) LIKE '%.opus'))"
-        )
-        hd_dedup_clause = _ANDROID_HD_DEDUP_CLAUSE if ctx.caps.has_android_hd else ""
-        has_msg_assoc = bool(
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_association'"
-            ).fetchone()
-        )
-        motion_photo_clause = (
-            "AND m._id NOT IN (SELECT child_message_row_id FROM message_association WHERE association_type = 11)"
-            if has_msg_assoc
-            else ""
-        )
-        sql_media = f"""
-            SELECT
-                CASE
-                    WHEN m.message_type IN (15, 64) OR {mrev_pred} THEN 'deleted'
-                    WHEN m.message_type IN (1, 42) THEN 'image'
-                    WHEN {ctx.queries.android_gif_cond} THEN 'gif'
-                    WHEN m.message_type IN (3, 28, 43, 81) THEN 'video'
-                    WHEN m.message_type = 20 THEN 'sticker'
-                    WHEN m.message_type IN (4, 14) THEN 'vcard'
-                    WHEN m.message_type = 9 OR (mm.file_path IS NULL AND mm.media_name IS NOT NULL AND mm.media_name != '') THEN 'document'
-                    WHEN m.message_type IN (2, 82) THEN
-                        CASE WHEN {android_voice_cond} THEN 'voice' ELSE 'audio' END
-                    ELSE 'other'
-                END AS m_type,
-                CASE WHEN (m.message_type IN (42, 43, 82){mvom_or}) THEN 1 ELSE 0 END AS is_vo,
-                CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
-                COUNT(*) as cnt
-            FROM message m
-            LEFT JOIN message_media mm ON mm.message_row_id = m._id
-            {mvom_join}
-            {mrev_join}
-            LEFT JOIN arch.archive_copies ac ON ac.original_path = mm.file_path
-            WHERE {chat_pred} {hd_dedup_clause} {motion_photo_clause}
-              AND m.message_type NOT IN (0, 7)
-            GROUP BY m_type, is_vo, is_arch
-        """
-        sql_link = f"""
-            SELECT COUNT(*)
-            FROM message m
-            WHERE {chat_pred}
-              AND (m.message_type IS NULL OR m.message_type = 0)
-              AND m.text_data IS NOT NULL
-              AND (m.text_data LIKE '%http://%' OR m.text_data LIKE '%https://%')
-        """
-    else:
-        chat_pred, chat_params = _ios_chat_filter(chat_id)
-        ios_origin_check = "mi.ZMEDIAORIGIN = 1" if ctx.caps.has_ios_media_origin else "0"
-        ios_voice_cond = (
-            f"(m.ZMESSAGETYPE IN (3, 53) AND ({ios_origin_check} "
-            f"OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus'))"
-        )
-        hd_dedup_clause = _IOS_HD_DEDUP_CLAUSE if ctx.caps.has_ios_hd else ""
-        ios_live_photo_clause = (
-            "AND m.ZSTANZAID NOT IN (SELECT stanza_id FROM ext.message_parent_association WHERE type = 11)"
-            if ctx.caps.has_ios_hd
-            else ""
-        )
-        sql_media = f"""
-            SELECT
-                CASE
-                    WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
-                    WHEN m.ZMESSAGETYPE IN (1, 38) THEN 'image'
-                    WHEN m.ZMESSAGETYPE IN (2, 39, 54) THEN 'video'
-                    WHEN m.ZMESSAGETYPE = 11 THEN 'gif'
-                    WHEN m.ZMESSAGETYPE = 15 THEN 'sticker'
-                    WHEN m.ZMESSAGETYPE = 8 THEN 'document'
-                    WHEN m.ZMESSAGETYPE = 4 THEN 'vcard'
-                    WHEN m.ZMESSAGETYPE IN (3, 53) THEN
-                        CASE WHEN {ios_voice_cond} THEN 'voice' ELSE 'audio' END
-                    ELSE 'other'
-                END AS m_type,
-                CASE WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN 1 ELSE 0 END AS is_vo,
-                CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
-                COUNT(*) as cnt
-            FROM ZWAMESSAGE m
-            LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-            LEFT JOIN arch.archive_copies ac ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)
-            WHERE {chat_pred} {hd_dedup_clause} {ios_live_photo_clause}
-              AND NOT (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE IN (0, 5, 6, 7, 10, 14, 16, 46))
-            GROUP BY m_type, is_vo, is_arch
-        """
-        sql_link = f"""
-            SELECT COUNT(*)
-            FROM ZWAMESSAGE m
-            WHERE {chat_pred}
-              AND (
-                m.ZMESSAGETYPE = 7
-                OR (
-                    (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE = 0)
-                    AND m.ZTEXT IS NOT NULL
-                    AND (m.ZTEXT LIKE '%http://%' OR m.ZTEXT LIKE '%https://%')
-                )
-              )
-        """
-
-    m_rows = conn.execute(sql_media, chat_params).fetchall()
-    link_cnt = conn.execute(sql_link, chat_params).fetchone()[0]
-
     by_type: dict = {}
     archived = 0
-    for r in m_rows:
-        t = r[0]
-        if t in _NON_GALLERY_TYPES or t == "other":
-            continue
-        is_vo = r[1]
-        is_arch = r[2]
-        cnt = r[3]
-        if is_vo and not is_arch:
-            continue
-        by_type.setdefault(t, {"count": 0, "missing": 0})
-        by_type[t]["count"] += cnt
-        if is_arch:
-            archived += cnt
-        elif t not in ("link", "text", "vcard"):
-            by_type[t]["missing"] += cnt
+    if conn is not None and ctx.source_type is not None:
+        if ctx.source_type == "android":
+            chat_pred, chat_params = _resolve_android_chat_filter(
+                conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+            )
+            mvom_join = (
+                "LEFT JOIN message_view_once_media mvom ON mvom.message_row_id = m._id"
+                if ctx.caps.has_message_view_once_media
+                else ""
+            )
+            mvom_or = (
+                " OR mvom.message_row_id IS NOT NULL"
+                if ctx.caps.has_message_view_once_media
+                else ""
+            )
+            mrev_join = (
+                "LEFT JOIN message_revoked mrev ON mrev.message_row_id = m._id"
+                if ctx.caps.has_message_revoked
+                else ""
+            )
+            mrev_pred = "mrev.message_row_id IS NOT NULL" if ctx.caps.has_message_revoked else "0"
+            android_origin_check = "m.origin = 1" if ctx.caps.has_msg_origin else "0"
+            android_file_path = (
+                "COALESCE(mm.file_path, emd_map.file_path)"
+                if ctx.caps.has_message_media_map
+                else "mm.file_path"
+            )
+            android_voice_cond = (
+                f"(m.message_type IN (2, 82) AND ({android_origin_check} "
+                f"OR COALESCE(ac.archive_path, {android_file_path}, '') LIKE '%Voice Notes%' "
+                f"OR LOWER(COALESCE(ac.archive_path, {android_file_path}, '')) LIKE '%.opus'))"
+            )
+            hd_dedup_clause = _ANDROID_HD_DEDUP_CLAUSE if ctx.caps.has_android_hd else ""
+            has_msg_assoc = bool(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_association'"
+                ).fetchone()
+            )
+            motion_photo_clause = (
+                "AND m._id NOT IN (SELECT child_message_row_id FROM message_association WHERE association_type = 11)"
+                if has_msg_assoc
+                else ""
+            )
+            sql_media = f"""
+                SELECT
+                    CASE
+                        WHEN m.message_type IN (15, 64) OR {mrev_pred} THEN 'deleted'
+                        WHEN m.message_type IN (1, 42) THEN 'image'
+                        WHEN {ctx.queries.android_gif_cond} THEN 'gif'
+                        WHEN m.message_type IN (3, 28, 43, 81) THEN 'video'
+                        WHEN m.message_type = 20 THEN 'sticker'
+                        WHEN m.message_type IN (4, 14) THEN 'vcard'
+                        WHEN m.message_type IN (8, 9) OR (mm.file_path IS NULL AND mm.media_name IS NOT NULL AND mm.media_name != '') THEN 'document'
+                        WHEN m.message_type IN (2, 82) THEN
+                            CASE WHEN {android_voice_cond} THEN 'voice' ELSE 'audio' END
+                        ELSE 'other'
+                    END AS m_type,
+                    CASE WHEN (m.message_type IN (42, 43, 82){mvom_or}) THEN 1 ELSE 0 END AS is_vo,
+                    CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
+                    COUNT(*) as cnt
+                FROM message m
+                LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                {ctx.queries.android_emd_join}
+                {mvom_join}
+                {mrev_join}
+                {ctx.queries.android_archive_copies_join}
+                WHERE {chat_pred} {hd_dedup_clause} {motion_photo_clause}
+                  AND m.message_type NOT IN (0, 7)
+                GROUP BY m_type, is_vo, is_arch
+            """
+            sql_link = f"""
+                SELECT COUNT(*)
+                FROM message m
+                WHERE {chat_pred}
+                  AND (m.message_type IS NULL OR m.message_type = 0)
+                  AND m.text_data IS NOT NULL
+                  AND (m.text_data LIKE '%http://%' OR m.text_data LIKE '%https://%')
+            """
+        else:
+            chat_pred, chat_params = _ios_chat_filter(chat_id)
+            ios_origin_check = "mi.ZMEDIAORIGIN = 1" if ctx.caps.has_ios_media_origin else "0"
+            ios_voice_cond = (
+                f"(m.ZMESSAGETYPE IN (3, 53) AND ({ios_origin_check} "
+                f"OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus'))"
+            )
+            hd_dedup_clause = _IOS_HD_DEDUP_CLAUSE if ctx.caps.has_ios_hd else ""
+            ios_live_photo_clause = (
+                "AND m.ZSTANZAID NOT IN (SELECT stanza_id FROM ext.message_parent_association WHERE type = 11)"
+                if ctx.caps.has_ios_hd
+                else ""
+            )
+            sql_media = f"""
+                SELECT
+                    CASE
+                        WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
+                        WHEN m.ZMESSAGETYPE IN (1, 38) THEN 'image'
+                        WHEN m.ZMESSAGETYPE IN (2, 39, 54) THEN 'video'
+                        WHEN m.ZMESSAGETYPE = 11 THEN 'gif'
+                        WHEN m.ZMESSAGETYPE = 15 THEN 'sticker'
+                        WHEN m.ZMESSAGETYPE = 8 THEN 'document'
+                        WHEN m.ZMESSAGETYPE = 4 THEN 'vcard'
+                        WHEN m.ZMESSAGETYPE IN (3, 53) THEN
+                            CASE WHEN {ios_voice_cond} THEN 'voice' ELSE 'audio' END
+                        ELSE 'other'
+                    END AS m_type,
+                    CASE WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN 1 ELSE 0 END AS is_vo,
+                    CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
+                    COUNT(*) as cnt
+                FROM ZWAMESSAGE m
+                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                LEFT JOIN arch.archive_copies ac ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)
+                WHERE {chat_pred} {hd_dedup_clause} {ios_live_photo_clause}
+                  AND NOT (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE IN (0, 5, 6, 7, 10, 14, 16, 46))
+                GROUP BY m_type, is_vo, is_arch
+            """
+            sql_link = f"""
+                SELECT COUNT(*)
+                FROM ZWAMESSAGE m
+                WHERE {chat_pred}
+                  AND (
+                    m.ZMESSAGETYPE = 7
+                    OR (
+                        (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE = 0)
+                        AND m.ZTEXT IS NOT NULL
+                        AND (m.ZTEXT LIKE '%http://%' OR m.ZTEXT LIKE '%https://%')
+                    )
+                  )
+            """
 
-    if link_cnt > 0:
-        by_type.setdefault("link", {"count": 0, "missing": 0})
-        by_type["link"]["count"] += link_cnt
+        m_rows = conn.execute(sql_media, chat_params).fetchall()
+        link_cnt = conn.execute(sql_link, chat_params).fetchone()[0]
 
-    pres = ctx.get_preserved()
+        for r in m_rows:
+            t = r[0]
+            if t in _NON_GALLERY_TYPES or t == "other":
+                continue
+            is_vo = r[1]
+            is_arch = r[2]
+            cnt = r[3]
+            if is_vo and not is_arch:
+                continue
+            by_type.setdefault(t, {"count": 0, "missing": 0})
+            by_type[t]["count"] += cnt
+            if is_arch:
+                archived += cnt
+            elif t not in ("link", "text", "vcard"):
+                by_type[t]["missing"] += cnt
+
+        if link_cnt > 0:
+            by_type.setdefault("link", {"count": 0, "missing": 0})
+            by_type["link"]["count"] += link_cnt
+
     if pres is not None:
         try:
             type_clause = " AND chat_type = ?" if chat_type else ""
@@ -623,11 +694,13 @@ def api_media_count():
                     is_arch = pr[2]
                     is_vo = pr[3]
                     cnt = pr[4]
+                    if is_vo and not is_arch:
+                        continue
                     by_type.setdefault(effective_pt, {"count": 0, "missing": 0})
                     by_type[effective_pt]["count"] += cnt
                     if is_arch:
                         archived += cnt
-                    elif effective_pt not in ("link", "text", "vcard") and not is_vo:
+                    elif effective_pt not in ("link", "text", "vcard"):
                         by_type[effective_pt]["missing"] += cnt
         except Exception:
             pass

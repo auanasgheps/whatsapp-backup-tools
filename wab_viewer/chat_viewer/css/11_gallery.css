@@ -67,7 +67,6 @@
       grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
       gap: 4px; padding: 0 8px; background: var(--bg); align-items: start;
       display: grid;
-      transition: max-height 0.22s ease, padding 0.22s ease;
     }
     .archive-year.open .archive-year-grid { max-height: none; padding: 8px; }
     #media-gallery-stats {
@@ -80,6 +79,7 @@
       white-space: nowrap; cursor: pointer; user-select: none;
       padding: 2px 8px; border-radius: 12px;
       border: 1px solid transparent;
+      background: none; font: inherit; color: inherit; margin: 0;
       transition: background 0.15s, border-color 0.15s, opacity 0.15s;
     }
     .gallery-stat:hover { background: var(--surface2); }
@@ -525,7 +525,11 @@
       opacity: 0; transition: opacity 0.15s; margin: 0;
       z-index: 5;
     }
-    .gallery-item:hover .gallery-goto { opacity: 1; }
+    .gallery-item:hover .gallery-goto,
+    .gallery-goto:focus-visible { opacity: 1; }
+    @media (hover: none) {
+      .gallery-goto { opacity: 1; }
+    }
     .gallery-goto:disabled {
       opacity: 0.8 !important;
       cursor: wait;

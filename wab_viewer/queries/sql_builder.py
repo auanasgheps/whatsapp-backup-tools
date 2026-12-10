@@ -27,6 +27,25 @@ def _clean_user_sql(col_expr: str) -> str:
     )
 
 
+def _build_android_archive_copies_join(android_file_path: str) -> str:
+    """Return LEFT JOIN arch.archive_copies clause matching Android path variants."""
+    return (
+        f"    LEFT JOIN arch.archive_copies ac ON ac.original_path IN (\n"
+        f"        COALESCE({android_file_path}, 'vcard:' || m._id),\n"
+        f"        REPLACE(COALESCE({android_file_path}, ''), '\\', '/'),\n"
+        f"        REPLACE(COALESCE({android_file_path}, ''), '/', '\\'),\n"
+        f"        CASE WHEN {android_file_path} LIKE 'WhatsApp/%' OR {android_file_path} LIKE 'WhatsApp\\%'\n"
+        f"             THEN SUBSTR(REPLACE({android_file_path}, '\\', '/'), 10) END,\n"
+        f"        CASE WHEN {android_file_path} LIKE 'WhatsApp/%' OR {android_file_path} LIKE 'WhatsApp\\%'\n"
+        f"             THEN REPLACE(SUBSTR(REPLACE({android_file_path}, '\\', '/'), 10), '/', '\\') END,\n"
+        f"        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL\n"
+        f"             THEN 'WhatsApp/' || REPLACE({android_file_path}, '\\', '/') END,\n"
+        f"        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL\n"
+        f"             THEN 'WhatsApp\\' || REPLACE({android_file_path}, '/', '\\') END\n"
+        f"    )"
+    )
+
+
 _ANDROID_HD_DEDUP_CLAUSE = """
     AND NOT EXISTS (
         SELECT 1 FROM message_association ma
@@ -1455,6 +1474,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         mm_size_col = "COALESCE(mm.file_size, 0)" if caps.has_mm_size else "0"
 
     mm_duration_col = "COALESCE(mm.media_duration, 0)" if caps.has_mm_duration else "0"
+    android_archive_copies_join = _build_android_archive_copies_join(android_file_path)
     android_origin_check = "m.origin = 1" if caps.has_msg_origin else "0"
     android_voice_cond = f"(m.message_type IN (2, 82) AND ({android_origin_check} OR COALESCE(ac.archive_path, {android_file_path}, '') LIKE '%Voice Notes%' OR LOWER(COALESCE(ac.archive_path, {android_file_path}, '')) LIKE '%.opus'))"
     mm_aspect_col = (
@@ -1850,19 +1870,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     {edit_join}
     LEFT JOIN _contacts_resolved con_s  ON con_s.clean_number  = {_clean_user_sql("COALESCE(j2.user, j.user)")}
     LEFT JOIN _contacts_resolved con_sq ON con_sq.clean_number = {_clean_user_sql("COALESCE(jq2.user, jq.user)")}
-    LEFT JOIN arch.archive_copies ac ON ac.original_path IN (
-        COALESCE({android_file_path}, 'vcard:' || m._id),
-        REPLACE(COALESCE({android_file_path}, ''), '\\', '/'),
-        REPLACE(COALESCE({android_file_path}, ''), '/', '\\'),
-        CASE WHEN {android_file_path} LIKE 'WhatsApp/%' OR {android_file_path} LIKE 'WhatsApp\\%'
-             THEN SUBSTR(REPLACE({android_file_path}, '\\', '/'), 10) END,
-        CASE WHEN {android_file_path} LIKE 'WhatsApp/%' OR {android_file_path} LIKE 'WhatsApp\\%'
-             THEN REPLACE(SUBSTR(REPLACE({android_file_path}, '\\', '/'), 10), '/', '\\') END,
-        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL
-             THEN 'WhatsApp/' || REPLACE({android_file_path}, '\\', '/') END,
-        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL
-             THEN 'WhatsApp\\' || REPLACE({android_file_path}, '/', '\\') END
-    )
+{android_archive_copies_join}
     """
 
     android_stat_select = f"""
@@ -1919,9 +1927,10 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     SELECT m._id, {_ANDROID_TS} AS timestamp_ms
     FROM message m
     LEFT JOIN message_media mm ON mm.message_row_id = m._id
+    {emd_join}
     {mvom_join}
     {ms_join}
-    LEFT JOIN arch.archive_copies ac ON ac.original_path = mm.file_path
+{android_archive_copies_join}
     """
 
     ios_media_id_select = f"""
@@ -1951,4 +1960,6 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         ios_is_document_undownloaded=_IOS_IS_DOCUMENT_UNDOWNLOADED,
         android_media_id_select=android_media_id_select,
         ios_media_id_select=ios_media_id_select,
+        android_emd_join=emd_join,
+        android_archive_copies_join=android_archive_copies_join,
     )

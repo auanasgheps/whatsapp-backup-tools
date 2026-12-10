@@ -63,9 +63,6 @@ function clearVideoProbeQueue() {
 
     if (mt === 'image' || mt === 'sticker') {
       img.src = src;
-      img.addEventListener('error', () => {
-        buildMissingGalleryCard(cell, cell._msg);
-      }, { once: true });
     } else if (mt === 'video' || mt === 'gif') {
       const archivePath = cell.dataset.archivePath;
       if (cell.dataset.thumbSrc) {
