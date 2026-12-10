@@ -313,7 +313,7 @@ class TestPostRestoreLidMigration:
         conn = sqlite3.connect(":memory:")
         cur = conn.cursor()
         cur.executescript("""
-            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, device INTEGER DEFAULT 0, raw_string TEXT);
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL, device INTEGER DEFAULT 0, raw_string TEXT);
             CREATE TABLE jid_map (lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL);
             CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
             CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, text_data TEXT);
@@ -510,7 +510,9 @@ def test_migrate_restored_backup_to_lid_without_jid_map_is_noop(tmp_path):
     """Verify migrate_restored_backup_to_lid returns cleanly when jid_map table does not exist."""
     db_path = tmp_path / "no_jid_map.db"
     conn = sqlite3.connect(str(db_path))
-    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT)")
+    conn.execute(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL)"
+    )
     conn.execute("CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER)")
     conn.commit()
     increment_merger.migrate_restored_backup_to_lid(conn, logger)

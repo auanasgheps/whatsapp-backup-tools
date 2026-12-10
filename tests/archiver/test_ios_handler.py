@@ -345,7 +345,7 @@ class TestLoadIosContacts:
             tmp_path,
             [
                 ("111@s.whatsapp.net", "Alice"),
-                ("222@other.net", "Bob"),
+                ("222@example.net", "Bob"),
             ],
         )
         result = ios.load_ios_contacts(path, logger)
@@ -692,6 +692,7 @@ class TestIosHdDeduplication:
         ):
             args = parse_args()
         run_forward_mode(args, logger)
+        assert (output_dir / ".wa_media_archiver.db").exists()
 
     def test_run_forward_mode_ios_with_ext_db(self, tmp_path, logger):
         from wab_archiver.main import parse_args, run_forward_mode
@@ -732,6 +733,7 @@ class TestIosHdDeduplication:
         ):
             args = parse_args()
         run_forward_mode(args, logger)
+        assert (output_dir / ".wa_media_archiver.db").exists()
 
 
 class TestIosCallHistoryExtraction:

@@ -261,6 +261,8 @@ class TestDatabaseOptimizationsAndMaintenance:
         cache_conn = viewer_db_cache._open_cache_db(tmp_path)
         arc_conn = make_archive_db(tmp_path / ".wa_media_archiver.db")
         viewer_db_cache._run_db_maintenance(cache_conn, arc_conn)
+        assert cache_conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert arc_conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         cache_conn.close()
         arc_conn.close()
 

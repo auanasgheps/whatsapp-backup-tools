@@ -1185,6 +1185,7 @@ class TestRunForwardModeFilters:
             ),
         ):
             wa.run_forward_mode(args, logger)
+        assert (out_dir / ".wa_media_archiver.db").exists()
 
     def test_run_forward_mode_adb_pull_media_with_since(self, tmp_path, logger):
         out_dir = tmp_path / "output"
