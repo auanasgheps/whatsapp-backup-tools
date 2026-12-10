@@ -130,8 +130,10 @@ HTML_TEMPLATE = (
           </button>
           <button id="media-btn" class="chat-toolbar-btn" title="Media" aria-label="Media gallery" data-i18n-title="chat.media" data-i18n-aria="chat.media_gallery_aria">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
-              <circle cx="12" cy="13" r="4"/>
+              <path d="M18 22H4a2 2 0 0 1-2-2V6"/>
+              <path d="m22 13-1.296-1.296a2.41 2.41 0 0 0-3.408 0L11 18"/>
+              <circle cx="12" cy="8" r="2"/>
+              <rect width="16" height="16" x="6" y="2" rx="2"/>
             </svg>
           </button>
           <div id="chat-menu-container" class="chat-menu-container">
