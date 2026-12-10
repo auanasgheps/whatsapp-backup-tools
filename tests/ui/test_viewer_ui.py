@@ -5940,3 +5940,52 @@ def test_media_gallery_filter_switch_aborts_inflight_load(browser: CDPSession) -
     assert res.get("ok") is True, res
     assert res["stalled"] is False
     assert res["visibleCount"] > 0
+
+
+@pytest.mark.ui
+def test_media_gallery_archive_year_header_contrast_in_light_theme(browser: CDPSession) -> None:
+    """Archive year headers must use --text rather than Pico's white [role=button] color in light theme."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            const prevTheme = document.documentElement.dataset.theme || '';
+            document.documentElement.dataset.theme = 'light';
+            try {
+                document.getElementById('media-btn')?.click();
+                document.querySelector('#media-view-switcher .media-view-btn[data-view="archive"]')?.click();
+                let hdr = null;
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    hdr = document.querySelector('#media-archive-tree .archive-year-header');
+                    if (hdr) break;
+                }
+                if (!hdr) return { ok: false, reason: 'no_archive_year_header' };
+                const cs = getComputedStyle(hdr);
+                const rootCs = getComputedStyle(document.documentElement);
+                const expectedText = rootCs.getPropertyValue('--text').trim();
+                return {
+                    ok: true,
+                    color: cs.color,
+                    backgroundColor: cs.backgroundColor,
+                    borderTopWidth: cs.borderTopWidth,
+                    expectedText,
+                };
+            } finally {
+                document.getElementById('media-gallery-close')?.click();
+                if (prevTheme) {
+                    document.documentElement.dataset.theme = prevTheme;
+                } else {
+                    delete document.documentElement.dataset.theme;
+                }
+            }
+        })()
+        """,
+        15.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["color"] != res["backgroundColor"], res
+    assert res["color"] == "rgb(17, 27, 33)", res
+    assert res["backgroundColor"] == "rgb(255, 255, 255)", res
+    assert res["borderTopWidth"] == "0px", res
