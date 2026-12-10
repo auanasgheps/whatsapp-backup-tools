@@ -1,7 +1,7 @@
 [project]
 name = "whatsapp-backup-tools"
 version = "0.90rc1"
-description = "Archive and browse your WhatsApp data offline. Archive media from Android and iOS backups into a structured folder hierarchy. View chats in a WebUI that mirrors WhatsApp Web."
+description = "Own your WhatsApp data. Extract media from Android and iOS backups into clean, timestamp-preserved folders, and browse your chats offline in a local WebUI that replicates WhatsApp Web."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
