@@ -230,7 +230,7 @@ Choose your platform for a step-by-step extraction walkthrough:
 | 🤖 Android | 🍏 iOS / iPhone |
 | :--- | :--- |
 | **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
+| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
 
 ---
 
