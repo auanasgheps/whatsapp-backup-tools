@@ -6,6 +6,9 @@ import logging
 import os
 import sqlite3
 from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -223,11 +226,13 @@ def test_check_preserved_db_health_failures(tmp_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.commit()
 
-        try:
+        with pytest.raises(sqlite3.IntegrityError):
             preservation.check_preserved_db_health(conn, _TEST_LOGGER)
-            raise AssertionError("Expected IntegrityError for foreign key violation")
-        except sqlite3.IntegrityError:
-            pass
+
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = ("database disk image is malformed",)
+    with pytest.raises(sqlite3.DatabaseError):
+        preservation.check_preserved_db_health(mock_conn, _TEST_LOGGER)
 
 
 def test_preserved_index_order_migration(tmp_path: Path) -> None:

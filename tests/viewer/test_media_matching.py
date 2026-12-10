@@ -1583,9 +1583,6 @@ class TestStickerSupport:
                 state INTEGER NOT NULL
             );
             ALTER TABLE message_quoted ADD COLUMN message_type INTEGER;
-            ALTER TABLE message_quoted ADD COLUMN key_id TEXT;
-            ALTER TABLE message_quoted ADD COLUMN parent_message_chat_row_id INTEGER;
-            ALTER TABLE message_quoted ADD COLUMN chat_row_id INTEGER;
         """)
         wa_conn.execute(
             "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) VALUES "

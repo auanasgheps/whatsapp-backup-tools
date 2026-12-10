@@ -25,7 +25,7 @@ def logger() -> logging.Logger:
 
 
 def make_archive_db(path: Path | str) -> sqlite3.Connection:
-    """Create a .wa_media_archiver.db with PRAGMA user_version = 6."""
+    """Create a .wa_media_archiver.db with PRAGMA user_version = 7."""
     conn = sqlite3.connect(str(path))
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
@@ -92,7 +92,7 @@ def make_android_db(path: Path | str) -> sqlite3.Connection:
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS jid (
             _id         INTEGER PRIMARY KEY,
-            user        TEXT,
+            user        TEXT NOT NULL,
             raw_string  TEXT
         );
         CREATE TABLE IF NOT EXISTS chat (
@@ -111,7 +111,7 @@ def make_android_db(path: Path | str) -> sqlite3.Connection:
             timestamp           INTEGER,
             text_data           TEXT,
             message_type        INTEGER DEFAULT 0,
-            key_id              TEXT
+            key_id              TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS message_media (
             _id             INTEGER PRIMARY KEY,
@@ -123,11 +123,14 @@ def make_android_db(path: Path | str) -> sqlite3.Connection:
             message_url     TEXT
         );
         CREATE TABLE IF NOT EXISTS message_quoted (
-            message_row_id      INTEGER PRIMARY KEY,
-            text_data           TEXT,
-            from_me             INTEGER DEFAULT 0,
-            sender_jid_row_id   INTEGER,
-            timestamp           INTEGER DEFAULT 0
+            message_row_id             INTEGER PRIMARY KEY,
+            chat_row_id                INTEGER NOT NULL DEFAULT 0,
+            parent_message_chat_row_id INTEGER NOT NULL DEFAULT 0,
+            text_data                  TEXT,
+            from_me                    INTEGER NOT NULL DEFAULT 0,
+            sender_jid_row_id          INTEGER,
+            key_id                     TEXT NOT NULL DEFAULT '',
+            timestamp                  INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS jid_map (
             lid_row_id  INTEGER,
@@ -144,13 +147,13 @@ def add_android_reaction_tables(conn: sqlite3.Connection) -> None:
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS message_add_on (
             _id                   INTEGER PRIMARY KEY,
-            parent_message_row_id INTEGER,
-            chat_row_id           INTEGER,
-            from_me               INTEGER DEFAULT 0,
+            parent_message_row_id INTEGER NOT NULL DEFAULT 0,
+            chat_row_id           INTEGER NOT NULL DEFAULT 0,
+            from_me               INTEGER NOT NULL DEFAULT 0,
             sender_jid_row_id     INTEGER,
-            key_id                TEXT,
-            timestamp             INTEGER,
-            message_add_on_type   INTEGER DEFAULT 1,
+            key_id                TEXT NOT NULL DEFAULT '',
+            timestamp             INTEGER NOT NULL DEFAULT 0,
+            message_add_on_type   INTEGER NOT NULL DEFAULT 1,
             status                INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS message_add_on_reaction (

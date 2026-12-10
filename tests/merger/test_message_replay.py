@@ -2512,7 +2512,7 @@ def test_apply_messages_bin_pass2_edit_fallback(mock_db, tmp_path):
             status INTEGER DEFAULT 0,
             message_add_on_type INTEGER NOT NULL,
             timestamp INTEGER NOT NULL,
-            key_id TEXT,
+            key_id TEXT NOT NULL,
             chat_row_id INTEGER
         );
         CREATE TABLE IF NOT EXISTS receipt_user (

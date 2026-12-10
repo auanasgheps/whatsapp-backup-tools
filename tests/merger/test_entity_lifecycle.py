@@ -1040,7 +1040,7 @@ def test_is_valid_jid_string():
     assert not increment_merger.is_valid_jid_string("not_a_jid")
     assert not increment_merger.is_valid_jid_string("@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("5550100@")
-    assert not increment_merger.is_valid_jid_string("5550100@evil.com")
+    assert not increment_merger.is_valid_jid_string("5550100@example.com")
     assert not increment_merger.is_valid_jid_string("555\x000100@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("\xff\xd8\xff\xe0@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("JFIF\x00\x01@s.whatsapp.net")

@@ -339,14 +339,14 @@ class TestLoadAndroidContacts:
     def test_non_phone_mimetypes_ignored(self, tmp_path, logger):
         f = tmp_path / "contacts.txt"
         f.write_text(
-            "Row: 0 display_name=Eve, data1=eve@company.com, data4=NULL, "
+            "Row: 0 display_name=Eve, data1=eve@example.com, data4=NULL, "
             "mimetype=vnd.android.cursor.item/email_v2\n"
             "Row: 1 display_name=Frank, data1=+15551112222, data4=NULL, "
             "mimetype=vnd.android.cursor.item/phone_v2\n",
             encoding="utf-8",
         )
         result = android_handler.load_contacts(str(f), logger)
-        assert "eve@company.com" not in result
+        assert "eve@example.com" not in result
         assert "eve" not in result
         assert result.get("15551112222") == "Frank"
 
