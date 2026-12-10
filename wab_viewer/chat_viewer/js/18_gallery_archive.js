@@ -7,18 +7,22 @@ async function _loadAllArchivePages() {
     if (tree && !currentArchiveItems.length) {
       tree.innerHTML = `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_archive'))}</span></div>`;
     }
-    let before = currentArchiveItems.length
-      ? currentArchiveItems[currentArchiveItems.length - 1].timestamp_ms
+    const lastArchItem = currentArchiveItems.length
+      ? currentArchiveItems[currentArchiveItems.length - 1]
       : null;
+    let before = lastArchItem ? lastArchItem.timestamp_ms : null;
+    let beforeId = lastArchItem ? (lastArchItem.msg_id ?? lastArchItem.id ?? null) : null;
     let consecutiveErrors = 0;
+    const signal = gallerySessionAbortController ? gallerySessionAbortController.signal : undefined;
     try {
       while (archiveViewActive && consecutiveErrors < 3 && !archiveAllLoaded) {
         if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
         const url = API + '/media?chat_id=' + encodeURIComponent(requestedChatId) +
                     '&chat_type=' + encodeURIComponent(currentChat.type) +
                     '&types=all&archived=1' +
-                    (before != null ? '&before=' + before : '');
-        const res = await fetch(url);
+                    (before != null ? '&before=' + before : '') +
+                    (beforeId != null ? '&before_id=' + beforeId : '');
+        const res = await fetch(url, { signal });
         if (!res.ok) {
           consecutiveErrors++;
           await new Promise(r => setTimeout(r, 200));
@@ -35,7 +39,9 @@ async function _loadAllArchivePages() {
 
         consecutiveErrors = 0;
         currentArchiveItems.push(...items);
-        before = items[items.length - 1].timestamp_ms;
+        const tailItem = items[items.length - 1];
+        before = tailItem.timestamp_ms;
+        beforeId = tailItem.msg_id ?? tailItem.id ?? null;
 
         // Render newly available archive items incrementally without rebuilding open year blocks
         _appendToArchiveView(items, activeArchiveDir());
@@ -48,6 +54,7 @@ async function _loadAllArchivePages() {
         await new Promise(r => setTimeout(r, 10));
       }
     } catch (err) {
+      if (err.name === 'AbortError') return;
       console.error('Failed to load archive pages:', err);
     } finally {
       archiveLoadingAll = false;
@@ -81,6 +88,39 @@ async function _loadAllArchivePages() {
         if (!archiveAllLoaded) {
           _loadAllArchivePages();
         }
+      } else {
+        const grid = document.getElementById('media-gallery-grid');
+        if (activeTypes.size === 0 && !allMediaStreamLoaded) {
+          if (grid) {
+            resetGalleryScrollState(grid);
+            grid.innerHTML = `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_items'))}</span></div>`;
+            if (gallerySentinel) {
+              grid.appendChild(gallerySentinel);
+              galleryObserver?.observe(gallerySentinel);
+            }
+          }
+          currentGalleryItems = [];
+          galleryAllLoaded = false;
+          typesAllLoaded.delete('all');
+          const gen = ++galleryBackfillGen;
+          _setStatPillsLoading(true);
+          _loadGalleryPage(null).then(() => {
+            if (gen !== galleryBackfillGen || !document.getElementById('media-gallery').classList.contains('open')) return;
+            allMediaStreamLoaded = true;
+            streamHasFilteredTail = false;
+            _syncMonthHeaders();
+            _syncGalleryNotices();
+            scheduleVisibleVideoExtraction();
+          });
+        } else if (grid && !grid.querySelector('.gallery-item') && currentGalleryItems.length > 0) {
+          _insertGalleryGridBatch(grid, currentGalleryItems);
+          _applyTypeFilter();
+          _syncMonthHeaders();
+          _syncGalleryNotices();
+          scheduleVisibleVideoExtraction();
+        } else {
+          _checkGalleryLoadMore();
+        }
       }
     });
   });
@@ -101,6 +141,7 @@ async function _loadAllArchivePages() {
   document.getElementById('archive-expand-all').addEventListener('click', () => {
     document.querySelectorAll('.archive-year').forEach(el => {
       el.classList.add('open');
+      el.querySelector('.archive-year-header')?.setAttribute('aria-expanded', 'true');
       if (!el._populated) {
         _populateArchiveYear(el);
       }
@@ -108,5 +149,8 @@ async function _loadAllArchivePages() {
     scheduleVisibleVideoExtraction();
   });
   document.getElementById('archive-collapse-all').addEventListener('click', () => {
-    document.querySelectorAll('.archive-year').forEach(el => el.classList.remove('open'));
+    document.querySelectorAll('.archive-year').forEach(el => {
+      el.classList.remove('open');
+      el.querySelector('.archive-year-header')?.setAttribute('aria-expanded', 'false');
+    });
   });

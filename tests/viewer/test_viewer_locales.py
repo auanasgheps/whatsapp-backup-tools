@@ -190,3 +190,9 @@ def test_gallery_notices_and_loaders_use_i18n_keys() -> None:
     assert "t('gallery.loading_older_links')" in js
     assert "All ${visibleCount}" not in js
     assert "No ${typeLabel} in this chat." not in js
+    assert "btn.title = 'Go to message'" not in js
+    assert "btn.textContent = '→ in chat'" not in js
+    assert "badge.title = 'Voice message'" not in js
+    assert "badge.title = 'Audio file'" not in js
+    assert "t('media.voice_message')" in js
+    assert "t('media.audio_file')" in js

@@ -1,4 +1,25 @@
-function renderGalleryItem(msg) {
+function _getGalleryLightboxCells() {
+    const container = archiveViewActive
+      ? document.getElementById('media-archive-tree')
+      : document.getElementById('media-gallery-grid');
+    if (!container) return [];
+    return [...container.querySelectorAll('.gallery-item')].filter(c => {
+      if (c.style.display === 'none' || c.classList.contains('is-missing')) return false;
+      const mt = c._msg && c._msg.media_type;
+      return mt === 'image' || mt === 'sticker' || mt === 'video' || mt === 'gif';
+    });
+  }
+
+  function openGalleryLightboxForCell(cell) {
+    const cells = _getGalleryLightboxCells();
+    lightboxItems = cells.map(c => c._msg);
+    const idx = cells.indexOf(cell);
+    lightboxContext = 'gallery';
+    lightboxIndex = idx >= 0 ? idx : 0;
+    openLightboxAt(lightboxIndex, 0);
+  }
+
+  function renderGalleryItem(msg) {
     const cell = document.createElement('div');
     cell.className = 'gallery-item';
     cell._msg = msg;
@@ -28,7 +49,7 @@ function renderGalleryItem(msg) {
         cell.dataset.hydrated = 'true';
         const img = document.createElement('img');
         img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
-        img.alt = (mt === 'video' ? 'Video' : 'Photo');
+        img.alt = (mt === 'video' ? t('media.video') : t('media.photo'));
         img.className = 'gallery-thumb';
         img.addEventListener('load', () => {
           cell.classList.remove('is-loading-thumb');
@@ -46,13 +67,13 @@ function renderGalleryItem(msg) {
 
         const btn = document.createElement('button');
         btn.className = 'gallery-goto';
-        btn.title = 'Go to message';
-        btn.textContent = '→ in chat';
+        btn.title = t('gallery.go_to_message');
+        btn.textContent = t('gallery.in_chat');
         btn.addEventListener('click', e => {
           e.stopPropagation();
           if (btn.disabled) return;
           btn.disabled = true;
-          btn.textContent = '⏳ in chat';
+          btn.textContent = t('gallery.in_chat_pending');
           closeMediaGallery();
           jumpToMessage(msg, 'default');
         });
@@ -76,20 +97,19 @@ function renderGalleryItem(msg) {
       cell.classList.add('is-loading-thumb');
       const img = document.createElement('img');
       img.src = EMPTY_GALLERY_PIX;
-      img.alt = (mt === 'sticker' ? 'Sticker' : 'Photo');
+      img.alt = (mt === 'sticker' ? t('media.sticker') : t('media.photo'));
       img.className = 'gallery-thumb';
-      const idx = lightboxItems.length;
-      lightboxItems.push(msg);
-      img.addEventListener('click', () => { lightboxContext = 'gallery'; lightboxIndex = idx; openLightboxAt(idx, 0); });
+      img.addEventListener('click', () => openGalleryLightboxForCell(cell));
       img.addEventListener('load', () => {
         if (img.src && !img.src.startsWith('data:image/svg')) {
           cell.classList.remove('is-loading-thumb');
         }
       });
       img.addEventListener('error', () => {
+        if (img.src && img.src.startsWith('data:image/svg')) return;
         cell.classList.remove('is-loading-thumb');
         buildMissingGalleryCard(cell, msg);
-      }, { once: true });
+      });
       cell.appendChild(img);
     } else if (mt === 'video' || mt === 'gif') {
       cell.dataset.src = src;
@@ -103,11 +123,9 @@ function renderGalleryItem(msg) {
       cell.dataset.hydrated = 'false';
       const img = document.createElement('img');
       img.src = EMPTY_GALLERY_PIX;
-      img.alt = (mt === 'gif' ? 'GIF' : 'Video');
+      img.alt = (mt === 'gif' ? t('media.gif') : t('media.video'));
       img.className = 'gallery-thumb gallery-video-thumb';
-      const idx = lightboxItems.length;
-      lightboxItems.push(msg);
-      img.addEventListener('click', () => { lightboxContext = 'gallery'; lightboxIndex = idx; openLightboxAt(idx, 0); });
+      img.addEventListener('click', () => openGalleryLightboxForCell(cell));
       img.addEventListener('error', () => {
         if (cell.dataset.thumbSrc) {
           delete cell.dataset.thumbSrc;
@@ -139,10 +157,10 @@ function renderGalleryItem(msg) {
       const badge = document.createElement('div');
       badge.className = 'gallery-audio-badge ' + (isVn ? 'voice' : 'music');
       if (isVn) {
-        badge.title = 'Voice message';
+        badge.title = t('media.voice_message');
         badge.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
       } else {
-        badge.title = 'Audio file';
+        badge.title = t('media.audio_file');
         badge.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
       }
       hdr.appendChild(badge);
@@ -225,6 +243,7 @@ function renderGalleryItem(msg) {
       cell.addEventListener('click', () => {
         toggleGalleryAudioPlayback(cell, src);
       });
+      return cell;
     } else if (mt === 'link') {
       const urlMatch = (msg.text_body || '').match(/https?:\/\/[^\s<>"]+/i);
       const rawUrl = msg.link_url || (urlMatch ? urlMatch[0] : '') || msg.text_body || '';

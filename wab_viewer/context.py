@@ -155,6 +155,8 @@ class QuerySet:
     ios_is_document_undownloaded: str
     android_media_id_select: str | None = None
     ios_media_id_select: str | None = None
+    android_emd_join: str = ""
+    android_archive_copies_join: str = ""
 
 
 _ALLOWED_MEDIA_CONTAINERS = ("Contacts", "Groups")

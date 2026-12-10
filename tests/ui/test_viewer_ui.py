@@ -1646,12 +1646,15 @@ def test_media_gallery_viewport_hydration_and_unloading(
             let videoImg = null;
             for (let i = 0; i < 40; i++) {
                 await new Promise(r => setTimeout(r, 100));
-                videoImg = document.querySelector('#media-gallery-grid .gallery-item[data-type="video"] img');
-                if (videoImg && videoImg.src.startsWith('data:image/jpeg')) {
+                const imgs = [...document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="video"] img')];
+                videoImg = imgs.find(
+                    img => img.src.startsWith('data:image/jpeg') || (img.src.includes('/api/thumbnail/') && img.complete && img.naturalWidth > 0)
+                ) || imgs[0] || null;
+                if (videoImg && (videoImg.src.startsWith('data:image/jpeg') || (videoImg.src.includes('/api/thumbnail/') && videoImg.complete && videoImg.naturalWidth > 0))) {
                     break;
                 }
             }
-            if (!videoImg || !videoImg.src.startsWith('data:image/jpeg')) {
+            if (!videoImg || (!videoImg.src.startsWith('data:image/jpeg') && !(videoImg.src.includes('/api/thumbnail/') && videoImg.complete && videoImg.naturalWidth > 0))) {
                 return { success: false, src: videoImg?.src || 'none' };
             }
 
@@ -5755,3 +5758,185 @@ def test_search_punctuation_does_not_fail(browser, ui_server_url) -> None:
             assert resp.status == 200
             data = _json.loads(resp.read().decode("utf-8"))
             assert "results" in data
+
+
+@pytest.mark.ui
+def test_media_gallery_archive_toggle_all_then_return_to_grid(browser: CDPSession) -> None:
+    """Switch to Archive view, click Total, then switch back to Grid view and verify items render."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+            }
+            document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.getElementById('media-archive-view')?.classList.contains('active')) break;
+            }
+            let totalPill = null;
+            for (let i = 0; i < 40; i++) {
+                totalPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]');
+                if (totalPill) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            if (!totalPill) return { error: 'no total pill' };
+            totalPill.click();
+            for (let i = 0; i < 50; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-archive-tree .archive-year').length > 0) break;
+            }
+            document.querySelector('.media-view-btn[data-view="grid"]')?.click();
+            for (let i = 0; i < 60; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-gallery-grid .gallery-item:not(.type-hidden)').length > 0) break;
+            }
+            const gridCount = document.querySelectorAll('#media-gallery-grid .gallery-item:not(.type-hidden)').length;
+            document.getElementById('media-gallery-close')?.click();
+            return { ok: true, gridCount };
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["gridCount"] > 0
+
+
+@pytest.mark.ui
+def test_media_gallery_lightbox_order_and_archive_isolation(browser: CDPSession) -> None:
+    """Lightbox opened from Archive Received isolates Received items in DOM order; filtered Grid disables Next when exhausted."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-gallery-grid .gallery-item').length > 0) break;
+            }
+            // Test filtered Grid lightbox Next button disables at end when exhausted
+            const imgPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="image"]');
+            if (imgPill) imgPill.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="image"]:not(.type-hidden):not(.is-missing)').length > 0) break;
+            }
+            const gridImgs = [...document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="image"]:not(.type-hidden):not(.is-missing) img')];
+            let lastNextDisabled = null;
+            if (gridImgs.length > 0) {
+                gridImgs[gridImgs.length - 1].click();
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('img-lightbox')) break;
+                }
+                const nextBtn = document.querySelector('#img-lightbox .lb-arrow.next');
+                if (nextBtn) lastNextDisabled = nextBtn.disabled;
+                document.querySelector('#img-lightbox .lb-close')?.click();
+            }
+
+            // Switch to Archive Received tab and open lightbox
+            document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-archive-tree .archive-year .gallery-item').length > 0) break;
+            }
+            const recTab = document.querySelector('.archive-tab[data-dir="Received"]');
+            if (recTab) recTab.click();
+            await new Promise(r => setTimeout(r, 200));
+            const archThumb = document.querySelector('#media-archive-tree .gallery-item:not(.is-missing):not(.type-hidden) img.gallery-thumb');
+            let archLbCount = 0;
+            let archUniqueIds = 0;
+            let allReceived = true;
+            if (archThumb) {
+                archThumb.click();
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('img-lightbox')) break;
+                }
+                archLbCount = lightboxItems.length;
+                archUniqueIds = new Set(lightboxItems.map(m => m.msg_id)).size;
+                allReceived = lightboxItems.every(m => !m.archive_path || m.archive_path.includes('/Received/') || m.archive_path.includes('\\\\Received\\\\'));
+                document.querySelector('#img-lightbox .lb-close')?.click();
+            }
+            document.getElementById('media-gallery-close')?.click();
+            return { ok: true, hasGridImgs: gridImgs.length > 0, lastNextDisabled, hasArchThumb: !!archThumb, archLbCount, archUniqueIds, allReceived };
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    if res["hasGridImgs"]:
+        assert res["lastNextDisabled"] is True
+    if res["hasArchThumb"]:
+        assert res["archLbCount"] == res["archUniqueIds"]
+        assert res["allReceived"] is True
+
+
+@pytest.mark.ui
+def test_media_gallery_audio_card_single_goto_button(browser: CDPSession) -> None:
+    """Audio and voice cards in the gallery must each have exactly one .gallery-goto button."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+            }
+            const totalPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]');
+            if (totalPill) totalPill.click();
+            await new Promise(r => setTimeout(r, 300));
+            const audioCards = [...document.querySelectorAll('#media-gallery-grid .gallery-audio-item')];
+            const gotoCounts = audioCards.map(c => c.querySelectorAll('.gallery-goto').length);
+            document.getElementById('media-gallery-close')?.click();
+            return { ok: true, audioCount: audioCards.length, gotoCounts };
+        })()
+        """,
+        15.0,
+    )
+    assert res.get("ok") is True, res
+    assert all(c == 1 for c in res["gotoCounts"]), res["gotoCounts"]
+
+
+@pytest.mark.ui
+def test_media_gallery_filter_switch_aborts_inflight_load(browser: CDPSession) -> None:
+    """Switching filters rapidly while a gallery fetch is in flight aborts the old fetch without stalling."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.querySelectorAll('#media-gallery-stats .gallery-stat').length > 0) break;
+            }
+            const videoPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="video"]');
+            const imagePill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="image"]');
+            if (videoPill) videoPill.click();
+            if (imagePill) imagePill.click();
+            for (let i = 0; i < 60; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                const loading = document.querySelector('#media-gallery-grid .gallery-filter-loading, #media-gallery-grid .gallery-scroll-loading');
+                const items = document.querySelectorAll('#media-gallery-grid .gallery-item:not(.type-hidden)');
+                if (!loading && items.length > 0) break;
+            }
+            const stalled = Boolean(document.querySelector('#media-gallery-grid .gallery-filter-loading, #media-gallery-grid .gallery-scroll-loading'));
+            const visibleCount = document.querySelectorAll('#media-gallery-grid .gallery-item:not(.type-hidden)').length;
+            const imgCount = document.querySelectorAll('#media-gallery-grid .gallery-item[data-type="image"]:not(.type-hidden)').length;
+            document.getElementById('media-gallery-close')?.click();
+            return { ok: true, stalled, visibleCount, imgCount };
+        })()
+        """,
+        15.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["stalled"] is False
+    assert res["visibleCount"] > 0
