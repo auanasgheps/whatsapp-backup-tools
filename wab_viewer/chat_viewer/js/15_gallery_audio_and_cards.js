@@ -23,9 +23,7 @@ function closeMediaGallery() {
       galleryCurrentAbortController.abort();
       galleryCurrentAbortController = null;
     }
-    lastGalleryScrollTop = 0;
-    galleryScrollDirection = 'down';
-    galleryPendingScrollCheck = false;
+    resetGalleryScrollState(null);
     _setStatPillsLoading(false);
     teardownMediaObservers();
     clearVideoProbeQueue();

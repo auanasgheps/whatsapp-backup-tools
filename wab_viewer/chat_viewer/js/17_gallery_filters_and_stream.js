@@ -114,6 +114,7 @@
     document.getElementById('media-gallery-title').textContent =
       currentChat.display_name ? t('gallery.title_chat', { name: currentChat.display_name }) : t('gallery.title');
 
+    resetGalleryScrollState(grid);
     grid.innerHTML = `<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
     document.getElementById('media-gallery').classList.add('open');
 
@@ -576,6 +577,7 @@
           const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
           if (Math.abs(delta) > 1) {
             grid.scrollTop += delta;
+            lastGalleryScrollTop = grid.scrollTop;
           }
         }
         _syncStatPills();
@@ -625,7 +627,7 @@
         }
 
         if (grid) {
-          grid.scrollTop = 0;
+          resetGalleryScrollState(grid);
           grid.querySelectorAll('.gallery-filter-loading, .gallery-scroll-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
           const loader = document.createElement('div');
           loader.className = 'gallery-filter-loading';
@@ -701,11 +703,12 @@
     }
     _applyTypeFilter();
     if (isSingleTypeSwitch && grid) {
-      grid.scrollTop = 0;
+      resetGalleryScrollState(grid);
     } else if (grid && anchorEl && anchorEl.isConnected && !anchorEl.classList.contains('type-hidden')) {
       const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
       if (Math.abs(delta) > 1) {
         grid.scrollTop += delta;
+        lastGalleryScrollTop = grid.scrollTop;
       }
     }
     _syncStatPills();

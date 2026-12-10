@@ -52,6 +52,15 @@
   let galleryPendingScrollCheck = false;
   let galleryLinkObserver = null;
 
+  function resetGalleryScrollState(grid) {
+    if (grid) {
+      grid.scrollTop = 0;
+    }
+    lastGalleryScrollTop = 0;
+    galleryScrollDirection = 'down';
+    galleryPendingScrollCheck = false;
+  }
+
   function teardownMediaObservers() {
     if (galleryMediaObserver) {
       galleryMediaObserver.disconnect();
