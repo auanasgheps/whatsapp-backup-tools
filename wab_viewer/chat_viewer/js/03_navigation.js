@@ -86,6 +86,11 @@
     };
     return map[type] || ('📎 ' + t('gallery.title'));
   }
+  function _resolvePreviewMentions(chat) {
+    const raw = (chat && chat.last_msg_preview) || '';
+    if (!raw || typeof resolveMentionsPlainText !== 'function') return raw;
+    return resolveMentionsPlainText(raw, chat.last_msg_mentions, chat.type === 'group');
+  }
   function chatPreview(chat) {
     const prefix = chat.last_msg_from_me ? (t('common.you') + ': ') : '';
     if (chat.last_msg_type === 'service') {
@@ -101,7 +106,7 @@
       return '<span class="deleted-preview">🚫 ' + esc(delText) + '</span>';
     }
     if (chat.last_msg_type === 'poll') {
-      return prefix + '📊 ' + esc(chat.last_msg_preview || t('msg.poll'));
+      return prefix + '📊 ' + esc(_resolvePreviewMentions(chat) || t('msg.poll'));
     }
     if (chat.is_view_once) {
       const voLabel = chat.last_msg_type === 'video' ? t('media.video') : (chat.last_msg_type === 'audio' ? t('media.voice_message') : t('media.photo'));
@@ -110,7 +115,7 @@
     if (chat.last_msg_type !== 'text') {
       return prefix + esc(getMediaLabel(chat.last_msg_type));
     }
-    const text = chat.last_msg_preview || '';
+    const text = _resolvePreviewMentions(chat);
     return (prefix + esc(text.slice(0, 60))) || '…';
   }
 
@@ -255,7 +260,7 @@
 
     const q = (searchQuery || '').trim().toLowerCase();
     const matches = q
-      ? archivedChats.filter(c => (c.display_name || '').toLowerCase().includes(q) || (c.last_msg_preview || '').toLowerCase().includes(q) || String(c.id || '').toLowerCase().includes(q))
+      ? archivedChats.filter(c => (c.display_name || '').toLowerCase().includes(q) || _resolvePreviewMentions(c).toLowerCase().includes(q) || String(c.id || '').toLowerCase().includes(q))
       : archivedChats;
 
     if (matches.length === 0) {

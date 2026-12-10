@@ -121,6 +121,21 @@ def test_chat_list_and_chat_opening(browser: CDPSession, screenshot_dir: Path) -
     assert isinstance(chats_count, int)
     assert chats_count >= 5
 
+    # Verify sidebar chat preview resolves @mentions instead of showing raw numeric tokens
+    alpine_preview = browser.evaluate(
+        """
+        (() => {
+            const item = [...document.querySelectorAll('.chat-item')].find(
+                el => el.querySelector('.chat-name')?.textContent.includes('Alpine Hikers')
+            );
+            return item ? (item.querySelector('.chat-meta')?.textContent || '') : '';
+        })()
+        """,
+        5.0,
+    )
+    assert isinstance(alpine_preview, str) and "@Maya Lin" in alpine_preview
+    assert "@15550143" not in alpine_preview
+
     # 2. Open group chat
     chat_name = open_group_chat_in_browser(browser, 15.0)
     assert len(chat_name) > 0

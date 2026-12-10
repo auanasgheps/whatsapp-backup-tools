@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from ...hydration import _hydrate_android_service_participants
+from ...hydration import _hydrate_android_service_participants, _hydrate_mentions
 from ...preserved import _merge_preserved_chats
 from ...protobuf import _extract_ios_group_description, _parse_ios_chat_session_meta
 from ...system_events import ALLOWED_GROUP_SYSTEM_ACTIONS
@@ -445,6 +445,8 @@ def _query_ios_chats(conn: sqlite3.Connection, ctx: Any) -> list[sqlite3.Row]:
         else "ic.business_name"
     )
 
+    ios_raw_metadata = "mi.ZMETADATA" if ctx.caps.has_ios_metadata else "NULL"
+
     return conn.execute(f"""
         SELECT
             CAST(cs.Z_PK AS TEXT)                               AS id,
@@ -482,7 +484,9 @@ def _query_ios_chats(conn: sqlite3.Connection, ctx: Any) -> list[sqlite3.Row]:
             COALESCE(m.ZISFROMME, 0)                           AS last_msg_from_me,
             mi.ZMEDIALOCALPATH                                  AS last_msg_media_path,
             CASE WHEN m.ZFROMJID NOT LIKE '%@g.us' THEN m.ZFROMJID END AS last_msg_sender_jid,
-            gm.ZMEMBERJID                                       AS last_msg_member_jid
+            gm.ZMEMBERJID                                       AS last_msg_member_jid,
+            m.Z_PK                                              AS last_msg_id,
+            {ios_raw_metadata}                                  AS _raw_metadata
             {extra_gi_select}
         FROM ZWACHATSESSION cs
         {gi_join}
@@ -745,6 +749,36 @@ def _fetch_android_chat_extras(
     )
 
 
+def _hydrate_chat_preview_mentions(
+    chats: list[dict[str, Any]],
+    source_type: str | None,
+    conn: sqlite3.Connection | None,
+    pres: sqlite3.Connection | None,
+) -> None:
+    """Resolve @mention tokens on each chat's last_msg_preview into last_msg_mentions."""
+    mention_proxies: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for chat in chats:
+        last_msg_id = chat.pop("_last_msg_id_for_mentions", None)
+        raw_meta = chat.pop("_last_msg_raw_metadata", None)
+        preview = chat.get("last_msg_preview") or ""
+        if not preview or chat.get("last_msg_type") not in ("text", "poll", "link"):
+            chat.setdefault("last_msg_mentions", None)
+            continue
+        proxy: dict[str, Any] = {
+            "msg_id": last_msg_id,
+            "_raw_metadata": raw_meta,
+            "text_body": preview,
+            "mentions": chat.get("last_msg_mentions"),
+            "is_preserved": bool(chat.get("is_preserved_only")),
+        }
+        mention_proxies.append((chat, proxy))
+
+    if mention_proxies:
+        _hydrate_mentions([proxy for _, proxy in mention_proxies], source_type, conn, pres)
+        for chat, proxy in mention_proxies:
+            chat["last_msg_mentions"] = proxy.get("mentions") or None
+
+
 def list_chats(ctx: Any) -> list[dict[str, Any]]:
     """Query, hydrate, merge preserved chats, and enrich the chat list for `/api/chats`."""
     conn = ctx.get_wa()
@@ -753,6 +787,7 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
         pres = ctx.get_preserved()
         if pres is not None:
             result = _merge_preserved_chats(result, pres, ctx.get_archive())
+            _hydrate_chat_preview_mentions(result, ctx.source_type, None, pres)
             for c in result:
                 c["has_preservation"] = True
         return enrich_chats_with_communities(result, None, ctx)
@@ -830,6 +865,8 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
             else:
                 d["description"] = None
 
+        d["_last_msg_id_for_mentions"] = d.get("last_msg_id")
+        d["_last_msg_raw_metadata"] = d.pop("_raw_metadata", None)
         apply_last_message_preview(
             d,
             ctx,
@@ -866,4 +903,5 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
         )
     for c in result:
         c["has_preservation"] = has_preservation
+    _hydrate_chat_preview_mentions(result, ctx.source_type, conn, pres)
     return enrich_chats_with_communities(result, conn, ctx)
