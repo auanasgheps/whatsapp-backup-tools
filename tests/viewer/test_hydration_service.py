@@ -1262,3 +1262,108 @@ class TestVcardViewer:
             # Chat 2: Contact card must be categorized as 'vcard' and have contact name
             assert chats_by_id["2"]["last_msg_type"] == "vcard"
             assert chats_by_id["2"]["last_msg_preview"] == "Charlie Doctor"
+
+
+def test_api_chats_hydrates_last_msg_mentions_android_ios_and_preserved(tmp_path) -> None:
+    """/api/chats populates last_msg_mentions for Android, iOS, and preserved-only chats."""
+    import json
+
+    from tests.conftest import make_android_db, make_ios_db
+    from wab_archiver.preservation import PRESERVED_SCHEMA
+
+    # 1. Android: group last message mentions an @lid mapped via jid_map + archive.contacts
+    and_root = tmp_path / "android_out"
+    (and_root / "Whatsapp Databases").mkdir(parents=True)
+    wa_conn = make_android_db(and_root / "Whatsapp Databases" / "msgstore.db")
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    wa_conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS jid_map (
+            lid_row_id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS message_mentions (
+            _id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message_row_id INTEGER NOT NULL,
+            jid_row_id INTEGER NOT NULL
+        );
+        INSERT INTO jid (_id, user, server, raw_string) VALUES
+            (1, '5550001001', 's.whatsapp.net', '5550001001@s.whatsapp.net'),
+            (2, '18881234567890', 'lid', '18881234567890@lid'),
+            (3, '120363000777', 'g.us', '120363000777@g.us');
+        INSERT INTO jid_map (lid_row_id, jid_row_id) VALUES (2, 1);
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden) VALUES
+            (10, 3, 'Trail Crew', 1700000100000, 0);
+        INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) VALUES
+            (100, 10, 0, 1, 1700000100000, 'Ping @18881234567890 at the trailhead', 0, 'AND_M1');
+        INSERT INTO message_mentions (message_row_id, jid_row_id) VALUES (100, 2);
+        """
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_and = make_archive_db(and_root / ".wa_media_archiver.db")
+    arch_and.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('5550001001', 'Alice Smith (5550001001)', 'Alice Smith')"
+    )
+    arch_and.commit()
+    arch_and.close()
+
+    pres_and = sqlite3.connect(str(and_root / "Whatsapp Databases" / "preserved_messages.db"))
+    pres_and.executescript(PRESERVED_SCHEMA)
+    pres_and.execute(
+        "INSERT INTO preserved_chats (chat_id, chat_type, chat_jid, subject, newest_ts, msg_count) "
+        "VALUES ('999999', 'group', '999999@g.us', 'Old Deleted Group', 1699000000000, 1)"
+    )
+    pres_and.execute(
+        "INSERT INTO preserved_messages (chat_id, chat_jid, chat_type, stanza_id, msg_id, timestamp_ms, sender, from_me, text_body, media_type, preserved_at, preservation_reason, source_platform, mentions) "
+        "VALUES ('999999', '999999@g.us', 'group', 'P_1', 1, 1699000000000, 'Alice Smith', 0, 'Hey @18881234567890 check this', 'text', '2026-12-10T00:00:00Z', 'deleted', 'android', ?)",
+        (json.dumps({"18881234567890": {"name": "Alice Smith", "is_self": False}}),),
+    )
+    pres_and.commit()
+    pres_and.close()
+
+    app_and = viewer.create_app(and_root, rescan=True)
+    app_and.config["TESTING"] = True
+    with app_and.test_client() as client:
+        chats = {c["display_name"]: c for c in client.get("/api/chats").get_json()}
+        assert chats["Trail Crew"]["last_msg_mentions"]["18881234567890"]["name"] == "Alice Smith"
+        assert (
+            chats["Old Deleted Group"]["last_msg_mentions"]["18881234567890"]["name"]
+            == "Alice Smith"
+        )
+
+    # 2. iOS: group last message mentions an @lid in ZWAMEDIAITEM.ZMETADATA
+    ios_root = tmp_path / "ios_out"
+    (ios_root / "Whatsapp Databases").mkdir(parents=True)
+    ios_conn = make_ios_db(ios_root / "Whatsapp Databases" / "ChatStorage.sqlite")
+    meta_bytes = b"\x42" + bytes([len("18889990001112@lid")]) + b"18889990001112@lid"
+    ios_conn.execute(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZGROUPINFO, ZLASTMESSAGEDATE, ZHIDDEN) "
+        "VALUES (1, '120363000888@g.us', 'iOS Hikers', 1, 700000000, 0)"
+    )
+    ios_conn.execute("INSERT INTO ZWAMEDIAITEM (Z_PK, ZMETADATA) VALUES (50, ?)", (meta_bytes,))
+    ios_conn.execute(
+        "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE, ZMEDIAITEM, ZSTANZAID) "
+        "VALUES (200, 1, 0, 700000000, 'Calling @18889990001112 now', 0, 50, 'IOS_M1')"
+    )
+    ios_conn.commit()
+    ios_conn.close()
+
+    arch_ios = make_archive_db(ios_root / ".wa_media_archiver.db")
+    arch_ios.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('18889990001112', 'Bob Vance (18889990001112)', 'Bob Vance')"
+    )
+    arch_ios.commit()
+    arch_ios.close()
+
+    app_ios = viewer.create_app(ios_root, rescan=True)
+    app_ios.config["TESTING"] = True
+    with app_ios.test_client() as client:
+        chats = {c["display_name"]: c for c in client.get("/api/chats").get_json()}
+        assert chats["iOS Hikers"]["last_msg_mentions"]["18889990001112"]["name"] == "Bob Vance"

@@ -501,6 +501,19 @@ def _merge_preserved_chats(
         select_cols.append("is_archived")
 
     try:
+        pm_cols = {
+            c[1] for c in pres_conn.execute("PRAGMA table_info(preserved_messages)").fetchall()
+        }
+    except sqlite3.OperationalError:
+        pm_cols = set()
+    pm_select_cols = ["text_body", "media_type", "from_me", "media_name"]
+    if "is_view_once" in pm_cols:
+        pm_select_cols.append("is_view_once")
+    if "mentions" in pm_cols:
+        pm_select_cols.append("mentions")
+    pm_select_sql = ", ".join(pm_select_cols)
+
+    try:
         pres_chats = pres_conn.execute(
             f"SELECT {', '.join(select_cols)} FROM preserved_chats"
         ).fetchall()
@@ -555,37 +568,34 @@ def _merge_preserved_chats(
             else:
                 display_name = f"+{cid}"
 
-        try:
-            last_msg = pres_conn.execute(
-                """
-                SELECT text_body, media_type, from_me, media_name, is_view_once
-                FROM preserved_messages
-                WHERE chat_id = ? AND chat_type = ?
-                ORDER BY timestamp_ms DESC LIMIT 1
-                """,
-                (cid, ctype),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            last_msg = pres_conn.execute(
-                """
-                SELECT text_body, media_type, from_me, media_name
-                FROM preserved_messages
-                WHERE chat_id = ? AND chat_type = ?
-                ORDER BY timestamp_ms DESC LIMIT 1
-                """,
-                (cid, ctype),
-            ).fetchone()
+        last_msg = pres_conn.execute(
+            f"""
+            SELECT {pm_select_sql}
+            FROM preserved_messages
+            WHERE chat_id = ? AND chat_type = ?
+            ORDER BY timestamp_ms DESC LIMIT 1
+            """,
+            (cid, ctype),
+        ).fetchone()
 
         last_preview = ""
         last_type = "text"
         last_from_me = 0
         is_vo = 0
+        last_mentions = None
         if last_msg:
             last_preview = last_msg["text_body"] or last_msg["media_name"] or ""
             last_type = last_msg["media_type"] or "text"
             last_from_me = int(last_msg["from_me"])
             if "is_view_once" in last_msg.keys() and last_msg["is_view_once"]:
                 is_vo = int(last_msg["is_view_once"])
+            if "mentions" in last_msg.keys() and last_msg["mentions"]:
+                try:
+                    parsed_mentions = json.loads(last_msg["mentions"])
+                    if isinstance(parsed_mentions, dict):
+                        last_mentions = parsed_mentions
+                except (TypeError, ValueError):
+                    last_mentions = None
 
         result.append(
             {
@@ -598,6 +608,7 @@ def _merge_preserved_chats(
                 "last_msg_preview": last_preview,
                 "last_msg_type": last_type,
                 "last_msg_from_me": last_from_me,
+                "last_msg_mentions": last_mentions,
                 "is_view_once": is_vo,
                 "is_preserved_only": True,
                 "is_archived": (int(pc["is_archived"] or 0) if "is_archived" in pc.keys() else 0),
