@@ -7,10 +7,10 @@ Browse and search your archived WhatsApp chats offline through a local web UI re
 **WhatsApp Backup Viewer screenshots**
 
 <p float="left">
-  <img src="../images/viewer_dark_1_shots_so.jpg" width="100%" alt="WhatsApp Backup Viewer Hero" />
+  <img src="../images/viewer_dark.png" width="100%" alt="WhatsApp Backup Viewer Hero" />
 </p>
 <p float="left">
-  <img src="../images/viewer_dark.png" width="49%" alt="WhatsApp Backup Viewer Dark Mode" />
+  <img src="../images/calls-view.png" width="49%" alt="WhatsApp Backup Viewer Dark Mode" />
   <img src="../images/viewer_clean.png" width="49%" alt="WhatsApp Backup Viewer Light Mode" /> 
 </p>
 
