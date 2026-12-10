@@ -258,7 +258,11 @@
       "vcard_other": "Kontakte",
       "missing": "({count} fehlt)"
     },
-    "loading_older_type": "Ältere {type} werden geladen…"
+    "loading_older_type": "Ältere {type} werden geladen…",
+    "no_type": "Keine {type} in diesem Chat.",
+    "or_joiner": " oder ",
+    "loading_media": "Medien werden geladen…",
+    "checking_media": "Medien werden geprüft…"
   },
   "search": {
     "searching": "Suche läuft…",

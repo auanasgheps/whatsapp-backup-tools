@@ -30,6 +30,13 @@
     vcard: 'contacts',
     total: 'media',
   };
+
+  function _galleryTypePlural(type) {
+    const key = `gallery.pills.${type}_other`;
+    const translated = t(key);
+    if (translated !== key) return translated;
+    return MEDIA_TYPE_PLURALS[type] || t('gallery.pills.total_other');
+  }
   let galleryAllLoaded = false;
   let galleryLoadingMore = false;
   let linksAllLoaded = false;
@@ -182,7 +189,7 @@
       if (!scrollLoader) {
         scrollLoader = document.createElement('div');
         scrollLoader.className = 'gallery-scroll-loading';
-        scrollLoader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading older links…</span>';
+        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_links'))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(scrollLoader, sentinel);
       }
