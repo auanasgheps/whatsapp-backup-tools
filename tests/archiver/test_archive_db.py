@@ -373,6 +373,65 @@ class TestSyncFolderNames:
         assert paths == {"Contacts/Papà (00111)/2024/Received/photo.jpg"}
         conn.close()
 
+    def test_reconciles_stale_archive_copies_when_index_already_updated(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Agata ♥️ (00393454408875)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_ptt.opus",
+            b"m1",
+            "Contacts/Agata ÔÖÑ´©Å (00393454408875)/2026/Received/PTT-20260331-WA0010.opus",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        # Index already holds the clean folder name, so old_folder == new_folder
+        folder_index = {"393454408875": ("Agata ♥️ (00393454408875)", "Agata ♥️")}
+        result = arc.sync_folder_names(
+            {"393454408875": "Agata ♥️"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["393454408875"] == ("Agata ♥️ (00393454408875)", "Agata ♥️")
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/Agata ♥️ (00393454408875)/2026/Received/PTT-20260331-WA0010.opus"}
+        conn.close()
+
+    def test_does_not_rewrite_archive_copies_if_old_folder_still_exists(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "OldName (00111)").mkdir()
+        (contacts_root / "NewName (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig.jpg",
+            b"m1",
+            "Contacts/OldName (00111)/2024/Received/orig.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("NewName (00111)", "NewName")}
+        arc.sync_folder_names(
+            {"111": "NewName"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/OldName (00111)/2024/Received/orig.jpg"}
+        conn.close()
+
 
 class TestSyncGroupNames:
     def test_unchanged_subject_leaves_folder_intact(self, tmp_path, logger):
@@ -409,6 +468,35 @@ class TestSyncGroupNames:
         # New groups are not yet in group_index; sync_group_names skips them
         result = arc.sync_group_names({"99": "Brand New Group"}, str(tmp_path), {}, logger)
         assert "99" not in result
+
+    def test_reconciles_archive_copies_when_group_already_renamed_on_disk(self, tmp_path, logger):
+        groups_root = tmp_path / "Groups"
+        groups_root.mkdir()
+        (groups_root / "NewGroup").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_grp.jpg",
+            b"m1",
+            "Groups/OldGroup/2024/Received/orig_grp.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        group_index = {"42": {"folder": "OldGroup", "subject": "OldGroup"}}
+        result = arc.sync_group_names(
+            {"42": "NewGroup"}, str(tmp_path), group_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["42"]["folder"] == "NewGroup"
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Groups/NewGroup/2024/Received/orig_grp.jpg"}
+        conn.close()
 
 
 class TestResolveGroupFolder:

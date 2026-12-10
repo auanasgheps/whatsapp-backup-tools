@@ -9,6 +9,9 @@ from shared.db import (
     escape_like as _escape_like,
 )
 from shared.db import (
+    format_phone as _format_phone,
+)
+from shared.db import (
     sanitize_filename as _sanitize_filename,
 )
 
@@ -367,6 +370,8 @@ def sync_group_names(
             logger.debug(
                 f"Group folder name changed but no folder on disk yet: {old_folder} -> {new_folder}"
             )
+            if not dry_run and conn is not None and os.path.exists(new_path):
+                _rename_archive_copy_prefix(conn, f"Groups/{old_folder}/", f"Groups/{new_folder}/")
 
         updated[key] = {"folder": new_folder, "subject": current_subject}
 
@@ -405,6 +410,43 @@ def _rename_archive_copy_prefix(conn: sqlite3.Connection, old_prefix: str, new_p
         "WHERE archive_path LIKE ? ESCAPE '\\'",
         (new_prefix, prefix_offset, like_pattern),
     )
+
+
+def _reconcile_stale_contact_archive_copies(
+    conn: sqlite3.Connection,
+    contacts_root: str,
+    updated_index: dict,
+    logger: logging.Logger,
+) -> None:
+    """Rewrite stale Contacts/<old_folder>/ prefixes in archive_copies when missing on disk."""
+    suffix_to_folder: dict[str, str] = {}
+    for canonical, (folder, _display_name) in updated_index.items():
+        formatted = _format_phone(canonical)
+        if formatted:
+            suffix_to_folder[f" ({formatted})"] = folder
+
+    if not suffix_to_folder:
+        return
+
+    rows = conn.execute(
+        "SELECT DISTINCT SUBSTR(archive_path, 10, INSTR(SUBSTR(archive_path, 10), '/') - 1) "
+        "FROM archive_copies "
+        "WHERE archive_path LIKE 'Contacts/%/%' "
+        "  AND INSTR(SUBSTR(archive_path, 10), '/') > 1"
+    ).fetchall()
+
+    for (ac_folder,) in rows:
+        if not ac_folder or os.path.exists(os.path.join(contacts_root, ac_folder)):
+            continue
+        idx = ac_folder.rfind(" (")
+        if idx == -1:
+            continue
+        new_folder = suffix_to_folder.get(ac_folder[idx:])
+        if not new_folder or new_folder == ac_folder:
+            continue
+        if os.path.isdir(os.path.join(contacts_root, new_folder)):
+            _rename_archive_copy_prefix(conn, f"Contacts/{ac_folder}/", f"Contacts/{new_folder}/")
+            logger.info(f"RECONCILED stale archive_copies prefix: {ac_folder} -> {new_folder}")
 
 
 def sync_folder_names(
@@ -464,6 +506,9 @@ def sync_folder_names(
                 )
 
         updated_index[canonical] = (new_folder, display_name)
+
+    if not dry_run and conn is not None:
+        _reconcile_stale_contact_archive_copies(conn, contacts_root, updated_index, logger)
 
     return updated_index
 
