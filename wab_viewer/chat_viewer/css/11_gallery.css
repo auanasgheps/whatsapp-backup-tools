@@ -53,13 +53,40 @@
     }
     #media-archive-tree { overflow-y: auto; padding: 8px; flex: 1; }
     .archive-year { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
-    .archive-year-header {
+    .archive-year-header,
+    .archive-year-header[role="button"] {
       display: flex; align-items: center; padding: 8px 12px;
-      background: var(--surface); cursor: pointer; user-select: none;
+      background: var(--surface); background-color: var(--surface);
+      color: var(--text); border: none; border-radius: 0; box-shadow: none;
+      text-align: left; cursor: pointer; user-select: none;
       font-weight: 600; font-size: 13px; gap: 6px;
       transition: background 0.15s;
     }
-    .archive-year-header:hover { background: var(--surface2); }
+    .archive-year-header:hover,
+    .archive-year-header[role="button"]:hover {
+      background: var(--surface2);
+      background-color: var(--surface2);
+      border-color: transparent;
+    }
+    .archive-year-header:focus,
+    .archive-year-header[role="button"]:focus,
+    .archive-year-header:active,
+    .archive-year-header[role="button"]:active {
+      background-color: var(--surface);
+      color: var(--text);
+      border-color: transparent;
+      box-shadow: none;
+    }
+    .archive-year-header:focus:hover,
+    .archive-year-header[role="button"]:focus:hover {
+      background-color: var(--surface2);
+    }
+    .archive-year-header:focus-visible,
+    .archive-year-header[role="button"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+      box-shadow: none;
+    }
     .archive-year-chevron { font-size: 10px; transition: transform 0.15s; }
     .archive-year.open .archive-year-chevron { transform: rotate(90deg); }
     .archive-year-grid {
