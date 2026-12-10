@@ -15,7 +15,7 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 
 #### **Release highlights:**
 
-> 🧹 **WhatsApp Sweeper (`wab-sweeper`) — Reclaim Android Storage Safely**:
+> 🧹 **WhatsApp Sweeper (`wab-sweeper`) — Reclaim Android Storage**:
 > Free up gigabytes on your Android phone by removing media files that are already safely verified in your archive, with checksum verification, dry-run mode by default, cross-chat and starred-message protection, one-command undo, and precision restoration back to your phone whenever you need them.
 
 > 🔐 **iOS End-to-End Encrypted iCloud Backups**:
@@ -24,20 +24,41 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 > 📊 **Global & Per-Chat Statistics Dashboards**:
 > Dive into your messaging history with rich analytics across your entire archive or individual conversations. Featuring 7×24 activity heatmaps, conversation streaks, top active group members, largest groups, call summaries, and storage savings from duplicate media linking.
 
+<p align="left">
+<img src="docs/images/release-notes/image1.png" alt="Archive Statistics" width="49%" />
+<img src="docs/images/release-notes/image2.png" alt="Chat Statistics" width="49%" />
+</p>
+
 > 📇 **Contact Management & Address Book Import**:
 > Manage saved and unsaved contacts directly in the Viewer, jump straight into 1-to-1 conversations, rename contacts or group multiple numbers together (with automatic media folder renaming), and import `.vcf` (vCard) or `.csv` address books while keeping your edits locked across future backups.
+
+<img src="docs/images/release-notes/image3.png" alt="Contacts Management" width="49%" />
+
 
 > 🏘️ **Communities & Group Hierarchies**:
 > Browse WhatsApp Communities in a dedicated filter tab with an expandable tree view showing Announcement groups, joined sub-groups, and unjoined sub-groups, plus quick links between sibling groups in Chat Info.
 
+<img src="docs/images/release-notes/image4.png" alt="Communities" width="49%" />
+
 > 🌍 **_Guten Morgen, Bonjour, Buonasera, Buenas Noches!_**: 
 > In addition to English, you can enjoy the WhatsApp Viewer in German, French, Italian, or Spanish with automatic browser language detection.
+
+<img src="docs/images/release-notes/image5.png" alt="Viewer Languages" width="25%" />
+
+> ⚙️ **Redesigned Viewer Settings & Customization**:
+> Personalize your reading experience in the new 2-column Settings modal—choose from 5 chat background presets (`Teal / Sand`, `Doodles`, `Geometric`, `Botanical`, and `Solid`), adjust display scale, pick an accessible Statistics color palette with live preview, switch languages or date formats, and manage search indexing and database optimization.
+
+<img src="docs/images/release-notes/image6.png" alt="Viewer Settings" width="40%" />
 
 > 📌 **Offline Chat Parity & Richer Chat Info**:
 > See pinned chats, unread counts and an **Unread** filter, disappearing message timers, Business badges, forwarded tags, group role pills (`Creator`, `Group Admin`), contact "About" bios (iOS), and **Groups in Common** right inside your offline archive.
 
+<img src="docs/images/release-notes/image7.png" alt="Pinned and unread messages" width="40%" />
+
+_Pinned and unread messages_
+
 > 🐳 **Official Docker Images & Backup Monitoring**:
-> Run the Viewer or Archiver in Docker with zero-config environment variables (`WAB_MODE`, `WAB_ARCHIVE_DIR`, `WAB_PORT`, `WAB_CONFIG`), a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
+> Run the Viewer or Archiver in Docker with zero-config environment variables a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
 
 ---
 
