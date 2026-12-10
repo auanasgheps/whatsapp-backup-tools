@@ -1114,6 +1114,84 @@ def test_media_gallery_filter_switch_instant_hiding(browser: CDPSession) -> None
     )
 
 
+def test_media_gallery_switch_to_all_after_scroll(browser: CDPSession) -> None:
+    """Validate that switching to All/Total after scrolling down in the gallery still loads and displays items."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    scrolled = browser.evaluate(
+        """
+        (async () => {
+            const mediaBtn = document.getElementById('media-btn');
+            if (mediaBtn) mediaBtn.click();
+
+            const grid = document.getElementById('media-gallery-grid');
+            for (let i = 0; i < 60; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                const gal = document.getElementById('media-gallery');
+                const items = grid ? grid.querySelectorAll('.gallery-item') : [];
+                if (gal && gal.classList.contains('open') && items.length > 0) {
+                    break;
+                }
+            }
+            if (!grid) return { ok: false };
+
+            // Ensure grid overflows so scrollTop > 6 triggers onGalleryScroll
+            grid.style.maxHeight = '120px';
+            grid.scrollTop = 60;
+            await new Promise(r => setTimeout(r, 150));
+            return { ok: true, scrollTop: grid.scrollTop };
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(scrolled, dict)
+    assert scrolled["ok"] is True
+    assert scrolled["scrollTop"] > 6
+
+    after_switch = browser.evaluate(
+        """
+        (async () => {
+            const grid = document.getElementById('media-gallery-grid');
+            const totalPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]');
+            if (totalPill) totalPill.click();
+
+            // Wait for unified stream load to settle
+            for (let i = 0; i < 60; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                const loading = grid.querySelector('.gallery-filter-loading');
+                const items = grid.querySelectorAll('.gallery-item:not(.type-hidden)');
+                if (!loading && items.length > 0) {
+                    break;
+                }
+            }
+
+            grid.style.maxHeight = '';
+            const visibleItems = grid.querySelectorAll('.gallery-item:not(.type-hidden)').length;
+            return {
+                visibleItems,
+                scrollTop: grid.scrollTop,
+                totalActive: totalPill ? totalPill.classList.contains('active') : false,
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(after_switch, dict)
+    assert after_switch["totalActive"] is True
+    assert after_switch["visibleItems"] > 0
+    assert after_switch["scrollTop"] == 0
+
+    browser.evaluate(
+        """
+        (() => {
+            const closeBtn = document.getElementById('media-gallery-close');
+            if (closeBtn) closeBtn.click();
+        })()
+        """,
+        5.0,
+    )
+
+
 def test_gallery_filter_image_isolation_in_mixed_chat(
     browser: CDPSession, screenshot_dir: Path
 ) -> None:
