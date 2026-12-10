@@ -76,7 +76,15 @@ def test_android_phase1_chats_and_chat_info(tmp_path):
     )
     wa_conn.execute(
         "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
-        "VALUES (21, 1, 'Acme Corp', 0)"
+        "VALUES (21, 2, 'Acme Corp', 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (22, 2, 0, 'K4', 0, 4500, 7, '')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (22, 2, NULL, 0)"
     )
     wa_conn.commit()
     wa_conn.close()
@@ -132,6 +140,96 @@ def test_android_phase1_chats_and_chat_info(tmp_path):
         info_ephem = client.get("/api/chat-info?chat_id=15550101&chat_type=contact").get_json()
         assert info_ephem["is_business"] is False
         assert info_ephem["ephemeral_duration"] == 86400
+
+
+def test_android_standard_privacy_message_type_not_business(tmp_path):
+    """Standard privacy_message_type=1 notices must not flag personal contacts as business."""
+    db_dir = tmp_path / "Whatsapp Databases"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    wa_path = db_dir / "msgstore.db"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute("ALTER TABLE chat ADD COLUMN business_chat_state INTEGER")
+    wa_conn.execute(
+        "CREATE TABLE message_system_business_state ("
+        "message_row_id INTEGER PRIMARY KEY, privacy_message_type INTEGER, "
+        "business_name TEXT, is_deprecated INTEGER)"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550103', '15550103@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '15550104', '15550104@s.whatsapp.net')"
+    )
+    # Chat 1: personal contact with only privacy_message_type = 1
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, hidden, sort_timestamp, business_chat_state) "
+        "VALUES (1, 1, 0, 5000, 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (10, 1, 0, 'K1', 0, 5000, 0, 'Hi')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (11, 1, 0, 'K2', 0, 4000, 7, '')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (11, 1, NULL, 0)"
+    )
+    # Chat 2: former business (2) reverted to standard/personal (1)
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, hidden, sort_timestamp, business_chat_state) "
+        "VALUES (2, 2, 0, 6000, 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (20, 2, 0, 'K3', 0, 6000, 0, 'Hey')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (21, 2, 0, 'K4', 0, 3000, 7, '')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (21, 2, 'Old Biz', 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (22, 2, 0, 'K5', 0, 5500, 7, '')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (22, 1, NULL, 0)"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(archive_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, display_name, folder) VALUES ('15550103', 'Alice', 'Alice (+15550103)')"
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, display_name, folder) VALUES ('15550104', 'Bob', 'Bob (+15550104)')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        chats = {c["id"]: c for c in client.get("/api/chats").get_json()}
+        assert chats["15550103"]["is_business"] is False
+        assert chats["15550103"]["business_name"] is None
+        assert chats["15550104"]["is_business"] is False
+        assert chats["15550104"]["business_name"] is None
+
+        for cid in ("15550103", "15550104"):
+            info = client.get(f"/api/chat-info?chat_id={cid}&chat_type=contact").get_json()
+            assert info["is_business"] is False
+            assert info["business_name"] is None
 
 
 def test_ios_phase1_chats_and_chat_info(tmp_path):
