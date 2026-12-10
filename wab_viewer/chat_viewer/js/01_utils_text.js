@@ -329,6 +329,9 @@
       if (!block) {
         const isLatest = !tree.querySelector('.archive-year');
         block = _createArchiveYearBlock(year, isLatest);
+        if (isLatest) {
+          block._populated = true;
+        }
         // insert in descending year order
         const after = [...tree.querySelectorAll('.archive-year')]
           .find(el => parseInt(el.dataset.year) < parseInt(year));
