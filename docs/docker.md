@@ -28,6 +28,8 @@ defaults to `viewer`):
 | `WAB_PORT` | `5000` | Port `wab-viewer` listens on (useful with `network_mode: host`). |
 | `WAB_ARCHIVE_DIR` | `/archive` | Archive directory passed to `wab-viewer`. |
 | `WAB_BASE_PATH` | `""` | URL prefix when served behind a reverse proxy (e.g. `/whatsapp`). |
+| `PUID` | `1000` | User ID the container drops privileges to at startup. |
+| `PGID` | `1000` | Group ID the container drops privileges to at startup. |
 
 ## Archiving
 
@@ -75,7 +77,8 @@ docker run -d --name wab-viewer \
 ```
 
 > **Note:** Mount `/archive` read-write (do not add `:ro`). `wab-viewer` creates and updates
-> its search/preferences cache (`.wa_viewer.db`) and reactions cache inside the archive folder.
+> `.wa_viewer.db` (FTS/preferences cache), `.wa_media_archiver.db` (WAL/migrations), and
+> source database indexes inside the archive folder.
 
 Then open `http://<server>:5000`. To serve it behind a reverse proxy under a sub-path,
 add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
@@ -97,7 +100,7 @@ The `wab-archiver` service uses `command: ["sleep", "infinity"]` so `docker comp
 docker compose exec wab-archiver docker-entrypoint.sh
 ```
 
-You can also pass extra flags (e.g. `docker compose exec wab-archiver docker-entrypoint.sh --dry-run`), or run `docker exec wab-archiver wab-archiver` once `config.toml` exists.
+You can also pass extra flags (e.g. `docker compose exec wab-archiver docker-entrypoint.sh --dry-run`), or run `docker exec wab-archiver wab-archiver` once `config.toml` exists (prefer `docker-entrypoint.sh` so `PUID`/`PGID` privilege dropping is applied).
 
 Or, if you prefer to paste a self-contained Compose configuration directly (e.g. into Portainer or Dockge) without an `.env` file:
 
@@ -108,6 +111,8 @@ services:
     container_name: wab-viewer
     environment:
       WAB_MODE: viewer
+      # PUID: 1000
+      # PGID: 1000
       # WAB_PORT: 5000
       # WAB_BASE_PATH: /whatsapp
     ports:
@@ -123,6 +128,8 @@ services:
     command: ["sleep", "infinity"]
     environment:
       WAB_MODE: archiver
+      # PUID: 1000
+      # PGID: 1000
       # WAB_CONFIG: /config/config.toml
     volumes:
       - /path/to/WhatsApp:/source/WhatsApp:ro
@@ -189,9 +196,20 @@ docker run --rm ghcr.io/auanasgheps/whatsapp-backup-tools:latest wab-archiver --
 
 ## File ownership
 
-The tools run as UID/GID `1000`. If your files belong to a different user, run the
-container as that user so the archive stays writable and readable:
+By default, the entrypoint drops privileges to UID/GID `1000:1000`. If your mounted
+`/archive` or `/config` directory belongs to a different user (common on NAS systems
+such as Unraid `99:100`, Synology, or TrueNAS), set `PUID` and `PGID` to match your
+host directory owner so SQLite databases and media stay readable and writable:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" ...
+docker run -d --name wab-viewer \
+  -e PUID="$(id -u)" \
+  -e PGID="$(id -g)" \
+  -p 5000:5000 \
+  -v /path/to/my-archive:/archive \
+  ghcr.io/auanasgheps/whatsapp-backup-tools:latest
 ```
+
+In Docker Compose, set `PUID` and `PGID` in `.env` (see `docker/env.example`). Passing
+`--user "$(id -u):$(id -g)"` (or `user:` in Compose) also works and runs the container
+non-root directly without invoking the entrypoint's privilege drop.

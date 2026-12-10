@@ -1,6 +1,27 @@
 #!/bin/sh
 set -eu
 
+# Drop privileges from root to PUID:PGID (default 1000:1000) before running any command.
+# Skipped when already non-root (e.g. --user) or after re-exec.
+if [ "$(id -u)" -eq 0 ] && [ "${_WAB_PRIV_DROPPED:-0}" != "1" ]; then
+    puid="${PUID:-1000}"
+    pgid="${PGID:-1000}"
+    case "$puid" in
+        ''|*[!0-9]*)
+            echo "ERROR: Invalid PUID '$puid' (expected a non-negative integer)." >&2
+            exit 1
+            ;;
+    esac
+    case "$pgid" in
+        ''|*[!0-9]*)
+            echo "ERROR: Invalid PGID '$pgid' (expected a non-negative integer)." >&2
+            exit 1
+            ;;
+    esac
+    export _WAB_PRIV_DROPPED=1
+    exec setpriv --reuid="$puid" --regid="$pgid" --clear-groups "$0" "$@"
+fi
+
 # Backwards compatibility: if the first argument is an explicit command
 # (does not start with '-'), execute it directly.
 if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then
