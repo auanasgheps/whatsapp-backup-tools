@@ -91,6 +91,45 @@ def _print_chat_list(archive_dir: str, search: str | None) -> int:
     return 0
 
 
+_MEDIA_TYPE_LABELS: dict[str, str] = {
+    "image": "Images",
+    "video": "Videos",
+    "audio": "Audio",
+    "voice_note": "Voice Notes",
+    "video_note": "Video Notes",
+    "document": "Documents",
+    "sticker": "Stickers",
+}
+
+_SKIP_REASON_LABELS: dict[str, str] = {
+    "not_in_archive": "Not in Archive",
+    "post_archive_cutoff": "After Archive Cutoff",
+    "missing_archive_file": "Missing Archive File",
+    "starred_message": "Starred Message",
+    "preserved_message_protected": "Preserved Message",
+    "shared_with_other_chat": "Shared Across Chats",
+    "hash_mismatch": "Hash Mismatch",
+}
+
+
+def _format_summary_label(key: str, labels: dict[str, str]) -> str:
+    return labels.get(key) or key.replace("_", " ").title()
+
+
+def _format_summary_breakdown(
+    counts: dict[str, tuple[int, int]], labels: dict[str, str]
+) -> list[str]:
+    if not counts:
+        return []
+    labeled = [(_format_summary_label(key, labels), cnt, sz) for key, (cnt, sz) in counts.items()]
+    labeled.sort(key=lambda item: item[0])
+    col_width = max(20, max(len(label) for label, _, _ in labeled))
+    return [
+        f"  - {label:<{col_width}}: {cnt:,} files ({_format_bytes(sz)})"
+        for label, cnt, sz in labeled
+    ]
+
+
 def _render_sweep_summary(cfg: SweeperConfig, plan: SweepPlan, execute: bool) -> str:
     total_bytes = sum(c.size_bytes for c in plan.candidates)
     skip_bytes = sum(s.file_size_bytes for s in plan.skipped)
@@ -132,14 +171,12 @@ def _render_sweep_summary(cfg: SweeperConfig, plan: SweepPlan, execute: bool) ->
         "-" * 80,
         f"ELIGIBLE FOR DELETION   : {len(plan.candidates):,} files ({_format_bytes(total_bytes)})",
     ]
-    for cat, (cnt, sz) in sorted(cat_counts.items()):
-        lines.append(f"  - {cat:<19}: {cnt:,} files ({_format_bytes(sz)})")
+    lines.extend(_format_summary_breakdown(cat_counts, _MEDIA_TYPE_LABELS))
     lines.append("-" * 80)
     lines.append(
         f"PROTECTED / SKIPPED     : {len(plan.skipped):,} files ({_format_bytes(skip_bytes)})"
     )
-    for reason, (cnt, sz) in sorted(reason_counts.items()):
-        lines.append(f"  - {reason:<19}: {cnt:,} files ({_format_bytes(sz)})")
+    lines.extend(_format_summary_breakdown(reason_counts, _SKIP_REASON_LABELS))
     lines.append("=" * 80)
     return "\n".join(lines)
 

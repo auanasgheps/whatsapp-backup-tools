@@ -331,3 +331,169 @@ class TestDeviceFlavorsAndMd5Formats:
             adb.parse_md5_output("MD5 (/sdcard/a.jpg) = d41d8cd98f00b204e9800998ecf8427e")
             == expected
         )
+
+
+class TestSweepSummaryRendering:
+    def test_renders_human_readable_labels_and_aligned_colons(self, tmp_path: Path):
+        from wab_sweeper.config import ChatTarget, SweeperConfig
+        from wab_sweeper.main import _render_sweep_summary
+        from wab_sweeper.planner import SkippedItem, SweepCandidate, SweepPlan
+
+        cfg = SweeperConfig(
+            archive_dir=str(tmp_path),
+            log_path=None,
+            device=None,
+            android_user_id=0,
+            dry_run=True,
+            older_than="1y",
+            keep_last=None,
+            target_free_bytes=None,
+            sort_by="oldest",
+            include_types=frozenset({"image", "video", "audio", "voice_note", "document"}),
+            exclude_sent=False,
+            min_file_size_bytes=None,
+            protect_starred=True,
+            sweep_preserved=False,
+            chat=ChatTarget(jid="15550101@s.whatsapp.net", name="Alice", sweep_shared=False),
+            business=False,
+        )
+
+        media_types = [
+            "image",
+            "video",
+            "audio",
+            "voice_note",
+            "video_note",
+            "document",
+            "sticker",
+        ]
+        reasons = [
+            "not_in_archive",
+            "post_archive_cutoff",
+            "missing_archive_file",
+            "starred_message",
+            "preserved_message_protected",
+            "shared_with_other_chat",
+            "hash_mismatch",
+        ]
+
+        candidates = [
+            SweepCandidate(
+                remote_path=f"/sdcard/Media/{mt}",
+                original_path=f"Media/{mt}",
+                archive_path=f"Media/{mt}",
+                abs_archive_path=str(tmp_path / mt),
+                size_bytes=1024,
+                file_hash_hex="00",
+                chat_jid="15550101@s.whatsapp.net",
+                message_timestamp_ms=1000,
+                media_type=mt,
+                shared_chats=[],
+            )
+            for mt in media_types
+        ]
+        skipped = [
+            SkippedItem(
+                remote_path=f"/sdcard/Media/{r}",
+                reason=r,
+                file_size_bytes=2048,
+                details="detail",
+            )
+            for r in reasons
+        ]
+        plan = SweepPlan(
+            device_serial="SIM-DEV-001",
+            media_root="/sdcard/Media",
+            package_name="com.whatsapp",
+            remote_paths_on_device=frozenset(),
+            candidates=candidates,
+            skipped=skipped,
+            archive_latest_ts_ms=None,
+            stale_archive_days=None,
+        )
+
+        rendered = _render_sweep_summary(cfg, plan, execute=False)
+
+        for expected_label in (
+            "Images",
+            "Videos",
+            "Audio",
+            "Voice Notes",
+            "Video Notes",
+            "Documents",
+            "Stickers",
+            "Not in Archive",
+            "After Archive Cutoff",
+            "Missing Archive File",
+            "Starred Message",
+            "Preserved Message",
+            "Shared Across Chats",
+            "Hash Mismatch",
+        ):
+            assert expected_label in rendered
+
+        for raw_key in (*media_types, *reasons):
+            assert f"  - {raw_key}" not in rendered
+
+        breakdown_lines = [line for line in rendered.splitlines() if line.startswith("  - ")]
+        colon_positions = {line.index(":") for line in breakdown_lines}
+        assert colon_positions == {24}
+
+    def test_unknown_key_falls_back_to_title_case(self, tmp_path: Path):
+        from wab_sweeper.config import SweeperConfig
+        from wab_sweeper.main import _render_sweep_summary
+        from wab_sweeper.planner import SkippedItem, SweepCandidate, SweepPlan
+
+        cfg = SweeperConfig(
+            archive_dir=str(tmp_path),
+            log_path=None,
+            device=None,
+            android_user_id=0,
+            dry_run=True,
+            older_than=None,
+            keep_last=None,
+            target_free_bytes=None,
+            sort_by="oldest",
+            include_types=frozenset({"image"}),
+            exclude_sent=False,
+            min_file_size_bytes=None,
+            protect_starred=True,
+            sweep_preserved=False,
+            chat=None,
+            business=False,
+        )
+        plan = SweepPlan(
+            device_serial="SIM-DEV-001",
+            media_root="/sdcard/Media",
+            package_name="com.whatsapp",
+            remote_paths_on_device=frozenset(),
+            candidates=[
+                SweepCandidate(
+                    remote_path="/sdcard/Media/a",
+                    original_path="Media/a",
+                    archive_path="Media/a",
+                    abs_archive_path=str(tmp_path / "a"),
+                    size_bytes=512,
+                    file_hash_hex="00",
+                    chat_jid="15550101@s.whatsapp.net",
+                    message_timestamp_ms=1000,
+                    media_type="custom_media_category",
+                    shared_chats=[],
+                )
+            ],
+            skipped=[
+                SkippedItem(
+                    remote_path="/sdcard/Media/b",
+                    reason="unexpected_custom_skip_reason",
+                    file_size_bytes=256,
+                    details="detail",
+                )
+            ],
+            archive_latest_ts_ms=None,
+            stale_archive_days=None,
+        )
+
+        rendered = _render_sweep_summary(cfg, plan, execute=True)
+        assert "READY TO EXECUTE" in rendered
+        assert "Custom Media Category" in rendered
+        assert "Unexpected Custom Skip Reason" in rendered
