@@ -25,7 +25,7 @@ If no subcommand is specified, `archive` is invoked by default.
 | `archive` *(default)* | Ingest, decrypt, organize, and archive WhatsApp media and databases |
 | `restore` | Reconstruct the flat `Media/` tree and `Databases/msgstore.db` from an archive |
 | `update-metadata` | Retroactively inject EXIF and container timestamps into existing archived media |
-| `config generate` | Write an `example-config.toml` template to the package folder |
+| `config generate` | Write an `example-config.toml` template to the current working folder |
 
 ---
 
@@ -139,7 +139,7 @@ Generates an annotated example configuration file template.
 wab-archiver config generate
 ```
 
-Writes `example-config.toml` to the package folder and exits. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
+Writes `example-config.toml` to the current working folder and exits. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
 
 ---
 

@@ -1992,8 +1992,8 @@ def _load_toml(path: str) -> dict:
         sys.exit(1)
 
 
-def _generate_config(script_dir: str):
-    dest = os.path.join(script_dir, "example-config.toml")
+def _generate_config(output_dir: str):
+    dest = os.path.join(output_dir, "example-config.toml")
     with open(dest, "w", encoding="utf-8") as f:
         f.write(_EXAMPLE_CONFIG)
     print(f"Written: {dest}")
@@ -2424,7 +2424,7 @@ def parse_args() -> argparse.Namespace:
     config_p.add_argument(
         "action",
         choices=["generate"],
-        help="generate: write example-config.toml to the script folder.",
+        help="generate: write example-config.toml to the current working folder.",
     )
 
     # -------------------------------------------------------------------------
@@ -2433,7 +2433,7 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
 
     if args.command == "config":
-        _generate_config(_script_dir)
+        _generate_config(_cwd)
         return args  # _generate_config calls sys.exit(0); unreachable
 
     if args.command == "restore":

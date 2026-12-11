@@ -153,11 +153,14 @@ function renderBubble(unit) {
         const fallbackId = (msg.quoted_msg_id && msg.msg_id && msg.quoted_msg_id !== msg.msg_id) ? msg.msg_id : null;
         const primaryUrl = API + '/thumbnail/' + encodeURIComponent(primaryId) + ((!msg.quoted_msg_id && msg.is_preserved) ? '?quoted=1' : '');
         const fallbackUrl = fallbackId ? (API + '/thumbnail/' + encodeURIComponent(fallbackId) + (msg.is_preserved ? '?quoted=1' : '')) : null;
+        let triedFallback = false;
         qThumb.src = primaryUrl;
         qThumb.onerror = () => {
-          if (fallbackUrl && qThumb.src !== fallbackUrl) {
+          if (fallbackUrl && !triedFallback) {
+            triedFallback = true;
             qThumb.src = fallbackUrl;
           } else {
+            qThumb.onerror = null;
             qThumb.remove();
           }
         };

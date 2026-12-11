@@ -22,7 +22,7 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 > Extract and archive WhatsApp data directly from End-to-End Encrypted iCloud backups using your 64-character encryption key, assisted by an interactive macOS helper that downloads and verifies your backup files.
 
 > 📊 **Global & Per-Chat Statistics Dashboards**:
-> Dive into your messaging history with rich analytics across your entire archive or individual conversations. Featuring 7×24 activity heatmaps, conversation streaks, top active group members, largest groups, call summaries, and storage savings from duplicate media linking.
+> Dive into your messaging history with rich analytics across your entire archive or individual conversations. Featuring 7×24 activity heatmaps, conversation streaks, top active group members, largest groups, preserved chats breakdowns, call summaries, and storage savings from duplicate media linking.
 
 <p align="left">
 <img src="docs/images/release-notes/image1.png" alt="Archive Statistics" width="49%" />
@@ -58,7 +58,7 @@ Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the o
 _Pinned and unread messages_
 
 > 🐳 **Official Docker Images & Backup Monitoring**:
-> Run the Viewer or Archiver in Docker with zero-config environment variables a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
+> Run the Viewer or Archiver in Docker with zero-config environment variables, a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
 
 ---
 
@@ -107,7 +107,11 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 - **iOS Saved Contacts & Push Name Separation**: Keeps iOS display/push names separate from your saved address book so group media filenames stay readable without adding unsaved contacts to your 1-to-1 folders or saved contact list.
 
 #### 🐛 Bug Fixes
+- **Configuration Template Location (`config generate`)**: Fixed `wab-archiver config generate` to write `example-config.toml` in your current working folder instead of the package installation directory.
+- **Folder Rename Database Sync**: Fixed duplicate and stale archive path entries that could occur when renaming contact or group folders across runs.
+- **Android ADB Staging & Pull Sync**: Fixed an issue where files removed from ADB staging could be skipped during pulls or reported as missing even when already safely archived on disk.
 - **Android Pinned Message Preservation**: Fixed an issue where pinned-in-chat status and expiry timestamps could be missed when preserving deleted Android messages.
+- **Android UTF-16 Contacts Support**: Added automatic encoding detection so contacts files exported from Windows PowerShell (`UTF-16` / `BOM`) load cleanly.
 - **iOS Encrypted Backup Unlock Compatibility**: Fixed an issue where unlocking encrypted iPhone backups could fail with an unexpected error when using newer versions of the iPhone backup decryption library.
 
 ---
@@ -129,7 +133,7 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 - **Customizable Chat Backgrounds**: Personalize your conversation view in Settings with 5 dual-theme WhatsApp-style background presets (`Tinted`, `Doodles`, `Geometric`, `Botanical`, and `Solid`).
 - **Docker Container Hosting**: Run the viewer in Docker with out-of-the-box defaults (`WAB_MODE=viewer`, `WAB_PORT`, `WAB_ARCHIVE_DIR`) and the included `docker-compose.yml` and `env.example` templates.
 - **Forwarded & Frequently Forwarded Tags**: Messages forwarded from other conversations now show an authentic "Forwarded" or "Forwarded many times" indicator above the message content.
-- **Global & Per-Chat Statistics Dashboards**: View detailed analytics across your entire archive or individual conversations—including message, media, and call totals, archived vs. expected media space, an interactive **Media Share by Conversation** donut chart (by size or file count), 7×24 activity heatmaps, interactive time-series charts with instant hover tooltips, range presets (`6M`, `1Y`, `2Y`, `5Y`, `All`), and grouping (`Auto`, `Months`, `Quarters`, `Years`), conversation streaks, conversation starters, voice note and call duration breakdowns (with averages and medians), top active group members with time-window filters (`All`, `12M`, `3M`, `1M`), largest groups (with an option to include or exclude Communities), storage saved by duplicate linking, and an accessible color palette selector in Settings—with click-through links to jump straight to chats or messages.
+- **Global & Per-Chat Statistics Dashboards**: View detailed analytics across your entire archive or individual conversations—including message, media, and call totals, archived vs. expected media space, an interactive **Media Share by Conversation** donut chart (by size or file count), 7×24 activity heatmaps, interactive time-series charts with instant hover tooltips, range presets (`6M`, `1Y`, `2Y`, `5Y`, `All`), and grouping (`Auto`, `Months`, `Quarters`, `Years`), conversation streaks, conversation starters, voice note and call duration breakdowns (with averages and medians), top active group members with time-window filters (`All`, `12M`, `3M`, `1M`), largest groups (with an option to include or exclude Communities), a **Preserved Chats** breakdown with click-to-open navigation, storage saved by duplicate linking, and an accessible color palette selector in Settings—with click-through links to jump straight to chats or messages.
 - **Group `@all` Mention Highlighting & Search**: `@all` mentions in group chats are highlighted, bolded, and localized in your selected language (`@all`, `@alle`, `@tous`, `@tutti`, `@todos`), and can be searched directly in the search bar.
 - **Multi-Language Interface (`en`, `de`, `fr`, `it`, `es`)**: Full viewer localization in English, German, French, Italian, and Spanish using official WhatsApp terminology, with automatic browser language detection and a manual language selector in Settings.
 - **Pinned Chats, Unread Badges, Disappearing Clocks & Business Pills**: Chat lists now display pinned chat icons, an **Unread** filter pill with unread message counts, disappearing message clock badges on avatars, and a **Business** badge in the chat header and Chat Info panel.
@@ -143,7 +147,10 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 #### 🐛 Bug Fixes
 - **Avatar Initials Cleanup**: Stripped punctuation and decorative symbols when generating chat avatar initials, falling back cleanly for emoji-only or punctuation-only names.
 - **Chat Info Alignment & Localization**: Fixed vertical alignment of long labels (such as "Disappearing messages") in Contact Info and localized all remaining labels in Chat Info, in-chat search status, and call event descriptions.
+- **Chat List Preview Mentions**: Mentioned contacts and `@all` tags now display their resolved names in sidebar conversation previews instead of raw internal IDs.
 - **First-Frame Video Previews in Chat View**: Videos and circular video notes in the chat timeline now reliably show their first-frame preview before playback.
 - **Group Active Member Accuracy**: Excluded former group members from active participation totals so group participation percentages remain accurate.
 - **Group Read Receipt Deduplication**: Fixed duplicate participant entries in group message read and delivery receipts across both Android and iOS backups.
+- **Media Gallery & Archive View**: Fixed archived media counts and category pills (including per-tab Received/Sent counts), light-theme archive year header contrast, lightbox navigation across collapsed years, and localized gallery status notices.
+- **Android Business Badge Detection**: Fixed an issue where standard personal Android chats could be mistakenly marked as Business accounts.
 - **iOS Pinned Chat Detection**: Fixed detection of pinned chats in iPhone backups that use WhatsApp's far-future timestamp sentinel.

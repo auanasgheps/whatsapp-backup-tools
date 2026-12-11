@@ -272,6 +272,13 @@
           if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
           if (!document.getElementById('media-gallery').classList.contains('open')) return;
 
+          galleryCountsCache.set(cacheKey, counts);
+          currentGalleryStats = counts;
+          if (archiveViewActive) {
+            grid.querySelectorAll('.gallery-checking-loading').forEach(el => el.remove());
+            return;
+          }
+
           const hasImagesOrVideos = (counts.by_type?.['image']?.count || 0) + (counts.by_type?.['video']?.count || 0) > 0;
           let switchedToFirstAvailable = false;
           let targetAvailable = null;
@@ -285,7 +292,6 @@
             }
           }
 
-          galleryCountsCache.set(cacheKey, counts);
           _hydrateStatPills(counts);
 
           // Clear any initial checking media loader
