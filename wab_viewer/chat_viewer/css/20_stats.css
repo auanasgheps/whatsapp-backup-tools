@@ -290,6 +290,12 @@
   gap: 8px;
 }
 
+#gs-preserved-chats .stats-list {
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 .stats-row {
   display: flex;
   flex-direction: column;

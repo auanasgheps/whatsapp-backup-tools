@@ -18,6 +18,7 @@ from ..queries.stats import (
     query_chat_timeline,
     query_global_activity,
     query_global_overview,
+    query_global_preserved,
     query_global_storage,
     query_global_users,
 )
@@ -191,6 +192,19 @@ def api_global_stats_storage():
         return jsonify({"error": "No database loaded"}), 503
     data = _compute_global_cached(
         ctx, "storage_v3", _parse_include_archived(), query_global_storage
+    )
+    return jsonify(data)
+
+
+@bp.route("/api/global-stats/preserved")
+def api_global_stats_preserved():
+    ctx = get_viewer_context()
+    if ctx.source_type is None:
+        if ctx.preserved_db_path is None:
+            return jsonify({"error": "No database loaded"}), 503
+        return jsonify(query_global_preserved(ctx, None, _parse_include_archived()))
+    data = _compute_global_cached(
+        ctx, "preserved_v2", _parse_include_archived(), query_global_preserved
     )
     return jsonify(data)
 

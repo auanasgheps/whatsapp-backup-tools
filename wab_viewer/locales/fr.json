@@ -655,7 +655,9 @@
     "metric_size": "Par taille",
     "metric_count": "Par nombre",
     "other_chats": "Autres ({n} chats)",
-    "tip_media_share": "Part de chaque discussion dans la taille ou le nombre total de médias attendus dans l’archive. Les chats sous 1,5 % sont regroupés dans Autres."
+    "tip_media_share": "Part de chaque discussion dans la taille ou le nombre total de médias attendus dans l’archive. Les chats sous 1,5 % sont regroupés dans Autres.",
+    "preserved_chats": "Discussions préservées",
+    "tip_preserved_chats": "Discussions contenant des messages supprimés ou révoqués enregistrées dans preserved_messages.db."
   },
   "contacts": {
     "import_btn": "Importer (.vcf / .csv)",
