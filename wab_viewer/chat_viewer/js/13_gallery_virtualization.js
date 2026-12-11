@@ -6,6 +6,7 @@
   let archiveViewActive = false;
   let currentGalleryItems = [];
   let currentArchiveItems = [];
+  let currentArchiveItemIds = new Set();
   let archiveAllLoaded = false;
   let currentGalleryStats = null;
   const galleryCountsCache = new Map();
@@ -16,7 +17,7 @@
   let allMediaStreamLoaded = false;
   let streamHasFilteredTail = false;
   const PRIMARY_MEDIA_TYPES = new Set(['image', 'video']);
-  const SECONDARY_TYPES = new Set(['link', 'vcard']);  // non-file types, hidden by default in archive view
+  const ARCHIVE_EXCLUDED_TYPES = new Set(['link']);  // links are never archived on disk
   const DEFAULT_DESELECTED_TYPES = new Set(['voice', 'audio', 'gif', 'sticker', 'document', 'vcard', 'link']);  // hidden by default, toggle exclusive
   const MEDIA_TYPE_PLURALS = {
     image: 'images',
@@ -163,13 +164,15 @@
   }
 
   function _hydrateVisibleGalleryItems() {
-    const grid = document.getElementById('media-gallery-grid');
-    if (!grid) return;
-    const gRect = grid.getBoundingClientRect();
-    const cells = grid.querySelectorAll('.gallery-item[data-hydrated="false"]:not(.type-hidden):not([data-type="link"])');
+    const container = archiveViewActive
+      ? document.getElementById('media-archive-tree')
+      : document.getElementById('media-gallery-grid');
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const cells = container.querySelectorAll('.gallery-item[data-hydrated="false"]:not(.type-hidden):not([data-type="link"])');
     for (const cell of cells) {
       const r = cell.getBoundingClientRect();
-      if (r.bottom >= gRect.top - 200 && r.top <= gRect.bottom + 600) {
+      if (r.bottom >= cRect.top - 200 && r.top <= cRect.bottom + 600) {
         hydrateGalleryItem(cell);
       }
     }

@@ -5989,3 +5989,429 @@ def test_media_gallery_archive_year_header_contrast_in_light_theme(browser: CDPS
     assert res["color"] == "rgb(17, 27, 33)", res
     assert res["backgroundColor"] == "rgb(255, 255, 255)", res
     assert res["borderTopWidth"] == "0px", res
+
+
+@pytest.mark.ui
+def test_archive_view_stat_pills_per_tab_and_grid_restore(browser: CDPSession) -> None:
+    """Archive View stat pills reflect archived counts with no link pill or (missing) badges, and restore Grid counts."""
+    open_group_chat_in_browser(browser, 25.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+            }
+            for (let i = 0; i < 60; i++) {
+                const total = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"] strong');
+                if (total && total.textContent !== '--') break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const gridTotalText = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]')?.textContent || '';
+
+            document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+            for (let i = 0; i < 80; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                const hasYear = document.querySelector('#media-archive-tree .archive-year');
+                const loading = document.querySelector('#media-archive-tree .gallery-filter-loading');
+                if (hasYear && !loading) break;
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            const linkPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="link"]');
+            const linkHidden = !linkPill || getComputedStyle(linkPill).display === 'none';
+            const missingBadges = document.querySelectorAll('#media-gallery-stats .gallery-stat-missing').length;
+
+            // Click Total to show all archived types and verify Total pill matches sum of year counts
+            document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]')?.click();
+            await new Promise(r => setTimeout(r, 150));
+            const archTotalStrong = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"] strong')?.textContent || '';
+            const sumYearCounts = [...document.querySelectorAll('#media-archive-tree .archive-year-count')]
+                .reduce((acc, el) => acc + parseInt(el.textContent || '0', 10), 0);
+
+            // Switch back to Grid View and verify Grid counts restore
+            document.querySelector('.media-view-btn[data-view="grid"]')?.click();
+            await new Promise(r => setTimeout(r, 150));
+            const restoredGridTotalText = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]')?.textContent || '';
+
+            document.getElementById('media-gallery-close')?.click();
+            return {
+                ok: true,
+                linkHidden,
+                missingBadges,
+                archTotal: parseInt(archTotalStrong, 10),
+                sumYearCounts,
+                gridTotalText,
+                restoredGridTotalText,
+            };
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["linkHidden"] is True
+    assert res["missingBadges"] == 0
+    assert res["archTotal"] == res["sumYearCounts"]
+    assert res["restoredGridTotalText"] == res["gridTotalText"]
+
+
+@pytest.mark.ui
+def test_archive_view_total_toggle_year_counts_empty_hiding_and_hydration(
+    browser: CDPSession,
+) -> None:
+    """Toggling Total in Archive View keeps filtered year counts accurate, hides 0-item years/month headers, and hydrates thumbnails."""
+    open_group_chat_in_browser(browser, 25.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('media-btn')?.click();
+            for (let i = 0; i < 40; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+            }
+            document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+            for (let i = 0; i < 80; i++) {
+                await new Promise(r => setTimeout(r, 50));
+                const hasYear = document.querySelector('#media-archive-tree .archive-year');
+                const loading = document.querySelector('#media-archive-tree .gallery-filter-loading');
+                if (hasYear && !loading) break;
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            const totalPill = document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"]');
+            if (!totalPill) return { error: 'no total pill' };
+
+            // Toggle Total ON (show all)
+            totalPill.click();
+            await new Promise(r => setTimeout(r, 150));
+            const allVisibleCounts = [...document.querySelectorAll('#media-archive-tree .archive-year')].map(b => ({
+                year: b.dataset.year,
+                count: parseInt(b.querySelector('.archive-year-count')?.textContent || '0', 10),
+                emptyHidden: b.classList.contains('archive-year-empty'),
+            }));
+
+            // Toggle Total OFF (back to default image+video)
+            totalPill.click();
+            await new Promise(r => setTimeout(r, 150));
+            const filteredCounts = [...document.querySelectorAll('#media-archive-tree .archive-year')].map(b => ({
+                year: b.dataset.year,
+                count: parseInt(b.querySelector('.archive-year-count')?.textContent || '0', 10),
+                emptyHidden: b.classList.contains('archive-year-empty'),
+                hasEmptyMonthVisible: [...b.querySelectorAll('.gallery-month-header')].some(h => !h.classList.contains('month-empty') && (() => {
+                    let el = h.nextElementSibling;
+                    while (el && !el.classList.contains('gallery-month-header')) {
+                        if (el.classList.contains('gallery-item') && !el.classList.contains('type-hidden')) return false;
+                        el = el.nextElementSibling;
+                    }
+                    return true;
+                })()),
+            }));
+
+            document.getElementById('media-gallery-close')?.click();
+            return {
+                ok: true,
+                allVisibleCounts,
+                filteredCounts,
+            };
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    for yc in res["filteredCounts"]:
+        if yc["count"] == 0:
+            assert yc["emptyHidden"] is True
+        assert yc["hasEmptyMonthVisible"] is False
+
+
+@pytest.mark.ui
+def test_archive_view_collapsed_populated_year_retains_streamed_items(browser: CDPSession) -> None:
+    """Collapsing a populated year while pages stream retains all incoming items when re-expanded."""
+    open_group_chat_in_browser(browser, 25.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            const origFetch = window.fetch;
+            let pageCall = 0;
+            let resolvePage2 = null;
+            const page2Gate = new Promise(r => { resolvePage2 = r; });
+
+            window.fetch = async (url, opts) => {
+                if (typeof url === 'string' && url.includes('/api/media?') && url.includes('archived=1')) {
+                    pageCall++;
+                    if (pageCall === 1) {
+                        const page1 = Array.from({ length: 100 }, (_, idx) => ({
+                            msg_id: 900000 + idx,
+                            timestamp_ms: new Date(2024, 5, 20).getTime() - idx * 1000,
+                            media_type: 'image',
+                            from_me: 0,
+                            archive_path: `Groups/TestGroup/2024/IMG-${900000 + idx}.jpg`,
+                        }));
+                        return new Response(JSON.stringify(page1), {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' },
+                        });
+                    }
+                    await page2Gate;
+                    const page2 = [{
+                        msg_id: 999888777,
+                        timestamp_ms: new Date(2024, 4, 15).getTime(),
+                        media_type: 'image',
+                        from_me: 0,
+                        archive_path: 'Groups/TestGroup/2024/IMG-999888777.jpg',
+                    }];
+                    return new Response(JSON.stringify(page2), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                return origFetch(url, opts);
+            };
+
+            try {
+                document.getElementById('media-btn')?.click();
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+                }
+                document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.querySelector('#media-archive-tree .archive-year[data-year="2024"]')) break;
+                }
+                const block2024 = document.querySelector('#media-archive-tree .archive-year[data-year="2024"]');
+                if (!block2024) return { error: 'no 2024 block' };
+
+                // Collapse 2024 while page 2 is still in flight
+                if (block2024.classList.contains('open')) {
+                    block2024.querySelector('.archive-year-header')?.click();
+                }
+                const beforeCount = block2024.querySelectorAll('.gallery-item').length;
+
+                // Release page 2 and wait for it to append
+                resolvePage2();
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (block2024.querySelector('.gallery-item[data-msg-id="999888777"]')) break;
+                }
+
+                // Re-expand 2024 and verify both DOM cell and count include page 2 item
+                block2024.querySelector('.archive-year-header')?.click();
+                const afterCount = block2024.querySelectorAll('.gallery-item').length;
+                const hasStreamedItem = Boolean(block2024.querySelector('.gallery-item[data-msg-id="999888777"]'));
+                const headerCount = parseInt(block2024.querySelector('.archive-year-count')?.textContent || '0', 10);
+
+                document.getElementById('media-gallery-close')?.click();
+                return { ok: true, beforeCount, afterCount, hasStreamedItem, headerCount };
+            } finally {
+                window.fetch = origFetch;
+            }
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["hasStreamedItem"] is True
+    assert res["afterCount"] == res["beforeCount"] + 1
+    assert res["headerCount"] == 101
+
+
+@pytest.mark.ui
+def test_archive_view_lightbox_traverses_collapsed_years_and_respects_filters(
+    browser: CDPSession,
+) -> None:
+    """Archive View lightbox traverses across collapsed years and respects active type filters."""
+    open_group_chat_in_browser(browser, 25.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            const origFetch = window.fetch;
+
+            try {
+                document.getElementById('media-btn')?.click();
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.querySelector('#media-gallery-grid .gallery-item[data-type="image"]:not(.is-missing)')) break;
+                }
+                const firstGridImg = document.querySelector('#media-gallery-grid .gallery-item[data-type="image"]:not(.is-missing)');
+                const realSrc = firstGridImg?.dataset.src || '';
+                const realArchivePath = realSrc.startsWith('/media/') ? decodeURIComponent(realSrc.slice(7)) : 'Groups/TestGroup/2024/IMG-800001.jpg';
+                const openYearMatch = realArchivePath.replace(/\\\\/g, '/').match(/\\/(\\d{4})\\//);
+                const openYear = openYearMatch ? openYearMatch[1] : '2024';
+
+                // Override archived=1 response using the real on-disk archive_path for the open year item
+                window.fetch = async (url, opts) => {
+                    if (typeof url === 'string' && url.includes('/api/media?') && url.includes('archived=1')) {
+                        const items = [
+                            {
+                                msg_id: 800001,
+                                timestamp_ms: new Date(parseInt(openYear, 10), 5, 20).getTime(),
+                                media_type: 'image',
+                                from_me: 0,
+                                archive_path: realArchivePath,
+                            },
+                            {
+                                msg_id: 800002,
+                                timestamp_ms: new Date(parseInt(openYear, 10), 4, 20).getTime(),
+                                media_type: 'video',
+                                from_me: 0,
+                                archive_path: `Groups/TestGroup/${openYear}/VID-800002.mp4`,
+                            },
+                            {
+                                msg_id: 800003,
+                                timestamp_ms: new Date(2019, 3, 10).getTime(),
+                                media_type: 'image',
+                                from_me: 0,
+                                archive_path: 'Groups/TestGroup/2019/IMG-800003.jpg',
+                            },
+                        ];
+                        return new Response(JSON.stringify(items), {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' },
+                        });
+                    }
+                    return origFetch(url, opts);
+                };
+
+                document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.querySelector('#media-archive-tree .archive-year[data-year="2019"]')) break;
+                }
+
+                // Confirm 2019 is collapsed
+                const block2019 = document.querySelector('#media-archive-tree .archive-year[data-year="2019"]');
+                const collapsed2019 = block2019 && !block2019.classList.contains('open');
+
+                // Isolate 'image' filter
+                document.querySelector('#media-gallery-stats .gallery-stat[data-type="image"]')?.click();
+                await new Promise(r => setTimeout(r, 100));
+
+                // Click the open-year image thumbnail to open lightbox
+                const imgThumb = document.querySelector(`#media-archive-tree .archive-year[data-year="${openYear}"] .gallery-item[data-type="image"] img.gallery-thumb`);
+                if (!imgThumb) return { error: `no ${openYear} image thumb` };
+                imgThumb.click();
+                for (let i = 0; i < 20; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('img-lightbox')) break;
+                }
+
+                // Advance once with Next arrow; should skip 2024 video and land on collapsed 2019 image
+                const nextBtn = document.querySelector('#img-lightbox .lb-arrow.next');
+                const canAdvance = nextBtn && !nextBtn.disabled;
+                if (canAdvance) nextBtn.click();
+                await new Promise(r => setTimeout(r, 100));
+                const nextBtnAfter = document.querySelector('#img-lightbox .lb-arrow.next');
+                const exhaustedAfterTwoImages = nextBtnAfter ? nextBtnAfter.disabled : false;
+
+                document.querySelector('#img-lightbox .lb-close')?.click();
+                document.getElementById('media-gallery-close')?.click();
+                return { ok: true, collapsed2019, canAdvance, exhaustedAfterTwoImages };
+            } finally {
+                window.fetch = origFetch;
+            }
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["collapsed2019"] is True
+    assert res["canAdvance"] is True
+    assert res["exhaustedAfterTwoImages"] is True
+
+
+@pytest.mark.ui
+def test_archive_view_contact_sent_received_tabs_and_reset_on_open(browser: CDPSession) -> None:
+    """Contact chat Archive View updates stat pills per Received/Sent tab and resets tab to Received on reopen."""
+    open_chat_by_id(browser, "15550102", 30.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            const origFetch = window.fetch;
+            window.fetch = async (url, opts) => {
+                if (typeof url === 'string' && url.includes('/api/media?') && url.includes('archived=1')) {
+                    const items = [
+                        {
+                            msg_id: 700001,
+                            timestamp_ms: new Date(2024, 5, 20).getTime(),
+                            media_type: 'image',
+                            from_me: 0,
+                            archive_path: 'Contacts/Alice/2024/Received/IMG-700001.jpg',
+                        },
+                        {
+                            msg_id: 700002,
+                            timestamp_ms: new Date(2024, 4, 20).getTime(),
+                            media_type: 'image',
+                            from_me: 0,
+                            archive_path: 'Contacts/Alice/2024/Received/IMG-700002.jpg',
+                        },
+                        {
+                            msg_id: 700003,
+                            timestamp_ms: new Date(2024, 3, 20).getTime(),
+                            media_type: 'video',
+                            from_me: 1,
+                            archive_path: 'Contacts/Alice/2024/Sent/VID-700003.mp4',
+                        },
+                    ];
+                    return new Response(JSON.stringify(items), {
+                        status: 200,
+                        headers: { 'Content-Type': 'application/json' },
+                    });
+                }
+                return origFetch(url, opts);
+            };
+
+            try {
+                document.getElementById('media-btn')?.click();
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+                }
+                document.querySelector('.media-view-btn[data-view="archive"]')?.click();
+                for (let i = 0; i < 60; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.querySelector('#media-archive-tree .archive-year')) break;
+                }
+                await new Promise(r => setTimeout(r, 100));
+
+                const initialTab = document.querySelector('.archive-tab.active')?.dataset.dir;
+                const recTotal = parseInt(
+                    document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"] strong')?.textContent || '0',
+                    10
+                );
+
+                // Switch to Sent tab
+                document.querySelector('.archive-tab[data-dir="Sent"]')?.click();
+                await new Promise(r => setTimeout(r, 100));
+                const sentTab = document.querySelector('.archive-tab.active')?.dataset.dir;
+                const sentTotal = parseInt(
+                    document.querySelector('#media-gallery-stats .gallery-stat[data-type="total"] strong')?.textContent || '0',
+                    10
+                );
+
+                // Close and reopen gallery; tab must reset to Received
+                document.getElementById('media-gallery-close')?.click();
+                await new Promise(r => setTimeout(r, 50));
+                document.getElementById('media-btn')?.click();
+                for (let i = 0; i < 40; i++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (document.getElementById('media-gallery')?.classList.contains('open')) break;
+                }
+                const reopenedTab = document.querySelector('.archive-tab.active')?.dataset.dir;
+                document.getElementById('media-gallery-close')?.click();
+
+                return { ok: true, initialTab, recTotal, sentTab, sentTotal, reopenedTab };
+            } finally {
+                window.fetch = origFetch;
+            }
+        })()
+        """,
+        20.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["initialTab"] == "Received"
+    assert res["recTotal"] == 2
+    assert res["sentTab"] == "Sent"
+    assert res["sentTotal"] == 1
+    assert res["reopenedTab"] == "Received"

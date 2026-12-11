@@ -217,6 +217,30 @@
     return { year: parts[2], direction: parts[3] };
   }
 
+  function _archiveItemEffectiveType(msg) {
+    const mt = msg.media_type;
+    return (mt === 'audio' && isVoiceNote(msg)) ? 'voice' : mt;
+  }
+
+  function _archiveItemMeta(msg) {
+    const segs = archiveSegments(msg.archive_path);
+    let direction = null;
+    if (currentChat && currentChat.type === 'contact') {
+      if (msg.from_me === 1 || msg.from_me === '1' || msg.from_me === true) {
+        direction = 'Sent';
+      } else if (msg.from_me === 0 || msg.from_me === '0' || msg.from_me === false) {
+        direction = 'Received';
+      } else {
+        direction = segs.direction || null;
+      }
+    }
+    const rawYear = segs.year;
+    const year = (typeof rawYear === 'string' && /^\d{4}$/.test(rawYear))
+      ? rawYear
+      : String(new Date(msg.timestamp_ms || 0).getFullYear());
+    return { year, direction };
+  }
+
   function _populateArchiveYear(block) {
     if (!block || block._populated) return;
     const grid = block.querySelector('.archive-year-grid');
@@ -243,6 +267,7 @@
       }
     }
     block._populated = true;
+    _syncMonthHeaders();
   }
 
   function buildArchiveView(items, direction) {
@@ -254,7 +279,8 @@
     }
 
     const filtered = items.filter(m => m.archive_path &&
-      (direction === null || archiveSegments(m.archive_path).direction === direction));
+      !ARCHIVE_EXCLUDED_TYPES.has(m.media_type) &&
+      (direction === null || _archiveItemMeta(m).direction === direction));
 
     const isDone = archiveAllLoaded;
 
@@ -267,7 +293,7 @@
 
     const byYear = {};
     for (const msg of filtered) {
-      const { year } = archiveSegments(msg.archive_path);
+      const { year } = _archiveItemMeta(msg);
       (byYear[year] = byYear[year] || []).push(msg);
     }
 
@@ -277,6 +303,7 @@
       const isLatest = (year === latestYear);
       const block = _createArchiveYearBlock(year, isLatest);
       block._messages = byYear[year];
+      block._messageIds = new Set(byYear[year].map(m => m.msg_id ?? m.id).filter(id => id != null));
       const countEl = block.querySelector('.archive-year-count');
       countEl.textContent = byYear[year].length;
 
@@ -293,6 +320,7 @@
     block.className = isOpen ? 'archive-year open' : 'archive-year';
     block.dataset.year = year;
     block._messages = [];
+    block._messageIds = new Set();
     block._populated = false;
     const hdr = document.createElement('div');
     hdr.className = 'archive-year-header';
@@ -305,8 +333,11 @@
     const toggleYear = () => {
       const nowOpen = block.classList.toggle('open');
       hdr.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
-      if (nowOpen && !block._populated) {
-        _populateArchiveYear(block);
+      if (nowOpen) {
+        if (!block._populated) {
+          _populateArchiveYear(block);
+        }
+        scheduleVisibleVideoExtraction();
       }
     };
     hdr.addEventListener('click', toggleYear);
@@ -325,15 +356,16 @@
 
   function _appendToArchiveView(items, direction) {
     const tree = document.getElementById('media-archive-tree');
-    // clear empty notice and loader placeholders if present
-    tree.querySelectorAll('.archive-empty-notice, .gallery-filter-loading').forEach(el => el.remove());
-
     const filtered = items.filter(m => m.archive_path &&
-      (direction === null || archiveSegments(m.archive_path).direction === direction));
+      !ARCHIVE_EXCLUDED_TYPES.has(m.media_type) &&
+      (direction === null || _archiveItemMeta(m).direction === direction));
     if (!filtered.length) return;
 
+    // clear empty notice and loader placeholders only after confirming filtered items exist
+    tree.querySelectorAll('.archive-empty-notice, .gallery-filter-loading').forEach(el => el.remove());
+
     for (const msg of filtered) {
-      const { year } = archiveSegments(msg.archive_path);
+      const { year } = _archiveItemMeta(msg);
 
       let block = tree.querySelector(`.archive-year[data-year="${year}"]`);
       if (!block) {
@@ -349,16 +381,20 @@
       }
 
       block._messages = block._messages || [];
+      block._messageIds = block._messageIds || new Set();
       const mid = msg.msg_id ?? msg.id;
-      if (mid != null && block._messages.some(m => (m.msg_id ?? m.id) === mid)) {
+      if (mid != null && block._messageIds.has(mid)) {
         continue;
+      }
+      if (mid != null) {
+        block._messageIds.add(mid);
       }
       block._messages.push(msg);
 
       const countEl = block.querySelector('.archive-year-count');
       countEl.textContent = block._messages.length;
 
-      if (block.classList.contains('open') && block._populated) {
+      if (block._populated) {
         const grid = block.querySelector('.archive-year-grid');
         if (mid != null && grid.querySelector(`.gallery-item[data-msg-id="${mid}"]`)) {
           continue;

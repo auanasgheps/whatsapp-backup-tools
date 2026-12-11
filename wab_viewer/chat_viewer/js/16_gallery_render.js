@@ -1,19 +1,34 @@
-function _getGalleryLightboxCells() {
-    const container = archiveViewActive
-      ? document.getElementById('media-archive-tree')
-      : document.getElementById('media-gallery-grid');
-    if (!container) return [];
-    return [...container.querySelectorAll('.gallery-item')].filter(c => {
-      if (c.style.display === 'none' || c.classList.contains('is-missing')) return false;
+  const _LIGHTBOX_MEDIA_TYPES = new Set(['image', 'sticker', 'video', 'gif']);
+
+  function _getGalleryLightboxItems() {
+    if (archiveViewActive) {
+      const dir = activeArchiveDir();
+      return currentArchiveItems.filter(m => {
+        if (!m || !m.archive_path || m.is_missing) return false;
+        if (!_LIGHTBOX_MEDIA_TYPES.has(m.media_type)) return false;
+        if (dir !== null && _archiveItemMeta(m).direction !== dir) return false;
+        if (activeTypes.size > 0 && !activeTypes.has(m.media_type)) return false;
+        return true;
+      });
+    }
+    const grid = document.getElementById('media-gallery-grid');
+    if (!grid) return [];
+    return [...grid.querySelectorAll('.gallery-item')].filter(c => {
+      if (c.classList.contains('type-hidden') || c.classList.contains('is-missing')) return false;
       const mt = c._msg && c._msg.media_type;
-      return mt === 'image' || mt === 'sticker' || mt === 'video' || mt === 'gif';
-    });
+      return _LIGHTBOX_MEDIA_TYPES.has(mt);
+    }).map(c => c._msg);
   }
 
   function openGalleryLightboxForCell(cell) {
-    const cells = _getGalleryLightboxCells();
-    lightboxItems = cells.map(c => c._msg);
-    const idx = cells.indexOf(cell);
+    const items = _getGalleryLightboxItems();
+    lightboxItems = items;
+    const cellMsg = cell._msg;
+    const cellId = cellMsg ? (cellMsg.msg_id ?? cellMsg.id) : null;
+    let idx = items.indexOf(cellMsg);
+    if (idx === -1 && cellId != null) {
+      idx = items.findIndex(m => (m?.msg_id ?? m?.id) === cellId);
+    }
     lightboxContext = 'gallery';
     lightboxIndex = idx >= 0 ? idx : 0;
     openLightboxAt(lightboxIndex, 0);

@@ -38,14 +38,24 @@ async function _loadAllArchivePages() {
         }
 
         consecutiveErrors = 0;
-        currentArchiveItems.push(...items);
+        const newItems = [];
+        for (const item of items) {
+          const mid = item.msg_id ?? item.id;
+          if (mid != null) {
+            if (currentArchiveItemIds.has(mid)) continue;
+            currentArchiveItemIds.add(mid);
+          }
+          newItems.push(item);
+        }
+        currentArchiveItems.push(...newItems);
         const tailItem = items[items.length - 1];
         before = tailItem.timestamp_ms;
         beforeId = tailItem.msg_id ?? tailItem.id ?? null;
 
         // Render newly available archive items incrementally without rebuilding open year blocks
-        _appendToArchiveView(items, activeArchiveDir());
+        _appendToArchiveView(newItems, activeArchiveDir());
         if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
+        _syncArchiveStatPills();
 
         if (items.length < 100) {
           archiveAllLoaded = true;
@@ -63,6 +73,7 @@ async function _loadAllArchivePages() {
           buildArchiveView(currentArchiveItems, activeArchiveDir());
         }
         if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
+        _syncArchiveStatPills();
         scheduleVisibleVideoExtraction();
       }
     }
@@ -75,13 +86,13 @@ async function _loadAllArchivePages() {
       archiveViewActive = btn.dataset.view === 'archive';
       document.getElementById('media-gallery-grid').style.display = archiveViewActive ? 'none' : 'grid';
       document.getElementById('media-archive-view').classList.toggle('active', archiveViewActive);
-      // if the active filter is secondary-types-only, those items don't exist in archive view — reset to default
-      if (archiveViewActive && activeTypes.size > 0 && [...activeTypes].every(t => SECONDARY_TYPES.has(t))) {
+      // if the active filter is excluded-types-only (e.g. links), those items don't exist in archive view — reset to default
+      if (archiveViewActive && activeTypes.size > 0 && [...activeTypes].every(t => ARCHIVE_EXCLUDED_TYPES.has(t))) {
         activeTypes = new Set(defaultActiveTypes);
         isDefaultView = true;
       }
-      _syncStatPills();
       if (archiveViewActive) {
+        _syncArchiveStatPills();
         buildArchiveView(currentArchiveItems, activeArchiveDir());
         if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
         scheduleVisibleVideoExtraction();
@@ -89,6 +100,11 @@ async function _loadAllArchivePages() {
           _loadAllArchivePages();
         }
       } else {
+        if (currentGalleryStats) {
+          _hydrateStatPills(currentGalleryStats);
+        } else {
+          _renderSkeletonStatPills();
+        }
         const grid = document.getElementById('media-gallery-grid');
         if (activeTypes.size === 0 && !allMediaStreamLoaded) {
           if (grid) {
@@ -129,6 +145,7 @@ async function _loadAllArchivePages() {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.archive-tab').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
+      _syncArchiveStatPills();
       buildArchiveView(currentArchiveItems, btn.dataset.dir);
       if (activeTypes.size > 0) { _applyTypeFilter(); } else { _syncMonthHeaders(); }
       scheduleVisibleVideoExtraction();
@@ -146,6 +163,7 @@ async function _loadAllArchivePages() {
         _populateArchiveYear(el);
       }
     });
+    _syncMonthHeaders();
     scheduleVisibleVideoExtraction();
   });
   document.getElementById('archive-collapse-all').addEventListener('click', () => {

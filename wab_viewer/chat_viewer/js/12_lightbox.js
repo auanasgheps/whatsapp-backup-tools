@@ -482,11 +482,11 @@ function isLightboxMedia(m) {
       const cursor = _getOldestCursorForActiveTypes(grid);
       await _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
     }
-    const cells = _getGalleryLightboxCells();
-    if (cells.length) {
-      lightboxItems = cells.map(c => c._msg);
+    const items = _getGalleryLightboxItems();
+    if (items.length) {
+      lightboxItems = items;
       if (curId != null) {
-        const preservedIdx = cells.findIndex(c => (c._msg?.msg_id ?? c._msg?.id) === curId);
+        const preservedIdx = items.findIndex(m => (m?.msg_id ?? m?.id) === curId);
         if (preservedIdx !== -1) lightboxIndex = preservedIdx;
       }
     }
