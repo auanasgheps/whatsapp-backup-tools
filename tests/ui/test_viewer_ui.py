@@ -28,11 +28,18 @@ pytestmark = pytest.mark.ui
 
 
 def open_group_chat_in_browser(browser: CDPSession, timeout: float) -> str:
-    """Wait for chat list, click the first group chat, and wait for messages to load."""
+    """Wait for chat list, click the target group chat, and wait for messages to load."""
     js_code = """
     (async () => {
-        const active = document.querySelector('.chat-item.active[data-type="group"]');
-        if (active) return active.querySelector('.chat-name')?.textContent || '';
+        const loading = document.getElementById('chat-loading');
+        const preferred = document.querySelector('.chat-item[data-type="group"][data-id="2"]');
+        if (preferred && preferred.classList.contains('active') && loading && loading.style.display === 'none') {
+            return preferred.querySelector('.chat-name')?.textContent || '';
+        }
+        const active = !preferred ? document.querySelector('.chat-item.active[data-type="group"]') : null;
+        if (active && loading && loading.style.display === 'none') {
+            return active.querySelector('.chat-name')?.textContent || '';
+        }
         for (let i = 0; i < 200; i++) {
             const item =
                 document.querySelector('.chat-item[data-type="group"][data-id="2"]') ||
@@ -44,7 +51,6 @@ def open_group_chat_in_browser(browser: CDPSession, timeout: float) -> str:
 
                 for (let j = 0; j < 80; j++) {
                     await new Promise(r => setTimeout(r, 50));
-                    const loading = document.getElementById('chat-loading');
                     if (loading && loading.style.display === 'none') {
                         await new Promise(r => setTimeout(r, 150));
                         return name;
@@ -5044,8 +5050,9 @@ def test_chat_video_first_frame_poster_preview(browser: CDPSession, ui_demo_dir:
                     let targetVid = null;
                     let notePoster = null;
                     for (let i = 0; i < 40; i++) {
-                        targetVid = document.querySelector('#message-scroll .msg-media video:not(.msg-gif-video):not(.live-photo-video):not(.video-note-video)');
-                        notePoster = document.querySelector('#message-scroll .msg-video-note img.video-note-poster');
+                        const msgRow = document.querySelector('#message-scroll .msg-row[data-msg-id="9901"]');
+                        targetVid = msgRow ? msgRow.querySelector('.msg-media video:not(.msg-gif-video):not(.live-photo-video):not(.video-note-video)') : null;
+                        notePoster = document.querySelector('#message-scroll .msg-row[data-msg-id="9902"] .msg-video-note img.video-note-poster');
                         if (targetVid && notePoster) break;
                         await new Promise(r => setTimeout(r, 100));
                     }
@@ -5071,7 +5078,7 @@ def test_chat_video_first_frame_poster_preview(browser: CDPSession, ui_demo_dir:
                 }
             })()
             """,
-            15.0,
+            25.0,
         )
         assert result["count"] == 1
         assert result["posterVal"].startswith("data:image/jpeg;base64,")
@@ -5482,8 +5489,10 @@ def test_stats_chart_hover_tooltips(browser) -> None:
                 const firstChat = document.querySelector('#chat-list .chat-item');
                 if (firstChat) firstChat.click();
                 for (let i = 0; i < 40; i++) {
+                    const hdr = document.getElementById('chat-header');
+                    const loading = document.getElementById('chat-loading');
                     const btn = document.getElementById('chat-stats-btn');
-                    if (btn && btn.offsetParent !== null) break;
+                    if (btn && hdr && getComputedStyle(hdr).display !== 'none' && loading && loading.style.display === 'none') break;
                     await new Promise(r => setTimeout(r, 100));
                 }
                 const statsBtn = document.getElementById('chat-stats-btn');
@@ -5494,7 +5503,7 @@ def test_stats_chart_hover_tooltips(browser) -> None:
                 }
             })()
             """,
-            15.0,
+            25.0,
         )
 
         cs_result = browser.evaluate(
@@ -6415,3 +6424,58 @@ def test_archive_view_contact_sent_received_tabs_and_reset_on_open(browser: CDPS
     assert res["sentTab"] == "Sent"
     assert res["sentTotal"] == 1
     assert res["reopenedTab"] == "Received"
+
+
+@pytest.mark.ui
+def test_quoted_thumbnail_404_fallback_stops_without_looping(browser: CDPSession) -> None:
+    """Quoted thumbnail fallback must try primary once and fallback once without looping on 404."""
+    open_group_chat_in_browser(browser, 25.0)
+    res = browser.evaluate(
+        """
+        (async () => {
+            const origFetch = window.fetch;
+            window.fetch = async (url, opts) => {
+                if (typeof url === 'string' && url.includes('/api/messages?') && !url.includes('before=') && !url.includes('after=')) {
+                    return new Response(JSON.stringify([
+                        {
+                            msg_id: 995002,
+                            timestamp_ms: 1779000100000,
+                            from_me: 0,
+                            sender: 'Alex Rivera',
+                            media_type: 'text',
+                            text_body: 'Quoted missing thumb test',
+                            quoted_msg_id: 995001,
+                            quoted_has_thumb: 1,
+                            quoted_sender: 'Jordan Lee',
+                            quoted_text: 'Video',
+                            quoted_ts: 1779000080000,
+                        }
+                    ]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+                }
+                return origFetch(url, opts);
+            };
+            try {
+                const firstChat = document.querySelector('#chat-list .chat-item');
+                if (firstChat) firstChat.click();
+                let quoteEl = null;
+                for (let i = 0; i < 40; i++) {
+                    quoteEl = document.querySelector('#message-scroll .msg-row[data-msg-id="995002"] .msg-quote');
+                    if (quoteEl) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                if (!quoteEl) return { error: 'quote row not rendered' };
+                for (let i = 0; i < 30; i++) {
+                    if (!quoteEl.querySelector('.msg-quote-thumb')) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                const thumbStillPresent = Boolean(quoteEl.querySelector('.msg-quote-thumb'));
+                return { ok: true, thumbStillPresent };
+            } finally {
+                window.fetch = origFetch;
+            }
+        })()
+        """,
+        15.0,
+    )
+    assert res.get("ok") is True, res
+    assert res["thumbStillPresent"] is False

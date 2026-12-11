@@ -110,6 +110,12 @@ def reset_ui_state(browser: CDPSession) -> Generator[None, None, None]:
             if (detailsPopup) detailsPopup.classList.remove('visible');
             const lbClose = document.querySelector('#img-lightbox .lb-close');
             if (lbClose) lbClose.click();
+            const gsClose = document.getElementById('global-stats-close-btn');
+            if (gsClose) gsClose.click();
+            const csClose = document.getElementById('chat-stats-close-btn');
+            if (csClose) csClose.click();
+            const contactsClose = document.getElementById('contacts-close-btn');
+            if (contactsClose) contactsClose.click();
         })()
         """,
         3.0,

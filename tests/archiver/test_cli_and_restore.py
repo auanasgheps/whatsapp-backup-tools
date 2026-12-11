@@ -317,7 +317,7 @@ link_duplicates = true
             with patch("sys.argv", ["wa", "config", "generate"]):
                 with pytest.raises(SystemExit):
                     wa.parse_args()
-            mock_gen.assert_called_once_with(os.path.dirname(os.path.abspath(wa.__file__)))
+            mock_gen.assert_called_once_with(os.getcwd())
 
     def test_restore_without_output_exits(self):
         with patch("sys.argv", ["wa", "restore"]):

@@ -14,7 +14,7 @@ Generate a ready-to-edit configuration template directly from the CLI:
 wab-archiver config generate
 ```
 
-This writes `example-config.toml` next to the package. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.
+This writes `example-config.toml` in your current working folder. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.
 
 ---
 

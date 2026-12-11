@@ -50,10 +50,8 @@ def test_ensure_macos_allows_darwin_and_rejects_others() -> None:
 
 
 def test_format_header_with_and_without_version() -> None:
-    with patch("importlib.metadata.version", return_value="0.90rc1"):
-        assert (
-            helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper v0.90rc1 ==="
-        )
+    with patch("importlib.metadata.version", return_value="0.90"):
+        assert helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper v0.90 ==="
     with patch(
         "importlib.metadata.version",
         side_effect=importlib.metadata.PackageNotFoundError("whatsapp-backup-tools"),

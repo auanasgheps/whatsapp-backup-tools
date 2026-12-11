@@ -1,6 +1,6 @@
 [project]
 name = "whatsapp-backup-tools"
-version = "0.90rc1"
+version = "0.90"
 description = "Own your WhatsApp data. Extract media from Android and iOS backups into clean, timestamp-preserved folders, and browse your chats offline in a local WebUI that replicates WhatsApp Web."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Utilities",
     "Topic :: Database"
 ]
-keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whastapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
+keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whatsapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
 dependencies = [
     "flask",
     "wa-crypt-tools",
