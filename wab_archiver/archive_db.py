@@ -532,6 +532,22 @@ def build_archive_filename_index(conn: sqlite3.Connection) -> dict:
     return index
 
 
+def build_verified_archive_filename_index(conn: sqlite3.Connection, output_root: str) -> dict:
+    """Return {basename: (size_or_none, md5)} for files present in archive_copies on disk."""
+    index = {}
+    rows = conn.execute(
+        "SELECT f.original_path, f.md5, f.size, ac.archive_path "
+        "FROM files f "
+        "JOIN archive_copies ac ON ac.original_path = f.original_path"
+    ).fetchall()
+    for original_path, md5, size, archive_path in rows:
+        if output_root and not os.path.isfile(os.path.join(output_root, archive_path)):
+            continue
+        basename = os.path.basename(original_path.replace("\\", "/"))
+        index[basename] = (size, md5)
+    return index
+
+
 def get_adb_done_paths(conn: sqlite3.Connection, device_serial: str) -> set:
     """Return remote paths already successfully pulled for this device."""
     return {
