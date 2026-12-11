@@ -3719,10 +3719,24 @@ def apply_message_deletions(
             oid = m.get("order_id")
             if oid is not None and k:
                 order_id_to_key[oid] = k
-            if k and (m.get("poll_info") or m.get("embedded_poll_votes") or m.get("edit_info")):
+            if k and (
+                m.get("poll_info")
+                or m.get("embedded_poll_votes")
+                or m.get("edit_info")
+                or m.get("link_preview_info")
+                or m.get("embedded_reactions")
+            ):
                 active_inc_keys.add(k)
             if m.get("edit_info") and m["edit_info"].get("target_key_id"):
                 active_inc_keys.add(m["edit_info"]["target_key_id"])
+            for rx in m.get("embedded_reactions") or ():
+                rx_target = (
+                    rx.get("target_key_id")
+                    if isinstance(rx, dict)
+                    else getattr(rx, "target_key_id", None)
+                )
+                if rx_target:
+                    active_inc_keys.add(rx_target)
 
     final_candidate_ids: list[int] = []
     intra_mapped_ids: set[int] = set()

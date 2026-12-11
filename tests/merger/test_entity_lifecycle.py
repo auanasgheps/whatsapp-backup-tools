@@ -1537,6 +1537,86 @@ def test_verify_message_deletion_candidates_protects_recent_addons(mock_db, tmp_
     conn.close()
 
 
+def test_apply_message_deletions_protects_link_preview_and_embedded_reactions(mock_db, tmp_path):
+    """Verify apply_message_deletions protects messages re-emitted with link_preview_info or embedded_reactions."""
+    conn = sqlite3.connect(mock_db)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, timestamp, message_type, text_data) "
+        "VALUES (6001, 1, 0, 'ACTIVE_LINK_KEY', 1729000100000, 0, 'https://example.com')"
+    )
+    cur.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, timestamp, message_type, text_data) "
+        "VALUES (6002, 1, 0, 'ACTIVE_RX_KEY', 1729000110000, 0, 'Reacted message')"
+    )
+    conn.commit()
+
+    link_key = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 0)
+        + build_field(3, 2, b"ACTIVE_LINK_KEY")
+    )
+    ext_msg = (
+        build_field(1, 2, b"https://example.com")
+        + build_field(4, 2, b"https://example.com")
+        + build_field(6, 2, b"Example Title")
+    )
+    wmi_link = (
+        build_field(1, 2, link_key)
+        + build_field(2, 2, build_field(6, 2, ext_msg))
+        + build_field(3, 0, 1729000100)
+    )
+    hsm_link = build_field(1, 2, wmi_link) + build_field(2, 0, 77778)
+
+    rx_key = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 0)
+        + build_field(3, 2, b"ACTIVE_RX_KEY")
+    )
+    rx_target = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 1)
+        + build_field(3, 2, b"RX_EVENT_KEY")
+    )
+    rx_inner = (
+        build_field(1, 2, rx_target)
+        + build_field(2, 2, "❤️".encode())
+        + build_field(4, 0, 1729000150)
+    )
+    wmi_rx = (
+        build_field(1, 2, rx_key)
+        + build_field(2, 2, build_field(1, 2, b"Reacted message"))
+        + build_field(3, 0, 1729000110)
+        + build_field(41, 2, rx_inner)
+    )
+    hsm_rx = build_field(1, 2, wmi_rx) + build_field(2, 0, 77779)
+
+    conv = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 2, hsm_link)
+        + build_field(2, 2, hsm_rx)
+    )
+    hs = build_field(2, 2, conv)
+    frame = encode_varint(len(hs)) + hs
+
+    bin_path = str(tmp_path / "messages_active_updates.bin")
+    with open(bin_path, "wb") as f:
+        f.write(frame)
+
+    del_json = tmp_path / "deletedMessages_active_updates.json"
+    del_json.write_text(json.dumps({"deleted_ids": [77778, 77779]}), encoding="utf-8")
+
+    schema_cache = {}
+    deleted = increment_merger.apply_message_deletions(
+        conn, str(del_json), logger, schema_cache, 1729000200000, 100000, 0, bin_path, None
+    )
+    conn.commit()
+
+    assert deleted == 0
+    assert cur.execute("SELECT COUNT(*) FROM message WHERE _id IN (6001, 6002)").fetchone()[0] == 2
+    conn.close()
+
+
 def test_verify_message_deletion_audit_logging(mock_db):
     """Verify verify_message_deletion_candidates records rejection audit details."""
     conn = sqlite3.connect(mock_db)

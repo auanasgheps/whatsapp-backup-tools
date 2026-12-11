@@ -110,6 +110,7 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 - **Configuration Template Location (`config generate`)**: Fixed `wab-archiver config generate` to write `example-config.toml` in your current working folder instead of the package installation directory.
 - **Folder Rename Database Sync**: Fixed duplicate and stale archive path entries that could occur when renaming contact or group folders across runs.
 - **Android ADB Staging & Pull Sync**: Fixed an issue where files removed from ADB staging could be skipped during pulls or reported as missing even when already safely archived on disk.
+- **Android Incremental Update False Preservation**: Fixed an issue where live messages updated with link previews or reactions during an incremental backup could be mistakenly treated as deleted and marked as preserved.
 - **Android Pinned Message Preservation**: Fixed an issue where pinned-in-chat status and expiry timestamps could be missed when preserving deleted Android messages.
 - **Android UTF-16 Contacts Support**: Added automatic encoding detection so contacts files exported from Windows PowerShell (`UTF-16` / `BOM`) load cleanly.
 - **iOS Encrypted Backup Unlock Compatibility**: Fixed an issue where unlocking encrypted iPhone backups could fail with an unexpected error when using newer versions of the iPhone backup decryption library.
