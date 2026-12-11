@@ -149,8 +149,7 @@
       ? allChats.find(c => String(c.id) === String(chatId) && (!chatType || c.type === chatType))
       : null;
     const chat = found || { id: String(chatId), type: chatType || 'contact', display_name: String(chatId) };
-    const el = (typeof _findChatListItem === 'function') ? _findChatListItem(chat.id, chat.type) : null;
-    if (typeof selectChat === 'function') selectChat(chat, el);
+    if (typeof openChatInSidebar === 'function') openChatInSidebar(chat);
   }
 
   function _bindStatsClicks(container) {
@@ -176,12 +175,17 @@
     const btn = document.getElementById('global-stats-btn');
     if (pane) pane.style.display = 'none';
     if (btn) btn.classList.remove('active');
-    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
-      if (currentChat) {
-        const hdr = document.getElementById('chat-header');
-        const scroll = document.getElementById('message-scroll');
-        if (hdr) hdr.style.display = 'flex';
-        if (scroll) scroll.style.display = 'flex';
+    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats' || currentNavTab === 'archived') {
+      const canRestore = currentNavTab === 'archived' ? Boolean(currentChat && currentChat.is_archived) : Boolean(currentChat);
+      if (canRestore) {
+        if (typeof _restoreOpenChatPane === 'function') {
+          _restoreOpenChatPane();
+        } else {
+          const hdr = document.getElementById('chat-header');
+          const scroll = document.getElementById('message-scroll');
+          if (hdr) hdr.style.display = 'flex';
+          if (scroll) scroll.style.display = 'flex';
+        }
       } else {
         const empty = document.getElementById('empty-pane');
         if (empty) empty.style.display = 'flex';
@@ -194,11 +198,15 @@
     _hideChartTooltip();
     const pane = document.getElementById('pane-chat-stats');
     if (pane) pane.style.display = 'none';
-    if ((typeof currentNavTab === 'undefined' || currentNavTab === 'chats') && currentChat) {
-      const hdr = document.getElementById('chat-header');
-      const scroll = document.getElementById('message-scroll');
-      if (hdr) hdr.style.display = 'flex';
-      if (scroll) scroll.style.display = 'flex';
+    if ((typeof currentNavTab === 'undefined' || currentNavTab === 'chats' || currentNavTab === 'archived') && currentChat) {
+      if (typeof _restoreOpenChatPane === 'function') {
+        _restoreOpenChatPane();
+      } else {
+        const hdr = document.getElementById('chat-header');
+        const scroll = document.getElementById('message-scroll');
+        if (hdr) hdr.style.display = 'flex';
+        if (scroll) scroll.style.display = 'flex';
+      }
     }
   }
 

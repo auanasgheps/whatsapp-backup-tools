@@ -115,17 +115,19 @@
       subHtml = formattedPhone ? highlight(formattedPhone, q, null, false) : '';
     }
 
-    const tagHtml = chat.is_preserved_only
+    const tagHtml = (chat.is_preserved_only
       ? ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
-      : '';
+      : '')
+      + (chat.is_archived
+        ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
+        : '');
 
     el.innerHTML = `<div class="sr-chat">${highlight(chat.display_name, q, null, false)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
     el.addEventListener('click', () => {
       document.getElementById('search-input').value = '';
+      updateSidebarSearchClearBtn();
       clearSearchResults();
-      resetFilterTo('all');
-      const el2 = _findChatListItem(chat.id, chat.type);
-      if (el2) selectChat(chat, el2);
+      openChatInSidebar(chat);
     });
     return el;
   }
@@ -134,37 +136,39 @@
   function makeTextResultItem(r, q) {
     const el = document.createElement('div');
     el.className = 'search-result-item';
-    const chatName = allChats.find(c => c.id === r.chat_id && c.type === r.chat_type)?.display_name || r.chat_id;
+    const matchedChat = _findChatInList(r.chat_id, r.chat_type);
+    const chatName = matchedChat?.display_name || r.chat_id;
+    const archivedTag = (matchedChat && matchedChat.is_archived)
+      ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
+      : '';
     const snippet = r.text_body || (r.media_name ? '[📎 ' + r.media_name + ']' : '');
     el.innerHTML = `
-      <div class="sr-chat">${esc(chatName)}</div>
+      <div class="sr-chat">${esc(chatName)}${archivedTag}</div>
       <div class="sr-text">${highlight(resolveMentionsPlainText(snippet, r.mentions, r.chat_type === 'group'), q, null, false)}</div>
       <div class="sr-time">${fmtTime(r.timestamp_ms)}</div>
     `;
     el.addEventListener('click', async () => {
       document.getElementById('search-input').value = '';
+      updateSidebarSearchClearBtn();
       clearSearchResults();
-      const chat = allChats.find(c => c.id === r.chat_id && c.type === r.chat_type);
-      if (chat) {
-        resetFilterTo('all');
-        const el2 = _findChatListItem(r.chat_id, r.chat_type);
-        if (el2) {
-          await selectChat(chat, el2);
-          expandMessageRowById(r.msg_id, null);
-          const row = await jumpToTimestamp(r.timestamp_ms, null, true, 'default');
-          if (row) {
-            expandMessageRowById(row.dataset.msgId, row);
-            const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
-            if (bubble) {
-              bubble.classList.add('search-jump-highlight');
-              const cleanup = () => {
-                clearTimeout(fallbackTimer);
-                bubble.classList.remove('search-jump-highlight');
-              };
-              const fallbackTimer = setTimeout(cleanup, 1200);
-              bubble.addEventListener('animationend', cleanup, { once: true });
-            }
-          }
+      const targetChat = _findChatInList(r.chat_id, r.chat_type);
+      if (!targetChat) return;
+      await openChatInSidebar(targetChat);
+      if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
+      expandMessageRowById(r.msg_id, null);
+      const row = await jumpToTimestamp(r.timestamp_ms, null, true, 'default');
+      if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
+      if (row) {
+        expandMessageRowById(row.dataset.msgId, row);
+        const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
+        if (bubble) {
+          bubble.classList.add('search-jump-highlight');
+          const cleanup = () => {
+            clearTimeout(fallbackTimer);
+            bubble.classList.remove('search-jump-highlight');
+          };
+          const fallbackTimer = setTimeout(cleanup, 1200);
+          bubble.addEventListener('animationend', cleanup, { once: true });
         }
       }
     });

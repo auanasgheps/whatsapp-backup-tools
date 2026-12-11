@@ -379,6 +379,47 @@
 
   let currentNavTab = 'chats';
 
+  /**
+   * Restore the open conversation header, message stream, and pinned banner.
+   */
+  function _restoreOpenChatPane() {
+    const chatHeader = document.getElementById('chat-header');
+    const msgScroll = document.getElementById('message-scroll');
+    const emptyPane = document.getElementById('empty-pane');
+    if (chatHeader) chatHeader.style.display = 'flex';
+    if (msgScroll) msgScroll.style.display = 'flex';
+    if (emptyPane) emptyPane.style.display = 'none';
+    if (typeof renderPinnedBanner === 'function' && Array.isArray(_chatPins) && _chatPins.length > 0) {
+      renderPinnedBanner();
+    }
+  }
+
+  /**
+   * Hide conversation surfaces/drawers and display the tab's neutral empty state.
+   * @param {string} emptyText - Localized prompt shown in `#empty-pane`.
+   */
+  function _showTabEmptyPane(emptyText) {
+    const emptyPane = document.getElementById('empty-pane');
+    const chatHeader = document.getElementById('chat-header');
+    const msgScroll = document.getElementById('message-scroll');
+    const pinnedBanner = document.getElementById('pinned-banner');
+    const contextBanner = document.getElementById('context-jump-banner');
+
+    if (chatHeader) chatHeader.style.display = 'none';
+    if (msgScroll) msgScroll.style.display = 'none';
+    if (pinnedBanner) pinnedBanner.style.display = 'none';
+    if (contextBanner) contextBanner.style.display = 'none';
+    closeChatInfo();
+    closeChatStarred();
+    closeChatMenu();
+    closeMediaGallery();
+
+    if (emptyPane) {
+      emptyPane.textContent = emptyText;
+      emptyPane.style.display = 'flex';
+    }
+  }
+
   function switchNavTab(tabName) {
     if (currentNavTab === tabName) return;
     currentNavTab = tabName;
@@ -396,7 +437,6 @@
 
     const filtersEl = document.getElementById('sidebar-filters');
     const searchInput = document.getElementById('search-input');
-    const chatListEl = document.getElementById('chat-list');
     const searchResults = document.getElementById('search-results');
     if (searchResults) {
       searchResults.classList.remove('has-results');
@@ -407,103 +447,71 @@
     }
     updateSidebarSearchClearBtn();
 
+    const callInspector = document.getElementById('pane-call-inspector');
+    if (callInspector) callInspector.style.display = 'none';
+
     if (tabName === 'chats') {
       if (searchInput) searchInput.placeholder = t('sidebar.search_chats_placeholder');
       if (filtersEl) filtersEl.style.display = 'flex';
-      const callInspector = document.getElementById('pane-call-inspector');
-      if (callInspector) callInspector.style.display = 'none';
       if (currentChat) {
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const emptyPane = document.getElementById('empty-pane');
-        if (chatHeader) chatHeader.style.display = 'flex';
-        if (msgScroll) msgScroll.style.display = 'flex';
-        if (emptyPane) emptyPane.style.display = 'none';
+        _restoreOpenChatPane();
       } else {
-        const emptyPane = document.getElementById('empty-pane');
-        if (emptyPane) {
-          emptyPane.textContent = t('sidebar.select_chat');
-          emptyPane.style.display = 'flex';
-        }
+        _showTabEmptyPane(t('sidebar.select_chat'));
       }
       renderChatList();
     } else {
       if (filtersEl) filtersEl.style.display = 'none';
-      const callInspector = document.getElementById('pane-call-inspector');
-      if (callInspector) callInspector.style.display = 'none';
 
       if (tabName === 'calls') {
         if (searchInput) searchInput.placeholder = t('sidebar.search_calls_placeholder');
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = t('sidebar.select_call');
-          emptyPane.style.display = 'flex';
-        }
-
+        _showTabEmptyPane(t('sidebar.select_call'));
         loadCallsList(true);
       } else if (tabName === 'starred') {
         _activeStarredMsgId = null;
         if (searchInput) searchInput.placeholder = t('sidebar.search_starred_placeholder');
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = t('sidebar.select_starred');
-          emptyPane.style.display = 'flex';
-        }
-
+        _showTabEmptyPane(t('sidebar.select_starred'));
         loadStarredList(true);
       } else if (tabName === 'archived') {
         if (searchInput) searchInput.placeholder = t('sidebar.search_archived_placeholder');
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = t('sidebar.select_archived');
-          emptyPane.style.display = 'flex';
+        if (currentChat && currentChat.is_archived) {
+          _restoreOpenChatPane();
+        } else {
+          _showTabEmptyPane(t('sidebar.select_archived'));
         }
-
         renderArchivedList('');
       }
     }
+  }
+
+  /**
+   * Switch to the sidebar tab that owns `chat` (Archived or Chats), ensure it is
+   * visible in `#chat-list`, and open it in the detail pane.
+   * @param {object} chat - Chat descriptor from `allChats`.
+   * @returns {Promise<void>}
+   */
+  async function openChatInSidebar(chat) {
+    if (!chat) return;
+    if (Boolean(chat.is_archived)) {
+      if (currentNavTab !== 'archived') {
+        switchNavTab('archived');
+      } else {
+        const searchInput = document.getElementById('search-input');
+        if (searchInput && searchInput.value) {
+          searchInput.value = '';
+          updateSidebarSearchClearBtn();
+          renderArchivedList('');
+        }
+      }
+    } else {
+      if (currentNavTab !== 'chats') {
+        switchNavTab('chats');
+      }
+      if (currentFilter !== 'all' && currentFilter !== chat.type) {
+        resetFilterTo('all');
+      }
+    }
+    const itemEl = _findChatListItem(chat.id, chat.type);
+    await selectChat(chat, itemEl);
   }
 
   const bottomBar = document.getElementById('sidebar-bottom-bar');
