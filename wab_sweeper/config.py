@@ -9,6 +9,10 @@ import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from shared.toml_config import load_toml_with_path_fix
+
+_SWEEPER_PATH_KEYS = frozenset({"archive", "log"})
+
 VALID_MEDIA_TYPES = frozenset(
     {"image", "video", "audio", "voice_note", "video_note", "document", "sticker"}
 )
@@ -122,15 +126,17 @@ def load_config(config_path: str) -> SweeperConfig:
     if not os.path.isfile(abs_cfg):
         raise FileNotFoundError(f"Configuration file not found: {abs_cfg}")
 
-    with open(abs_cfg, "rb") as f:
-        raw = tomllib.load(f)
+    try:
+        raw = load_toml_with_path_fix(abs_cfg, path_keys=_SWEEPER_PATH_KEYS)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"Could not parse configuration file '{abs_cfg}': {exc}") from exc
 
     general = raw.get("general")
     if not isinstance(general, dict):
         raise ValueError("Configuration missing required [general] section.")
 
     archive_raw = general.get("archive")
-    if not archive_raw or not isinstance(archive_raw, str):
+    if not archive_raw or not isinstance(archive_raw, str) or not archive_raw.strip():
         raise ValueError("Configuration [general].archive must be a non-empty directory path.")
     archive_dir = _normalize_path(archive_raw)
 
@@ -274,9 +280,15 @@ def load_config(config_path: str) -> SweeperConfig:
 
 
 def render_default_config() -> str:
-    """Return the default annotated config.toml template for 'wab-sweeper init-config'."""
+    """Return the default annotated template for 'wab-sweeper config generate'."""
     return """# =============================================================================
-# wab-sweeper configuration file (config.toml)
+# wab-sweeper configuration
+#
+# Rename this file to config.toml to activate it.
+# All paths can be absolute or relative to where you run the command.
+#
+# Windows tip: You can paste Windows paths as-is (e.g. C:\\Users\\...);
+# backslashes are automatically converted to forward slashes.
 # =============================================================================
 
 [general]

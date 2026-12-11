@@ -35,9 +35,9 @@
 
 2. **Generate a configuration template**:
    ```bash
-   wab-sweeper init-config
+   wab-sweeper config generate
    ```
-   Edit the generated `config.toml` to point `archive` to your archive directory and set your desired age, size, or chat filters.
+   This writes `sweeper-example.config.toml` in your current working folder. Rename (or copy) it to `config.toml` and edit `archive` to point to your archive directory and set your desired age, size, or chat filters.
 
 3. **Run a dry-run preview**:
    ```bash
@@ -55,7 +55,9 @@
 
 ## Configuration Reference (`config.toml`)
 
-Generate an annotated starter file with `wab-sweeper init-config`.
+Generate an annotated starter file with `wab-sweeper config generate`, then rename `sweeper-example.config.toml` to `config.toml`.
+
+> 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The sweeper automatically converts backslashes to forward slashes and updates the config file in place on run. When passing paths on the command line (such as `--archive`), avoid a trailing backslash inside quotes (e.g. use `"C:\path\to\archive"` instead of `"C:\path\to\archive\"`), because Windows treats `\"` as an escaped quote.
 
 ```toml
 [general]
@@ -140,15 +142,14 @@ wab-sweeper list-chats --archive /path/to/archive [--search "substring"]
 - `--archive` *(required)*: Path to the archive directory.
 - `--search`: Case-insensitive substring filter on chat name or JID.
 
-### `wab-sweeper init-config`
-Write an annotated default `config.toml` template.
+### `wab-sweeper config`
+Write an annotated default `sweeper-example.config.toml` template to the current working folder.
 
 ```bash
-wab-sweeper init-config [--output config.toml] [--force]
+wab-sweeper config generate
 ```
 
-- `--output`: Destination TOML file path (default: `config.toml`).
-- `--force`: Overwrite an existing file.
+Writes `sweeper-example.config.toml` in the current working folder and exits. Rename it to `config.toml` and edit the values to activate it.
 
 ### `wab-sweeper sweep`
 Scan the device, run the 4-Gate Integrity Pipeline, and optionally delete verified media.

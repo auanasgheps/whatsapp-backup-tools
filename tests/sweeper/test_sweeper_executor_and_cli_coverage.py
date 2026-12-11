@@ -249,7 +249,7 @@ class TestCliCommandsAndEntryPoint:
         assert _format_bytes(2 * 1024**3) == "2.00 GB"
         assert _format_bytes(3 * 1024**4) == "3.00 TB"
 
-    def test_list_chats_and_init_config_force(self, tmp_path: Path, capsys):
+    def test_list_chats_and_config_generate(self, tmp_path: Path, capsys, monkeypatch):
         archive_dir, cfg_path, _, _, _ = _setup_archive_and_config(
             tmp_path, count=1, sweep_shared=False
         )
@@ -262,10 +262,12 @@ class TestCliCommandsAndEntryPoint:
         )
         assert "No matching chats" in capsys.readouterr().out
 
-        # Existing file without --force fails
-        assert run_cli(["init-config", "--output", str(cfg_path)]) == 1
-        # With --force overwrites
-        assert run_cli(["init-config", "--output", str(cfg_path), "--force"]) == 0
+        # config generate writes sweeper-example.config.toml to current working folder
+        monkeypatch.chdir(tmp_path)
+        assert run_cli(["config", "generate"]) == 0
+        assert (tmp_path / "sweeper-example.config.toml").is_file()
+        # Re-running cleanly updates the example template
+        assert run_cli(["config", "generate"]) == 0
 
     def test_cli_adb_unavailable_and_empty_plans(self, tmp_path: Path, monkeypatch):
         archive_dir, cfg_path, _, blobs, log_file = _setup_archive_and_config(
@@ -306,9 +308,9 @@ class TestCliCommandsAndEntryPoint:
         assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute", "--yes"]) == 0
 
     def test_module_main_entry_point(self, tmp_path: Path, monkeypatch):
-        out = tmp_path / "m_cfg.toml"
-        monkeypatch.setattr(sys, "argv", ["wab-sweeper", "init-config", "--output", str(out)])
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "argv", ["wab-sweeper", "config", "generate"])
         with pytest.raises(SystemExit) as exc_info:
             runpy.run_module("wab_sweeper", run_name="__main__")
         assert exc_info.value.code == 0
-        assert out.is_file()
+        assert (tmp_path / "sweeper-example.config.toml").is_file()

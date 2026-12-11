@@ -309,7 +309,8 @@ Open your browser at `http://127.0.0.1:5000` to browse, search, and relive your 
 Once your archive is verified, you can free up space on your Android device via ADB without losing your media. wab-sweeper always previews in dry-run mode first:
 
 ```bash
-wab-sweeper init-config                          # Generate config.toml
+wab-sweeper config generate                      # Generate sweeper-example.config.toml
+# Rename sweeper-example.config.toml to config.toml and edit 'archive'
 wab-sweeper sweep --config config.toml           # Preview (dry-run)
 wab-sweeper sweep --config config.toml --execute # Delete verified files
 ```

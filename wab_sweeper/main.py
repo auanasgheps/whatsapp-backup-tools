@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -275,9 +277,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_list.add_argument("--archive", required=True, help="Path to archive directory")
     p_list.add_argument("--search", default=None, help="Case-insensitive substring filter")
 
-    p_init = sub.add_parser("init-config", help="Write a default config.toml template")
-    p_init.add_argument("--output", default="config.toml", help="Destination TOML file path")
-    p_init.add_argument("--force", action="store_true", help="Overwrite existing config file")
+    p_config = sub.add_parser("config", help="Manage configuration.")
+    p_config.add_argument(
+        "action",
+        choices=["generate"],
+        help="generate: write sweeper-example.config.toml to the current working folder.",
+    )
 
     p_sweep = sub.add_parser("sweep", help="Scan and optionally delete archived media from device")
     p_sweep.add_argument("--config", required=True, help="Path to config.toml")
@@ -334,24 +339,38 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _generate_config(output_dir: str) -> int:
+    dest = os.path.join(output_dir, "sweeper-example.config.toml")
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(render_default_config())
+    print(f"Written: {dest}")
+    print("Rename it to config.toml and edit the values to activate it.")
+    return 0
+
+
 def run_cli(argv: list[str]) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    try:
+        return _dispatch_cli(parser, args)
+    except (
+        ValueError,
+        OSError,
+        RuntimeError,
+        subprocess.SubprocessError,
+        sqlite3.DatabaseError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+
+def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "list-chats":
         return _print_chat_list(os.path.abspath(args.archive), args.search)
 
-    if args.command == "init-config":
-        out_path = os.path.abspath(args.output)
-        if os.path.exists(out_path) and not args.force:
-            print(
-                f"ERROR: '{out_path}' already exists. Pass --force to overwrite.", file=sys.stderr
-            )
-            return 1
-        with open(out_path, "w", encoding="utf-8") as f:
-            f.write(render_default_config())
-        print(f"Wrote default configuration to {out_path}")
-        return 0
+    if args.command == "config":
+        return _generate_config(os.getcwd())
 
     if args.command == "sweep":
         cfg = _apply_cli_overrides(load_config(args.config), args)

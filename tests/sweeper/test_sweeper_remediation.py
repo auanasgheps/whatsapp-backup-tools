@@ -349,8 +349,10 @@ class TestCliExecuteAndPrecedence:
         assert rc == 0
         assert seen_media_roots == ["/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"]
 
-    def test_module_main_propagates_nonzero_exit_code(self, monkeypatch):
-        monkeypatch.setattr(sys, "argv", ["wab-sweeper", "init-config", "--output", __file__])
+    def test_module_main_propagates_nonzero_exit_code(self, tmp_path: Path, monkeypatch):
+        monkeypatch.setattr(
+            sys, "argv", ["wab-sweeper", "sweep", "--config", str(tmp_path / "missing.toml")]
+        )
         with pytest.raises(SystemExit) as exc_info:
             runpy.run_module("wab_sweeper", run_name="__main__")
         assert exc_info.value.code == 1
