@@ -575,13 +575,16 @@ class TestPullMedia:
         assert conflicts == []
         conn.close()
 
-    def test_already_done_file_skipped_when_archived_without_staging(self, tmp_path, logger):
+    def test_stale_done_file_in_archive_db_but_missing_from_staging_verifies_md5(
+        self, tmp_path, logger
+    ):
         conn = self._make_conn(tmp_path)
         remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
         stage_dir = str(tmp_path / "stage")
+        md5_bytes = bytes.fromhex("11" * 16)
         conn.execute(
             "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img.jpg", b"\xab" * 16, 1024),
+            ("Media/WhatsApp Images/img.jpg", md5_bytes, 1024),
         )
         conn.commit()
         arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
@@ -592,11 +595,13 @@ class TestPullMedia:
                 "wab_archiver.adb_extractor.enumerate_remote_files",
                 return_value=[(remote_path, 1024)],
             ),
+            patch("wab_archiver.adb_extractor._remote_md5", return_value=md5_bytes) as mock_md5,
         ):
             pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
         assert pulled == 0
         assert skipped == 1
         assert conflicts == []
+        mock_md5.assert_called_once()
         conn.close()
 
     def test_stale_done_file_missing_from_staging_and_archive_repulled(self, tmp_path, logger):

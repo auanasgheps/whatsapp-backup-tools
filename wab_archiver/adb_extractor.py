@@ -311,18 +311,10 @@ def _is_done_path_valid(
     remote_size: int,
     wa_media_root: str,
     staging_dir: str,
-    filename_index: dict,
 ) -> bool:
-    """Return True if a 'done' remote_path still exists in staging or the archive DB."""
+    """Return True if a 'done' remote_path still exists in staging with matching size."""
     local = _staging_path(remote_path, wa_media_root, staging_dir)
-    if os.path.exists(local) and os.path.getsize(local) == remote_size:
-        return True
-    basename = os.path.basename(remote_path)
-    if basename in filename_index:
-        db_size, _ = filename_index[basename]
-        if db_size is None or db_size == remote_size:
-            return True
-    return False
+    return os.path.exists(local) and os.path.getsize(local) == remote_size
 
 
 def pull_media(
@@ -404,9 +396,7 @@ def pull_media(
 
     for i, (remote_path, remote_size) in enumerate(remote_files, 1):
         if remote_path in done_paths:
-            if _is_done_path_valid(
-                remote_path, remote_size, wa_media_root, staging_dir, filename_index
-            ):
+            if _is_done_path_valid(remote_path, remote_size, wa_media_root, staging_dir):
                 skip_count += 1
                 progress_eval.update(
                     i,
