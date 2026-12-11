@@ -373,7 +373,7 @@
               const target = allChats.find(c => String(c.id) === String(sib.id) && c.type === 'group');
               if (target) {
                 closeChatInfo();
-                selectChat(target, _findChatListItem(target.id, target.type));
+                openChatInSidebar(target);
               }
             });
           }
@@ -478,9 +478,8 @@
             const targetId = String(g.id);
             const match = (allChats || []).find(c => String(c.id) === targetId && c.type === 'group')
               || { id: targetId, type: 'group', display_name: g.display_name || '' };
-            const itemEl = typeof _findChatListItem === 'function' ? _findChatListItem(match.id, match.type) : null;
             closeChatInfo();
-            selectChat(match, itemEl);
+            openChatInSidebar(match);
           });
           return btn;
         };

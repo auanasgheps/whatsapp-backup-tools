@@ -6479,3 +6479,229 @@ def test_quoted_thumbnail_404_fallback_stops_without_looping(browser: CDPSession
     )
     assert res.get("ok") is True, res
     assert res["thumbStillPresent"] is False
+
+
+@pytest.mark.ui
+def test_search_opens_archived_chats_and_restores_panes(tmp_path: Path) -> None:
+    """Searching an archived chat (by name or message) switches to Archived tab, opens it, and restores panes."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    arch_conn = make_archive_db(arch_path)
+
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    if "archived" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+
+    wa_conn.executescript("""
+        INSERT INTO jid (_id, user, server, raw_string)
+        VALUES (1, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net'),
+               (2, '15550102', 's.whatsapp.net', '15550102@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden, archived)
+        VALUES (10, 1, NULL, 1700000090000, 0, 0),
+               (20, 2, NULL, 1700000080000, 0, 1);
+        INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id)
+        VALUES (1, 10, 0, 1, 1700000010000, 'Active hello world', 0, 'ARCH_TEST_M1'),
+               (2, 20, 0, 2, 1700000020000, 'Archived needleArchivedMsg content', 0, 'ARCH_TEST_M2');
+    """)
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101', 'Alice (15550101)', 'Alice')"
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550102', 'Archived Bob (15550102)', 'Archived Bob')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    # Index all chats synchronously via /api/index/all and wait for completion so FTS search hits archived chat
+    req = urllib.request.Request(f"{base_url}/api/index/all", data=b"", method="POST")
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        assert resp.status == 200
+    for _ in range(40):
+        with urllib.request.urlopen(f"{base_url}/api/index/progress", timeout=2.0) as resp:
+            prog = json.loads(resp.read().decode("utf-8"))
+            if not prog.get("running"):
+                break
+        time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_archived_search"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(60):
+            ready = session.evaluate(
+                "Boolean(document.getElementById('sidebar') && document.querySelector('.chat-item[data-id=\"15550101\"]'))",
+                5.0,
+            )
+            if ready:
+                break
+            time.sleep(0.15)
+
+        res = session.evaluate(
+            """
+            (async () => {
+                const searchInp = document.getElementById('search-input');
+                const searchClear = document.getElementById('search-clear');
+                const waitFor = async (fn, tries = 60) => {
+                    for (let i = 0; i < tries; i++) {
+                        const v = fn();
+                        if (v) return v;
+                        await new Promise(r => setTimeout(r, 50));
+                    }
+                    return null;
+                };
+
+                // 1. Search archived chat by name -> badge shown -> click opens Archived tab & chat
+                searchInp.value = 'Archived Bob';
+                searchInp.dispatchEvent(new Event('input'));
+                const chatHit = await waitFor(() => document.querySelector('#search-results .search-result-item'));
+                if (!chatHit) return { error: 'no chat search hit' };
+                const chatHitBadge = chatHit.querySelector('.chat-archived-tag')?.textContent || '';
+
+                chatHit.click();
+                const archChatActive = await waitFor(() =>
+                    document.getElementById('tab-btn-archived').classList.contains('active')
+                    && document.querySelector('#chat-list .chat-item[data-id="15550102"].active')
+                    && document.getElementById('chat-loading').style.display === 'none'
+                );
+                if (!archChatActive) return { error: 'archived chat did not open from chat search' };
+                const chatTitleAfterNameSearch = document.getElementById('chat-title').textContent;
+                const clearBtnHiddenAfterName = searchClear.style.display === 'none';
+                const msgTextLoaded = Boolean(await waitFor(() =>
+                    document.getElementById('message-scroll').textContent.includes('needleArchivedMsg')
+                ));
+
+                // 2. Open Chat Stats while in Archived tab and close -> chat pane must restore
+                document.getElementById('chat-stats-btn').click();
+                await waitFor(() => document.getElementById('pane-chat-stats').style.display === 'flex');
+                document.getElementById('chat-stats-close-btn').click();
+                await new Promise(r => setTimeout(r, 50));
+                const scrollDisplayAfterStatsClose = getComputedStyle(document.getElementById('message-scroll')).display;
+                const headerDisplayAfterStatsClose = getComputedStyle(document.getElementById('chat-header')).display;
+
+                // 3. Switch back to Chats tab, search message inside archived chat, click hit -> opens Archived tab & jumps
+                document.getElementById('tab-btn-chats').click();
+                await waitFor(() => document.getElementById('tab-btn-chats').classList.contains('active'));
+                searchInp.value = 'needleArchivedMsg';
+                searchInp.dispatchEvent(new Event('input'));
+                const msgHit = await waitFor(() => document.querySelector('#search-results .search-result-item'));
+                if (!msgHit) return { error: 'no message search hit' };
+                const msgHitBadge = msgHit.querySelector('.chat-archived-tag')?.textContent || '';
+
+                msgHit.click();
+                const archMsgOpened = await waitFor(() =>
+                    document.getElementById('tab-btn-archived').classList.contains('active')
+                    && document.querySelector('#chat-list .chat-item[data-id="15550102"].active')
+                    && document.querySelector('#message-scroll .msg-row[data-msg-id="2"]')
+                );
+                if (!archMsgOpened) return { error: 'archived chat did not open from message search' };
+
+                return {
+                    ok: true,
+                    chatHitBadge,
+                    chatTitleAfterNameSearch,
+                    clearBtnHiddenAfterName,
+                    msgTextLoaded,
+                    scrollDisplayAfterStatsClose,
+                    headerDisplayAfterStatsClose,
+                    msgHitBadge,
+                };
+            })()
+            """,
+            20.0,
+        )
+        assert res.get("ok") is True, res
+        assert res["chatHitBadge"] == "Archived"
+        assert res["chatTitleAfterNameSearch"] == "Archived Bob"
+        assert res["clearBtnHiddenAfterName"] is True
+        assert res["msgTextLoaded"] is True
+        assert res["scrollDisplayAfterStatsClose"] == "flex"
+        assert res["headerDisplayAfterStatsClose"] == "flex"
+        assert res["msgHitBadge"] == "Archived"
+
+        # 4. Phone layout: searching archived chat enters pane-open and Back returns to Archived list
+        session.ws.send_json(
+            {
+                "id": 9901,
+                "method": "Emulation.setDeviceMetricsOverride",
+                "params": {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True},
+            }
+        )
+        phone_res = session.evaluate(
+            """
+            (async () => {
+                const waitFor = async (fn, tries = 60) => {
+                    for (let i = 0; i < tries; i++) {
+                        const v = fn();
+                        if (v) return v;
+                        await new Promise(r => setTimeout(r, 50));
+                    }
+                    return null;
+                };
+                document.getElementById('chat-back-btn').click();
+                await waitFor(() => !document.body.classList.contains('pane-open'));
+                document.getElementById('tab-btn-chats').click();
+                await waitFor(() => document.getElementById('tab-btn-chats').classList.contains('active'));
+
+                const searchInp = document.getElementById('search-input');
+                searchInp.value = 'Archived Bob';
+                searchInp.dispatchEvent(new Event('input'));
+                const hit = await waitFor(() => document.querySelector('#search-results .search-result-item'));
+                if (!hit) return { error: 'phone search hit missing' };
+                hit.click();
+
+                const paneOpened = await waitFor(() =>
+                    document.body.classList.contains('pane-open')
+                    && document.getElementById('tab-btn-archived').classList.contains('active')
+                );
+                if (!paneOpened) return { error: 'phone pane did not open' };
+
+                document.getElementById('chat-back-btn').click();
+                const backToList = await waitFor(() => !document.body.classList.contains('pane-open'));
+                return {
+                    ok: Boolean(backToList),
+                    archivedStillActive: document.getElementById('tab-btn-archived').classList.contains('active'),
+                };
+            })()
+            """,
+            15.0,
+        )
+        assert phone_res.get("ok") is True, phone_res
+        assert phone_res["archivedStillActive"] is True
+    finally:
+        session.close()

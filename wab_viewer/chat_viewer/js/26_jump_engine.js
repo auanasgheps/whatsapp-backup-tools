@@ -36,16 +36,7 @@
       }
     }
     if (!chat) return;
-    if (chat.is_archived) {
-      if (currentNavTab !== 'archived') switchNavTab('archived');
-    } else {
-      if (currentNavTab !== 'chats') switchNavTab('chats');
-      if (currentFilter !== 'all' && currentFilter !== chat.type) {
-        resetFilterTo('all');
-      }
-    }
-    const itemEl = _findChatListItem(chat.id, chat.type);
-    await selectChat(chat, itemEl);
+    await openChatInSidebar(chat);
   }
 
   const _msgScrollForMentions = document.getElementById('message-scroll');

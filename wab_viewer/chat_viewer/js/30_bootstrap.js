@@ -5,7 +5,7 @@ loadPrefs().then(() => loadChats()).then(() => {
       sessionStorage.removeItem('wab_reopen_chat');
       const target = JSON.parse(raw);
       const match = (allChats || []).find(c => c.id === target.id && c.type === target.type);
-      if (match) selectChat(match);
+      if (match) openChatInSidebar(match);
     }
   } catch (_) {}
 });

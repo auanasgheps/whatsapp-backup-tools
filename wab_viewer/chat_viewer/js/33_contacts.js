@@ -14,12 +14,17 @@
     const btn = document.getElementById('contacts-mgmt-btn');
     if (pane) pane.style.display = 'none';
     if (btn) btn.classList.remove('active');
-    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
-      if (currentChat) {
-        const hdr = document.getElementById('chat-header');
-        const scroll = document.getElementById('message-scroll');
-        if (hdr) hdr.style.display = 'flex';
-        if (scroll) scroll.style.display = 'flex';
+    if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats' || currentNavTab === 'archived') {
+      const canRestore = currentNavTab === 'archived' ? Boolean(currentChat && currentChat.is_archived) : Boolean(currentChat);
+      if (canRestore) {
+        if (typeof _restoreOpenChatPane === 'function') {
+          _restoreOpenChatPane();
+        } else {
+          const hdr = document.getElementById('chat-header');
+          const scroll = document.getElementById('message-scroll');
+          if (hdr) hdr.style.display = 'flex';
+          if (scroll) scroll.style.display = 'flex';
+        }
       } else {
         const empty = document.getElementById('empty-pane');
         if (empty) empty.style.display = 'flex';
@@ -338,13 +343,12 @@
     function _openContactChat(el) {
       const cid = el.getAttribute('data-open-chat');
       const cname = el.getAttribute('data-open-name') || cid;
-      if (!cid || typeof selectChat !== 'function') return;
+      if (!cid || typeof openChatInSidebar !== 'function') return;
       const found = (typeof allChats !== 'undefined' && Array.isArray(allChats))
         ? allChats.find(ch => String(ch.id) === String(cid) && ch.type === 'contact')
         : null;
       const chat = found || { id: String(cid), type: 'contact', display_name: cname };
-      const listEl = (typeof _findChatListItem === 'function') ? _findChatListItem(chat.id, chat.type) : null;
-      selectChat(chat, listEl);
+      openChatInSidebar(chat);
     }
 
     body.querySelectorAll('[data-open-chat]').forEach(el => {
