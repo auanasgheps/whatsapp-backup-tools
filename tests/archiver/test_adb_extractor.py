@@ -582,11 +582,14 @@ class TestPullMedia:
         remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
         stage_dir = str(tmp_path / "stage")
         md5_bytes = bytes.fromhex("11" * 16)
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img.jpg", md5_bytes, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img.jpg",
+            "Contacts/Alice/2025/Received/img.jpg",
+            md5_bytes,
+            1024,
         )
-        conn.commit()
         arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
@@ -1260,6 +1263,22 @@ class TestEnumerateRemoteFilesEdgeCases:
         assert entries == [("/storage/WA/Media/valid.jpg", 250)]
 
 
+def _seed_archived_file(conn, output_root, original_path, archive_path, md5_bytes, size):
+    """Insert files + archive_copies rows and create the archived file on disk."""
+    dest = output_root / archive_path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"\x00" * (size if size is not None else 1))
+    conn.execute(
+        "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+        (original_path, md5_bytes, size),
+    )
+    conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        (original_path, archive_path),
+    )
+    conn.commit()
+
+
 class TestPullMediaAdvancedScenarios:
     def test_cleans_partial_files_from_previous_run(self, tmp_path, logger):
         conn = arc.open_archive_db(str(tmp_path))
@@ -1292,11 +1311,14 @@ class TestPullMediaAdvancedScenarios:
         stage_dir = str(tmp_path / "stage")
         md5_bytes = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_match.jpg", md5_bytes, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_match.jpg",
+            "Contacts/Alice/2025/Received/img_match.jpg",
+            md5_bytes,
+            1024,
         )
-        conn.commit()
 
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
@@ -1325,11 +1347,14 @@ class TestPullMediaAdvancedScenarios:
         archived_md5 = bytes.fromhex("11" * 16)
         remote_md5 = bytes.fromhex("22" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_conflict.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_conflict.jpg",
+            "Contacts/Alice/2025/Received/img_conflict.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
@@ -1362,11 +1387,14 @@ class TestPullMediaAdvancedScenarios:
         local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
         archived_md5 = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_diff_size.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_diff_size.jpg",
+            "Contacts/Alice/2025/Received/img_diff_size.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         def _fake_run_adb(cmd, logger):
             if cmd[1] == "pull":
@@ -1400,11 +1428,14 @@ class TestPullMediaAdvancedScenarios:
         local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
         archived_md5 = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_md5_err.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_md5_err.jpg",
+            "Contacts/Alice/2025/Received/img_md5_err.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         def _fake_run_adb(cmd, logger):
             if cmd[1] == "pull":
@@ -1429,6 +1460,50 @@ class TestPullMediaAdvancedScenarios:
         assert pulled == 1
         assert any("Could not hash remote file" in str(c) for c in mock_warn.call_args_list)
         assert remote_path in arc.get_adb_done_paths(conn, serial)
+        conn.close()
+
+    def test_orphaned_files_row_missing_from_archive_disk_triggers_pull(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        serial = "DEV_SYNTH_01"
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img_orphan.jpg"
+        stage_dir = str(tmp_path / "stage")
+        local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        md5_bytes = bytes.fromhex("33" * 16)
+
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/WhatsApp Images/img_orphan.jpg", md5_bytes, 1024),
+        )
+        conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/img_orphan.jpg", "Contacts/Alice/2025/Received/img_orphan.jpg"),
+        )
+        conn.commit()
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                os.makedirs(os.path.dirname(local_path), exist_ok=True)
+                with open(local_path, "wb") as f:
+                    f.write(b"\x00" * 1024)
+            return MagicMock(returncode=0)
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, 1024)],
+            ),
+            patch("wab_archiver.adb_extractor._remote_md5") as mock_md5,
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        mock_md5.assert_not_called()
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.exists(local_path)
         conn.close()
 
     def test_pull_keyboard_interrupt_preserves_partial_state(self, tmp_path, logger):

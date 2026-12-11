@@ -353,8 +353,11 @@ def pull_media(
             logger.debug(f"Removed partial: {local}")
         _arc.remove_adb_pull_state(conn, remote_path, device_serial)
 
-    # Build filename index from archive DB for delta pre-filter
-    filename_index = _arc.build_archive_filename_index(conn)
+    # Build filename index from archive DB for delta pre-filter (verified on disk)
+    db_rows = conn.execute("PRAGMA database_list").fetchall()
+    db_file = db_rows[0][2] if db_rows else ""
+    output_root = os.path.dirname(db_file) if db_file else ""
+    filename_index = _arc.build_verified_archive_filename_index(conn, output_root)
 
     # Enumerate remote files
     remote_files = enumerate_remote_files(wa_media_root, logger)

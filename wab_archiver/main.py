@@ -873,6 +873,13 @@ def process_rows(
         if archived_file_set is not None
         else set()
     )
+    archived_src_by_orig: dict[str, str] = {}
+    if archived_file_set is not None:
+        for orig, rel, _ in archived_file_set:
+            if orig not in archived_src_by_orig:
+                candidate = os.path.join(output_root, rel)
+                if os.path.isfile(candidate):
+                    archived_src_by_orig[orig] = candidate
     updated_index = dict(folder_index)
     updated_group_index = dict(group_index)
     missing_rows = []
@@ -1034,6 +1041,11 @@ def process_rows(
                     },
                 )
                 continue
+            archived_fallback = archived_src_by_orig.get(file_path) if file_path else None
+            if archived_fallback is not None and os.path.isfile(archived_fallback):
+                src = archived_fallback
+
+        if src is None or not os.path.isfile(src):
             thumb_found = _extract_thumb_if_missing()
             short_name = (
                 os.path.basename(file_path)
