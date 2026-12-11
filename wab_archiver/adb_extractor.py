@@ -306,6 +306,25 @@ def _staging_path(remote_path: str, remote_root: str, staging_dir: str) -> str:
     return os.path.join(staging_dir, "Media", rel.replace("/", os.sep))
 
 
+def _is_done_path_valid(
+    remote_path: str,
+    remote_size: int,
+    wa_media_root: str,
+    staging_dir: str,
+    filename_index: dict,
+) -> bool:
+    """Return True if a 'done' remote_path still exists in staging or the archive DB."""
+    local = _staging_path(remote_path, wa_media_root, staging_dir)
+    if os.path.exists(local) and os.path.getsize(local) == remote_size:
+        return True
+    basename = os.path.basename(remote_path)
+    if basename in filename_index:
+        db_size, _ = filename_index[basename]
+        if db_size is None or db_size == remote_size:
+            return True
+    return False
+
+
 def pull_media(
     staging_dir: str,
     business: bool,
@@ -385,11 +404,20 @@ def pull_media(
 
     for i, (remote_path, remote_size) in enumerate(remote_files, 1):
         if remote_path in done_paths:
-            skip_count += 1
-            progress_eval.update(
-                i, {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)}
+            if _is_done_path_valid(
+                remote_path, remote_size, wa_media_root, staging_dir, filename_index
+            ):
+                skip_count += 1
+                progress_eval.update(
+                    i,
+                    {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)},
+                )
+                continue
+            logger.debug(
+                f"Stale adb_pull_state for {remote_path} "
+                "(missing from staging and archive) — will re-pull"
             )
-            continue
+            _arc.remove_adb_pull_state(conn, remote_path, device_serial)
         basename = os.path.basename(remote_path)
         if basename not in filename_index:
             pull_list.append((remote_path, remote_size))

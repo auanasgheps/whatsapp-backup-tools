@@ -554,7 +554,12 @@ class TestPullMedia:
 
     def test_already_done_file_skipped(self, tmp_path, logger):
         conn = self._make_conn(tmp_path)
-        remote_path = "/storage/WA/Media/img.jpg"
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(b"\x00" * 1024)
         arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
@@ -564,12 +569,102 @@ class TestPullMedia:
                 return_value=[(remote_path, 1024)],
             ),
         ):
-            pulled, skipped, conflicts = adb.pull_media(
-                str(tmp_path / "stage"), False, conn, logger, None
-            )
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
         assert pulled == 0
         assert skipped == 1
         assert conflicts == []
+        conn.close()
+
+    def test_already_done_file_skipped_when_archived_without_staging(self, tmp_path, logger):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/WhatsApp Images/img.jpg", b"\xab" * 16, 1024),
+        )
+        conn.commit()
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, 1024)],
+            ),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+        assert pulled == 0
+        assert skipped == 1
+        assert conflicts == []
+        conn.close()
+
+    def test_stale_done_file_missing_from_staging_and_archive_repulled(self, tmp_path, logger):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        remote_size = 100
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                os.makedirs(os.path.dirname(local), exist_ok=True)
+                with open(local, "wb") as f:
+                    f.write(b"\x00" * remote_size)
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, remote_size)],
+            ),
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.exists(local)
+        assert remote_path in arc.get_adb_done_paths(conn, "serial-1")
+        conn.close()
+
+    def test_stale_done_file_truncated_in_staging_repulled(self, tmp_path, logger):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        remote_size = 100
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(b"\x00" * 10)
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                with open(local, "wb") as f:
+                    f.write(b"\x00" * remote_size)
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, remote_size)],
+            ),
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.getsize(local) == remote_size
+        assert remote_path in arc.get_adb_done_paths(conn, "serial-1")
         conn.close()
 
     def test_new_file_pulled_marks_done(self, tmp_path, logger):
