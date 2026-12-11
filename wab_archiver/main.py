@@ -868,6 +868,11 @@ def process_rows(
         "skipped_empty_vcard": 0,
     }
     written_dest_paths: set[str] = set()
+    archived_rel_paths = (
+        {(orig, rel) for orig, rel, _ in archived_file_set}
+        if archived_file_set is not None
+        else set()
+    )
     updated_index = dict(folder_index)
     updated_group_index = dict(group_index)
     missing_rows = []
@@ -1009,6 +1014,26 @@ def process_rows(
         src = media_resolver(file_path)
 
         if src is None or not os.path.isfile(src):
+            dest_path = os.path.join(dest_dir, dest_filename)
+            if (file_path, expected_dest_path) in archived_rel_paths and os.path.isfile(dest_path):
+                logger.debug(
+                    f"SKIP (already archived, source not in staging): {expected_dest_path}"
+                )
+                stats["skipped"] += 1
+                if dest_path not in written_dest_paths:
+                    stats["skipped_preexisting"] += 1
+                    written_dest_paths.add(dest_path)
+                else:
+                    stats["skipped_duplicate"] += 1
+                progress.update(
+                    i,
+                    {
+                        "Copied": stats["copied"],
+                        "Skipped": stats["skipped"],
+                        "Missing": stats["missing"],
+                    },
+                )
+                continue
             thumb_found = _extract_thumb_if_missing()
             short_name = (
                 os.path.basename(file_path)

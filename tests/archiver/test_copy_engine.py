@@ -1976,3 +1976,57 @@ class TestDuplicateAndSkippedBreakdown:
         assert base_stats["skipped_empty_vcard"] == 1
         assert base_stats["skipped_preexisting"] == 1
         assert base_stats["skipped_duplicate"] == 1
+
+    def test_process_rows_skips_already_archived_when_missing_from_staging(self, tmp_path, logger):
+        out = tmp_path / "out"
+        out.mkdir()
+
+        folder = wa.build_contact_folder_name("Alice", "111")
+        ts = 1705276800000
+        year = wa.get_year(ts, None)
+        archived_dir = out / "Contacts" / folder / year / "Received"
+        archived_dir.mkdir(parents=True)
+        archived_file = archived_dir / "IMG-20240115-WA0001.jpg"
+        archived_file.write_bytes(b"archived-bytes")
+
+        file_path = "Media/WhatsApp Images/IMG-20240115-WA0001.jpg"
+        expected_rel = f"Contacts/{folder}/{year}/Received/IMG-20240115-WA0001.jpg"
+        archived_file_set = {(file_path, expected_rel, b"\x11" * 16)}
+
+        rows = [
+            (
+                101,
+                ts,
+                file_path,
+                "image/jpeg",
+                1,
+                None,
+                "111",
+                0,
+                None,
+                None,
+            )
+        ]
+
+        stats, _, _, missing_rows = wa.process_rows(
+            rows,
+            1,
+            {"111": "Alice"},
+            {},
+            {},
+            {},
+            lambda _fp: None,
+            str(out),
+            logger,
+            False,
+            None,
+            None,
+            False,
+            {},
+            archived_file_set=archived_file_set,
+        )
+
+        assert stats["skipped"] == 1
+        assert stats["skipped_preexisting"] == 1
+        assert stats["missing"] == 0
+        assert missing_rows == []
