@@ -238,7 +238,8 @@
       <div class="stats-grid-2">
         <div id="gs-media-share" class="stats-card">${_cardSkeleton(t('stats.media_share_title'), 4)}</div>
         <div id="gs-top-contacts" class="stats-card">${_cardSkeleton(t('stats.most_active_contacts'), 4)}</div>
-      </div>`;
+      </div>
+      <div id="gs-preserved-chats" class="stats-card" style="display:none;"></div>`;
   }
 
   function _renderGlobalTopChatsCard() {
@@ -539,7 +540,46 @@
       }
     };
 
-    loadOverview(); loadActivity(); loadUsers(); loadStorage();
+    const loadPreserved = async () => {
+      const pCard = body.querySelector('#gs-preserved-chats');
+      if (!pCard) return;
+      try {
+        const res = await fetch(API + '/global-stats/preserved' + qs);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const d = await res.json();
+        if (gen !== _statsRequestGen) return;
+        if (!d.available) {
+          pCard.style.display = 'none';
+          return;
+        }
+        pCard.style.display = 'flex';
+        const chats = d.chats || [];
+        const maxP = chats.length ? Math.max(...chats.map(c => c.msg_count)) || 1 : 1;
+        const meta = `${(d.total_chats || 0).toLocaleString()} ${t('stats.chats_label')} • ${(d.total_messages || 0).toLocaleString()} ${t('stats.msgs_short')}`;
+        pCard.innerHTML =
+          `<div class="stats-card-header">` +
+            `<div>` +
+              `<div class="stats-title-row"><h3 class="stats-card-title">${esc(t('stats.preserved_chats'))}</h3>${_infoTip(t('stats.tip_preserved_chats'), 'left')}</div>` +
+              `<span class="stats-card-meta">${esc(meta)}</span>` +
+            `</div>` +
+          `</div>` +
+          _renderRankedList(
+            chats,
+            (c, i) => `${i + 1}. ${esc(c.name)} <span class="stats-row-muted">[${esc(c.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
+            c => `${c.msg_count.toLocaleString()} ${t('stats.msgs_short')}`,
+            c => (c.msg_count / maxP) * 100,
+            true,
+            c => `data-jump-chat="${esc(c.chat_id)}" data-jump-type="${esc(c.chat_type)}"`
+          );
+        _bindStatsClicks(pCard);
+      } catch (_) {
+        if (gen !== _statsRequestGen) return;
+        pCard.style.display = 'flex';
+        _setCardError(pCard, t('stats.preserved_chats'), loadPreserved);
+      }
+    };
+
+    loadOverview(); loadActivity(); loadUsers(); loadStorage(); loadPreserved();
   }
 
   // ---- Per-Chat Statistics --------------------------------------------------

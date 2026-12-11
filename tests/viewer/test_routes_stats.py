@@ -651,3 +651,166 @@ class TestStatsRoutes:
             cht = client.get("/api/chat-stats/20/storage?chat_type=group").get_json()
             assert cht["missing_files"] == 0
             assert cht["archived_bytes"] == 2048000
+
+    def test_global_stats_preserved_unavailable_when_no_db(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            res = client.get("/api/global-stats/preserved")
+            assert res.status_code == 200
+            data = res.get_json()
+            assert data == {
+                "available": False,
+                "total_chats": 0,
+                "total_messages": 0,
+                "chats": [],
+            }
+
+    def test_global_stats_preserved_lists_and_filters_chats(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        pres_conn = sqlite3.connect(str(tmp_path / "preserved_messages.db"))
+        pres_conn.execute(
+            """
+            CREATE TABLE preserved_chats (
+                chat_id TEXT NOT NULL,
+                chat_type TEXT NOT NULL,
+                chat_jid TEXT,
+                subject TEXT,
+                description TEXT,
+                created_ts INTEGER,
+                creator_jid TEXT,
+                oldest_ts INTEGER,
+                newest_ts INTEGER NOT NULL,
+                msg_count INTEGER NOT NULL,
+                members_json TEXT,
+                ephemeral_duration INTEGER NOT NULL DEFAULT 0,
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, chat_type)
+            )
+            """
+        )
+        pres_conn.executemany(
+            "INSERT INTO preserved_chats "
+            "(chat_id, chat_type, subject, oldest_ts, newest_ts, msg_count, is_archived) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                ("15550100002", "contact", None, 1700000000000, 1700000100000, 5, 0),
+                ("20", "group", None, 1700000000000, 1700000200000, 12, 0),
+                ("99", "group", "Old Group", 1690000000000, 1690000500000, 20, 1),
+                ("15550100099", "contact", None, 1700000000000, 1700000050000, 2, 0),
+            ],
+        )
+        pres_conn.commit()
+        pres_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            all_data = client.get("/api/global-stats/preserved?include_archived=1").get_json()
+            assert all_data["available"] is True
+            assert all_data["total_chats"] == 4
+            assert all_data["total_messages"] == 39
+            assert [c["chat_id"] for c in all_data["chats"]] == [
+                "99",
+                "20",
+                "15550100002",
+                "15550100099",
+            ]
+            assert [c["name"] for c in all_data["chats"]] == [
+                "Old Group",
+                "Baking Club",
+                "Bob",
+                "+15550100099",
+            ]
+
+            active_data = client.get("/api/global-stats/preserved?include_archived=0").get_json()
+            assert active_data["available"] is True
+            assert active_data["total_chats"] == 3
+            assert active_data["total_messages"] == 19
+            assert [c["chat_id"] for c in active_data["chats"]] == [
+                "20",
+                "15550100002",
+                "15550100099",
+            ]
+
+    def test_global_stats_preserved_live_archived_and_whatsapp_fallback(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        # Mark live group 20 as archived even though preserved_chats.is_archived = 0
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+        wa_conn.execute("UPDATE chat SET archived = 1 WHERE _id = 20")
+        wa_conn.commit()
+        wa_conn.close()
+
+        pres_conn = sqlite3.connect(str(tmp_path / "preserved_messages.db"))
+        pres_conn.execute(
+            """
+            CREATE TABLE preserved_chats (
+                chat_id TEXT NOT NULL,
+                chat_type TEXT NOT NULL,
+                subject TEXT,
+                newest_ts INTEGER NOT NULL,
+                msg_count INTEGER NOT NULL,
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, chat_type)
+            )
+            """
+        )
+        pres_conn.executemany(
+            "INSERT INTO preserved_chats "
+            "(chat_id, chat_type, subject, newest_ts, msg_count, is_archived) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                ("20", "group", None, 1700000200000, 12, 0),
+                ("0", "contact", None, 1700000100000, 3, 0),
+            ],
+        )
+        pres_conn.commit()
+        pres_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            active_data = client.get("/api/global-stats/preserved?include_archived=0").get_json()
+            assert active_data["total_chats"] == 1
+            assert active_data["chats"][0]["chat_id"] == "0"
+            assert active_data["chats"][0]["name"] == "WhatsApp"
+
+            all_data = client.get("/api/global-stats/preserved?include_archived=1").get_json()
+            assert all_data["total_chats"] == 2
+            assert all_data["chats"][0]["chat_id"] == "20"
+            assert all_data["chats"][0]["is_archived"] is True
+
+    def test_global_stats_preserved_only_mode(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        pres_conn = sqlite3.connect(str(tmp_path / "preserved_messages.db"))
+        pres_conn.execute(
+            """
+            CREATE TABLE preserved_chats (
+                chat_id TEXT NOT NULL,
+                chat_type TEXT NOT NULL,
+                subject TEXT,
+                newest_ts INTEGER NOT NULL,
+                msg_count INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, chat_type)
+            )
+            """
+        )
+        pres_conn.execute(
+            "INSERT INTO preserved_chats (chat_id, chat_type, subject, newest_ts, msg_count) "
+            "VALUES ('55', 'group', 'Deleted Group', 1700000100000, 7)"
+        )
+        pres_conn.commit()
+        pres_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        app.extensions["viewer"].source_type = None
+        with app.test_client() as client:
+            res = client.get("/api/global-stats/preserved")
+            assert res.status_code == 200
+            data = res.get_json()
+            assert data["available"] is True
+            assert data["total_chats"] == 1
+            assert data["chats"][0]["name"] == "Deleted Group"

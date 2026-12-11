@@ -655,7 +655,9 @@
     "metric_size": "Nach Größe",
     "metric_count": "Nach Anzahl",
     "other_chats": "Sonstige ({n} Chats)",
-    "tip_media_share": "Anteil jedes Chats an der erwarteten Gesamtmediengröße oder Dateianzahl im Archiv. Kleinere Chats unter 1,5 % werden unter Sonstige zusammengefasst."
+    "tip_media_share": "Anteil jedes Chats an der erwarteten Gesamtmediengröße oder Dateianzahl im Archiv. Kleinere Chats unter 1,5 % werden unter Sonstige zusammengefasst.",
+    "preserved_chats": "Gesicherte Chats",
+    "tip_preserved_chats": "Chats mit gelöschten oder widerrufenen Nachrichten, die in preserved_messages.db gespeichert sind."
   },
   "contacts": {
     "import_btn": "Importieren (.vcf / .csv)",

@@ -655,7 +655,9 @@
     "metric_size": "Por tamaño",
     "metric_count": "Por cantidad",
     "other_chats": "Otros ({n} chats)",
-    "tip_media_share": "Contribución de cada chat al tamaño o número total esperado de archivos multimedia del archivo. Los chats menores al 1,5 % se agrupan en Otros."
+    "tip_media_share": "Contribución de cada chat al tamaño o número total esperado de archivos multimedia del archivo. Los chats menores al 1,5 % se agrupan en Otros.",
+    "preserved_chats": "Chats preservados",
+    "tip_preserved_chats": "Chats con mensajes eliminados o revocados guardados en preserved_messages.db."
   },
   "contacts": {
     "import_btn": "Importar (.vcf / .csv)",
