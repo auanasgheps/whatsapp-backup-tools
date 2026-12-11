@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### 🧹 WhatsApp Backup Sweeper (`wab-sweeper`) - *New Tool*
 
 - **Android Media Management & Precision Restitution CLI (`wab-sweeper`)**:
-  - Added `wab_sweeper` (`list-chats`, `init-config`, `sweep`, `restore`, `undo`) and shared ADB transport (`shared/adb.py`) to safely reclaim storage on Android devices by removing media files verified in the archive and restoring them on demand.
+  - Added `wab_sweeper` (`list-chats`, `config generate`, `sweep`, `restore`, `undo`) and shared ADB transport (`shared/adb.py`) and shared TOML Windows-path normalization (`shared/toml_config.py`) to safely reclaim storage on Android devices by removing media files verified in the archive and restoring them on demand.
   - Enforces a 4-gate verification pipeline (archive DB presence, non-zero local file, remote presence, and MD5 checksum with `exif_stamped` size-bypass awareness) while opening archive databases strictly read-only (`?mode=ro`).
   - Supports dry-run mode by default, interactive `CONFIRM` / `CONFIRM-SHARED` safety handshakes, cross-chat forwarding protection (`sweep_shared`), starred and preserved message protection, filters (`--chat`, age, size, media type, `keep_last`, `target_free` quota), active WhatsApp backup guards, resumable `.wab-sweeper.db` state (`PRAGMA user_version = 2` with `config_hash` batch isolation) and SQLite tuning PRAGMAs/finalization maintenance, `Whatsapp Databases/` DB path resolution, EXIF-stamped MD5 verification on `restore`/`undo`, `--execute` CLI enforcement, precision `restore` back to the device, `--version`, and idempotent `undo --last` (with confirmation and support for contacts renamed in the Viewer).
 

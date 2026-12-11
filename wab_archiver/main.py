@@ -27,7 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from shared import db, hashing, metadata_writer
+from shared import db, hashing, metadata_writer, toml_config
 
 from . import (
     adb_extractor,
@@ -1965,28 +1965,28 @@ def _flatten_config(data: dict) -> dict:
     return flat
 
 
+_ARCHIVER_PATH_KEYS = frozenset(
+    {
+        "output",
+        "msgstore",
+        "wa_root",
+        "contacts",
+        "log",
+        "ios_backup",
+        "ios_contacts",
+        "staging",
+    }
+)
+
+
 def _load_toml(path: str) -> dict:
     try:
-        with open(path, "rb") as f:
-            raw = f.read()
-        return _flatten_config(tomllib.loads(raw.decode("utf-8")))
-    except tomllib.TOMLDecodeError:
-        fixed = re.sub(
-            r'"([^"]*)"', lambda m: '"' + m.group(1).replace("\\", "/") + '"', raw.decode("utf-8")
+        return _flatten_config(
+            toml_config.load_toml_with_path_fix(path, path_keys=_ARCHIVER_PATH_KEYS)
         )
-        try:
-            result = tomllib.loads(fixed)
-            with open(path, "wb") as f:
-                f.write(fixed.encode("utf-8"))
-            print(
-                f"NOTE: Backslashes in paths in {path} were automatically converted "
-                "to forward slashes and the file was updated.",
-                file=sys.stderr,
-            )
-            return _flatten_config(result)
-        except tomllib.TOMLDecodeError as e:
-            print(f"ERROR: Could not parse config file {path}:\n  {e}", file=sys.stderr)
-            sys.exit(1)
+    except tomllib.TOMLDecodeError as e:
+        print(f"ERROR: Could not parse config file {path}:\n  {e}", file=sys.stderr)
+        sys.exit(1)
     except OSError as e:
         print(f"ERROR: Could not read config file {path}:\n  {e}", file=sys.stderr)
         sys.exit(1)

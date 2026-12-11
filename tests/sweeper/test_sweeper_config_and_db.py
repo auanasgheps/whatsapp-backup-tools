@@ -205,6 +205,48 @@ sweep_shared = true
         with pytest.raises(ValueError, match=err_match):
             load_config(cfg_file)
 
+    def test_windows_backslash_and_trailing_slash_auto_corrected(self, tmp_path: Path, capsys):
+        cfg_path = tmp_path / "win_trailing.toml"
+        cfg_path.write_bytes(
+            b'[general]\narchive = "C:\\Users\\Alice\\Desktop\\Android ADB Test\\"\n'
+            b'log = "C:\\Users\\Alice\\Logs\\sweeper.log"\n'
+        )
+        cfg = load_config(str(cfg_path))
+        captured = capsys.readouterr()
+        assert "NOTE:" in captured.err
+        rewritten = cfg_path.read_text(encoding="utf-8")
+        assert 'archive = "C:/Users/Alice/Desktop/Android ADB Test/"' in rewritten
+        assert 'log = "C:/Users/Alice/Logs/sweeper.log"' in rewritten
+        assert cfg.archive_dir.endswith("Android ADB Test")
+        assert cfg.log_path is not None and cfg.log_path.endswith("sweeper.log")
+
+        # Second load parses cleanly without re-emitting NOTE
+        cfg2 = load_config(str(cfg_path))
+        assert cfg2.archive_dir == cfg.archive_dir
+        assert "NOTE:" not in capsys.readouterr().err
+
+    def test_windows_valid_toml_escape_collision_auto_corrected(self, tmp_path: Path, capsys):
+        cfg_path = tmp_path / "win_escapes.toml"
+        cfg_path.write_bytes(b'[general]\narchive = "C:\\temp\\new_archive"\n')
+        cfg = load_config(str(cfg_path))
+        assert "NOTE:" in capsys.readouterr().err
+        assert 'archive = "C:/temp/new_archive"' in cfg_path.read_text(encoding="utf-8")
+        assert "\t" not in cfg.archive_dir and "\n" not in cfg.archive_dir
+
+    def test_properly_escaped_backslashes_left_untouched(self, tmp_path: Path, capsys):
+        cfg_path = tmp_path / "escaped.toml"
+        original = '[general]\narchive = "C:\\\\Users\\\\Alice\\\\Archive"\n'
+        cfg_path.write_text(original, encoding="utf-8")
+        load_config(str(cfg_path))
+        assert "NOTE:" not in capsys.readouterr().err
+        assert cfg_path.read_text(encoding="utf-8") == original
+
+    def test_genuinely_invalid_toml_raises_value_error(self, tmp_path: Path):
+        cfg_path = tmp_path / "broken.toml"
+        cfg_path.write_text("[general]\narchive = [unclosed\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="Could not parse configuration file"):
+            load_config(str(cfg_path))
+
 
 class TestSweeperDbAndReports:
     def test_open_readonly_missing_raises(self, tmp_path: Path):

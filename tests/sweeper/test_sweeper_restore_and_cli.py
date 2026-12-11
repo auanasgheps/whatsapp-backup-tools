@@ -339,14 +339,50 @@ class TestCliDryRunConfirmationAndReports:
         rows = list(csv.DictReader(reports[0].open(encoding="utf-8")))
         assert len(rows) == 2
 
-    def test_init_config_generates_valid_template(self, tmp_path: Path):
-        out = tmp_path / "generated.toml"
-        rc = run_cli(["init-config", "--output", str(out)])
+    def test_config_generate_writes_example_to_cwd(self, tmp_path: Path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        rc = run_cli(["config", "generate"])
         assert rc == 0
+        out = tmp_path / "sweeper-example.config.toml"
+        assert out.is_file()
         cfg = load_config(str(out))
         assert cfg.dry_run is True
         assert cfg.protect_starred is True
         assert cfg.sweep_preserved is False
+
+    def test_cli_missing_or_invalid_config_returns_error_without_traceback(
+        self, tmp_path: Path, capsys
+    ):
+        rc_missing = run_cli(["sweep", "--config", str(tmp_path / "missing.toml")])
+        assert rc_missing == 1
+        assert "ERROR:" in capsys.readouterr().err
+
+        bad_cfg = tmp_path / "bad.toml"
+        bad_cfg.write_text("[general]\narchive = [unclosed\n", encoding="utf-8")
+        rc_bad = run_cli(["sweep", "--config", str(bad_cfg)])
+        assert rc_bad == 1
+        assert "ERROR:" in capsys.readouterr().err
+
+    def test_cli_adb_connection_error_returns_1_without_traceback(
+        self, tmp_path: Path, monkeypatch, capsys
+    ):
+        from wab_sweeper import main as sweeper_main
+
+        _, cfg_path, _, _ = _setup_sweep_fixture(tmp_path, count=1)
+        monkeypatch.setattr(sweeper_main.adb, "check_adb", lambda logger: True)
+
+        def _no_device(_preferred, _logger):
+            raise RuntimeError(
+                "No Android device detected over USB or Wi-Fi. "
+                "Ensure USB debugging is enabled and the cable is connected."
+            )
+
+        monkeypatch.setattr(sweeper_main.adb, "resolve_connected_device", _no_device)
+        rc = run_cli(["sweep", "--config", str(cfg_path)])
+        assert rc == 1
+        err = capsys.readouterr().err
+        assert "ERROR: No Android device detected" in err
+        assert "Traceback" not in err
 
     def test_version_flag_outputs_package_version(self, capsys):
         with pytest.raises(SystemExit) as exc_info:
