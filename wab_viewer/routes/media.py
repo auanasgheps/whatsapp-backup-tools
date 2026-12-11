@@ -40,6 +40,8 @@ from ..preserved import (
 from ..queries.sql_builder import (
     _ANDROID_HD_DEDUP_CLAUSE,
     _IOS_HD_DEDUP_CLAUSE,
+    _build_android_archive_path_subquery,
+    _build_ios_archive_path_subquery,
     _ios_chat_filter,
     _resolve_android_chat_filter,
 )
@@ -70,6 +72,33 @@ def _parse_optional_limit(raw: str | None, max_limit: int = 500) -> int | None:
     return max(1, min(val, max_limit))
 
 
+def _select_preferred_archive_row(candidates: list[dict], chat_type: str) -> dict:
+    """Pick the best archive_copies candidate row for a message given its chat_type and direction."""
+    if len(candidates) == 1:
+        return candidates[0]
+
+    def _score(row: dict) -> int:
+        raw_path = row.get("archive_path") or ""
+        if not raw_path:
+            return 0
+        norm = raw_path.replace("\\", "/")
+        score = 1
+        if chat_type == "group":
+            if norm.startswith("Groups/"):
+                score += 10
+        else:
+            if norm.startswith("Contacts/"):
+                score += 4
+            from_me = row.get("from_me")
+            if from_me == 1 and "/Sent/" in norm:
+                score += 6
+            elif from_me == 0 and "/Received/" in norm:
+                score += 6
+        return score
+
+    return max(candidates, key=_score)
+
+
 @bp.route("/api/media")
 def api_media():
     ctx = get_viewer_context()
@@ -86,7 +115,7 @@ def api_media():
         {t.strip().lower() for t in types_raw.split(",") if t.strip()} if types_raw else set()
     )
     has_all = "all" in types_set
-    has_link = has_all or "link" in types_set
+    has_link = (has_all or "link" in types_set) and not is_archived_only
     has_doc = has_all or "document" in types_set
     has_voice = has_all or "voice" in types_set
     has_audio = has_all or "audio" in types_set
@@ -245,7 +274,11 @@ def api_media():
             needed = GALLERY_PAGE_SIZE - len(rows)
             batch_limit = max(needed, GALLERY_PAGE_SIZE)
 
-            archived_clause = "AND ac.archive_path IS NOT NULL" if is_archived_only else ""
+            archived_clause = (
+                "AND ac.archive_path IS NOT NULL AND ac.archive_path != ''"
+                if is_archived_only
+                else ""
+            )
 
             # Stage 1: Fast candidate ID selection (scans indexed table with limit)
             stage1_sql = f"""
@@ -262,7 +295,9 @@ def api_media():
             # Stage 2: Targeted hydration of selected IDs with full joins
             ph = ", ".join("?" for _ in cand_ids)
             stage2_type_filter = (
-                f"({type_filter}) AND archive_path IS NOT NULL" if is_archived_only else type_filter
+                f"({type_filter}) AND archive_path IS NOT NULL AND archive_path != '' AND media_type != 'link'"
+                if is_archived_only
+                else type_filter
             )
             stage2_sql = f"""
                 SELECT * FROM (
@@ -276,10 +311,25 @@ def api_media():
                 dict(r) for r in conn.execute(stage2_sql, cand_ids + type_params).fetchall()
             ]
             if raw_rows and ctx.source_type is not None:
-                _hydrate_quoted_rows(raw_rows, ctx.source_type, conn)
-                _hydrate_link_preview_rows(raw_rows, ctx.source_type)
-                _hydrate_live_photos(raw_rows, ctx.source_type, conn)
+                grouped: list[list[dict]] = []
+                by_msg_id: dict[object, list[dict]] = {}
                 for r in raw_rows:
+                    mid = r.get("msg_id")
+                    if mid is None:
+                        grouped.append([r])
+                    elif mid in by_msg_id:
+                        by_msg_id[mid].append(r)
+                    else:
+                        bucket = [r]
+                        by_msg_id[mid] = bucket
+                        grouped.append(bucket)
+                deduped_rows = [
+                    _select_preferred_archive_row(bucket, chat_type) for bucket in grouped
+                ]
+                _hydrate_quoted_rows(deduped_rows, ctx.source_type, conn)
+                _hydrate_link_preview_rows(deduped_rows, ctx.source_type)
+                _hydrate_live_photos(deduped_rows, ctx.source_type, conn)
+                for r in deduped_rows:
                     mid = r.get("msg_id")
                     if mid and mid in seen_ids:
                         continue
@@ -332,17 +382,24 @@ def api_media():
                 if has_doc:
                     pres_types.add("document")
 
-            pres_rows = _query_preserved_media(
-                pres,
-                chat_id=chat_id,
-                chat_type=chat_type,
-                media_types=pres_types,
-                include_voice=has_voice,
-                include_audio=has_audio,
-                archived_only=is_archived_only,
-                before_ts=before_val,
-                before_id=before_id_val,
-                limit=GALLERY_PAGE_SIZE,
+            if is_archived_only:
+                pres_types.discard("link")
+
+            pres_rows = (
+                _query_preserved_media(
+                    pres,
+                    chat_id=chat_id,
+                    chat_type=chat_type,
+                    media_types=pres_types,
+                    include_voice=has_voice,
+                    include_audio=has_audio,
+                    archived_only=is_archived_only,
+                    before_ts=before_val,
+                    before_id=before_id_val,
+                    limit=GALLERY_PAGE_SIZE,
+                )
+                if pres_types
+                else []
             )
             filtered_pres = [
                 pr
@@ -522,27 +579,49 @@ def api_media_count():
                 if ctx.caps.has_message_view_once_media
                 else ""
             )
-            mvom_or = (
-                " OR mvom.message_row_id IS NOT NULL"
-                if ctx.caps.has_message_view_once_media
-                else ""
-            )
             mrev_join = (
                 "LEFT JOIN message_revoked mrev ON mrev.message_row_id = m._id"
                 if ctx.caps.has_message_revoked
                 else ""
             )
-            mrev_pred = "mrev.message_row_id IS NOT NULL" if ctx.caps.has_message_revoked else "0"
             android_origin_check = "m.origin = 1" if ctx.caps.has_msg_origin else "0"
             android_file_path = (
                 "COALESCE(mm.file_path, emd_map.file_path)"
                 if ctx.caps.has_message_media_map
                 else "mm.file_path"
             )
+            android_gif_attr_expr = (
+                "CASE WHEN mm.gif_attribution IS NOT NULL AND mm.gif_attribution > 0 THEN 1 ELSE 0 END"
+                if ctx.caps.has_mm_gif_attribution
+                else "0"
+            )
+            mvom_flag_expr = (
+                "CASE WHEN mvom.message_row_id IS NOT NULL THEN 1 ELSE 0 END"
+                if ctx.caps.has_message_view_once_media
+                else "0"
+            )
+            mrev_flag_expr = (
+                "CASE WHEN mrev.message_row_id IS NOT NULL THEN 1 ELSE 0 END"
+                if ctx.caps.has_message_revoked
+                else "0"
+            )
+            android_ac_subquery = _build_android_archive_path_subquery(android_file_path)
             android_voice_cond = (
-                f"(m.message_type IN (2, 82) AND ({android_origin_check} "
-                f"OR COALESCE(ac.archive_path, {android_file_path}, '') LIKE '%Voice Notes%' "
-                f"OR LOWER(COALESCE(ac.archive_path, {android_file_path}, '')) LIKE '%.opus'))"
+                "(msg_type IN (2, 82) AND (is_origin_voice = 1 "
+                "OR COALESCE(ac_path, raw_file_path, '') LIKE '%Voice Notes%' "
+                "OR LOWER(COALESCE(ac_path, raw_file_path, '')) LIKE '%.opus'))"
+            )
+            android_gif_cond_count = (
+                "(msg_type = 13 "
+                "OR is_gif_attr = 1 "
+                "OR COALESCE(mm_file_path, '') LIKE '%WhatsApp Animated Gifs/%' "
+                "OR COALESCE(mm_file_path, '') LIKE '%/Animated Gifs/%' "
+                "OR COALESCE(mm_file_path, '') LIKE '%/GIF-%' "
+                "OR COALESCE(mm_file_path, '') LIKE 'GIF-%' "
+                "OR COALESCE(ac_path, '') LIKE '%WhatsApp Animated Gifs/%' "
+                "OR COALESCE(ac_path, '') LIKE '%/Animated Gifs/%' "
+                "OR COALESCE(ac_path, '') LIKE '%/GIF-%' "
+                "OR COALESCE(ac_path, '') LIKE '%.gif')"
             )
             hd_dedup_clause = _ANDROID_HD_DEDUP_CLAUSE if ctx.caps.has_android_hd else ""
             has_msg_assoc = bool(
@@ -558,28 +637,39 @@ def api_media_count():
             sql_media = f"""
                 SELECT
                     CASE
-                        WHEN m.message_type IN (15, 64) OR {mrev_pred} THEN 'deleted'
-                        WHEN m.message_type IN (1, 42) THEN 'image'
-                        WHEN {ctx.queries.android_gif_cond} THEN 'gif'
-                        WHEN m.message_type IN (3, 28, 43, 81) THEN 'video'
-                        WHEN m.message_type = 20 THEN 'sticker'
-                        WHEN m.message_type IN (4, 14) THEN 'vcard'
-                        WHEN m.message_type IN (8, 9) OR (mm.file_path IS NULL AND mm.media_name IS NOT NULL AND mm.media_name != '') THEN 'document'
-                        WHEN m.message_type IN (2, 82) THEN
+                        WHEN msg_type IN (15, 64) OR is_revoked = 1 THEN 'deleted'
+                        WHEN msg_type IN (1, 42) THEN 'image'
+                        WHEN {android_gif_cond_count} THEN 'gif'
+                        WHEN msg_type IN (3, 28, 43, 81) THEN 'video'
+                        WHEN msg_type = 20 THEN 'sticker'
+                        WHEN msg_type IN (4, 14) THEN 'vcard'
+                        WHEN msg_type IN (8, 9) OR (mm_file_path IS NULL AND mm_media_name IS NOT NULL AND mm_media_name != '') THEN 'document'
+                        WHEN msg_type IN (2, 82) THEN
                             CASE WHEN {android_voice_cond} THEN 'voice' ELSE 'audio' END
                         ELSE 'other'
                     END AS m_type,
-                    CASE WHEN (m.message_type IN (42, 43, 82){mvom_or}) THEN 1 ELSE 0 END AS is_vo,
-                    CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
-                    COUNT(*) as cnt
-                FROM message m
-                LEFT JOIN message_media mm ON mm.message_row_id = m._id
-                {ctx.queries.android_emd_join}
-                {mvom_join}
-                {mrev_join}
-                {ctx.queries.android_archive_copies_join}
-                WHERE {chat_pred} {hd_dedup_clause} {motion_photo_clause}
-                  AND m.message_type NOT IN (0, 7)
+                    CASE WHEN (msg_type IN (42, 43, 82) OR has_mvom = 1) THEN 1 ELSE 0 END AS is_vo,
+                    CASE WHEN ac_path IS NOT NULL AND ac_path != '' THEN 1 ELSE 0 END AS is_arch,
+                    COUNT(*) AS cnt
+                FROM (
+                    SELECT
+                        m.message_type AS msg_type,
+                        {android_file_path} AS raw_file_path,
+                        mm.file_path AS mm_file_path,
+                        mm.media_name AS mm_media_name,
+                        {android_gif_attr_expr} AS is_gif_attr,
+                        CASE WHEN {android_origin_check} THEN 1 ELSE 0 END AS is_origin_voice,
+                        {mvom_flag_expr} AS has_mvom,
+                        {mrev_flag_expr} AS is_revoked,
+                        {android_ac_subquery} AS ac_path
+                    FROM message m
+                    LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                    {ctx.queries.android_emd_join}
+                    {mvom_join}
+                    {mrev_join}
+                    WHERE {chat_pred} {hd_dedup_clause} {motion_photo_clause}
+                      AND m.message_type NOT IN (0, 5, 7, 15, 16, 64, 66)
+                )
                 GROUP BY m_type, is_vo, is_arch
             """
             sql_link = f"""
@@ -594,8 +684,8 @@ def api_media_count():
             chat_pred, chat_params = _ios_chat_filter(chat_id)
             ios_origin_check = "mi.ZMEDIAORIGIN = 1" if ctx.caps.has_ios_media_origin else "0"
             ios_voice_cond = (
-                f"(m.ZMESSAGETYPE IN (3, 53) AND ({ios_origin_check} "
-                f"OR LOWER(COALESCE(ac.archive_path, mi.ZMEDIALOCALPATH, '')) LIKE '%.opus'))"
+                "(msg_type IN (3, 53) AND (is_origin_voice = 1 "
+                "OR LOWER(COALESCE(ac_path, local_path, '')) LIKE '%.opus'))"
             )
             hd_dedup_clause = _IOS_HD_DEDUP_CLAUSE if ctx.caps.has_ios_hd else ""
             ios_live_photo_clause = (
@@ -603,28 +693,35 @@ def api_media_count():
                 if ctx.caps.has_ios_hd
                 else ""
             )
+            ios_ac_subquery = _build_ios_archive_path_subquery()
             sql_media = f"""
                 SELECT
                     CASE
-                        WHEN m.ZMESSAGETYPE = 14 THEN 'deleted'
-                        WHEN m.ZMESSAGETYPE IN (1, 38) THEN 'image'
-                        WHEN m.ZMESSAGETYPE IN (2, 39, 54) THEN 'video'
-                        WHEN m.ZMESSAGETYPE = 11 THEN 'gif'
-                        WHEN m.ZMESSAGETYPE = 15 THEN 'sticker'
-                        WHEN m.ZMESSAGETYPE = 8 THEN 'document'
-                        WHEN m.ZMESSAGETYPE = 4 THEN 'vcard'
-                        WHEN m.ZMESSAGETYPE IN (3, 53) THEN
+                        WHEN msg_type = 14 THEN 'deleted'
+                        WHEN msg_type IN (1, 38) THEN 'image'
+                        WHEN msg_type IN (2, 39, 54) THEN 'video'
+                        WHEN msg_type = 11 THEN 'gif'
+                        WHEN msg_type = 15 THEN 'sticker'
+                        WHEN msg_type = 8 THEN 'document'
+                        WHEN msg_type = 4 THEN 'vcard'
+                        WHEN msg_type IN (3, 53) THEN
                             CASE WHEN {ios_voice_cond} THEN 'voice' ELSE 'audio' END
                         ELSE 'other'
                     END AS m_type,
-                    CASE WHEN m.ZMESSAGETYPE IN (38, 39, 53) THEN 1 ELSE 0 END AS is_vo,
-                    CASE WHEN ac.archive_path IS NOT NULL AND ac.archive_path != '' THEN 1 ELSE 0 END AS is_arch,
-                    COUNT(*) as cnt
-                FROM ZWAMESSAGE m
-                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
-                LEFT JOIN arch.archive_copies ac ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)
-                WHERE {chat_pred} {hd_dedup_clause} {ios_live_photo_clause}
-                  AND NOT (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE IN (0, 5, 6, 7, 10, 14, 16, 46))
+                    CASE WHEN msg_type IN (38, 39, 53) THEN 1 ELSE 0 END AS is_vo,
+                    CASE WHEN ac_path IS NOT NULL AND ac_path != '' THEN 1 ELSE 0 END AS is_arch,
+                    COUNT(*) AS cnt
+                FROM (
+                    SELECT
+                        m.ZMESSAGETYPE AS msg_type,
+                        mi.ZMEDIALOCALPATH AS local_path,
+                        CASE WHEN {ios_origin_check} THEN 1 ELSE 0 END AS is_origin_voice,
+                        {ios_ac_subquery} AS ac_path
+                    FROM ZWAMESSAGE m
+                    LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                    WHERE {chat_pred} {hd_dedup_clause} {ios_live_photo_clause}
+                      AND NOT (m.ZMESSAGETYPE IS NULL OR m.ZMESSAGETYPE IN (0, 5, 6, 7, 10, 14, 16, 46))
+                )
                 GROUP BY m_type, is_vo, is_arch
             """
             sql_link = f"""

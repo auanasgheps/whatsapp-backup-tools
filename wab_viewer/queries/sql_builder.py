@@ -27,10 +27,9 @@ def _clean_user_sql(col_expr: str) -> str:
     )
 
 
-def _build_android_archive_copies_join(android_file_path: str) -> str:
-    """Return LEFT JOIN arch.archive_copies clause matching Android path variants."""
+def _android_original_path_variants(android_file_path: str) -> str:
+    """Return SQL IN-list expression of Android path variants for arch.archive_copies."""
     return (
-        f"    LEFT JOIN arch.archive_copies ac ON ac.original_path IN (\n"
         f"        COALESCE({android_file_path}, 'vcard:' || m._id),\n"
         f"        REPLACE(COALESCE({android_file_path}, ''), '\\', '/'),\n"
         f"        REPLACE(COALESCE({android_file_path}, ''), '/', '\\'),\n"
@@ -41,8 +40,34 @@ def _build_android_archive_copies_join(android_file_path: str) -> str:
         f"        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL\n"
         f"             THEN 'WhatsApp/' || REPLACE({android_file_path}, '\\', '/') END,\n"
         f"        CASE WHEN {android_file_path} NOT LIKE 'WhatsApp/%' AND {android_file_path} NOT LIKE 'WhatsApp\\%' AND {android_file_path} IS NOT NULL\n"
-        f"             THEN 'WhatsApp\\' || REPLACE({android_file_path}, '/', '\\') END\n"
-        f"    )"
+        f"             THEN 'WhatsApp\\' || REPLACE({android_file_path}, '/', '\\') END"
+    )
+
+
+def _build_android_archive_copies_join(android_file_path: str) -> str:
+    """Return LEFT JOIN arch.archive_copies clause matching Android path variants."""
+    variants = _android_original_path_variants(android_file_path)
+    return f"    LEFT JOIN arch.archive_copies ac ON ac.original_path IN (\n{variants}\n    )"
+
+
+def _build_android_archive_path_subquery(android_file_path: str) -> str:
+    """Return correlated scalar subquery resolving one non-empty archive_path per Android message."""
+    variants = _android_original_path_variants(android_file_path)
+    return (
+        f"(SELECT ac.archive_path FROM arch.archive_copies ac\n"
+        f"     WHERE ac.original_path IN (\n{variants}\n"
+        f"     ) AND ac.archive_path != ''\n"
+        f"     LIMIT 1)"
+    )
+
+
+def _build_ios_archive_path_subquery() -> str:
+    """Return correlated scalar subquery resolving one non-empty archive_path per iOS message."""
+    return (
+        "(SELECT ac.archive_path FROM arch.archive_copies ac\n"
+        "     WHERE ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)\n"
+        "       AND ac.archive_path != ''\n"
+        "     LIMIT 1)"
     )
 
 
@@ -1924,7 +1949,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     """
 
     android_media_id_select = f"""
-    SELECT m._id, {_ANDROID_TS} AS timestamp_ms
+    SELECT DISTINCT m._id, {_ANDROID_TS} AS timestamp_ms
     FROM message m
     LEFT JOIN message_media mm ON mm.message_row_id = m._id
     {emd_join}
@@ -1934,7 +1959,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     """
 
     ios_media_id_select = f"""
-    SELECT m.Z_PK, {_IOS_TS} AS timestamp_ms
+    SELECT DISTINCT m.Z_PK, {_IOS_TS} AS timestamp_ms
     FROM ZWAMESSAGE m
     LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
     {mdi_join}    LEFT JOIN arch.archive_copies ac ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)

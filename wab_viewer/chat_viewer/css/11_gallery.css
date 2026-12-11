@@ -53,6 +53,7 @@
     }
     #media-archive-tree { overflow-y: auto; padding: 8px; flex: 1; }
     .archive-year { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .archive-year.archive-year-empty { display: none; }
     .archive-year-header,
     .archive-year-header[role="button"] {
       display: flex; align-items: center; padding: 8px 12px;

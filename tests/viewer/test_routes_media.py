@@ -1331,6 +1331,205 @@ class TestApiMedia:
         assert "showLightboxForGroup" in js
         assert "_sanitizeMediaName(msg.media_name)" in js
 
+    def test_android_multi_copy_archive_fanout_and_preference(self, tmp_path):
+        """Multi-copy archive_copies rows do not inflate /api/media/count and /api/media prefers matching path."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type) "
+            "VALUES (10, 10, 1, 1700000001000, 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name) "
+            "VALUES (10, 'Media/WhatsApp Images/Sent/IMG-10.jpg', 'IMG-10.jpg')"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/Sent/IMG-10.jpg", "Groups/MyGroup/2023/IMG-10.jpg"),
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/Sent/IMG-10.jpg", "Contacts/Alice/2023/Received/IMG-10.jpg"),
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/Sent/IMG-10.jpg", "Contacts/Alice/2023/Sent/IMG-10.jpg"),
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            counts = client.get("/api/media/count?chat_id=123456789&chat_type=contact").get_json()
+            media = client.get(
+                "/api/media?chat_id=123456789&chat_type=contact&archived=1"
+            ).get_json()
+
+        assert counts["total"] == 1
+        assert counts["archived"] == 1
+        assert counts["by_type"]["image"]["count"] == 1
+        assert len(media) == 1
+        assert media[0]["archive_path"] == "Contacts/Alice/2023/Sent/IMG-10.jpg"
+
+    def test_ios_multi_copy_archive_fanout_and_preference(self, tmp_path):
+        """iOS multi-copy archive_copies rows do not inflate /api/media/count and /api/media prefers matching path."""
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+
+        conn = sqlite3.connect(str(wa_path))
+        conn.executescript("""
+            CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZGROUPINFO INTEGER, ZCONTACTJID TEXT, ZPARTNERNAME TEXT);
+            CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT, ZTITLE TEXT);
+            CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT);
+            CREATE TABLE ZWAPROFILEPUSHNAME (Z_PK INTEGER PRIMARY KEY, ZJID TEXT, ZPUSHNAME TEXT);
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZISFROMME INTEGER,
+                ZMESSAGEDATE REAL, ZSTANZAID TEXT, ZMESSAGETYPE INTEGER,
+                ZMEDIAITEM INTEGER, ZGROUPMEMBER INTEGER, ZPARENTMESSAGE INTEGER,
+                ZPUSHNAME TEXT, ZTEXT TEXT, ZFROMJID TEXT
+            );
+            INSERT INTO ZWACHATSESSION VALUES (10, NULL, '15550101@s.whatsapp.net', 'Alice');
+            INSERT INTO ZWAMEDIAITEM VALUES (20, 'Media/photo.jpg', NULL);
+            INSERT INTO ZWAMESSAGE VALUES (100, 10, 0, 1000.0, 'MSG_1', 1, 20, NULL, NULL, 'Alice', NULL, '15550101@s.whatsapp.net');
+        """)
+        conn.commit()
+        conn.close()
+
+        archive_conn = make_archive_db(archive_path)
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Message/Media/photo.jpg", "Groups/MyGroup/2023/photo.jpg"),
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Message/Media/photo.jpg", "Contacts/Alice/2023/Received/photo.jpg"),
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            counts = client.get("/api/media/count?chat_id=10&chat_type=contact").get_json()
+            media = client.get("/api/media?chat_id=10&chat_type=contact&archived=1").get_json()
+
+        assert counts["total"] == 1
+        assert counts["archived"] == 1
+        assert counts["by_type"]["image"]["count"] == 1
+        assert len(media) == 1
+        assert media[0]["archive_path"] == "Contacts/Alice/2023/Received/photo.jpg"
+
+    def test_empty_archive_path_excluded_from_stage1_pagination(self, tmp_path):
+        """Empty-string archive_path rows must not consume Stage 1 LIMIT slots or shrink a 100-item page."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+
+        # Insert 105 images: 5 newest have empty-string archive_path, 100 older have valid archive_path
+        for i in range(1, 106):
+            msg_id = 100 + i
+            ts = 1700000000000 + i * 1000
+            fp = f"Media/WhatsApp Images/IMG-{i:03d}.jpg"
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type) "
+                "VALUES (?, 10, 0, ?, 1)",
+                (msg_id, ts),
+            )
+            wa_conn.execute(
+                "INSERT INTO message_media (message_row_id, file_path, media_name) VALUES (?, ?, ?)",
+                (msg_id, fp, f"IMG-{i:03d}.jpg"),
+            )
+            ap = "" if i > 100 else f"Contacts/Alice/2023/Received/IMG-{i:03d}.jpg"
+            archive_conn.execute(
+                "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+                (fp, ap),
+            )
+        wa_conn.commit()
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            page1 = client.get(
+                "/api/media?chat_id=123456789&chat_type=contact&types=all&archived=1"
+            ).get_json()
+
+        assert len(page1) == 100
+        assert all(item["archive_path"] for item in page1)
+
+    def test_archived_all_excludes_links_and_count_excludes_non_gallery_with_media_name(
+        self, tmp_path
+    ):
+        """/api/media?types=all&archived=1 excludes links; /api/media/count excludes types 5/16/66 with media_name."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+
+        # 1. Archived image
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type) "
+            "VALUES (101, 10, 0, 1700000001000, 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name) "
+            "VALUES (101, 'Media/WhatsApp Images/IMG-1.jpg', 'IMG-1.jpg')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/IMG-1.jpg", "Contacts/Alice/2023/Received/IMG-1.jpg"),
+        )
+        # 2. Link message
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, text_data) "
+            "VALUES (102, 10, 0, 1700000002000, 0, 'https://example.com')"
+        )
+        # 3. Non-gallery types (5=location, 16=live_location, 66=poll) with media_name set
+        for idx, mtype in [(103, 5), (104, 16), (105, 66)]:
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, timestamp, message_type, text_data) "
+                "VALUES (?, 10, 0, ?, ?, 'non-gallery')",
+                (idx, 1700000000000 + idx * 1000, mtype),
+            )
+            wa_conn.execute(
+                "INSERT INTO message_media (message_row_id, file_path, media_name) VALUES (?, NULL, ?)",
+                (idx, f"meta_{mtype}"),
+            )
+
+        wa_conn.commit()
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            archived_all = client.get(
+                "/api/media?chat_id=123456789&chat_type=contact&types=all&archived=1"
+            ).get_json()
+            counts = client.get("/api/media/count?chat_id=123456789&chat_type=contact").get_json()
+
+        assert len(archived_all) == 1
+        assert archived_all[0]["media_type"] == "image"
+        assert counts["by_type"].get("document", {}).get("count", 0) == 0
+        assert counts["by_type"]["image"]["count"] == 1
+        assert counts["by_type"]["link"]["count"] == 1
+        assert counts["total"] == 2
+        assert counts["archived"] == 1
+
 
 class TestLivePhotoPairing:
     """Verify Android Motion Photo (type 11) and iOS Live Photo (type 12) pairing."""
