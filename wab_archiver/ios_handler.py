@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 
+from shared import db
 from shared.schema_validator import (
     check_wa_schema,
     get_app_version,
@@ -780,4 +781,53 @@ def load_ios_lid_map(sqlite_path: str, logger: logging.Logger) -> dict[str, str]
             return {lid: phone for lid, phone in rows if lid and phone}
     except sqlite3.OperationalError as e:
         logger.debug(f"Could not read iOS ContactsV2 LID mapping ({e}).")
+        return {}
+
+
+def load_ios_address_book_contacts(sqlite_path: str, logger: logging.Logger) -> dict[str, str]:
+    """Load saved contact names keyed by normalized phone digits from ``AddressBook.sqlitedb``."""
+    if not sqlite_path or not os.path.isfile(sqlite_path):
+        return {}
+
+    try:
+        contacts = db.load_ios_address_book_contacts(sqlite_path)
+    except sqlite3.Error as e:
+        logger.warning(
+            f"Could not read AddressBook.sqlitedb ({e}); proceeding without system names."
+        )
+        return {}
+
+    unique_contacts = len({name for name in contacts.values() if name})
+    logger.info(
+        f"Loaded {len(contacts)} phone number(s) across {unique_contacts} system AddressBook contact(s)."
+    )
+    contacts.setdefault("0", "WhatsApp")
+    return contacts
+
+
+def load_ios_lid_db_map(sqlite_path: str, logger: logging.Logger) -> dict[str, str]:
+    """Load LID -> phone_number mapping from ``LID.sqlite`` (``ZWAZACCOUNT``)."""
+    if not sqlite_path or not os.path.isfile(sqlite_path):
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAZACCOUNT)").fetchall()}
+            if "ZIDENTIFIER" not in cols or "ZPHONENUMBER" not in cols:
+                return {}
+            rows = conn.execute(
+                """
+                SELECT ZIDENTIFIER, ZPHONENUMBER
+                FROM ZWAZACCOUNT
+                WHERE ZIDENTIFIER IS NOT NULL AND ZPHONENUMBER IS NOT NULL
+                """
+            ).fetchall()
+            mapping: dict[str, str] = {}
+            for ident, phone in rows:
+                lid = str(ident).split("@", 1)[0].strip()
+                digits = "".join(ch for ch in str(phone) if ch.isdigit())
+                if lid and digits:
+                    mapping[lid] = digits
+            return mapping
+    except sqlite3.Error as e:
+        logger.debug(f"Could not read LID.sqlite mapping ({e}).")
         return {}

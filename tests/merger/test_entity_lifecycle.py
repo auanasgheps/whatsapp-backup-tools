@@ -1035,12 +1035,12 @@ def test_is_valid_jid_string():
     assert increment_merger.is_valid_jid_string("12345:1@s.whatsapp.net")
 
     # Invalid JIDs
-    assert not increment_merger.is_valid_jid_string(None)
+    assert not increment_merger.is_valid_jid_string(None)  # ty: ignore[invalid-argument-type]
     assert not increment_merger.is_valid_jid_string("")
     assert not increment_merger.is_valid_jid_string("not_a_jid")
     assert not increment_merger.is_valid_jid_string("@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("5550100@")
-    assert not increment_merger.is_valid_jid_string("5550100@evil.com")
+    assert not increment_merger.is_valid_jid_string("5550100@example.com")
     assert not increment_merger.is_valid_jid_string("555\x000100@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("\xff\xd8\xff\xe0@s.whatsapp.net")
     assert not increment_merger.is_valid_jid_string("JFIF\x00\x01@s.whatsapp.net")
@@ -1537,6 +1537,86 @@ def test_verify_message_deletion_candidates_protects_recent_addons(mock_db, tmp_
     conn.close()
 
 
+def test_apply_message_deletions_protects_link_preview_and_embedded_reactions(mock_db, tmp_path):
+    """Verify apply_message_deletions protects messages re-emitted with link_preview_info or embedded_reactions."""
+    conn = sqlite3.connect(mock_db)
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, timestamp, message_type, text_data) "
+        "VALUES (6001, 1, 0, 'ACTIVE_LINK_KEY', 1729000100000, 0, 'https://example.com')"
+    )
+    cur.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, timestamp, message_type, text_data) "
+        "VALUES (6002, 1, 0, 'ACTIVE_RX_KEY', 1729000110000, 0, 'Reacted message')"
+    )
+    conn.commit()
+
+    link_key = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 0)
+        + build_field(3, 2, b"ACTIVE_LINK_KEY")
+    )
+    ext_msg = (
+        build_field(1, 2, b"https://example.com")
+        + build_field(4, 2, b"https://example.com")
+        + build_field(6, 2, b"Example Title")
+    )
+    wmi_link = (
+        build_field(1, 2, link_key)
+        + build_field(2, 2, build_field(6, 2, ext_msg))
+        + build_field(3, 0, 1729000100)
+    )
+    hsm_link = build_field(1, 2, wmi_link) + build_field(2, 0, 77778)
+
+    rx_key = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 0)
+        + build_field(3, 2, b"ACTIVE_RX_KEY")
+    )
+    rx_target = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 0, 1)
+        + build_field(3, 2, b"RX_EVENT_KEY")
+    )
+    rx_inner = (
+        build_field(1, 2, rx_target)
+        + build_field(2, 2, "❤️".encode())
+        + build_field(4, 0, 1729000150)
+    )
+    wmi_rx = (
+        build_field(1, 2, rx_key)
+        + build_field(2, 2, build_field(1, 2, b"Reacted message"))
+        + build_field(3, 0, 1729000110)
+        + build_field(41, 2, rx_inner)
+    )
+    hsm_rx = build_field(1, 2, wmi_rx) + build_field(2, 0, 77779)
+
+    conv = (
+        build_field(1, 2, b"5550100@s.whatsapp.net")
+        + build_field(2, 2, hsm_link)
+        + build_field(2, 2, hsm_rx)
+    )
+    hs = build_field(2, 2, conv)
+    frame = encode_varint(len(hs)) + hs
+
+    bin_path = str(tmp_path / "messages_active_updates.bin")
+    with open(bin_path, "wb") as f:
+        f.write(frame)
+
+    del_json = tmp_path / "deletedMessages_active_updates.json"
+    del_json.write_text(json.dumps({"deleted_ids": [77778, 77779]}), encoding="utf-8")
+
+    schema_cache = {}
+    deleted = increment_merger.apply_message_deletions(
+        conn, str(del_json), logger, schema_cache, 1729000200000, 100000, 0, bin_path, None
+    )
+    conn.commit()
+
+    assert deleted == 0
+    assert cur.execute("SELECT COUNT(*) FROM message WHERE _id IN (6001, 6002)").fetchone()[0] == 2
+    conn.close()
+
+
 def test_verify_message_deletion_audit_logging(mock_db):
     """Verify verify_message_deletion_candidates records rejection audit details."""
     conn = sqlite3.connect(mock_db)
@@ -1758,4 +1838,61 @@ def test_apply_entity_deletions_missing_table_returns_zero(mock_db, tmp_path):
         conn, "non_existent_table", str(del_json), logger, {}
     )
     assert count == 0
+    conn.close()
+
+
+def test_apply_entity_modifications_chat_priority3_account_jid_match(tmp_path):
+    """Verify Priority 3 chat match via account_jid_row_id updates existing chat instead of duplicating."""
+    db_path = tmp_path / "chat_p3.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, subject TEXT, hidden INTEGER DEFAULT 0);
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (10, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (20, '9990001', 'lid', '9990001@lid');
+        INSERT INTO chat (_id, jid_row_id, account_jid_row_id, subject, hidden) VALUES (1, 10, 20, 'Old Subject', 0);
+    """)
+    conn.commit()
+
+    mod_json = tmp_path / "chat_mod.json"
+    mod_json.write_text(
+        json.dumps(
+            [
+                {
+                    "jid_row_id": 999,
+                    "account_jid_row_id": 200,
+                    "subject": "Updated via account_jid",
+                    "hidden": 0,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    jid_id_map = {999: 999, 200: 20}
+    count = increment_merger.apply_entity_modifications(
+        conn, "chat", str(mod_json), logger, jid_id_map
+    )
+    conn.commit()
+    assert count == 1
+    rows = conn.execute("SELECT _id, subject FROM chat").fetchall()
+    assert rows == [(1, "Updated via account_jid")]
+    conn.close()
+
+
+def test_resolve_or_create_chat_unhides_existing_hidden_chat(tmp_path):
+    """Verify resolve_or_create_chat resolves existing chat and unhides it when hidden=1."""
+    db_path = tmp_path / "chat_unhide.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, subject TEXT, hidden INTEGER DEFAULT 1, created_timestamp INTEGER);
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (5, '15550199-1000', 'g.us', '15550199-1000@g.us');
+        INSERT INTO chat (_id, jid_row_id, subject, hidden) VALUES (3, 5, NULL, 1);
+    """)
+    conn.commit()
+
+    chat_cache = {}
+    chat_id = increment_merger.resolve_or_create_chat(conn, 5, logger, chat_cache)
+    assert chat_id == 3
+    assert chat_cache[5] == 3
     conn.close()

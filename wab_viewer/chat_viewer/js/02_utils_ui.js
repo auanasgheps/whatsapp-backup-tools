@@ -244,17 +244,17 @@ const COLLAPSE_CHAR_LIMIT = 750;
     btn.type = 'button';
     btn.className = isBlockTail ? 'msg-read-more is-block-tail' : 'msg-read-more';
     btn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
-    btn.setAttribute('aria-label', isExpanded ? 'Collapse message' : 'Read full message');
-    btn.textContent = isExpanded ? 'Show Less' : 'Read More';
+    btn.setAttribute('aria-label', t(isExpanded ? 'msg.collapse_aria' : 'msg.read_full_aria'));
+    btn.textContent = t(isExpanded ? 'msg.show_less' : 'msg.read_more');
     btn.addEventListener('click', onClick);
     return btn;
   }
 
-  function renderCollapsibleMessageText(containerEl, text, msgId, mentions) {
+  function renderCollapsibleMessageText(containerEl, text, msgId, mentions, isGroup) {
     const raw = text || '';
     const key = (msgId !== undefined && msgId !== null) ? String(msgId) : '';
     const canTrack = key !== '';
-    const hasMentions = Boolean(mentions && typeof mentions === 'object' && Object.keys(mentions).length > 0);
+    const hasMentions = Boolean((mentions && typeof mentions === 'object' && Object.keys(mentions).length > 0) || (isGroup && raw.indexOf('@all') !== -1));
 
     if (!hasMentions && raw.length <= COLLAPSE_CHAR_LIMIT) {
       let nlCount = 0;
@@ -265,12 +265,12 @@ const COLLAPSE_CHAR_LIMIT = 750;
         }
       }
       if (nlCount < COLLAPSE_LINE_LIMIT) {
-        containerEl.innerHTML = highlight(raw, '', mentions);
+        containerEl.innerHTML = highlight(raw, '', mentions, isGroup);
         return;
       }
     }
 
-    const fullHtml = highlight(raw, '', mentions);
+    const fullHtml = highlight(raw, '', mentions, isGroup);
     const parsed = document.createElement('div');
     parsed.innerHTML = fullHtml;
     const metrics = measureRenderedContent(parsed);
@@ -293,7 +293,7 @@ const COLLAPSE_CHAR_LIMIT = 750;
         e.stopPropagation();
         if (canTrack) expandedMsgIds.delete(key);
         else expandedFallbackContainers.delete(containerEl);
-        renderCollapsibleMessageText(containerEl, raw, msgId, mentions);
+        renderCollapsibleMessageText(containerEl, raw, msgId, mentions, isGroup);
         _scrollRowIntoViewIfClipped(containerEl);
         _focusToggleIfKeyboard(containerEl, e);
       });
@@ -312,7 +312,7 @@ const COLLAPSE_CHAR_LIMIT = 750;
       e.stopPropagation();
       if (canTrack) expandedMsgIds.add(key);
       else expandedFallbackContainers.add(containerEl);
-      renderCollapsibleMessageText(containerEl, raw, msgId, mentions);
+      renderCollapsibleMessageText(containerEl, raw, msgId, mentions, isGroup);
       _focusToggleIfKeyboard(containerEl, e);
     });
     containerEl.appendChild(ellipsis);
@@ -339,7 +339,7 @@ const COLLAPSE_CHAR_LIMIT = 750;
       }
     }
     if (txtEl && matchedMsg) {
-      renderCollapsibleMessageText(txtEl, matchedMsg.text_body, matchedMsg.msg_id, matchedMsg.mentions);
+      renderCollapsibleMessageText(txtEl, matchedMsg.text_body, matchedMsg.msg_id, matchedMsg.mentions, Boolean(currentChat && currentChat.type === 'group'));
     }
   }
 
@@ -377,7 +377,7 @@ const COLLAPSE_CHAR_LIMIT = 750;
       }
       const data = await res.json();
       const calls = data.calls || [];
-      setTabEnabled('tab-btn-calls', calls.length > 0, 'Calls', 'No call history in this backup');
+      setTabEnabled('tab-btn-calls', calls.length > 0, t('nav.calls'), t('nav.calls_empty_title'));
     } catch (err) {
       console.warn('Failed to check calls availability:', err);
     }
@@ -463,4 +463,56 @@ const COLLAPSE_CHAR_LIMIT = 750;
         closeChatMenu();
       }
     });
+  }
+
+  function copyToClipboard(text, btnEl, feedbackLabel) {
+    if (!text) return Promise.resolve(false);
+    const applyFeedback = () => {
+      if (!btnEl) return;
+      if (btnEl._copyTimer) clearTimeout(btnEl._copyTimer);
+      btnEl.classList.add('copied');
+      if (feedbackLabel) {
+        const orig = btnEl.dataset.origLabel || btnEl.textContent;
+        btnEl.dataset.origLabel = orig;
+        btnEl.textContent = feedbackLabel;
+        btnEl._copyTimer = setTimeout(() => {
+          btnEl.classList.remove('copied');
+          btnEl.textContent = orig;
+          btnEl._copyTimer = null;
+        }, 1500);
+      } else {
+        btnEl._copyTimer = setTimeout(() => {
+          btnEl.classList.remove('copied');
+          btnEl._copyTimer = null;
+        }, 1500);
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(
+        () => {
+          applyFeedback();
+          return true;
+        },
+        () => _fallbackCopyText(text, applyFeedback)
+      );
+    }
+    return Promise.resolve(_fallbackCopyText(text, applyFeedback));
+  }
+
+  function _fallbackCopyText(text, onSuccess) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) onSuccess();
+      return Boolean(ok);
+    } catch (_) {
+      return false;
+    }
   }

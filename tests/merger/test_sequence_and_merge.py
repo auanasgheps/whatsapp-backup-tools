@@ -298,7 +298,7 @@ other_file.txt
 
     pulled_cmds = []
 
-    def mock_subprocess_run(cmd, check, stderr):
+    def mock_subprocess_run(cmd, check, stderr, **_kwargs):
         pulled_cmds.append(cmd)
         # Create destination file
         dest = cmd[3]
@@ -1100,3 +1100,111 @@ def test_merge_increments_invalidates_viewer_cache(tmp_path):
 
     assert r_count == 0
     assert react_count == 0
+
+
+def test_merge_increments_corrupted_base_db_raises_runtime_error(tmp_path):
+    """Verify merge_increments raises RuntimeError when base DB fails PRAGMA quick_check."""
+    corrupt_db = tmp_path / "corrupt_base.db"
+    corrupt_db.write_bytes(b"SQLite format 3\x00" + b"\xff" * 2048)
+
+    inc1 = tmp_path / "msgstore-increment-1.db.crypt15"
+    with zipfile.ZipFile(str(inc1), "w") as z:
+        z.writestr("header.json", json.dumps({"creation_date": 1729000100000}))
+
+    out_db = str(tmp_path / "out.db")
+    staging_dir = str(tmp_path / "staging")
+
+    with pytest.raises(Exception):
+        increment_merger.merge_increments(
+            str(corrupt_db),
+            [str(inc1)],
+            None,
+            out_db,
+            staging_dir,
+            logger,
+            None,
+        )
+
+
+def test_merge_increments_minimal_jid_schema_and_phantom_cleanup(tmp_path):
+    """Verify merge_increments handles minimal jid schema and purges phantom empty messages."""
+    base_db = tmp_path / "minimal_base.db"
+    conn = sqlite3.connect(str(base_db))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, hidden INTEGER DEFAULT 0, display_message_row_id INTEGER);
+        CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL, key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER NOT NULL, message_type INTEGER NOT NULL, text_data TEXT);
+        CREATE TABLE props (key TEXT UNIQUE NOT NULL, value TEXT);
+        INSERT INTO jid (user) VALUES ('15550101');
+        INSERT INTO chat (jid_row_id, hidden, display_message_row_id) VALUES (1, 0, 99);
+        INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data)
+        VALUES (99, 1, 0, 'PHANTOM_EMPTY', 1, 1729000000000, 0, '   ');
+    """)
+    conn.commit()
+    conn.close()
+
+    inc1 = tmp_path / "msgstore-increment-1.db.crypt15"
+    with zipfile.ZipFile(str(inc1), "w") as z:
+        z.writestr("header.json", json.dumps({"creation_date": 1729000100000}))
+
+    out_db = str(tmp_path / "merged_out.db")
+    staging_dir = str(tmp_path / "staging_min")
+
+    increment_merger.merge_increments(
+        str(base_db),
+        [str(inc1)],
+        None,
+        out_db,
+        staging_dir,
+        logger,
+        None,
+    )
+
+    chk = sqlite3.connect(out_db)
+    assert (
+        chk.execute("SELECT COUNT(*) FROM message WHERE key_id = 'PHANTOM_EMPTY'").fetchone()[0]
+        == 0
+    )
+    chk.close()
+
+
+def test_merge_increments_hides_empty_shadow_chat_and_clears_display_pointer(tmp_path):
+    """Verify merge_increments hides non-group chats with no real messages and clears display_message_row_id."""
+    base_db = tmp_path / "shadow_base.db"
+    conn = sqlite3.connect(str(base_db))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, hidden INTEGER DEFAULT 0, display_message_row_id INTEGER);
+        CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL, key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER NOT NULL, message_type INTEGER NOT NULL, text_data TEXT);
+        CREATE TABLE props (key TEXT UNIQUE NOT NULL, value TEXT);
+        INSERT INTO jid (user, server, raw_string) VALUES ('15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+        INSERT INTO chat (jid_row_id, hidden, display_message_row_id) VALUES (1, 0, 99);
+        INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data)
+        VALUES (99, 1, 0, 'PHANTOM_EMPTY', 1, 1729000000000, 0, '   ');
+    """)
+    conn.commit()
+    conn.close()
+
+    inc1 = tmp_path / "msgstore-increment-1.db.crypt15"
+    with zipfile.ZipFile(str(inc1), "w") as z:
+        z.writestr("header.json", json.dumps({"creation_date": 1729000100000}))
+
+    out_db = str(tmp_path / "shadow_out.db")
+    staging_dir = str(tmp_path / "staging_shadow")
+
+    increment_merger.merge_increments(
+        str(base_db),
+        [str(inc1)],
+        None,
+        out_db,
+        staging_dir,
+        logger,
+        None,
+    )
+
+    chk = sqlite3.connect(out_db)
+    chat_row = chk.execute(
+        "SELECT hidden, display_message_row_id FROM chat WHERE _id = 1"
+    ).fetchone()
+    assert chat_row == (1, None)
+    chk.close()

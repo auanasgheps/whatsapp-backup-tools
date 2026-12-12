@@ -17,9 +17,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import sys
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -151,7 +153,14 @@ def run_audit(data_path: Path, sweep_mode: bool, chat_id: str, scroll_steps: int
         daemon=True,
     )
     server_thread.start()
-    time.sleep(1.0)
+    deadline = time.time() + 10.0
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{app_port}/api/chats", timeout=1.0) as r:
+                if r.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.05)
 
     profile_dir = REPO_ROOT / ".test_artifacts" / f"audit_profile_{cdp_port}"
     print(f"[2/4] Launching headless browser on CDP port {cdp_port}...")
@@ -234,9 +243,17 @@ def main() -> None:
 
     if not data_path.exists():
         print(f"Data directory {data_path} does not exist. Generating demo data...")
-        from Extras.generate_demo_output import configure_logger, generate_demo
-
-        generate_demo(data_path, configure_logger("audit_demo"))
+        demo_script = REPO_ROOT / "Extras" / "generate_demo_output.py"
+        if not demo_script.is_file():
+            raise FileNotFoundError(
+                f"Cannot generate demo data: {demo_script} does not exist (local-only)."
+            )
+        spec = importlib.util.spec_from_file_location("generate_demo_output", demo_script)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot load demo generator from {demo_script}")
+        demo_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(demo_mod)
+        demo_mod.generate_demo(data_path, demo_mod.configure_logger("audit_demo"), True)
 
     exit_code = run_audit(data_path, args.sweep, args.chat_id, args.scroll_steps)
     sys.exit(exit_code)

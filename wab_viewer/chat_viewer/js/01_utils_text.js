@@ -25,41 +25,93 @@
 
   function getInitials(name) {
     if (!name) return '?';
-    const cleaned = String(name).trim();
+    const cleaned = String(name).normalize('NFC').trim();
     if (!cleaned) return '?';
-    const digitsOnly = cleaned.replace(/[\s\-\(\)\+]/g, '');
+    const digitsOnly = cleaned.replace(/[\s\-\(\)\+\.]/g, '');
     if (/^\d+$/.test(digitsOnly)) {
       return '👤';
     }
-    const parts = cleaned.split(/\s+/).filter(Boolean);
+    const parts = cleaned
+      .split(/\s+/)
+      .map((part) => part.replace(/[^\p{L}\p{N}]/gu, ''))
+      .filter(Boolean);
     if (parts.length >= 2) {
       const first = Array.from(parts[0])[0] || '';
       const last = Array.from(parts[parts.length - 1])[0] || '';
       return (first + last).toUpperCase();
     }
-    return Array.from(cleaned).slice(0, 2).join('').toUpperCase();
+    if (parts.length === 1) {
+      return Array.from(parts[0]).slice(0, 2).join('').toUpperCase();
+    }
+    const symbols = cleaned.replace(/[\s\p{P}\p{Cc}]/gu, '');
+    if (symbols) {
+      return Array.from(symbols).slice(0, 2).join('').toUpperCase();
+    }
+    return '?';
   }
 
-  function formatPhoneNumber(num) {
+  const _TWO_DIGIT_CC = new Set([
+    '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44',
+    '45', '46', '47', '48', '49', '51', '52', '53', '54', '55', '56', '57', '58',
+    '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86', '90', '91',
+    '92', '93', '94', '95', '98',
+  ]);
+
+  function _groupPhoneDigits(s) {
+    if (s.length <= 4) return s;
+    const parts = [];
+    let rem = s;
+    while (rem.length > 4) {
+      const take = rem.length === 8 ? 4 : 3;
+      parts.push(rem.slice(0, take));
+      rem = rem.slice(take);
+    }
+    if (rem) parts.push(rem);
+    return parts.join(' ');
+  }
+
+  function formatPhoneNumber(num, isE164) {
     if (!num) return '';
     const clean = String(num).trim();
     if (!clean) return '';
-    if (clean === '0') return 'WhatsApp';
-    const digits = clean.replace(/\D/g, '');
+    if (clean === '0') return t('common.whatsapp');
+    let digits = clean.replace(/\D/g, '');
     if (!digits) return clean;
+    const hasPrefix = clean.startsWith('+') || (digits.startsWith('00') && digits.length > 4);
+    if (digits.startsWith('00') && digits.length > 4) {
+      digits = digits.slice(2);
+    }
     if (digits.length === 11 && digits.startsWith('1')) {
       return `+1 (${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
     }
-    if (digits.length === 10) {
-      return `+1 (${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    if (isE164 === false && !hasPrefix && digits.length <= 10) {
+      return _groupPhoneDigits(digits);
     }
-    return clean.startsWith('+') ? clean : `+${clean}`;
+    if (!hasPrefix && digits.length <= 10) {
+      return _groupPhoneDigits(digits);
+    }
+    if (digits.length >= 7 && digits.length <= 15) {
+      let ccLen = 0;
+      if (digits.startsWith('1') || digits.startsWith('7')) {
+        ccLen = 1;
+      } else if (_TWO_DIGIT_CC.has(digits.slice(0, 2))) {
+        ccLen = 2;
+      } else {
+        ccLen = 3;
+      }
+      const cc = digits.slice(0, ccLen);
+      const rest = digits.slice(ccLen);
+      if (rest.length >= 4) {
+        return `+${cc} ${_groupPhoneDigits(rest)}`;
+      }
+    }
+    return hasPrefix || isE164 ? `+${digits}` : _groupPhoneDigits(digits);
   }
 
   function fmtTime(ts) {
     if (!ts) return '';
     const d = new Date(ts);
-    return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleString(getActiveLang(), { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   }
 
   function _formatTimer(seconds) {
@@ -74,14 +126,14 @@
     const m = Math.floor(s / 60);
     const remSec = s % 60;
     if (m === 0) {
-      return `${remSec}s`;
+      return t('time.sec_short', { n: remSec });
     }
     const h = Math.floor(m / 60);
     const remMin = m % 60;
     if (h === 0) {
-      return `${remMin}m ${remSec}s`;
+      return t('time.min_sec_short', { m: remMin, s: remSec });
     }
-    return `${h}h ${remMin}m ${remSec}s`;
+    return t('time.hour_min_sec_short', { h, m: remMin, s: remSec });
   }
 
   function fmtDurationLong(seconds) {
@@ -89,17 +141,17 @@
     const m = Math.floor(s / 60);
     const remSec = s % 60;
     if (m === 0) {
-      return `${remSec} ${remSec === 1 ? 'second' : 'seconds'}`;
+      return tp('time.seconds', remSec);
     }
     const h = Math.floor(m / 60);
     const remMin = m % 60;
     if (h === 0) {
-      const secPart = remSec > 0 ? `, ${remSec} ${remSec === 1 ? 'second' : 'seconds'}` : '';
-      return `${remMin} ${remMin === 1 ? 'minute' : 'minutes'}${secPart}`;
+      const secPart = remSec > 0 ? ', ' + tp('time.seconds', remSec) : '';
+      return tp('time.minutes', remMin) + secPart;
     }
-    const minPart = remMin > 0 ? `, ${remMin} ${remMin === 1 ? 'minute' : 'minutes'}` : '';
-    const secPart = remSec > 0 ? `, ${remSec} ${remSec === 1 ? 'second' : 'seconds'}` : '';
-    return `${h} ${h === 1 ? 'hour' : 'hours'}${minPart}${secPart}`;
+    const minPart = remMin > 0 ? ', ' + tp('time.minutes', remMin) : '';
+    const secPart = remSec > 0 ? ', ' + tp('time.seconds', remSec) : '';
+    return tp('time.hours', h) + minPart + secPart;
   }
 
   function fmtTimeGap(diffMs, isPrior) {
@@ -110,18 +162,16 @@
 
     let gapStr = '';
     if (diffDays >= 365) {
-      const years = Math.floor(diffDays / 365);
-      gapStr = `${years} ${years === 1 ? 'year' : 'years'}`;
+      gapStr = tp('time.years', Math.floor(diffDays / 365));
     } else if (diffDays >= 30) {
-      const months = Math.floor(diffDays / 30);
-      gapStr = `${months} ${months === 1 ? 'month' : 'months'}`;
+      gapStr = tp('time.months', Math.floor(diffDays / 30));
     } else if (diffDays >= 1) {
-      gapStr = `${diffDays} ${diffDays === 1 ? 'day' : 'days'}`;
+      gapStr = tp('time.days', diffDays);
     } else if (diffHrs >= 1) {
-      gapStr = `${diffHrs} ${diffHrs === 1 ? 'hour' : 'hours'}`;
+      gapStr = tp('time.hours', diffHrs);
     }
     if (!gapStr) return '';
-    return ` • Nearest message: ${gapStr} ${isPrior ? 'prior' : 'later'}`;
+    return t(isPrior ? 'time.nearest_prior' : 'time.nearest_later', { gap: gapStr });
   }
 
   function fmtDateSep(ts) {
@@ -147,9 +197,9 @@
   function fmtMonthHeader(ts) {
     const d = new Date(ts);
     if (d.getFullYear() === new Date().getFullYear()) {
-      return d.toLocaleString('default', { month: 'long' });
+      return d.toLocaleString(getActiveLang(), { month: 'long' });
     }
-    return d.toLocaleString('default', { month: 'long', year: 'numeric' });
+    return d.toLocaleString(getActiveLang(), { month: 'long', year: 'numeric' });
   }
 
   function activeArchiveDir() {
@@ -167,6 +217,30 @@
     return { year: parts[2], direction: parts[3] };
   }
 
+  function _archiveItemEffectiveType(msg) {
+    const mt = msg.media_type;
+    return (mt === 'audio' && isVoiceNote(msg)) ? 'voice' : mt;
+  }
+
+  function _archiveItemMeta(msg) {
+    const segs = archiveSegments(msg.archive_path);
+    let direction = null;
+    if (currentChat && currentChat.type === 'contact') {
+      if (msg.from_me === 1 || msg.from_me === '1' || msg.from_me === true) {
+        direction = 'Sent';
+      } else if (msg.from_me === 0 || msg.from_me === '0' || msg.from_me === false) {
+        direction = 'Received';
+      } else {
+        direction = segs.direction || null;
+      }
+    }
+    const rawYear = segs.year;
+    const year = (typeof rawYear === 'string' && /^\d{4}$/.test(rawYear))
+      ? rawYear
+      : String(new Date(msg.timestamp_ms || 0).getFullYear());
+    return { year, direction };
+  }
+
   function _populateArchiveYear(block) {
     if (!block || block._populated) return;
     const grid = block.querySelector('.archive-year-grid');
@@ -179,7 +253,7 @@
         const mhdr = document.createElement('div');
         mhdr.className = 'gallery-month-header';
         mhdr.dataset.month = mk;
-        mhdr.textContent = new Date(msg.timestamp_ms).toLocaleString('default', { month: 'long' });
+        mhdr.textContent = new Date(msg.timestamp_ms).toLocaleString(getActiveLang(), { month: 'long' });
         grid.appendChild(mhdr);
         lastMonth = mk;
       }
@@ -193,6 +267,7 @@
       }
     }
     block._populated = true;
+    _syncMonthHeaders();
   }
 
   function buildArchiveView(items, direction) {
@@ -204,21 +279,21 @@
     }
 
     const filtered = items.filter(m => m.archive_path &&
-      (direction === null || archiveSegments(m.archive_path).direction === direction));
+      !ARCHIVE_EXCLUDED_TYPES.has(m.media_type) &&
+      (direction === null || _archiveItemMeta(m).direction === direction));
 
-    const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
-    const isDone = archiveAllLoaded || (activeTypes.size === 0 && galleryAllLoaded) || typesAllLoaded.has(typesKey);
+    const isDone = archiveAllLoaded;
 
     if (!filtered.length) {
       tree.innerHTML = isDone
-        ? '<div class="archive-empty-notice" style="color:var(--text-muted);padding:16px">No media in this chat.</div>'
-        : '<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>Loading media…</span></div>';
+        ? `<div class="archive-empty-notice" style="color:var(--text-muted);padding:16px">${esc(t('gallery.no_media'))}</div>`
+        : `<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
       return;
     }
 
     const byYear = {};
     for (const msg of filtered) {
-      const { year } = archiveSegments(msg.archive_path);
+      const { year } = _archiveItemMeta(msg);
       (byYear[year] = byYear[year] || []).push(msg);
     }
 
@@ -228,6 +303,7 @@
       const isLatest = (year === latestYear);
       const block = _createArchiveYearBlock(year, isLatest);
       block._messages = byYear[year];
+      block._messageIds = new Set(byYear[year].map(m => m.msg_id ?? m.id).filter(id => id != null));
       const countEl = block.querySelector('.archive-year-count');
       countEl.textContent = byYear[year].length;
 
@@ -244,16 +320,31 @@
     block.className = isOpen ? 'archive-year open' : 'archive-year';
     block.dataset.year = year;
     block._messages = [];
+    block._messageIds = new Set();
     block._populated = false;
     const hdr = document.createElement('div');
     hdr.className = 'archive-year-header';
+    hdr.setAttribute('role', 'button');
+    hdr.setAttribute('tabindex', '0');
+    hdr.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     hdr.innerHTML =
       `<span class="archive-year-chevron">&#9658;</span><span>${year}</span>` +
       `<span class="archive-year-count" style="margin-left:auto;font-weight:400;color:var(--text-muted);font-size:12px">0</span>`;
-    hdr.addEventListener('click', () => {
-      block.classList.toggle('open');
-      if (block.classList.contains('open') && !block._populated) {
-        _populateArchiveYear(block);
+    const toggleYear = () => {
+      const nowOpen = block.classList.toggle('open');
+      hdr.setAttribute('aria-expanded', nowOpen ? 'true' : 'false');
+      if (nowOpen) {
+        if (!block._populated) {
+          _populateArchiveYear(block);
+        }
+        scheduleVisibleVideoExtraction();
+      }
+    };
+    hdr.addEventListener('click', toggleYear);
+    hdr.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleYear();
       }
     });
     const grid = document.createElement('div');
@@ -265,20 +356,24 @@
 
   function _appendToArchiveView(items, direction) {
     const tree = document.getElementById('media-archive-tree');
-    // clear empty notice and loader placeholders if present
-    tree.querySelectorAll('.archive-empty-notice, .gallery-filter-loading').forEach(el => el.remove());
-
     const filtered = items.filter(m => m.archive_path &&
-      (direction === null || archiveSegments(m.archive_path).direction === direction));
+      !ARCHIVE_EXCLUDED_TYPES.has(m.media_type) &&
+      (direction === null || _archiveItemMeta(m).direction === direction));
     if (!filtered.length) return;
 
+    // clear empty notice and loader placeholders only after confirming filtered items exist
+    tree.querySelectorAll('.archive-empty-notice, .gallery-filter-loading').forEach(el => el.remove());
+
     for (const msg of filtered) {
-      const { year } = archiveSegments(msg.archive_path);
+      const { year } = _archiveItemMeta(msg);
 
       let block = tree.querySelector(`.archive-year[data-year="${year}"]`);
       if (!block) {
         const isLatest = !tree.querySelector('.archive-year');
         block = _createArchiveYearBlock(year, isLatest);
+        if (isLatest) {
+          block._populated = true;
+        }
         // insert in descending year order
         const after = [...tree.querySelectorAll('.archive-year')]
           .find(el => parseInt(el.dataset.year) < parseInt(year));
@@ -286,20 +381,31 @@
       }
 
       block._messages = block._messages || [];
+      block._messageIds = block._messageIds || new Set();
+      const mid = msg.msg_id ?? msg.id;
+      if (mid != null && block._messageIds.has(mid)) {
+        continue;
+      }
+      if (mid != null) {
+        block._messageIds.add(mid);
+      }
       block._messages.push(msg);
 
       const countEl = block.querySelector('.archive-year-count');
       countEl.textContent = block._messages.length;
 
-      if (block.classList.contains('open') && block._populated) {
+      if (block._populated) {
         const grid = block.querySelector('.archive-year-grid');
+        if (mid != null && grid.querySelector(`.gallery-item[data-msg-id="${mid}"]`)) {
+          continue;
+        }
         const mk = monthKey(msg.timestamp_ms);
         let monthHdr = grid.querySelector(`.gallery-month-header[data-month="${mk}"]`);
         if (!monthHdr) {
           monthHdr = document.createElement('div');
           monthHdr.className = 'gallery-month-header';
           monthHdr.dataset.month = mk;
-          monthHdr.textContent = new Date(msg.timestamp_ms).toLocaleString('default', { month: 'long' });
+          monthHdr.textContent = new Date(msg.timestamp_ms).toLocaleString(getActiveLang(), { month: 'long' });
           const olderHdr = [...grid.querySelectorAll('.gallery-month-header')]
             .find(el => parseInt(el.dataset.month) < mk);
           grid.insertBefore(monthHdr, olderHdr || null);
@@ -320,7 +426,12 @@
 
   function esc(s) {
     if (s == null) return '';
-    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function linkify(text) {
@@ -343,6 +454,12 @@
     return result;
   }
 
+  const _GROUP_ALL_MENTION_RE = /(^|[^A-Za-z0-9_])@all(?!\w)/g;
+
+  function _getGroupAllMentionLabel() {
+    return typeof t === 'function' ? t('msg.mention_all') : 'all';
+  }
+
   function _buildMentionRegex(mentions) {
     if (!mentions || typeof mentions !== 'object') return null;
     const keys = Object.keys(mentions).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -351,17 +468,23 @@
     return new RegExp('(^|[^A-Za-z0-9_])@(' + escaped + ')(?!\\d)', 'g');
   }
 
-  function resolveMentionsPlainText(text, mentions) {
+  function resolveMentionsPlainText(text, mentions, isGroup) {
     if (!text) return '';
+    let out = text;
+    if (isGroup) {
+      const allLabel = _getGroupAllMentionLabel();
+      _GROUP_ALL_MENTION_RE.lastIndex = 0;
+      out = out.replace(_GROUP_ALL_MENTION_RE, (_, prefix) => prefix + '@' + allLabel);
+    }
     const re = _buildMentionRegex(mentions);
-    if (!re) return text;
-    return text.replace(re, (full, prefix, tok) => {
+    if (!re) return out;
+    return out.replace(re, (full, prefix, tok) => {
       const m = mentions[tok];
       return m && m.name ? prefix + '@' + m.name : full;
     });
   }
 
-  function waFormat(text, mentions) {
+  function waFormat(text, mentions, isGroup) {
     if (!text) return '';
 
     const mentionRe = _buildMentionRegex(mentions);
@@ -413,6 +536,14 @@
           return prefix + '\x00MN' + (mentionPlaceholders.length - 1) + '\x00';
         });
       }
+      if (isGroup) {
+        const allLabel = _getGroupAllMentionLabel();
+        _GROUP_ALL_MENTION_RE.lastIndex = 0;
+        s = s.replace(_GROUP_ALL_MENTION_RE, (_, prefix) => {
+          mentionPlaceholders.push({ name: allLabel, is_all: true });
+          return prefix + '\x00MN' + (mentionPlaceholders.length - 1) + '\x00';
+        });
+      }
 
       // Inline: bold *text*, italic _text_, strikethrough ~text~
       // Markers must touch non-space on both inner sides
@@ -459,6 +590,9 @@
           const m = mentionPlaceholders[+i];
           if (!m || !m.name) return '';
           const label = '@' + esc(m.name);
+          if (m.is_all) {
+            return `<span class="wa-mention wa-mention-all">${label}</span>`;
+          }
           if (m.chat_id) {
             const cid = esc(String(m.chat_id));
             const ctype = esc(String(m.chat_type || 'contact'));
@@ -481,10 +615,10 @@
     );
   }
 
-  function highlight(text, q, mentions) {
-    if (!q || !text) return waFormat(text || '', mentions);
+  function highlight(text, q, mentions, isGroup) {
+    if (!q || !text) return waFormat(text || '', mentions, isGroup);
     const words = q.trim().split(/\s+/);
-    let result = waFormat(text, mentions);
+    let result = waFormat(text, mentions, isGroup);
     for (const w of words) {
       const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
       result = result.replace(/(<[^>]+>)|([^<]+)/g, (_, tag, txt) =>
@@ -492,4 +626,9 @@
       );
     }
     return result;
+  }
+
+  function sanitizeHttpUrl(url) {
+    const trimmed = String(url || '').trim();
+    return /^https?:\/\//i.test(trimmed) ? trimmed : '';
   }

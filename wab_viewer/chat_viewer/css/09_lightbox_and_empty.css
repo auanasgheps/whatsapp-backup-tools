@@ -3,12 +3,12 @@
       flex: 1; display: flex;
       align-items: center; justify-content: center;
       color: var(--text-muted); font-size: 15px;
+      position: relative; z-index: 1;
     }
 
     #chat-loading {
       position: absolute;
       inset: 0;
-      background: var(--bg);
       z-index: 10;
       display: none;
       flex-direction: column;
@@ -17,6 +17,10 @@
       gap: 12px;
       color: var(--text-muted);
       font-size: 14px;
+    }
+    #chat-loading > * {
+      position: relative;
+      z-index: 1;
     }
     #chat-loading .loading-spinner {
       width: 28px; height: 28px;

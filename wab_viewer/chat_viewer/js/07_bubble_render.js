@@ -1,4 +1,5 @@
 function renderBubble(unit) {
+    const isGroupChat = Boolean(currentChat && currentChat.type === 'group');
     if (unit.type === 'group') {
       const group = unit.members;
       const msg = group[0];
@@ -14,6 +15,11 @@ function renderBubble(unit) {
       if (!msg.from_me && msg.sender) {
         bubble.appendChild(createSenderEl(msg.sender));
       }
+      const isGroupFreqFwd = group.some(m => Boolean(m.is_frequently_forwarded));
+      const isGroupFwd = isGroupFreqFwd || group.some(m => Boolean(m.is_forwarded));
+      if (isGroupFwd) {
+        bubble.appendChild(createForwardedTag(isGroupFreqFwd));
+      }
 
       bubble.appendChild(renderMediaGrid(group));
 
@@ -21,7 +27,7 @@ function renderBubble(unit) {
       if (captionMsg) {
         const cap = document.createElement('div');
         cap.className = 'msg-caption';
-        renderCollapsibleMessageText(cap, captionMsg.text_body, captionMsg.msg_id, captionMsg.mentions);
+        renderCollapsibleMessageText(cap, captionMsg.text_body, captionMsg.msg_id, captionMsg.mentions, isGroupChat);
         bubble.appendChild(cap);
       }
 
@@ -30,17 +36,17 @@ function renderBubble(unit) {
       if (msg.from_me) {
         const badge = document.createElement('span');
         badge.className = 'direction-badge sent';
-        badge.textContent = 'You';
+        badge.textContent = t('common.you');
         meta.appendChild(badge);
       }
       const isGroupEdited = unit.members.some(m => m.is_edited);
       if (isGroupEdited) {
         const editedSpan = document.createElement('span');
         editedSpan.className = 'msg-edited';
-        editedSpan.textContent = 'Edited';
+        editedSpan.textContent = t('msg.edited');
         const editedMember = unit.members.find(m => m.edited_ts || m.original_text_body);
         if (editedMember && editedMember.edited_ts) {
-          editedSpan.title = 'Edited: ' + fmtTime(editedMember.edited_ts);
+          editedSpan.title = t('msg.edited_on', { time: fmtTime(editedMember.edited_ts) });
         }
         editedSpan.addEventListener('click', e => {
           e.stopPropagation();
@@ -73,19 +79,20 @@ function renderBubble(unit) {
 
     const msg = unit.msg;
     if (currentChat && currentChat.type === 'contact' && msg.media_type === 'service') {
-      if (
-        !msg.text_body ||
-        !msg.text_body.trim() ||
-        msg.text_body.includes('subject') ||
-        msg.text_body.includes('description') ||
-        msg.text_body.includes('deleted')
-      ) {
+      const sysKey = msg.system_event && msg.system_event.key;
+      const isDeletedService = !msg.text_body || !msg.text_body.trim() ||
+        (sysKey
+          ? (sysKey.includes('subject') || sysKey.includes('desc_') || sysKey.includes('deleted'))
+          : (msg.text_body.includes('subject') || msg.text_body.includes('description') || msg.text_body.includes('deleted')));
+      if (isDeletedService) {
         msg.media_type = 'deleted';
-        msg.text_body = msg.from_me ? 'You deleted this message' : 'This message was deleted';
+        msg.text_body = t(msg.from_me ? 'msg.deleted_you' : 'msg.deleted_other');
+        msg.system_event = { key: msg.from_me ? 'msg.deleted_you' : 'msg.deleted_other', params: {} };
       }
     }
     if (msg.media_type === 'service') {
-      if (!msg.text_body || !msg.text_body.trim()) {
+      const sysText = formatSystemEventText(msg);
+      if (!sysText || !sysText.trim()) {
         return document.createDocumentFragment();
       }
       const row = document.createElement('div');
@@ -95,7 +102,7 @@ function renderBubble(unit) {
 
       const bubble = document.createElement('div');
       bubble.className = 'msg-service-bubble';
-      bubble.textContent = msg.text_body;
+      bubble.textContent = sysText;
       if (msg.timestamp_ms) {
         bubble.title = fmtTime(msg.timestamp_ms);
       }
@@ -115,6 +122,9 @@ function renderBubble(unit) {
     if (msg.sender && !msg.from_me && currentChat && currentChat.type === 'group') {
       bubble.appendChild(createSenderEl(msg.sender));
     }
+    if ((msg.is_forwarded || msg.is_frequently_forwarded) && msg.media_type !== 'deleted') {
+      bubble.appendChild(createForwardedTag(Boolean(msg.is_frequently_forwarded)));
+    }
 
     if ((msg.quoted_text || msg.quoted_stanza_id || msg.quoted_msg_id) && msg.media_type !== 'deleted') {
       const quote = document.createElement('div');
@@ -125,10 +135,10 @@ function renderBubble(unit) {
       qContent.className = 'msg-quote-content';
       const qSender = document.createElement('div');
       qSender.className = 'msg-quote-sender';
-      qSender.textContent = qs || (currentChat && currentChat.type === 'contact' ? currentChat.display_name : '');
+      qSender.textContent = qs ? localizeSender(qs) : (currentChat && currentChat.type === 'contact' ? currentChat.display_name : '');
       const qText = document.createElement('div');
       qText.className = 'msg-quote-text';
-      qText.textContent = resolveMentionsPlainText(msg.quoted_text, msg.mentions) || (msg.quoted_msg_id ? 'Quoted message' : '');
+      qText.textContent = resolveMentionsPlainText(msg.quoted_text, msg.mentions, isGroupChat) || (msg.quoted_msg_id ? t('msg.quoted_fallback') : '');
       qContent.appendChild(qSender);
       qContent.appendChild(qText);
       quote.appendChild(qContent);
@@ -141,11 +151,16 @@ function renderBubble(unit) {
         qThumb.decoding = 'async';
         const primaryId = msg.quoted_msg_id || msg.msg_id;
         const fallbackId = (msg.quoted_msg_id && msg.msg_id && msg.quoted_msg_id !== msg.msg_id) ? msg.msg_id : null;
-        qThumb.src = API + '/thumbnail/' + primaryId;
+        const primaryUrl = API + '/thumbnail/' + encodeURIComponent(primaryId) + ((!msg.quoted_msg_id && msg.is_preserved) ? '?quoted=1' : '');
+        const fallbackUrl = fallbackId ? (API + '/thumbnail/' + encodeURIComponent(fallbackId) + (msg.is_preserved ? '?quoted=1' : '')) : null;
+        let triedFallback = false;
+        qThumb.src = primaryUrl;
         qThumb.onerror = () => {
-          if (fallbackId && qThumb.src.indexOf('/' + fallbackId) === -1) {
-            qThumb.src = API + '/thumbnail/' + fallbackId;
+          if (fallbackUrl && !triedFallback) {
+            triedFallback = true;
+            qThumb.src = fallbackUrl;
           } else {
+            qThumb.onerror = null;
             qThumb.remove();
           }
         };
@@ -154,7 +169,7 @@ function renderBubble(unit) {
 
       if (msg.quoted_msg_id || msg.quoted_ts) {
         quote.style.cursor = 'pointer';
-        quote.title = 'Jump to original message';
+        quote.title = t('msg.jump_to_original');
         quote.addEventListener('click', async (e) => {
           e.stopPropagation();
           if (msg.quoted_msg_id) {
@@ -180,21 +195,18 @@ function renderBubble(unit) {
     if (msg.from_me) {
       const badge = document.createElement('span');
       badge.className = 'direction-badge sent';
-      badge.textContent = 'You';
+      badge.textContent = t('common.you');
       meta.appendChild(badge);
     }
     const isCallEvent = msg.media_type === 'call' && !!msg.call;
-    const showInfo = isCallEvent ||
-                     (msg.from_me && !msg.is_preserved && !!msg.msg_id && msg.media_type !== 'deleted') ||
-                     (!!msg.archive_path && msg.media_type !== 'deleted') ||
-                     !!msg.is_preserved ||
-                     (msg.is_edited && !!msg.original_text_body);
+    const showInfo = isCallEvent || msg.media_type !== 'deleted';
     if (showInfo) {
       const infoBtn = document.createElement('button');
       infoBtn.type = 'button';
       infoBtn.className = 'msg-info-btn';
-      infoBtn.title = isCallEvent ? 'Call details' : 'Message details';
-      infoBtn.setAttribute('aria-label', isCallEvent ? 'Call details' : 'Message details');
+      const detailsLabel = t(isCallEvent ? 'details.call_details' : 'details.msg_details');
+      infoBtn.title = detailsLabel;
+      infoBtn.setAttribute('aria-label', detailsLabel);
       infoBtn.textContent = 'ⓘ';
       infoBtn.addEventListener('click', e => {
         e.stopPropagation();
@@ -207,7 +219,8 @@ function renderBubble(unit) {
           infoBtn,
           msg.archive_path || null,
           msg.is_preserved ? { reason: msg.preservation_reason, at: msg.preserved_at, platform: msg.source_platform || null } : null,
-          msg.is_edited ? { original_text: msg.original_text_body || null, edited_ts: msg.edited_ts || null, mentions: msg.mentions || null } : null
+          msg.is_edited ? { original_text: msg.original_text_body || null, edited_ts: msg.edited_ts || null, mentions: msg.mentions || null } : null,
+          msg.text_body ? { textBody: msg.text_body, mentions: msg.mentions || null } : null
         );
       });
       meta.appendChild(infoBtn);
@@ -215,24 +228,24 @@ function renderBubble(unit) {
     if (msg.is_preserved) {
       const presSpan = document.createElement('span');
       presSpan.className = 'msg-preserved';
-      presSpan.textContent = 'Preserved';
+      presSpan.textContent = t('common.preserved');
       const reasonLabel = msg.preservation_reason === 'revoked_by_sender'
-        ? 'Revoked by sender'
+        ? t('details.reason_msg_deleted')
         : (msg.preservation_reason === 'chat_deleted'
-          ? 'Chat deleted on device'
-          : 'Deleted on device');
+          ? t('details.reason_chat_deleted')
+          : t('details.reason_msg_deleted'));
       const presTs = typeof msg.preserved_at === 'number' ? msg.preserved_at * 1000 : Date.parse(msg.preserved_at);
       const presDate = !isNaN(presTs) ? fmtTime(presTs) : (msg.preserved_at || '');
-      const backupPrefix = presDate ? `Preserved from backup (${presDate})` : 'Preserved from backup';
+      const backupPrefix = presDate ? `${t('details.preserved_from_backup')} (${presDate})` : t('details.preserved_from_backup');
       presSpan.title = `${backupPrefix} • ${reasonLabel}`;
       meta.appendChild(presSpan);
     }
     if (msg.is_edited && msg.media_type !== 'deleted') {
       const editedSpan = document.createElement('span');
       editedSpan.className = 'msg-edited';
-      editedSpan.textContent = 'Edited';
+      editedSpan.textContent = t('msg.edited');
       if (msg.edited_ts) {
-        editedSpan.title = 'Edited: ' + fmtTime(msg.edited_ts);
+        editedSpan.title = t('msg.edited_on', { time: fmtTime(msg.edited_ts) });
       }
       editedSpan.addEventListener('click', e => {
         e.stopPropagation();
@@ -265,7 +278,11 @@ function renderBubble(unit) {
       icon.textContent = '⃠';
       const txt = document.createElement('span');
       txt.className = 'deleted-text';
-      txt.textContent = msg.text_body || 'This message was deleted';
+      txt.textContent = msg.system_event
+        ? formatSystemEventText(msg)
+        : (msg.text_body === 'This message was deleted by an admin'
+          ? t('msg.deleted_admin')
+          : t(msg.from_me ? 'msg.deleted_you' : 'msg.deleted_other'));
       delEl.appendChild(icon);
       delEl.appendChild(document.createTextNode(' '));
       delEl.appendChild(txt);
@@ -279,8 +296,9 @@ function renderBubble(unit) {
       voIcon.textContent = '①';
       const voLabel = document.createElement('span');
       voLabel.className = 'vo-label';
-      const typeLabel = msg.media_type === 'video' ? 'Video' : (msg.media_type === 'audio' ? 'Voice message' : 'Photo');
-      voLabel.textContent = typeLabel + ' · Opened';
+      const typeLabel = msg.media_type === 'video' ? t('media.video') : (msg.media_type === 'audio' ? t('media.voice_message') : t('media.photo'));
+      const voStateKey = msg.view_once_state === 1 ? 'msg.unopened' : 'msg.opened';
+      voLabel.textContent = typeLabel + ' · ' + t(voStateKey);
       voEl.appendChild(voIcon);
       voEl.appendChild(voLabel);
       bubble.appendChild(voEl);
@@ -288,8 +306,9 @@ function renderBubble(unit) {
       bubble.classList.add('call-event');
       bubble.setAttribute('role', 'article');
       const callMeta = msg.call;
-      const callLabelPrefix = callMeta.is_group ? 'Group ' : '';
-      const callKindLabel = callLabelPrefix + (callMeta.video ? 'video call' : 'voice call');
+      const callKindLabel = callMeta.is_group
+        ? t(callMeta.video ? 'calls.group_video_call' : 'calls.group_voice_call')
+        : t(callMeta.video ? 'calls.video_call' : 'calls.voice_call');
       const outcomeLabel = _formatCallOutcomeText(
         callMeta.call_type || (msg.from_me ? 'outgoing' : 'incoming'),
         callMeta.outcome || 'unanswered',
@@ -313,13 +332,13 @@ function renderBubble(unit) {
         if (msg.text_body && msg.media_type !== 'vcard') {
           const cap = document.createElement('div');
           cap.className = 'msg-caption';
-          renderCollapsibleMessageText(cap, msg.text_body, msg.msg_id, msg.mentions);
+          renderCollapsibleMessageText(cap, msg.text_body, msg.msg_id, msg.mentions, isGroupChat);
           bubble.appendChild(cap);
         }
       } else {
         const txt = document.createElement('div');
         txt.className = 'msg-text';
-        renderCollapsibleMessageText(txt, msg.text_body, msg.msg_id, msg.mentions);
+        renderCollapsibleMessageText(txt, msg.text_body, msg.msg_id, msg.mentions, isGroupChat);
         bubble.appendChild(txt);
         if (msg.link_title || msg.link_url || msg.link_desc) {
           bubble.appendChild(renderLinkPreview(msg));
@@ -332,7 +351,7 @@ function renderBubble(unit) {
       if (msg.text_body && msg.media_type !== 'vcard') {
         const cap = document.createElement('div');
         cap.className = 'msg-caption';
-        renderCollapsibleMessageText(cap, msg.text_body, msg.msg_id, msg.mentions);
+        renderCollapsibleMessageText(cap, msg.text_body, msg.msg_id, msg.mentions, isGroupChat);
         bubble.appendChild(cap);
       }
     }
@@ -389,19 +408,23 @@ function renderBubble(unit) {
 
     const anchor = document.createElement('a');
     anchor.className = 'link-preview-anchor';
-    anchor.href = msg.link_url || '#';
+    const safeUrl = sanitizeHttpUrl(msg.link_url);
+    anchor.href = safeUrl || '#';
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
-    const domain = extractDomain(msg.link_url);
-    const ariaTitle = msg.link_title || domain || 'Web page';
-    anchor.setAttribute('aria-label', 'Link preview: ' + ariaTitle);
+    if (!safeUrl) {
+      anchor.addEventListener('click', e => e.preventDefault());
+    }
+    const domain = extractDomain(safeUrl);
+    const ariaTitle = msg.link_title || domain || t('media.link');
+    anchor.setAttribute('aria-label', t('msg.link_preview_aria', { title: ariaTitle }));
 
     if (msg.has_thumbnail && msg.msg_id) {
       const mediaBox = document.createElement('div');
       mediaBox.className = 'link-preview-media';
       const img = document.createElement('img');
       img.className = 'link-preview-thumb';
-      img.src = API + '/thumbnail/' + msg.msg_id;
+      img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
       img.alt = '';
       img.loading = 'lazy';
       img.onerror = () => {
@@ -493,13 +516,13 @@ function renderBubble(unit) {
 
     const label = document.createElement('div');
     label.className = 'media-missing-label';
-    label.textContent = videoNote ? 'Video message' :
-                        isVn ? 'Voice message' :
-                        msg.media_type === 'video' ? 'Video' :
-                        msg.media_type === 'gif' ? 'GIF' :
-                        msg.media_type === 'audio' ? 'Audio' :
-                        msg.media_type === 'document' ? 'Document' :
-                        msg.media_type === 'sticker' ? 'Sticker' : 'Photo';
+    label.textContent = videoNote ? t('msg.video_msg') :
+                        isVn ? t('msg.voice_msg') :
+                        msg.media_type === 'video' ? t('media.video') :
+                        msg.media_type === 'gif' ? t('media.gif') :
+                        msg.media_type === 'audio' ? t('media.audio') :
+                        msg.media_type === 'document' ? t('media.document') :
+                        msg.media_type === 'sticker' ? t('media.sticker') : t('media.photo');
     info.appendChild(label);
 
     const sizeStr = _formatBytes(msg.media_size);
@@ -542,4 +565,32 @@ function renderBubble(unit) {
       wrap.classList.add('is-landscape');
       wrap.style.aspectRatio = '1.333';
     }
+  }
+
+  function createForwardedTag(isFrequentlyForwarded) {
+    const tag = document.createElement('div');
+    tag.className = 'msg-forwarded' + (isFrequentlyForwarded ? ' is-frequent' : '');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.1');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    if (isFrequentlyForwarded) {
+      svg.setAttribute('width', '15');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('viewBox', '0 0 28 24');
+      svg.innerHTML = '<polyline points="13 14 18 9 13 4"/><polyline points="20 14 25 9 20 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h10"/>';
+    } else {
+      svg.setAttribute('width', '13');
+      svg.setAttribute('height', '13');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.innerHTML = '<polyline points="15 14 20 9 15 4"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/>';
+    }
+    const label = document.createElement('span');
+    label.textContent = t(isFrequentlyForwarded ? 'msg.frequently_forwarded' : 'msg.forwarded');
+    tag.appendChild(svg);
+    tag.appendChild(label);
+    return tag;
   }

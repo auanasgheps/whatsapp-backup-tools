@@ -8,6 +8,7 @@ _CSS_DIR = _CHAT_VIEWER_DIR / "css"
 
 MODULE_ORDER = [
     "00_state.js",
+    "00b_i18n.js",
     "01_utils_text.js",
     "02_utils_ui.js",
     "03_navigation.js",
@@ -38,6 +39,10 @@ MODULE_ORDER = [
     "28_settings_and_indexing.js",
     "29_modal_map.js",
     "30_bootstrap.js",
+    "31_communities.js",
+    "32_stats.js",
+    "33_contacts.js",
+    "34_stats_media_pie.js",
 ]
 
 CSS_MODULE_ORDER = [
@@ -60,6 +65,12 @@ CSS_MODULE_ORDER = [
     "16_alerts_and_highlights.css",
     "17_calls.css",
     "18_phone_layout.css",
+    "19_communities.css",
+    "20_stats.css",
+    "21_stats_voice.css",
+    "22_stats_timeline.css",
+    "23_contacts.css",
+    "24_stats_pie.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

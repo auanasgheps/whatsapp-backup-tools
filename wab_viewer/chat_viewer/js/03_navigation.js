@@ -2,12 +2,15 @@
 
   async function loadChats() {
     if (currentNavTab === 'chats') {
-      document.getElementById('chat-list').innerHTML = '<div id="chat-list-notice"><div class="loading-spinner"></div>Loading Chats…</div>';
+      document.getElementById('chat-list').innerHTML = '<div id="chat-list-notice"><div class="loading-spinner"></div>' + esc(t('sidebar.loading_chats')) + '</div>';
     }
     const res = await fetch(API + '/chats');
     allChats = await res.json();
+    if (typeof updateCommunitiesFilterVisibility === 'function') {
+      updateCommunitiesFilterVisibility();
+    }
     const hasArchived = allChats.some(c => c.is_archived);
-    setTabEnabled('tab-btn-archived', hasArchived, 'Archived', 'No archived chats in this backup');
+    setTabEnabled('tab-btn-archived', hasArchived, t('nav.archived'), t('nav.archived_empty_title'));
     await checkCallsAvailability();
     if (currentNavTab === 'chats') {
       renderChatList();
@@ -68,28 +71,51 @@
     poll();
   }
 
-  const MEDIA_LABELS = {image:'📷 Photo', video:'🎥 Video', audio:'🎵 Voice message',
-                        gif:'🎞 GIF', sticker:'🎭 Sticker', document:'📄 Document', link:'🔗 Link',
-                        location:'📍 Location', live_location:'📍 Live location', vcard:'👤 Contact'};
+  function getMediaLabel(type) {
+    const map = {
+      image: '📷 ' + t('media.photo'),
+      video: '🎥 ' + t('media.video'),
+      audio: '🎵 ' + t('media.voice_message'),
+      gif: '🎞 ' + t('media.gif'),
+      sticker: '🎭 ' + t('media.sticker'),
+      document: '📄 ' + t('media.document'),
+      link: '🔗 ' + t('media.link'),
+      location: '📍 ' + t('media.location'),
+      live_location: '📍 ' + t('media.live_location'),
+      vcard: '👤 ' + t('media.contact'),
+    };
+    return map[type] || ('📎 ' + t('gallery.title'));
+  }
+  function _resolvePreviewMentions(chat) {
+    const raw = (chat && chat.last_msg_preview) || '';
+    if (!raw || typeof resolveMentionsPlainText !== 'function') return raw;
+    return resolveMentionsPlainText(raw, chat.last_msg_mentions, chat.type === 'group');
+  }
   function chatPreview(chat) {
-    const prefix = chat.last_msg_from_me ? 'You: ' : '';
+    const prefix = chat.last_msg_from_me ? (t('common.you') + ': ') : '';
     if (chat.last_msg_type === 'service') {
-      return esc(chat.last_msg_preview || '…');
+      const sysText = chat.last_msg_system_event
+        ? formatSystemEventText({ system_event: chat.last_msg_system_event, text_body: chat.last_msg_preview })
+        : chat.last_msg_preview;
+      return esc(sysText || '…');
     }
     if (chat.last_msg_type === 'deleted') {
-      return '<span class="deleted-preview">🚫 ' + esc(chat.last_msg_preview || 'This message was deleted') + '</span>';
+      const delText = chat.last_msg_preview === 'This message was deleted by an admin'
+        ? t('msg.deleted_admin')
+        : t(chat.last_msg_from_me ? 'msg.deleted_you' : 'msg.deleted_other');
+      return '<span class="deleted-preview">🚫 ' + esc(delText) + '</span>';
     }
     if (chat.last_msg_type === 'poll') {
-      return prefix + '📊 ' + esc(chat.last_msg_preview || 'Poll');
+      return prefix + '📊 ' + esc(_resolvePreviewMentions(chat) || t('msg.poll'));
     }
     if (chat.is_view_once) {
-      const voLabel = chat.last_msg_type === 'video' ? 'Video' : (chat.last_msg_type === 'audio' ? 'Voice message' : 'Photo');
-      return prefix + '<span class="vo-preview">① ' + voLabel + '</span>';
+      const voLabel = chat.last_msg_type === 'video' ? t('media.video') : (chat.last_msg_type === 'audio' ? t('media.voice_message') : t('media.photo'));
+      return prefix + '<span class="vo-preview">① ' + esc(voLabel) + '</span>';
     }
     if (chat.last_msg_type !== 'text') {
-      return prefix + (MEDIA_LABELS[chat.last_msg_type] || '📎 Media');
+      return prefix + esc(getMediaLabel(chat.last_msg_type));
     }
-    const text = chat.last_msg_preview || '';
+    const text = _resolvePreviewMentions(chat);
     return (prefix + esc(text.slice(0, 60))) || '…';
   }
 
@@ -99,27 +125,96 @@
     return document.querySelector(`.chat-item[data-id="${idSel}"][data-type="${typeSel}"]`);
   }
 
-  function _createChatListItem(chat) {
+  function _formatEphemeralDuration(sec) {
+    const s = Number(sec) || 0;
+    if (s <= 0) return t('chat_info.ephemeral_off');
+    if (s === 86400) return t('chat_info.ephemeral_24h');
+    if (s === 604800) return t('chat_info.ephemeral_7d');
+    if (s === 7776000) return t('chat_info.ephemeral_90d');
+    if (s >= 86400) return tp('time.days', Math.round(s / 86400));
+    return Math.max(1, Math.round(s / 3600)) + 'h';
+  }
+
+  function _ephemeralTooltip(sec, hasPreservation) {
+    const dur = _formatEphemeralDuration(sec);
+    let tip = t('sidebar.disappearing_title', { duration: dur });
+    if (hasPreservation) {
+      tip += ' • ' + t('sidebar.disappearing_preserved_note');
+    }
+    return tip;
+  }
+
+  function _createChatListItem(chat, opts) {
+    const nested = Boolean(opts && opts.nested);
     const el = document.createElement('div');
     const isActive = currentChat && String(currentChat.id) === String(chat.id) && currentChat.type === chat.type;
-    el.className = 'chat-item' + (chat.type === 'group' ? ' group' : '') + (isActive ? ' active' : '');
+    const isAnn = Number(chat.group_type) === 2;
+    el.className = 'chat-item'
+      + (chat.type === 'group' ? ' group' : '')
+      + (isAnn ? ' is-announcement' : '')
+      + (nested ? ' community-nested-item' : '')
+      + (isActive ? ' active' : '');
     el.dataset.id = chat.id;
     el.dataset.type = chat.type;
 
+    const avatarWrap = document.createElement('div');
+    avatarWrap.className = 'chat-item-avatar-wrap';
+
     const avatar = document.createElement('div');
-    avatar.className = 'chat-item-avatar';
+    avatar.className = 'chat-item-avatar' + (isAnn ? ' announcement-avatar' : '');
     const avatarKey = chat.phone_number || chat.id || chat.display_name;
-    avatar.style.backgroundColor = getAvatarColor(avatarKey);
-    avatar.textContent = getInitials(chat.display_name);
+    if (isAnn) {
+      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
+    } else {
+      avatar.style.backgroundColor = getAvatarColor(avatarKey);
+      avatar.textContent = getInitials(chat.display_name);
+    }
     avatar.setAttribute('aria-hidden', 'true');
-    el.appendChild(avatar);
+    avatarWrap.appendChild(avatar);
+
+    const ephemSec = Number(chat.ephemeral_duration) || 0;
+    if (ephemSec > 0) {
+      const ephemBadge = document.createElement('span');
+      ephemBadge.className = 'chat-ephemeral-badge';
+      const ephemTip = _ephemeralTooltip(ephemSec, Boolean(chat.has_preservation));
+      ephemBadge.title = ephemTip;
+      ephemBadge.setAttribute('aria-label', ephemTip);
+      ephemBadge.innerHTML = '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>';
+      avatarWrap.appendChild(ephemBadge);
+    }
+    el.appendChild(avatarWrap);
 
     const body = document.createElement('div');
     body.className = 'chat-item-body';
-    const tagHtml = chat.is_preserved_only
-      ? '<span class="chat-preserved-tag" title="Preserved from backup • Chat deleted on device">Preserved</span>'
+    const tagHtml = (chat.is_preserved_only
+      ? `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
+      : '')
+      + (isAnn
+        ? `<span class="community-ann-badge" title="${esc(t('communities.announcements'))}">${esc(t('communities.announcements'))}</span>`
+        : '')
+      + (nested && chat.is_archived
+        ? `<span class="community-archived-tag">${esc(t('communities.archived'))}</span>`
+        : '');
+    const unreadCount = Number(chat.unread_count) || 0;
+    const timeStr = fmtTime(chat.newest_ts);
+    const timeCls = 'chat-time' + (unreadCount > 0 ? ' is-unread' : '');
+
+    let badgesHtml = '';
+    if (chat.is_pinned) {
+      const pinTitle = esc(t('sidebar.pinned_title'));
+      badgesHtml += `<span class="chat-pin-icon" title="${pinTitle}" aria-label="${pinTitle}"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z"/></svg></span>`;
+    }
+    if (unreadCount > 0) {
+      const unreadText = unreadCount > 99 ? '99+' : String(unreadCount);
+      const unreadTip = esc(tp('sidebar.unread_tooltip', unreadCount, { count: unreadCount }));
+      badgesHtml += `<span class="chat-unread-badge" title="${unreadTip}" aria-label="${unreadTip}">${unreadText}</span>`;
+    }
+    const badgesWrap = badgesHtml ? `<div class="chat-badges">${badgesHtml}</div>` : '';
+    const commPrefix = (!nested && chat.community_name)
+      ? `<span class="chat-community-prefix">${esc(chat.community_name)} • </span>`
       : '';
-    body.innerHTML = `<div class="chat-name">${esc(chat.display_name)}${tagHtml}</div><div class="chat-meta">${chatPreview(chat)} · ${fmtTime(chat.newest_ts)}</div>`;
+
+    body.innerHTML = `<div class="chat-item-top"><div class="chat-name">${esc(chat.display_name)}${tagHtml}</div><span class="${timeCls}">${esc(timeStr)}</span></div><div class="chat-item-bottom"><div class="chat-meta">${commPrefix}${chatPreview(chat)}</div>${badgesWrap}</div>`;
     el.appendChild(body);
 
     el.addEventListener('click', () => selectChat(chat, el));
@@ -128,10 +223,26 @@
 
   function renderChatList() {
     const list = document.getElementById('chat-list');
+    if (currentFilter === 'communities' && typeof renderCommunitiesList === 'function') {
+      renderCommunitiesList();
+      return;
+    }
     list.innerHTML = '';
-    const activeChats = allChats.filter(c => !c.is_archived);
-    const visible = currentFilter === 'all' ? activeChats : activeChats.filter(c => c.type === currentFilter);
-    visible.forEach(chat => list.appendChild(_createChatListItem(chat)));
+    const activeChats = allChats.filter(c => !c.is_archived)
+      .filter(c => Number(c.group_type) !== 1 && c.is_joined !== false);
+    let visible;
+    if (currentFilter === 'all') {
+      visible = activeChats;
+    } else if (currentFilter === 'unread') {
+      visible = activeChats.filter(c => (Number(c.unread_count) || 0) > 0);
+    } else {
+      visible = activeChats.filter(c => c.type === currentFilter);
+    }
+    if (visible.length === 0 && currentFilter === 'unread') {
+      list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">✓</span><strong>${esc(t('sidebar.no_unread_chats'))}</strong></div>`;
+      return;
+    }
+    visible.forEach(chat => list.appendChild(_createChatListItem(chat, null)));
   }
 
   function renderArchivedList(searchQuery) {
@@ -139,19 +250,21 @@
     if (!list) return;
     list.innerHTML = '';
 
-    const archivedChats = allChats.filter(c => Boolean(c.is_archived));
+    const archivedChats = allChats.filter(
+      c => Boolean(c.is_archived) && Number(c.group_type) !== 1 && c.is_joined !== false
+    );
     if (archivedChats.length === 0) {
-      list.innerHTML = '<div class="sidebar-tab-placeholder"><span class="placeholder-icon">📦</span><strong>Archived Chats</strong><span>Chats tucked away will appear here</span></div>';
+      list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">📦</span><strong>${esc(t('sidebar.archived_title'))}</strong><span>${esc(t('sidebar.archived_empty'))}</span></div>`;
       return;
     }
 
     const q = (searchQuery || '').trim().toLowerCase();
     const matches = q
-      ? archivedChats.filter(c => (c.display_name || '').toLowerCase().includes(q) || (c.last_msg_preview || '').toLowerCase().includes(q) || String(c.id || '').toLowerCase().includes(q))
+      ? archivedChats.filter(c => (c.display_name || '').toLowerCase().includes(q) || _resolvePreviewMentions(c).toLowerCase().includes(q) || String(c.id || '').toLowerCase().includes(q))
       : archivedChats;
 
     if (matches.length === 0) {
-      list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">🔍</span><strong>No Matches</strong><span>No archived chats matching "${esc(searchQuery)}"</span></div>`;
+      list.innerHTML = `<div class="sidebar-tab-placeholder"><span class="placeholder-icon">🔍</span><strong>${esc(t('sidebar.no_matches'))}</strong><span>${esc(t('sidebar.no_archived_match', { query: searchQuery }))}</span></div>`;
       return;
     }
 
@@ -266,6 +379,47 @@
 
   let currentNavTab = 'chats';
 
+  /**
+   * Restore the open conversation header, message stream, and pinned banner.
+   */
+  function _restoreOpenChatPane() {
+    const chatHeader = document.getElementById('chat-header');
+    const msgScroll = document.getElementById('message-scroll');
+    const emptyPane = document.getElementById('empty-pane');
+    if (chatHeader) chatHeader.style.display = 'flex';
+    if (msgScroll) msgScroll.style.display = 'flex';
+    if (emptyPane) emptyPane.style.display = 'none';
+    if (typeof renderPinnedBanner === 'function' && Array.isArray(_chatPins) && _chatPins.length > 0) {
+      renderPinnedBanner();
+    }
+  }
+
+  /**
+   * Hide conversation surfaces/drawers and display the tab's neutral empty state.
+   * @param {string} emptyText - Localized prompt shown in `#empty-pane`.
+   */
+  function _showTabEmptyPane(emptyText) {
+    const emptyPane = document.getElementById('empty-pane');
+    const chatHeader = document.getElementById('chat-header');
+    const msgScroll = document.getElementById('message-scroll');
+    const pinnedBanner = document.getElementById('pinned-banner');
+    const contextBanner = document.getElementById('context-jump-banner');
+
+    if (chatHeader) chatHeader.style.display = 'none';
+    if (msgScroll) msgScroll.style.display = 'none';
+    if (pinnedBanner) pinnedBanner.style.display = 'none';
+    if (contextBanner) contextBanner.style.display = 'none';
+    closeChatInfo();
+    closeChatStarred();
+    closeChatMenu();
+    closeMediaGallery();
+
+    if (emptyPane) {
+      emptyPane.textContent = emptyText;
+      emptyPane.style.display = 'flex';
+    }
+  }
+
   function switchNavTab(tabName) {
     if (currentNavTab === tabName) return;
     currentNavTab = tabName;
@@ -283,7 +437,6 @@
 
     const filtersEl = document.getElementById('sidebar-filters');
     const searchInput = document.getElementById('search-input');
-    const chatListEl = document.getElementById('chat-list');
     const searchResults = document.getElementById('search-results');
     if (searchResults) {
       searchResults.classList.remove('has-results');
@@ -294,103 +447,71 @@
     }
     updateSidebarSearchClearBtn();
 
+    const callInspector = document.getElementById('pane-call-inspector');
+    if (callInspector) callInspector.style.display = 'none';
+
     if (tabName === 'chats') {
-      if (searchInput) searchInput.placeholder = 'Search messages & chats…';
+      if (searchInput) searchInput.placeholder = t('sidebar.search_chats_placeholder');
       if (filtersEl) filtersEl.style.display = 'flex';
-      const callInspector = document.getElementById('pane-call-inspector');
-      if (callInspector) callInspector.style.display = 'none';
       if (currentChat) {
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const emptyPane = document.getElementById('empty-pane');
-        if (chatHeader) chatHeader.style.display = 'flex';
-        if (msgScroll) msgScroll.style.display = 'flex';
-        if (emptyPane) emptyPane.style.display = 'none';
+        _restoreOpenChatPane();
       } else {
-        const emptyPane = document.getElementById('empty-pane');
-        if (emptyPane) {
-          emptyPane.textContent = 'Select a chat to browse messages';
-          emptyPane.style.display = 'flex';
-        }
+        _showTabEmptyPane(t('sidebar.select_chat'));
       }
       renderChatList();
     } else {
       if (filtersEl) filtersEl.style.display = 'none';
-      const callInspector = document.getElementById('pane-call-inspector');
-      if (callInspector) callInspector.style.display = 'none';
 
       if (tabName === 'calls') {
-        if (searchInput) searchInput.placeholder = 'Search call history…';
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = 'Select a call from the history to view connection metrics and duration.';
-          emptyPane.style.display = 'flex';
-        }
-
+        if (searchInput) searchInput.placeholder = t('sidebar.search_calls_placeholder');
+        _showTabEmptyPane(t('sidebar.select_call'));
         loadCallsList(true);
       } else if (tabName === 'starred') {
         _activeStarredMsgId = null;
-        if (searchInput) searchInput.placeholder = 'Search starred bookmarks…';
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = 'Select a starred message to jump to its conversational context.';
-          emptyPane.style.display = 'flex';
-        }
-
+        if (searchInput) searchInput.placeholder = t('sidebar.search_starred_placeholder');
+        _showTabEmptyPane(t('sidebar.select_starred'));
         loadStarredList(true);
       } else if (tabName === 'archived') {
-        if (searchInput) searchInput.placeholder = 'Search archived chats…';
-        const emptyPane = document.getElementById('empty-pane');
-        const chatHeader = document.getElementById('chat-header');
-        const msgScroll = document.getElementById('message-scroll');
-        const pinnedBanner = document.getElementById('pinned-banner');
-        const contextBanner = document.getElementById('context-jump-banner');
-
-        if (chatHeader) chatHeader.style.display = 'none';
-        if (msgScroll) msgScroll.style.display = 'none';
-        if (pinnedBanner) pinnedBanner.style.display = 'none';
-        if (contextBanner) contextBanner.style.display = 'none';
-        closeChatInfo();
-        closeChatStarred();
-        closeChatMenu();
-        closeMediaGallery();
-
-        if (emptyPane) {
-          emptyPane.textContent = 'Select an archived chat to browse messages.';
-          emptyPane.style.display = 'flex';
+        if (searchInput) searchInput.placeholder = t('sidebar.search_archived_placeholder');
+        if (currentChat && currentChat.is_archived) {
+          _restoreOpenChatPane();
+        } else {
+          _showTabEmptyPane(t('sidebar.select_archived'));
         }
-
         renderArchivedList('');
       }
     }
+  }
+
+  /**
+   * Switch to the sidebar tab that owns `chat` (Archived or Chats), ensure it is
+   * visible in `#chat-list`, and open it in the detail pane.
+   * @param {object} chat - Chat descriptor from `allChats`.
+   * @returns {Promise<void>}
+   */
+  async function openChatInSidebar(chat) {
+    if (!chat) return;
+    if (Boolean(chat.is_archived)) {
+      if (currentNavTab !== 'archived') {
+        switchNavTab('archived');
+      } else {
+        const searchInput = document.getElementById('search-input');
+        if (searchInput && searchInput.value) {
+          searchInput.value = '';
+          updateSidebarSearchClearBtn();
+          renderArchivedList('');
+        }
+      }
+    } else {
+      if (currentNavTab !== 'chats') {
+        switchNavTab('chats');
+      }
+      if (currentFilter !== 'all' && currentFilter !== chat.type) {
+        resetFilterTo('all');
+      }
+    }
+    const itemEl = _findChatListItem(chat.id, chat.type);
+    await selectChat(chat, itemEl);
   }
 
   const bottomBar = document.getElementById('sidebar-bottom-bar');
@@ -441,6 +562,9 @@
     closeChatStarred();
     closeChatMenu();
     closeMediaGallery();
+    if (typeof closeContactsPane === 'function') closeContactsPane();
+    if (typeof closeGlobalStats === 'function') closeGlobalStats();
+    if (typeof closeChatStats === 'function') closeChatStats();
     currentChat = chat;
     msgList = [];
     expandedMsgIds.clear();
@@ -460,6 +584,17 @@
     document.getElementById('chat-header').style.display = 'flex';
     document.getElementById('chat-title').textContent = chat.display_name;
 
+    const bizBadge = document.getElementById('chat-header-business-badge');
+    if (bizBadge) {
+      bizBadge.style.display = 'none';
+      if (chat.type === 'contact' && chat.is_business) {
+        bizBadge.title = chat.business_name
+          ? `${t('chat.business_badge_title')}: ${chat.business_name}`
+          : t('chat.business_badge_title');
+        bizBadge.style.display = 'inline-flex';
+      }
+    }
+
     const avatarEl = document.getElementById('chat-header-avatar');
     if (avatarEl) {
       const avatarKey = chat.phone_number || chat.id || chat.display_name;
@@ -467,19 +602,37 @@
       avatarEl.textContent = getInitials(chat.display_name);
     }
 
+    const commBadge = document.getElementById('chat-header-community-badge');
+    if (commBadge) {
+      commBadge.style.display = (chat.type === 'group' && Number(chat.group_type) === 2)
+        ? 'inline-flex'
+        : 'none';
+    }
+
     const subtitleEl = document.getElementById('chat-subtitle');
     if (subtitleEl) {
       if (chat.type === 'group') {
-        let subHtml = 'Group chat';
+        let subHtml = chat.community_name
+          ? `<button type="button" class="chat-header-community-link" data-community-id="${esc(chat.community_id || '')}">${esc(t('communities.header_subtitle', { name: chat.community_name }))}</button>`
+          : esc(t('chat.group_conversation'));
         if (chat.is_preserved_only) {
-          subHtml += ' <span class="chat-preserved-tag" title="Preserved from backup • Chat deleted on device">Preserved</span>';
+          subHtml += ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
         }
         subtitleEl.innerHTML = subHtml;
+        const commLink = subtitleEl.querySelector('.chat-header-community-link');
+        if (commLink) {
+          commLink.addEventListener('click', e => {
+            e.stopPropagation();
+            if (typeof jumpToCommunityInSidebar === 'function') {
+              jumpToCommunityInSidebar(commLink.dataset.communityId);
+            }
+          });
+        }
       } else {
         const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
         let subHtml = formattedPhone ? esc(formattedPhone) : '';
         if (chat.is_preserved_only) {
-          subHtml += (subHtml ? ' ' : '') + '<span class="chat-preserved-tag" title="Preserved from backup • Chat deleted on device">Preserved</span>';
+          subHtml += (subHtml ? ' ' : '') + `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
         }
         subtitleEl.innerHTML = subHtml;
       }
@@ -487,7 +640,7 @@
 
     const infoMenuLabel = document.getElementById('chat-info-menu-label');
     if (infoMenuLabel) {
-      infoMenuLabel.textContent = chat.type === 'group' ? 'Group info' : 'Contact info';
+      infoMenuLabel.textContent = t(chat.type === 'group' ? 'chat.group_info' : 'chat.contact_info');
     }
 
     document.getElementById('empty-pane').style.display = 'none';

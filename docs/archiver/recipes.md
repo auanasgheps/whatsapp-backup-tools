@@ -129,6 +129,26 @@ wab-archiver archive \
   --output /path/to/output
 ```
 
+### 4. E2E Encrypted iCloud Backup
+
+For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#method-2--e2e-encrypted-icloud-backup) for full prerequisites):
+
+1. On a Mac signed into your Apple Account, collect the iCloud backup:
+   ```bash
+   python3 -m wab_archiver.ios_icloud_helper
+   ```
+2. Archive the collected folder using your 64-character hex `--e2e-key` (pair `--ios-backup` to load saved contact names from your iPhone Contacts):
+   ```bash
+   wab-archiver archive \
+     --wa-root "/path/to/WhatsApp-iOS-E2E-Backup" \
+     --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+     --ios-backup "/path/to/Backup/<UDID>" \
+     --output /path/to/output \
+     --dry-run
+   ```
+
+> 💡 `--ios-backup` is optional, but without it (or previously archived iPhone Contacts in your output folder), saved contact names are absent and chats fall back to WhatsApp push names and phone numbers.
+
 ---
 
 ## Advanced Archiving Features
@@ -206,6 +226,36 @@ wab-archiver update-metadata \
 - **Force re-evaluation**: Pass `--force` if you changed timezone settings and want to re-evaluate all files.
 - **Fast and idempotent**: Tracks stamping state in `.wa_media_archiver.db` (`exif_stamped` column); subsequent runs skip already-stamped files in milliseconds.
 
+### 6. Report Scheduled Runs to a Monitor (`--ping-url`)
+
+When the archiver runs unattended (cron, systemd timer, a Docker container), pass a push URL so [Uptime Kuma](https://github.com/louislam/uptime-kuma) or [Healthchecks.io](https://healthchecks.io/) alerts you when a run fails or never happens:
+
+**Uptime Kuma** (default `uptime-kuma` format):
+
+```bash
+wab-archiver archive \
+  --config config.toml \
+  --ping-url "https://kuma.example.com/api/push/TOKEN"
+```
+
+**Healthchecks.io** (`--ping-format healthchecks`):
+
+```bash
+wab-archiver archive \
+  --config config.toml \
+  --ping-url "https://hc-ping.com/UUID" \
+  --ping-format healthchecks
+```
+
+Or set `ping_url = "..."` (and `ping_format = "healthchecks"` if using Healthchecks.io) in `config.toml`.
+
+- **What is sent**: one HTTP GET at the end of the run. No archive data, paths, or chat content is ever sent.
+  - `uptime-kuma`: appends `status=up&msg=OK` on success or `status=down&msg=wab-archiver exit N` on failure to the URL's query string.
+  - `healthchecks`: requests the URL as-is on success (exit `0`), or appends `/<exit_code>` (for exit codes `1`–`255`, otherwise `/fail`) to the path on failure.
+- **Opt-in only**: nothing is sent unless `--ping-url` or `ping_url` is set, and never on `--dry-run`.
+- **Never breaks the run**: if the endpoint is unreachable, a warning is logged and the archiver's exit code is unchanged.
+- **Pair with a heartbeat interval**: configure the monitor to expect a ping slightly more often than your schedule, so a run that never starts is also reported.
+
 ---
 
 ## Restore Mode
@@ -217,6 +267,8 @@ wab-archiver restore --output /path/to/output
 ```
 
 > ⚠️ **Android archives only.** iOS media cannot be restored this way.
+>
+> 💡 **Need to push media directly back to a connected Android phone?** Use [`wab-sweeper restore`](../sweeper/index.md#wab-sweeper-restore) for filtered, resumable ADB transfers back to the device. `wab-archiver restore` is for offline local reconstruction of the full `Media/` tree and `Databases/msgstore.db` on disk.
 
 The reconstructed tree is written to `<output>/Media/` and `<output>/Databases/msgstore.db`, alongside the existing `Contacts/` and `Groups/` folders. No files are overwritten — identical files already in place are skipped silently.
 

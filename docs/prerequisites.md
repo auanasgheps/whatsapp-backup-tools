@@ -38,11 +38,12 @@ pip install whatsapp_backup_tools-x.xx-py3-none-any.whl
 
 > 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` (or `py -m pip install .` if installing from a local clone) instead.
 
-This registers the two unified CLI commands:
+This registers the three unified CLI commands:
 - **`wab-archiver`**: Preserves and organizes media into a structured directory tree.
 - **`wab-viewer`**: Launches the local WebUI chat viewer.
+- **`wab-sweeper`**: Safely reclaims storage on Android devices via ADB after verifying archived copies.
 
-All required core packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`) are automatically installed.
+All required core packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are automatically installed.
 
 ### Manual Execution (without pip)
 
@@ -53,9 +54,10 @@ git clone https://github.com/auanasgheps/whatsapp-backup-tools.git
 cd whatsapp-backup-tools
 python -m wab_archiver --help
 python -m wab_viewer --help
+python -m wab_sweeper --help
 ```
 
-When using manual execution, you must manually install required packages (`pip install flask wa-crypt-tools iphone-backup-decrypt cryptography`).
+When using manual execution, you must manually install required packages (`pip install flask wa-crypt-tools iphone-backup-decrypt cryptography lzfse`).
 
 ---
 
@@ -68,8 +70,8 @@ When using manual execution, you must manually install required packages (`pip i
   - Review the [Android Setup Guide](archiver/setup-android.md).
 
 - **iOS Users**:
-  - In-app WhatsApp E2E backup must be **disabled** before making a device backup.
-  - **Apple Devices App / iTunes / Finder**: Required to create a local computer backup of your device (`--ios-backup`).
+  - **Local Device Backup (Recommended)**: In-app WhatsApp E2E backup must be **disabled** before making a local computer backup via **Apple Devices / iTunes / Finder** (`--ios-backup`).
+  - **E2E iCloud Backup**: Longer, multi-step workflow requiring a Mac signed into iCloud (`python3 -m wab_archiver.ios_icloud_helper`), your 64-digit E2E key, and optionally a local device backup (`--ios-backup`) for saved contact names.
   - Review the [iOS Setup Guide](archiver/setup-ios.md).
 
 ---
@@ -81,12 +83,13 @@ WhatsApp Backup Tools uses the following open-source dependencies (installed aut
 | Library | Type | Purpose | Component |
 | :--- | :--- | :--- | :--- |
 | [`flask`](https://palletsprojects.com/p/flask/) | Python Package | Local WebUI server (`127.0.0.1:5000`) | `wab-viewer` |
-| [`wa-crypt-tools`](https://github.com/eladnava/wa-crypt-tools) | Python Package | Android `crypt12/14/15` backup decryption | `wab-archiver` |
-| [`iphone-backup-decrypt`](https://github.com/johanley/iphone-backup-decrypt) | Python Package | iOS backup parsing and decryption | `wab-archiver` |
+| [`wa-crypt-tools`](https://github.com/ElDavoo/wa-crypt-tools) | Python Package | Android `crypt12/14/15` backup decryption | `wab-archiver` |
+| [`iphone-backup-decrypt`](https://github.com/jsharkey13/iphone_backup_decrypt) | Python Package | iOS backup parsing and decryption | `wab-archiver` |
 | [`cryptography`](https://cryptography.io/) | Python Package | Low-level cryptographic primitives | Archiver decryption pipelines |
+| [`lzfse`](https://pypi.org/project/lzfse/) | Python Package | LZFSE stream decompression (`pbze`) | `wab-archiver` (iOS E2E iCloud backups) |
 | [`Pico CSS`](https://picocss.com/) | CSS (Bundled) | Semantic, zero-CDN dark/light styling | `wab-viewer` |
 
-*(Optional)* For contributors running tests or linting (`pip install -e ".[test,lint]"`): `pytest`, `pytest-cov`, `ruff`, and `tzdata`.
+*(Optional)* For contributors running tests, linting, or type checking (`pip install -e ".[test,lint]"`): `pytest`, `pytest-cov`, `ruff`, `ty`, and `tzdata`.
 
 ---
 

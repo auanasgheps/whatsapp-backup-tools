@@ -1,4 +1,40 @@
-function renderGalleryItem(msg) {
+  const _LIGHTBOX_MEDIA_TYPES = new Set(['image', 'sticker', 'video', 'gif']);
+
+  function _getGalleryLightboxItems() {
+    if (archiveViewActive) {
+      const dir = activeArchiveDir();
+      return currentArchiveItems.filter(m => {
+        if (!m || !m.archive_path || m.is_missing) return false;
+        if (!_LIGHTBOX_MEDIA_TYPES.has(m.media_type)) return false;
+        if (dir !== null && _archiveItemMeta(m).direction !== dir) return false;
+        if (activeTypes.size > 0 && !activeTypes.has(m.media_type)) return false;
+        return true;
+      });
+    }
+    const grid = document.getElementById('media-gallery-grid');
+    if (!grid) return [];
+    return [...grid.querySelectorAll('.gallery-item')].filter(c => {
+      if (c.classList.contains('type-hidden') || c.classList.contains('is-missing')) return false;
+      const mt = c._msg && c._msg.media_type;
+      return _LIGHTBOX_MEDIA_TYPES.has(mt);
+    }).map(c => c._msg);
+  }
+
+  function openGalleryLightboxForCell(cell) {
+    const items = _getGalleryLightboxItems();
+    lightboxItems = items;
+    const cellMsg = cell._msg;
+    const cellId = cellMsg ? (cellMsg.msg_id ?? cellMsg.id) : null;
+    let idx = items.indexOf(cellMsg);
+    if (idx === -1 && cellId != null) {
+      idx = items.findIndex(m => (m?.msg_id ?? m?.id) === cellId);
+    }
+    lightboxContext = 'gallery';
+    lightboxIndex = idx >= 0 ? idx : 0;
+    openLightboxAt(lightboxIndex, 0);
+  }
+
+  function renderGalleryItem(msg) {
     const cell = document.createElement('div');
     cell.className = 'gallery-item';
     cell._msg = msg;
@@ -15,7 +51,7 @@ function renderGalleryItem(msg) {
       cell.classList.add('is-video-note');
       const ptvBadge = document.createElement('div');
       ptvBadge.className = 'gallery-ptv-badge';
-      ptvBadge.title = 'Video message';
+      ptvBadge.title = t('msg.video_msg');
       ptvBadge.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 14.5v-9l6 4.5-6 4.5z"/></svg>';
       cell.appendChild(ptvBadge);
     }
@@ -28,7 +64,7 @@ function renderGalleryItem(msg) {
         cell.dataset.hydrated = 'true';
         const img = document.createElement('img');
         img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
-        img.alt = (mt === 'video' ? 'Video' : 'Photo');
+        img.alt = (mt === 'video' ? t('media.video') : t('media.photo'));
         img.className = 'gallery-thumb';
         img.addEventListener('load', () => {
           cell.classList.remove('is-loading-thumb');
@@ -40,19 +76,19 @@ function renderGalleryItem(msg) {
 
         const warnBadge = document.createElement('div');
         warnBadge.className = 'gallery-missing-indicator-badge';
-        warnBadge.title = 'Media file not found on disk';
+        warnBadge.title = t('media.not_found');
         warnBadge.innerHTML = '<svg class="gallery-missing-indicator-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
         cell.appendChild(warnBadge);
 
         const btn = document.createElement('button');
         btn.className = 'gallery-goto';
-        btn.title = 'Go to message';
-        btn.textContent = '→ in chat';
+        btn.title = t('gallery.go_to_message');
+        btn.textContent = t('gallery.in_chat');
         btn.addEventListener('click', e => {
           e.stopPropagation();
           if (btn.disabled) return;
           btn.disabled = true;
-          btn.textContent = '⏳ in chat';
+          btn.textContent = t('gallery.in_chat_pending');
           closeMediaGallery();
           jumpToMessage(msg, 'default');
         });
@@ -76,20 +112,19 @@ function renderGalleryItem(msg) {
       cell.classList.add('is-loading-thumb');
       const img = document.createElement('img');
       img.src = EMPTY_GALLERY_PIX;
-      img.alt = (mt === 'sticker' ? 'Sticker' : 'Photo');
+      img.alt = (mt === 'sticker' ? t('media.sticker') : t('media.photo'));
       img.className = 'gallery-thumb';
-      const idx = lightboxItems.length;
-      lightboxItems.push(msg);
-      img.addEventListener('click', () => { lightboxContext = 'gallery'; lightboxIndex = idx; openLightboxAt(idx, 0); });
+      img.addEventListener('click', () => openGalleryLightboxForCell(cell));
       img.addEventListener('load', () => {
         if (img.src && !img.src.startsWith('data:image/svg')) {
           cell.classList.remove('is-loading-thumb');
         }
       });
       img.addEventListener('error', () => {
+        if (img.src && img.src.startsWith('data:image/svg')) return;
         cell.classList.remove('is-loading-thumb');
         buildMissingGalleryCard(cell, msg);
-      }, { once: true });
+      });
       cell.appendChild(img);
     } else if (mt === 'video' || mt === 'gif') {
       cell.dataset.src = src;
@@ -103,11 +138,9 @@ function renderGalleryItem(msg) {
       cell.dataset.hydrated = 'false';
       const img = document.createElement('img');
       img.src = EMPTY_GALLERY_PIX;
-      img.alt = (mt === 'gif' ? 'GIF' : 'Video');
+      img.alt = (mt === 'gif' ? t('media.gif') : t('media.video'));
       img.className = 'gallery-thumb gallery-video-thumb';
-      const idx = lightboxItems.length;
-      lightboxItems.push(msg);
-      img.addEventListener('click', () => { lightboxContext = 'gallery'; lightboxIndex = idx; openLightboxAt(idx, 0); });
+      img.addEventListener('click', () => openGalleryLightboxForCell(cell));
       img.addEventListener('error', () => {
         if (cell.dataset.thumbSrc) {
           delete cell.dataset.thumbSrc;
@@ -139,10 +172,10 @@ function renderGalleryItem(msg) {
       const badge = document.createElement('div');
       badge.className = 'gallery-audio-badge ' + (isVn ? 'voice' : 'music');
       if (isVn) {
-        badge.title = 'Voice message';
+        badge.title = t('media.voice_message');
         badge.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>';
       } else {
-        badge.title = 'Audio file';
+        badge.title = t('media.audio_file');
         badge.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
       }
       hdr.appendChild(badge);
@@ -170,19 +203,19 @@ function renderGalleryItem(msg) {
       const title = document.createElement('div');
       title.className = 'gallery-audio-title';
       if (isVn) {
-        title.textContent = 'Voice message';
+        title.textContent = t('media.voice_message');
       } else {
         const cleanTitle = (cleanName && cleanName !== 'audio')
           ? cleanName.replace(/\.[a-z0-9]+$/i, '')
-          : 'Audio track';
+          : t('media.audio_track');
         title.textContent = cleanTitle;
-        title.title = cleanName || 'Audio track';
+        title.title = cleanName || t('media.audio_track');
       }
       body.appendChild(title);
 
       const sub = document.createElement('div');
       sub.className = 'gallery-audio-sub';
-      const senderText = msg.sender || (msg.from_me ? 'You' : '');
+      const senderText = msg.sender || (msg.from_me ? t('common.you') : '');
       const timeText = msg.timestamp_ms ? fmtTime(msg.timestamp_ms) : '';
       sub.textContent = [senderText, timeText].filter(Boolean).join(' · ');
       body.appendChild(sub);
@@ -193,8 +226,8 @@ function renderGalleryItem(msg) {
 
       const playBtn = document.createElement('button');
       playBtn.className = 'gallery-audio-play';
-      playBtn.title = 'Play / Pause';
-      playBtn.setAttribute('aria-label', isVn ? 'Play voice message' : 'Play audio');
+      playBtn.title = t('media.play_pause');
+      playBtn.setAttribute('aria-label', t(isVn ? 'msg.play_voice_aria' : 'media.play_audio'));
       playBtn.innerHTML = '<svg class="play-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg><svg class="pause-icon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>';
       playBtn.addEventListener('click', e => {
         e.stopPropagation();
@@ -204,13 +237,13 @@ function renderGalleryItem(msg) {
 
       const gotoBtn = document.createElement('button');
       gotoBtn.className = 'gallery-goto';
-      gotoBtn.title = 'Go to message';
-      gotoBtn.textContent = '→ in chat';
+      gotoBtn.title = t('gallery.go_to_message');
+      gotoBtn.textContent = t('gallery.in_chat');
       gotoBtn.addEventListener('click', e => {
         e.stopPropagation();
         if (gotoBtn.disabled) return;
         gotoBtn.disabled = true;
-        gotoBtn.textContent = '⏳ in chat';
+        gotoBtn.textContent = t('gallery.in_chat_pending');
         if (currentGalleryAudio) {
           currentGalleryAudio.pause();
           currentGalleryAudio = null;
@@ -225,10 +258,11 @@ function renderGalleryItem(msg) {
       cell.addEventListener('click', () => {
         toggleGalleryAudioPlayback(cell, src);
       });
+      return cell;
     } else if (mt === 'link') {
-      const urlMatch = (msg.text_body || '').match(/https?:\/\/[^\s<>"]+/);
+      const urlMatch = (msg.text_body || '').match(/https?:\/\/[^\s<>"]+/i);
       const rawUrl = msg.link_url || (urlMatch ? urlMatch[0] : '') || msg.text_body || '';
-      const url = rawUrl.replace(/[.,;:!?)'"]+$/, '');
+      const url = sanitizeHttpUrl(rawUrl.replace(/[.,;:!?)'"]+$/, ''));
       const domain = extractDomain(url);
 
       cell.classList.add('gallery-link-card', 'gallery-rich-link-card');
@@ -237,7 +271,7 @@ function renderGalleryItem(msg) {
       mediaBox.className = 'gallery-rich-link-media';
 
       if (msg.has_thumbnail && msg.msg_id) {
-        cell.dataset.src = API + '/thumbnail/' + msg.msg_id;
+        cell.dataset.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
         cell.dataset.hydrated = 'false';
         const img = document.createElement('img');
         img.className = 'gallery-thumb gallery-rich-link-thumb';
@@ -265,9 +299,12 @@ function renderGalleryItem(msg) {
       titleEl.href = url || '#';
       titleEl.target = '_blank';
       titleEl.rel = 'noopener noreferrer';
+      if (!url) {
+        titleEl.addEventListener('click', e => e.preventDefault());
+      }
       titleEl.title = titleText;
       titleEl.textContent = titleText;
-      titleEl.setAttribute('aria-label', 'Open link: ' + titleText);
+      titleEl.setAttribute('aria-label', t('media.open_link', { title: titleText }));
       body.appendChild(titleEl);
 
       if (msg.link_desc) {
@@ -280,12 +317,12 @@ function renderGalleryItem(msg) {
 
       const metaEl = document.createElement('div');
       metaEl.className = 'gallery-rich-link-meta';
-      const dateStr = new Date(msg.timestamp_ms).toLocaleDateString(undefined, {
+      const dateStr = new Date(msg.timestamp_ms).toLocaleDateString(getActiveLang(), {
         year: 'numeric',
         month: 'short',
         day: 'numeric'
       });
-      const senderStr = msg.sender || 'You';
+      const senderStr = localizeSender(msg.sender) || t('common.you');
       const metaText = senderStr + ' · ' + dateStr + (url ? ' · ' + url : '');
       metaEl.textContent = metaText;
       metaEl.title = metaText;
@@ -294,7 +331,7 @@ function renderGalleryItem(msg) {
       cell.appendChild(body);
       cell.addEventListener('click', e => {
         if (!e.target.closest('a') && !e.target.closest('.gallery-goto')) {
-          if (url && url !== '#') window.open(url, '_blank');
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
         }
       });
     } else if (mt === 'document') {
@@ -304,17 +341,17 @@ function renderGalleryItem(msg) {
       name.textContent = '📄 ' + (cleanName || 'file');
       const meta = document.createElement('div');
       meta.className = 'gallery-link-meta';
-      meta.textContent = (msg.sender || 'You') + ' · ' + new Date(msg.timestamp_ms).toLocaleDateString(undefined, {year:'numeric', month:'short', day:'numeric'});
+      meta.textContent = (localizeSender(msg.sender) || t('common.you')) + ' · ' + new Date(msg.timestamp_ms).toLocaleDateString(getActiveLang(), {year:'numeric', month:'short', day:'numeric'});
       cell.appendChild(name);
       cell.appendChild(meta);
-      cell.addEventListener('click', () => window.open(src, '_blank'));
+      cell.addEventListener('click', () => window.open(src, '_blank', 'noopener,noreferrer'));
     } else if (mt === 'vcard') {
       const d = document.createElement('div');
       d.className = 'gallery-doc';
       d.innerHTML = '<span style="font-size:28px">📇</span><span>' + esc(cleanName || msg.text_body || 'Contact') + '</span>';
       d.addEventListener('click', () => {
         if (msg.archive_path) {
-          window.open(src, '_blank');
+          window.open(src, '_blank', 'noopener,noreferrer');
         } else {
           closeMediaGallery();
           jumpToMessage(msg, 'default');
@@ -325,19 +362,19 @@ function renderGalleryItem(msg) {
       const d = document.createElement('div');
       d.className = 'gallery-doc';
       d.innerHTML = '<span style="font-size:28px">📄</span><span>' + esc(cleanName || 'file') + '</span>';
-      d.addEventListener('click', () => window.open(src, '_blank'));
+      d.addEventListener('click', () => window.open(src, '_blank', 'noopener,noreferrer'));
       cell.appendChild(d);
     }
 
     const btn = document.createElement('button');
     btn.className = 'gallery-goto';
-    btn.title = 'Go to message';
-    btn.textContent = '→ in chat';
+    btn.title = t('gallery.go_to_message');
+    btn.textContent = t('gallery.in_chat');
     btn.addEventListener('click', e => {
       e.stopPropagation();
       if (btn.disabled) return;
       btn.disabled = true;
-      btn.textContent = '⏳ in chat';
+      btn.textContent = t('gallery.in_chat_pending');
       closeMediaGallery();
       jumpToMessage(msg, 'default');
     });

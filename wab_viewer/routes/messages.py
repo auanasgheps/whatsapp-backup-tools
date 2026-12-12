@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from typing import Any
 
 from flask import Blueprint, jsonify, request
 
@@ -21,6 +22,7 @@ from ..hydration import (
     _hydrate_quoted_rows,
     _ios_reactions,
     _ios_read_without_timestamp,
+    _merge_receipt_timestamps,
     _normalize_message_rows,
     _parse_ios_receipt_blob,
     _parse_ios_receipt_device_rows,
@@ -61,6 +63,17 @@ def _ios_apple_bound(ms_val: int, inclusive: bool, is_upper: bool) -> tuple[str,
     return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
 
 
+def _parse_limit_param(raw: str | None, default: int, max_limit: int) -> int:
+    """Parse a positive integer limit query parameter clamped to [1, max_limit]."""
+    if raw is None or raw == "":
+        return default
+    try:
+        val = int(raw)
+    except (ValueError, TypeError):
+        return default
+    return max(1, min(val, max_limit))
+
+
 @bp.route("/api/messages")
 def api_messages():
     ctx = get_viewer_context()
@@ -69,7 +82,7 @@ def api_messages():
     before = request.args.get("before")
     after = request.args.get("after")
     inclusive = request.args.get("inclusive") in ("1", "true")
-    limit = min(int(request.args.get("limit", 50)), 200)
+    limit = _parse_limit_param(request.args.get("limit"), 50, 200)
 
     b_val = None
     if before:
@@ -86,32 +99,32 @@ def api_messages():
             a_val = None
 
     if b_val is None and a_val is None and ctx.source_type == "android":
-        rows = (
-            ctx.get_archive()
-            .execute(
-                """SELECT * FROM recent_messages
+        arch_conn = ctx.get_archive()
+        rows = arch_conn.execute(
+            """SELECT * FROM recent_messages
                WHERE chat_id = ? AND chat_type = ?
                ORDER BY timestamp_ms DESC LIMIT ?""",
-                (chat_id, chat_type, limit),
-            )
-            .fetchall()
-        )
+            (chat_id, chat_type, limit),
+        ).fetchall()
         if rows:
-            _maybe_start_indexing(
-                chat_id,
-                chat_type,
-                ctx.get_cache(),
-                ctx.source_type,
-                ctx.wa_db_path,
-                ctx.output_root,
-                ctx.indexing_state,
-                ctx.indexing_lock,
-            )
+            if ctx.wa_db_path is not None and ctx.source_type is not None:
+                _maybe_start_indexing(
+                    chat_id,
+                    chat_type,
+                    ctx.get_cache(),
+                    ctx.source_type,
+                    ctx.wa_db_path,
+                    ctx.output_root,
+                    ctx.indexing_state,
+                    ctx.indexing_lock,
+                )
             if ctx.source_type == "android" and rows:
                 rows = [dict(r) for r in rows]
                 for r in rows:
                     r.setdefault("is_starred", 0)
                     r.setdefault("is_pinned", 0)
+                    r.setdefault("is_forwarded", 0)
+                    r.setdefault("is_frequently_forwarded", 0)
                     if r.get("chat_type") == "contact" and r.get("media_type") == "service":
                         r["media_type"] = "deleted"
                         r["text_body"] = (
@@ -120,25 +133,22 @@ def api_messages():
                             else "This message was deleted"
                         )
                 needs_refresh = False
-                if ctx.get_wa() is not None and ctx.caps.has_message_revoked and rows:
+                wa_conn = ctx.get_wa()
+                if wa_conn is not None and ctx.caps.has_message_revoked and rows:
                     cached_mids = {r["msg_id"] for r in rows}
                     min_ts = rows[-1]["timestamp_ms"]
                     max_ts = rows[0]["timestamp_ms"]
                     chat_pred, chat_params = _resolve_android_chat_filter(
-                        ctx.get_wa(), chat_id, chat_type, ctx.android_chat_row_ids_cache
+                        wa_conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
                     )
                     try:
-                        missing_rev = (
-                            ctx.get_wa()
-                            .execute(
-                                f"""SELECT m._id FROM message m
+                        missing_rev = wa_conn.execute(
+                            f"""SELECT m._id FROM message m
                                    JOIN message_revoked mr ON mr.message_row_id = m._id
                                    WHERE {chat_pred} AND m.timestamp >= ? AND m.timestamp <= ?
                                    LIMIT 1""",
-                                chat_params + [min_ts, max_ts],
-                            )
-                            .fetchone()
-                        )
+                            chat_params + [min_ts, max_ts],
+                        ).fetchone()
                         if missing_rev and missing_rev[0] not in cached_mids:
                             needs_refresh = True
                     except sqlite3.OperationalError:
@@ -146,21 +156,19 @@ def api_messages():
                 if not needs_refresh:
                     if ctx.caps.has_android_hd and ctx.get_wa() is not None:
                         mids = [r["msg_id"] for r in rows]
-                        if mids:
+                        if mids and wa_conn is not None:
                             placeholders = ",".join("?" * len(mids))
                             try:
                                 hd_parents = {
                                     r[0]
-                                    for r in ctx.get_wa()
-                                    .execute(
+                                    for r in wa_conn.execute(
                                         f"""SELECT ma.parent_message_row_id FROM message_association ma
                                            JOIN message_media mm_hd ON mm_hd.message_row_id = ma.child_message_row_id
                                            WHERE ma.parent_message_row_id IN ({placeholders})
                                              AND ma.association_type IN (12, 7)
                                              AND mm_hd.file_path IS NOT NULL""",
                                         mids,
-                                    )
-                                    .fetchall()
+                                    ).fetchall()
                                 }
                                 if hd_parents:
                                     rows = [r for r in rows if r["msg_id"] not in hd_parents]
@@ -172,12 +180,11 @@ def api_messages():
                         if r.get("media_type") not in ("text", "link", "deleted", "service")
                         and not r.get("archive_path")
                     ]
-                    if unresolved_media and ctx.get_wa() is not None:
-                        wa = ctx.get_wa()
+                    if unresolved_media and wa_conn is not None:
                         mids = [r["msg_id"] for r in unresolved_media]
                         placeholders = ",".join("?" * len(mids))
                         try:
-                            found_copies = wa.execute(
+                            found_copies = wa_conn.execute(
                                 f"""SELECT m._id, ac.archive_path
                                    FROM message m
                                    JOIN message_media mm ON mm.message_row_id = m._id
@@ -202,33 +209,27 @@ def api_messages():
                                 for r in rows:
                                     if r["msg_id"] in copy_map:
                                         r["archive_path"] = copy_map[r["msg_id"]]
-                                        ctx.get_archive().execute(
+                                        arch_conn.execute(
                                             "UPDATE recent_messages SET archive_path = ? WHERE msg_id = ?",
                                             (copy_map[r["msg_id"]], r["msg_id"]),
                                         )
-                                ctx.get_archive().commit()
+                                arch_conn.commit()
                         except sqlite3.OperationalError:
                             pass
                     missing_rx = [r["msg_id"] for r in rows if r.get("reactions") is None]
                     if missing_rx:
-                        rx_cache = (
-                            ctx.get_archive()
-                            .execute(
-                                """SELECT msg_id, reactions FROM reactions_cache
+                        rx_cache = arch_conn.execute(
+                            """SELECT msg_id, reactions FROM reactions_cache
                                WHERE chat_id = ? AND msg_id IN ("""
-                                + ",".join("?" * len(missing_rx))
-                                + """)""",
-                                [chat_id] + missing_rx,
-                            )
-                            .fetchall()
-                        )
+                            + ",".join("?" * len(missing_rx))
+                            + """)""",
+                            [chat_id] + missing_rx,
+                        ).fetchall()
                         rx_map = {r["msg_id"]: r["reactions"] for r in rx_cache}
                         still_missing = [mid for mid in missing_rx if mid not in rx_map]
-                        if still_missing and ctx.get_wa() is not None and ctx.caps.has_reactions:
-                            wa_rows = (
-                                ctx.get_wa()
-                                .execute(
-                                    f"""
+                        if still_missing and wa_conn is not None and ctx.caps.has_reactions:
+                            wa_rows = wa_conn.execute(
+                                f"""
                                     SELECT ao.parent_message_row_id AS msg_id,
                                            GROUP_CONCAT(r.reaction) AS reactions
                                     FROM message_add_on ao
@@ -236,10 +237,8 @@ def api_messages():
                                     WHERE ao.parent_message_row_id IN ({",".join("?" * len(still_missing))})
                                     GROUP BY ao.parent_message_row_id
                                 """,
-                                    still_missing,
-                                )
-                                .fetchall()
-                            )
+                                still_missing,
+                            ).fetchall()
                             found_ids = set()
                             cache_inserts = []
                             for wr in wa_rows:
@@ -251,7 +250,7 @@ def api_messages():
                                     rx_map[mid] = ""
                                     cache_inserts.append((chat_id, mid, ""))
                             if cache_inserts:
-                                ctx.get_archive().executemany(
+                                arch_conn.executemany(
                                     "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) VALUES (?, ?, ?)",
                                     cache_inserts,
                                 )
@@ -259,15 +258,16 @@ def api_messages():
                             if row["msg_id"] in rx_map:
                                 val = rx_map[row["msg_id"]]
                                 row["reactions"] = val if val else None
-                                ctx.get_archive().execute(
+                                arch_conn.execute(
                                     "UPDATE recent_messages SET reactions = ? WHERE chat_id = ? AND msg_id = ?",
                                     (row["reactions"], chat_id, row["msg_id"]),
                                 )
-                        ctx.get_archive().commit()
-                    _hydrate_poll_rows(rows, ctx.source_type, ctx.get_wa())
-                    _hydrate_quoted_rows(rows, ctx.source_type, ctx.get_wa())
+                        arch_conn.commit()
+                    if wa_conn is not None:
+                        _hydrate_poll_rows(rows, ctx.source_type, wa_conn)
+                    _hydrate_quoted_rows(rows, ctx.source_type, wa_conn)
                     _hydrate_link_preview_rows(rows, ctx.source_type)
-                    _hydrate_live_photos(rows, ctx.source_type, ctx.get_wa())
+                    _hydrate_live_photos(rows, ctx.source_type, wa_conn)
                     pres = ctx.get_preserved()
                     if pres is not None:
                         pres_rows = _query_preserved_messages(
@@ -300,16 +300,17 @@ def api_messages():
 
     conn = ctx.get_wa()
     if conn is None:
+        src_type = ctx.source_type or ""
         pres = ctx.get_preserved()
         pres_rows: list[dict] = []
         if pres is not None:
             pres_rows = _query_preserved_messages(
                 pres, chat_id, chat_type, b_val, a_val, inclusive, inclusive, limit
             )
-            _resolve_quoted_msg_ids(pres_rows, ctx.source_type, None, pres)
+            _resolve_quoted_msg_ids(pres_rows, src_type, None, pres)
         descending = a_val is None
         _, pres_calls = _fetch_chat_calls_for_window(
-            ctx.source_type,
+            src_type,
             None,
             ctx.get_archive(),
             pres,
@@ -327,7 +328,8 @@ def api_messages():
         merged = _merge_chat_calls_with_messages(pres_rows, [], pres_calls, descending, limit)
         return jsonify(_normalize_message_rows(merged))
 
-    if b_val is None and a_val is None:
+    assert ctx.source_type is not None
+    if b_val is None and a_val is None and ctx.wa_db_path is not None:
         _maybe_start_indexing(
             chat_id,
             chat_type,
@@ -385,15 +387,12 @@ def api_messages():
     if ctx.source_type == "android" and rows and ctx.caps.has_reactions:
         msg_ids = [r["msg_id"] for r in rows]
         placeholders = ",".join("?" * len(msg_ids))
-        cached = (
-            ctx.get_archive()
-            .execute(
-                f"SELECT msg_id, reactions FROM reactions_cache "
-                f"WHERE chat_id = ? AND msg_id IN ({placeholders})",
-                [chat_id] + msg_ids,
-            )
-            .fetchall()
-        )
+        arch_conn = ctx.get_archive()
+        cached = arch_conn.execute(
+            f"SELECT msg_id, reactions FROM reactions_cache "
+            f"WHERE chat_id = ? AND msg_id IN ({placeholders})",
+            [chat_id] + msg_ids,
+        ).fetchall()
         cached_map = {r["msg_id"]: r["reactions"] for r in cached}
         missing = [mid for mid in msg_ids if mid not in cached_map]
         if missing:
@@ -412,12 +411,12 @@ def api_messages():
             wa_map = {r["msg_id"]: r["reactions"] for r in from_wa}
             cache_inserts = [(chat_id, mid, wa_map.get(mid, "")) for mid in missing]
             if cache_inserts:
-                ctx.get_archive().executemany(
+                arch_conn.executemany(
                     "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) "
                     "VALUES (?, ?, ?)",
                     cache_inserts,
                 )
-                ctx.get_archive().commit()
+                arch_conn.commit()
             cached_map.update({mid: wa_map.get(mid, "") for mid in missing})
         for row in rows:
             rx_val = cached_map.get(row["msg_id"])
@@ -497,7 +496,7 @@ def api_messages_at():
     chat_type = request.args.get("chat_type", "")
     ts_raw = request.args.get("ts")
     msg_id_raw = request.args.get("msg_id")
-    limit = min(int(request.args.get("limit", 50)), 200)
+    limit = _parse_limit_param(request.args.get("limit"), 50, 200)
 
     target_msg_id: int | None = None
     if msg_id_raw:
@@ -599,10 +598,10 @@ def api_messages_at():
             pres_after = _query_preserved_messages(
                 pres, chat_id, chat_type, None, ts, False, False, half
             )
-            _resolve_quoted_msg_ids(pres_before, ctx.source_type, None, pres)
-            _resolve_quoted_msg_ids(pres_after, ctx.source_type, None, pres)
+            _resolve_quoted_msg_ids(pres_before, ctx.source_type or "", None, pres)
+            _resolve_quoted_msg_ids(pres_after, ctx.source_type or "", None, pres)
         _, pres_calls_before = _fetch_chat_calls_for_window(
-            ctx.source_type,
+            ctx.source_type or "",
             None,
             ctx.get_archive(),
             pres,
@@ -618,7 +617,7 @@ def api_messages_at():
             ctx.android_chat_row_ids_cache,
         )
         _, pres_calls_after = _fetch_chat_calls_for_window(
-            ctx.source_type,
+            ctx.source_type or "",
             None,
             ctx.get_archive(),
             pres,
@@ -648,6 +647,7 @@ def api_messages_at():
         combined = list(reversed(merged_before)) + merged_after
         return jsonify(_normalize_message_rows(combined))
 
+    assert ctx.source_type is not None
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
     extra = ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
 
@@ -816,17 +816,15 @@ def api_message_receipts(message_id):
         if not table_exists:
             return jsonify({"available": False})
 
+        _ensure_jid_map_resolved(conn, ctx.get_archive())
         has_jid_map = bool(
             conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='jid_map'"
+                "SELECT 1 FROM sqlite_temp_master WHERE type='table' AND name='_jid_map_resolved'"
             ).fetchone()
         )
         jm_join = (
             """
-            LEFT JOIN (
-                SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
-                FROM jid_map GROUP BY lid_row_id
-            ) jm ON jm.lid_row_id = ru.receipt_user_jid_row_id
+            LEFT JOIN _jid_map_resolved jm ON jm.lid_row_id = ru.receipt_user_jid_row_id
             LEFT JOIN jid j_real ON j_real._id = jm.jid_row_id
         """
             if has_jid_map
@@ -891,16 +889,44 @@ def api_message_receipts(message_id):
                 )
             return jsonify({"available": True, "members": []})
 
-        members = [
-            {
-                "name": r["name"] or r["jid"] or "",
-                "jid": r["jid"] or "",
-                "delivered_ts": r["receipt_timestamp"] or None,
-                "read_ts": r["read_timestamp"] or None,
-                "played_ts": r["played_timestamp"] or None,
-            }
-            for r in rows
-        ]
+        merged_members: dict[str, dict] = {}
+        anon_idx = 0
+        for r in rows:
+            raw_jid = r["jid"] or ""
+            if ":" in raw_jid and "@" in raw_jid:
+                user_part, domain_part = raw_jid.split("@", 1)
+                clean_jid = f"{user_part.split(':', 1)[0]}@{domain_part}"
+            else:
+                clean_jid = raw_jid
+
+            name_val = r["name"] or clean_jid or ""
+            if clean_jid:
+                key = f"jid:{clean_jid}"
+            elif name_val:
+                key = f"name:{name_val}"
+            else:
+                key = f"anon:{anon_idx}"
+                anon_idx += 1
+
+            deliv = r["receipt_timestamp"] or None
+            read = r["read_timestamp"] or None
+            played = r["played_timestamp"] or None
+
+            if key not in merged_members:
+                merged_members[key] = {
+                    "name": name_val,
+                    "jid": clean_jid,
+                    "delivered_ts": deliv,
+                    "read_ts": read,
+                    "played_ts": played,
+                }
+            else:
+                entry = merged_members[key]
+                if not entry["name"] and name_val:
+                    entry["name"] = name_val
+                _merge_receipt_timestamps(entry, deliv, read, played)
+
+        members = list(merged_members.values())
         result = {"available": True, "members": members}
         if len(members) == 1:
             result["delivered_ts"] = members[0]["delivered_ts"]
@@ -1329,7 +1355,7 @@ def api_poll_details(message_id):
                     )
                 except Exception:
                     pass
-            options = []
+            options: list[dict[str, Any]] = []
             for opt in p_data.get("options") or []:
                 vc = opt.get("vote_count", opt.get("votes", 0))
                 options.append(
@@ -1343,7 +1369,7 @@ def api_poll_details(message_id):
             multi = p_data.get("multiple_answers")
             if multi is None:
                 multi = p_data.get("selectable_options_count") == 0
-            total_v = p_data.get("total_votes", sum(o["vote_count"] for o in options))
+            total_v = p_data.get("total_votes", sum(int(o["vote_count"]) for o in options))
             return jsonify(
                 {
                     "available": True,

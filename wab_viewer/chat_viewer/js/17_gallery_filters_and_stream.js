@@ -23,14 +23,19 @@
     _syncStatPills();
   }
 
+  function _formatStatPillHtml(pillKey, count, missing) {
+    const numCount = typeof count === 'number' ? count : 0;
+    const displayLabel = tp('gallery.pills.' + pillKey, numCount);
+    const ms = missing ? ` <span class="gallery-stat-missing">${esc(t('gallery.pills.missing', { count: missing }))}</span>` : '';
+    return `<strong>${count}</strong> ${esc(displayLabel)}${ms}`;
+  }
+
   function _hydrateStatPills(counts) {
     if (!counts) return;
     currentGalleryStats = counts;
     const stats = document.getElementById('media-gallery-stats');
     if (!stats) return;
 
-    const plurals = { voice: 'voice notes', audio: 'audio', sticker: 'stickers', document: 'documents', link: 'links', vcard: 'contacts', total: 'items' };
-    const singulars = { voice: 'voice note', vcard: 'contact', total: 'item' };
     const typeOrder = ['image', 'video', 'voice', 'audio', 'gif', 'sticker', 'document', 'link', 'vcard'];
     const totalMissing = Object.values(counts.by_type || {}).reduce((acc, d) => acc + (d.missing || 0), 0);
 
@@ -40,29 +45,25 @@
       totalPill = _makeStatPill('total', counts.total, null, totalMissing);
       stats.prepend(totalPill);
     } else {
-      const ms = totalMissing ? ` <span class="gallery-stat-missing">(${totalMissing} missing)</span>` : '';
-      const displayLabel = counts.total === 1 ? 'item' : 'items';
-      totalPill.innerHTML = `<strong>${counts.total}</strong> ${displayLabel}${ms}`;
+      totalPill.innerHTML = _formatStatPillHtml('total', counts.total, totalMissing);
       totalPill.classList.remove('is-loading');
       totalPill.style.display = '';
     }
 
     // Update each type pill
-    for (const t of typeOrder) {
-      const d = counts.by_type?.[t];
+    for (const typeKey of typeOrder) {
+      const d = counts.by_type?.[typeKey];
       const count = d?.count || 0;
       const missing = d?.missing || 0;
-      let pill = stats.querySelector(`.gallery-stat[data-type="${t}"]`);
+      let pill = stats.querySelector(`.gallery-stat[data-type="${typeKey}"]`);
       if (!pill) {
-        pill = _makeStatPill(t, count, t, missing);
+        pill = _makeStatPill(typeKey, count, typeKey, missing);
         stats.appendChild(pill);
       } else {
-        const displayLabel = count === 1 ? (singulars[t] || t) : (plurals[t] || t + 's');
-        const ms = missing ? ` <span class="gallery-stat-missing">(${missing} missing)</span>` : '';
-        pill.innerHTML = `<strong>${count}</strong> ${displayLabel}${ms}`;
+        pill.innerHTML = _formatStatPillHtml(typeKey, count, missing);
         pill.classList.remove('is-loading');
       }
-      if (count === 0 && !activeTypes.has(t)) {
+      if (count === 0 && !activeTypes.has(typeKey)) {
         pill.style.display = 'none';
       } else {
         pill.style.display = '';
@@ -71,6 +72,78 @@
 
     _syncStatPills();
     _syncGalleryNotices();
+  }
+
+  function _computeArchiveStats(items, direction) {
+    const by_type = {};
+    let total = 0;
+    for (const m of items) {
+      if (!m || !m.archive_path || ARCHIVE_EXCLUDED_TYPES.has(m.media_type)) continue;
+      if (direction !== null && _archiveItemMeta(m).direction !== direction) continue;
+      const t = _archiveItemEffectiveType(m);
+      if (!by_type[t]) by_type[t] = { count: 0, missing: 0 };
+      by_type[t].count += 1;
+      total += 1;
+    }
+    return { total, by_type };
+  }
+
+  function _syncArchiveStatPills() {
+    if (!archiveViewActive) return;
+    const statsEl = document.getElementById('media-gallery-stats');
+    if (!statsEl) return;
+
+    const typeOrder = ['image', 'video', 'voice', 'audio', 'gif', 'sticker', 'document', 'link', 'vcard'];
+
+    if (currentArchiveItems.length === 0 && !archiveAllLoaded) {
+      statsEl.querySelectorAll('.gallery-stat').forEach(pill => {
+        const t = pill.dataset.type;
+        if (t !== 'total' && ARCHIVE_EXCLUDED_TYPES.has(t)) {
+          pill.classList.remove('active', 'dimmed', 'is-loading');
+          pill.style.display = 'none';
+          return;
+        }
+        pill.innerHTML = _formatStatPillHtml(t, '--', 0);
+        pill.classList.add('is-loading');
+        pill.style.display = '';
+      });
+      _syncStatPills();
+      return;
+    }
+
+    const stats = _computeArchiveStats(currentArchiveItems, activeArchiveDir());
+
+    let totalPill = statsEl.querySelector('.gallery-stat[data-type="total"]');
+    if (!totalPill) {
+      totalPill = _makeStatPill('total', stats.total, null, 0);
+      statsEl.prepend(totalPill);
+    } else {
+      totalPill.innerHTML = _formatStatPillHtml('total', stats.total, 0);
+      totalPill.classList.remove('is-loading');
+      totalPill.style.display = '';
+    }
+
+    for (const typeKey of typeOrder) {
+      let pill = statsEl.querySelector(`.gallery-stat[data-type="${typeKey}"]`);
+      if (ARCHIVE_EXCLUDED_TYPES.has(typeKey)) {
+        if (pill) {
+          pill.classList.remove('active', 'dimmed', 'is-loading');
+          pill.style.display = 'none';
+        }
+        continue;
+      }
+      const count = stats.by_type[typeKey]?.count || 0;
+      if (!pill) {
+        pill = _makeStatPill(typeKey, count, typeKey, 0);
+        statsEl.appendChild(pill);
+      } else {
+        pill.innerHTML = _formatStatPillHtml(typeKey, count, 0);
+        pill.classList.remove('is-loading');
+      }
+      pill.style.display = (count === 0 && !activeTypes.has(typeKey)) ? 'none' : '';
+    }
+
+    _syncStatPills();
   }
 
   async function openMediaGallery() {
@@ -106,19 +179,25 @@
     switcher.style.display = 'flex';
     document.getElementById('media-archive-tabs').style.display =
       currentChat.type === 'contact' ? 'flex' : 'none';
+    document.querySelectorAll('.archive-tab').forEach(b => {
+      b.classList.toggle('active', b.dataset.dir === 'Received');
+    });
     document.querySelectorAll('.media-view-btn').forEach((b, i) => b.classList.toggle('active', i === 0));
     grid.style.display = 'grid';
     document.getElementById('media-archive-view').classList.remove('active');
 
     document.getElementById('media-gallery-title').textContent =
-      currentChat.display_name ? `Media — ${currentChat.display_name}` : 'Media';
+      currentChat.display_name ? t('gallery.title_chat', { name: currentChat.display_name }) : t('gallery.title');
 
-    grid.innerHTML = '<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>Loading media…</span></div>';
+    resetGalleryScrollState(grid);
+    grid.innerHTML = `<div class="gallery-filter-loading gallery-initial-loading"><span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_media'))}</span></div>`;
     document.getElementById('media-gallery').classList.add('open');
+    document.getElementById('media-gallery-close')?.focus();
 
     // reset pagination state
     currentGalleryItems = [];
     currentArchiveItems = [];
+    currentArchiveItemIds = new Set();
     archiveAllLoaded = false;
     currentGalleryStats = null;
     lightboxItems = [];
@@ -176,8 +255,8 @@
           if (activeTypes.size === 1 && activeTypes.has('link')) {
             _loadMoreLinks();
           } else {
-            const oldest = _getOldestTimestampForActiveTypes(grid);
-            _loadGalleryPage(oldest);
+            const cursor = _getOldestCursorForActiveTypes(grid);
+            _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
           }
         }
       }, { root: grid, threshold: 0.1 });
@@ -193,6 +272,13 @@
           if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
           if (!document.getElementById('media-gallery').classList.contains('open')) return;
 
+          galleryCountsCache.set(cacheKey, counts);
+          currentGalleryStats = counts;
+          if (archiveViewActive) {
+            grid.querySelectorAll('.gallery-checking-loading').forEach(el => el.remove());
+            return;
+          }
+
           const hasImagesOrVideos = (counts.by_type?.['image']?.count || 0) + (counts.by_type?.['video']?.count || 0) > 0;
           let switchedToFirstAvailable = false;
           let targetAvailable = null;
@@ -206,7 +292,6 @@
             }
           }
 
-          galleryCountsCache.set(cacheKey, counts);
           _hydrateStatPills(counts);
 
           // Clear any initial checking media loader
@@ -224,7 +309,7 @@
             if (targetAvailable === 'link') {
               const loader = document.createElement('div');
               loader.className = 'gallery-filter-loading';
-              loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading links…</span>';
+              loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: _galleryTypePlural('link') }))}</span>`;
               const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
               grid.insertBefore(loader, sentinel);
               _loadMoreLinks();
@@ -235,7 +320,7 @@
             grid.querySelectorAll('.gallery-filter-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
             const notice = document.createElement('div');
             notice.className = 'gallery-empty-notice';
-            notice.textContent = 'No media in this chat.';
+            notice.textContent = t('gallery.no_media');
             const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
             grid.insertBefore(notice, sentinel);
           }
@@ -247,7 +332,7 @@
       if (cachedCounts && cachedCounts.total === 0) {
         const notice = document.createElement('div');
         notice.className = 'gallery-empty-notice';
-        notice.textContent = 'No media in this chat.';
+        notice.textContent = t('gallery.no_media');
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(notice, sentinel);
         return;
@@ -256,7 +341,7 @@
       if (activeTypes.size === 1 && activeTypes.has('link')) {
         const loader = document.createElement('div');
         loader.className = 'gallery-filter-loading';
-        loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading links…</span>';
+        loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: _galleryTypePlural('link') }))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(loader, sentinel);
         _loadMoreLinks();
@@ -276,7 +361,7 @@
           grid.querySelectorAll('.gallery-filter-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
           const notice = document.createElement('div');
           notice.className = 'gallery-empty-notice';
-          notice.textContent = 'No media in this chat.';
+          notice.textContent = t('gallery.no_media');
           const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
           grid.insertBefore(notice, sentinel);
           return;
@@ -284,7 +369,7 @@
           if (!grid.querySelector('.gallery-filter-loading')) {
             const loader = document.createElement('div');
             loader.className = 'gallery-filter-loading gallery-checking-loading';
-            loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Checking media…</span>';
+            loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.checking_media'))}</span>`;
             const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
             grid.insertBefore(loader, sentinel);
           }
@@ -300,7 +385,7 @@
       grid.querySelectorAll('.gallery-filter-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
       const notice = document.createElement('div');
       notice.className = 'gallery-empty-notice';
-      notice.textContent = 'Failed to load media gallery.';
+      notice.textContent = t('gallery.load_failed');
       const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
       grid.insertBefore(notice, sentinel);
       return;
@@ -348,10 +433,10 @@
     const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
     const type = activeTypes.size === 1 ? [...activeTypes][0] : null;
     const typeLabel = type
-      ? (MEDIA_TYPE_PLURALS[type] || type + 's')
+      ? _galleryTypePlural(type)
       : (activeTypes.size > 0
-          ? [...activeTypes].map(t => MEDIA_TYPE_PLURALS[t] || t + 's').join(' or ')
-          : 'media');
+          ? [...activeTypes].map(mt => _galleryTypePlural(mt)).join(t('gallery.or_joiner'))
+          : _galleryTypePlural('total'));
 
     let totalExpected = 0;
     if (currentGalleryStats) {
@@ -389,18 +474,18 @@
       const notice = document.createElement('div');
       notice.className = 'gallery-empty-notice';
       notice.textContent = (currentGalleryStats && currentGalleryStats.total === 0)
-        ? 'No media in this chat.'
-        : `No ${typeLabel} in this chat.`;
+        ? t('gallery.no_media')
+        : t('gallery.no_type', { type: typeLabel });
       grid.insertBefore(notice, sentinel);
     } else if (isAllDone && visibleCount > 0) {
       const notice = document.createElement('div');
       notice.className = 'gallery-end-notice';
-      notice.textContent = `All ${visibleCount} ${typeLabel} loaded`;
+      notice.textContent = t('gallery.all_loaded', { count: visibleCount, type: typeLabel });
       grid.insertBefore(notice, sentinel);
     }
   }
 
-  async function _loadGalleryPage(before) {
+  async function _loadGalleryPage(before, beforeId = null) {
     if (galleryLoadingMore) return;
     const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
     if (typesAllLoaded.has(typesKey)) return;
@@ -423,13 +508,13 @@
         scrollLoader = document.createElement('div');
         scrollLoader.className = 'gallery-scroll-loading';
         const typeKey = activeTypes.size === 1 ? [...activeTypes][0] : 'total';
-        const typePlural = MEDIA_TYPE_PLURALS[typeKey] || 'media';
-        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>Loading older ${typePlural}…</span>`;
+        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_type', { type: _galleryTypePlural(typeKey) }))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(scrollLoader, sentinel);
       }
     }
 
+    let wasAborted = false;
     try {
       const typesParam = activeTypes.size > 0
         ? '&types=' + encodeURIComponent([...activeTypes].join(','))
@@ -437,7 +522,8 @@
       const url = API + '/media?chat_id=' + encodeURIComponent(currentChat.id) +
                   '&chat_type=' + encodeURIComponent(currentChat.type) +
                   typesParam +
-                  (before != null ? '&before=' + before : '');
+                  (before != null ? '&before=' + before : '') +
+                  (beforeId != null ? '&before_id=' + beforeId : '');
       const res = await fetch(url, { signal: controller.signal });
       if (!res.ok) throw new Error('Failed to fetch media');
       const items = await res.json();
@@ -462,20 +548,23 @@
       _syncMonthHeaders();
     } catch (err) {
       if (err.name === 'AbortError') {
+        wasAborted = true;
         return;
       }
       if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
       console.error('Failed to load gallery page:', err);
     } finally {
+      const superseded = (galleryCurrentAbortController && galleryCurrentAbortController !== controller) || gen !== galleryOpenGen;
       if (galleryCurrentAbortController === controller) {
         galleryCurrentAbortController = null;
       }
       if (scrollLoader) scrollLoader.remove();
+      if (superseded) return;
       const filterLoader = grid ? grid.querySelector('.gallery-filter-loading:not(.gallery-checking-loading)') : null;
       if (filterLoader) filterLoader.remove();
       _setStatPillsLoading(false);
       galleryLoadingMore = false;
-      if (gen === galleryOpenGen && document.getElementById('media-gallery').classList.contains('open')) {
+      if (document.getElementById('media-gallery').classList.contains('open')) {
         _syncGalleryNotices();
       }
       if (!archiveViewActive) {
@@ -483,7 +572,7 @@
       }
 
       // Resolve fast scrolling race condition: if still near bottom going down, continue loading
-      if (grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
+      if (!wasAborted && grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
         const distFromBottom = grid.scrollHeight - (grid.scrollTop + grid.clientHeight);
         if (distFromBottom <= 800 || galleryPendingScrollCheck) {
           galleryPendingScrollCheck = false;
@@ -503,21 +592,17 @@
   document.getElementById('media-archive-tree').addEventListener('scroll', onGalleryScroll, { passive: true });
   document.addEventListener('keydown', async e => {
     if (document.getElementById('img-lightbox')) {
-      if (e.key === 'Escape') { _closeLb(); return; }
       if (e.key === 'ArrowLeft') {
         const i = _nextLightboxIndex(lightboxIndex, -1);
         if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, -1); }
         return;
       }
       if (e.key === 'ArrowRight') {
-        let i = _nextLightboxIndex(lightboxIndex, 1);
+        const i = _nextLightboxIndex(lightboxIndex, 1);
         if (i !== -1) {
           lightboxIndex = i; openLightboxAt(lightboxIndex, 1);
-        } else if (lightboxContext === 'gallery' && !galleryAllLoaded) {
-          const oldest = currentGalleryItems[currentGalleryItems.length - 1]?.timestamp_ms;
-          await _loadGalleryPage(oldest);
-          i = _nextLightboxIndex(lightboxIndex, 1);
-          if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, 1); }
+        } else {
+          await _paginateGalleryLightboxAndAdvance();
         }
         return;
       }
@@ -541,16 +626,14 @@
   }
 
   function _makeStatPill(label, count, type, missing) {
-    const plurals = { voice: 'voice notes', audio: 'audio', sticker: 'stickers', document: 'documents', link: 'links', vcard: 'contacts', total: 'items' };
-    const singulars = { voice: 'voice note', vcard: 'contact', total: 'item' };
-    const displayLabel = count === 1 ? (singulars[label] || label) : (plurals[label] || label + 's');
-    const span = document.createElement('span');
-    span.className = 'gallery-stat';
-    span.dataset.type = type || 'total';
-    const ms = missing ? ` <span class="gallery-stat-missing">(${missing} missing)</span>` : '';
-    span.innerHTML = `<strong>${count}</strong> ${displayLabel}${ms}`;
-    span.addEventListener('click', () => _toggleTypeFilter(type));
-    return span;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'gallery-stat';
+    btn.dataset.type = type || 'total';
+    btn.setAttribute('aria-pressed', 'false');
+    btn.innerHTML = _formatStatPillHtml(label, count, missing);
+    btn.addEventListener('click', () => _toggleTypeFilter(type));
+    return btn;
   }
 
   function _isDefaultActiveState() {
@@ -572,23 +655,35 @@
         isDefaultView = true;
         activeTypes = new Set(defaultActiveTypes);
         _applyTypeFilter();
+        if (archiveViewActive) {
+          _syncArchiveStatPills();
+          scheduleVisibleVideoExtraction();
+          if (!archiveAllLoaded) _loadAllArchivePages();
+          return;
+        }
         if (grid && anchorEl && anchorEl.isConnected && !anchorEl.classList.contains('type-hidden')) {
           const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
           if (Math.abs(delta) > 1) {
             grid.scrollTop += delta;
+            lastGalleryScrollTop = grid.scrollTop;
           }
         }
         _syncStatPills();
         scheduleVisibleVideoExtraction();
         _syncGalleryNotices();
-        if (archiveViewActive) {
-          buildArchiveView(currentArchiveItems, activeArchiveDir());
-          if (!archiveAllLoaded) _loadAllArchivePages();
-        }
         return;
       } else {
         isDefaultView = false;
         activeTypes.clear();
+
+        if (archiveViewActive) {
+          _applyTypeFilter();
+          _syncArchiveStatPills();
+          scheduleVisibleVideoExtraction();
+          if (!archiveAllLoaded) _loadAllArchivePages();
+          return;
+        }
+
         _syncStatPills();
 
         if (allMediaStreamLoaded && !streamHasFilteredTail) {
@@ -596,10 +691,6 @@
           _syncMonthHeaders();
           scheduleVisibleVideoExtraction();
           _syncGalleryNotices();
-          if (archiveViewActive) {
-            buildArchiveView(currentArchiveItems, activeArchiveDir());
-            if (!archiveAllLoaded) _loadAllArchivePages();
-          }
           return;
         }
 
@@ -615,21 +706,15 @@
         if (galleryCurrentAbortController) {
           galleryCurrentAbortController.abort();
           galleryCurrentAbortController = null;
-        }
-
-        if (archiveViewActive) {
-          const tree = document.getElementById('media-archive-tree');
-          if (tree && !currentArchiveItems.length) {
-            tree.innerHTML = '<div class="gallery-filter-loading"><span class="gallery-filter-spinner"></span><span>Loading all items…</span></div>';
-          }
+          galleryLoadingMore = false;
         }
 
         if (grid) {
-          grid.scrollTop = 0;
+          resetGalleryScrollState(grid);
           grid.querySelectorAll('.gallery-filter-loading, .gallery-scroll-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
           const loader = document.createElement('div');
           loader.className = 'gallery-filter-loading';
-          loader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading all items…</span>';
+          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_items'))}</span>`;
           grid.innerHTML = '';
           grid.appendChild(loader);
           if (gallerySentinel) {
@@ -701,14 +786,19 @@
     }
     _applyTypeFilter();
     if (isSingleTypeSwitch && grid) {
-      grid.scrollTop = 0;
+      resetGalleryScrollState(grid);
     } else if (grid && anchorEl && anchorEl.isConnected && !anchorEl.classList.contains('type-hidden')) {
       const delta = anchorEl.getBoundingClientRect().top - anchorTopBefore;
       if (Math.abs(delta) > 1) {
         grid.scrollTop += delta;
+        lastGalleryScrollTop = grid.scrollTop;
       }
     }
-    _syncStatPills();
+    if (archiveViewActive) {
+      _syncArchiveStatPills();
+    } else {
+      _syncStatPills();
+    }
     scheduleVisibleVideoExtraction();
 
     if (grid && !archiveViewActive) {
@@ -717,10 +807,10 @@
         const hasMatchingInGrid = Boolean(grid.querySelector(`.gallery-item[data-type="${type}"]:not(.type-hidden), .gallery-link-card[data-type="${type}"]:not(.type-hidden)`));
         const totalExpected = currentGalleryStats?.by_type?.[type]?.count || 0;
         if (!hasMatchingInGrid && totalExpected > 0) {
-          const typeName = MEDIA_TYPE_PLURALS[type] || type + 's';
+          const typeName = _galleryTypePlural(type);
           const loader = document.createElement('div');
           loader.className = 'gallery-filter-loading';
-          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>Loading ${typeName}…</span>`;
+          loader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_type', { type: typeName }))}</span>`;
           const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
           grid.insertBefore(loader, sentinel);
           _setStatPillsLoading(true);
@@ -730,6 +820,13 @@
       } else {
         _syncGalleryNotices();
       }
+    }
+
+    const typesKey = activeTypes.size > 0 ? [...activeTypes].sort().join(',') : 'all';
+    if (!archiveViewActive && !typesAllLoaded.has(typesKey) && galleryCurrentAbortController) {
+      galleryCurrentAbortController.abort();
+      galleryCurrentAbortController = null;
+      galleryLoadingMore = false;
     }
 
     const gen = ++galleryBackfillGen;
@@ -780,16 +877,16 @@
       }
       hdr.classList.toggle('month-empty', !hasVisible);
     });
-    document.querySelectorAll('.archive-year').forEach(block => {
+    const archiveBlocks = [...document.querySelectorAll('.archive-year')];
+    let firstNonEmptyBlock = null;
+    let hasOpenNonEmpty = false;
+    for (const block of archiveBlocks) {
       let visible = 0;
       if (block._populated) {
         visible = block.querySelectorAll('.gallery-item:not(.type-hidden)').length;
       } else if (block._messages) {
         if (activeTypes.size > 0) {
-          visible = block._messages.filter(m => {
-            const t = (m.media_type === 'audio' && isVoiceNote(m)) ? 'voice' : m.media_type;
-            return activeTypes.has(t);
-          }).length;
+          visible = block._messages.filter(m => activeTypes.has(_archiveItemEffectiveType(m))).length;
         } else {
           visible = block._messages.length;
         }
@@ -798,7 +895,35 @@
       if (countEl) {
         countEl.textContent = visible;
       }
-    });
+      block.classList.toggle('archive-year-empty', visible === 0);
+      if (visible > 0) {
+        if (!firstNonEmptyBlock) firstNonEmptyBlock = block;
+        if (block.classList.contains('open')) hasOpenNonEmpty = true;
+      }
+    }
+    if (archiveViewActive) {
+      const tree = document.getElementById('media-archive-tree');
+      if (tree) {
+        if (firstNonEmptyBlock) {
+          tree.querySelectorAll('.archive-empty-notice').forEach(el => el.remove());
+          if (!hasOpenNonEmpty) {
+            firstNonEmptyBlock.classList.add('open');
+            firstNonEmptyBlock.querySelector('.archive-year-header')?.setAttribute('aria-expanded', 'true');
+            if (!firstNonEmptyBlock._populated) {
+              _populateArchiveYear(firstNonEmptyBlock);
+            }
+          }
+        } else if (archiveBlocks.length > 0 && archiveAllLoaded) {
+          if (!tree.querySelector('.archive-empty-notice')) {
+            const notice = document.createElement('div');
+            notice.className = 'archive-empty-notice';
+            notice.style.cssText = 'color:var(--text-muted);padding:16px';
+            notice.textContent = t('gallery.no_media');
+            tree.appendChild(notice);
+          }
+        }
+      }
+    }
   }
 
   function _syncStatPills() {
@@ -806,19 +931,23 @@
 
     document.querySelectorAll('#media-gallery-stats .gallery-stat').forEach(pill => {
       const t = pill.dataset.type;
-      // secondary types (links, docs, vcard) are never archived — hide their pills in archive view
-      if (archiveViewActive && t !== 'total' && SECONDARY_TYPES.has(t)) {
+      // excluded types (links) are never archived — hide their pills in archive view
+      if (archiveViewActive && t !== 'total' && ARCHIVE_EXCLUDED_TYPES.has(t)) {
+        pill.classList.remove('active', 'dimmed');
         pill.style.display = 'none';
         return;
       }
-      if (currentGalleryStats && t !== 'total') {
+      if (!archiveViewActive && currentGalleryStats && t !== 'total') {
         const count = currentGalleryStats.by_type?.[t]?.count || 0;
         if (count === 0 && !activeTypes.has(t)) {
+          pill.classList.remove('active', 'dimmed');
           pill.style.display = 'none';
           return;
         }
+        pill.style.display = '';
+      } else if (!archiveViewActive) {
+        pill.style.display = '';
       }
-      pill.style.display = '';
       if (t === 'total') {
         pill.classList.toggle('active', isShowAll);
         pill.classList.remove('dimmed');
@@ -830,6 +959,7 @@
         pill.classList.toggle('active', activeTypes.has(t));
         pill.classList.toggle('dimmed', !activeTypes.has(t));
       }
+      pill.setAttribute('aria-pressed', pill.classList.contains('active') ? 'true' : 'false');
     });
   }
 

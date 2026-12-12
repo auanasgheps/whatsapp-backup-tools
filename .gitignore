@@ -1,4 +1,5 @@
 INTERNAL-CHANGELOG.md
+.env
 .test_artifacts/
 dist/
 build/

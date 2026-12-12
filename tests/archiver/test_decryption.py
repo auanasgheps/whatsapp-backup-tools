@@ -220,8 +220,8 @@ class TestExtractEncrypted:
         import unittest.mock as mock
 
         fake_mod = types.ModuleType("iphone_backup_decrypt")
-        fake_mod.EncryptedBackup = mock.MagicMock(return_value=mock_backup)
-        fake_mod.DomainLike = mock.MagicMock()
+        setattr(fake_mod, "EncryptedBackup", mock.MagicMock(return_value=mock_backup))
+        setattr(fake_mod, "DomainLike", mock.MagicMock())
         return mock.patch.dict(sys.modules, {"iphone_backup_decrypt": fake_mod})
 
     def test_returns_resolver_and_msgstore(self, tmp_path, logger):
@@ -276,6 +276,34 @@ class TestExtractEncrypted:
         output_dir = tmp_path / "output"
 
         with self._patch_library(mock_backup):
+            with pytest.raises(SystemExit):
+                br.extract_encrypted(
+                    str(tmp_path / "backup"),
+                    "wrongpw",
+                    str(output_dir),
+                    None,
+                    False,
+                    logger,
+                )
+
+    def test_wrong_password_custom_exception_exits(self, tmp_path, logger):
+        import sys
+        import types
+        import unittest.mock as mock
+
+        class IncorrectPassphraseError(Exception):
+            pass
+
+        mock_backup = mock.MagicMock()
+        mock_backup.test_decryption.side_effect = IncorrectPassphraseError("bad password")
+        output_dir = tmp_path / "output"
+
+        fake_mod = types.ModuleType("iphone_backup_decrypt")
+        setattr(fake_mod, "EncryptedBackup", mock.MagicMock(return_value=mock_backup))
+        setattr(fake_mod, "DomainLike", mock.MagicMock())
+        setattr(fake_mod, "IncorrectPassphraseError", IncorrectPassphraseError)
+
+        with mock.patch.dict(sys.modules, {"iphone_backup_decrypt": fake_mod}):
             with pytest.raises(SystemExit):
                 br.extract_encrypted(
                     str(tmp_path / "backup"),

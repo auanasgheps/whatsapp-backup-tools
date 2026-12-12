@@ -68,8 +68,11 @@ def test_parse_wire_fields():
     fields = increment_merger.parse_wire_fields(data)
     assert fields[1][0] == (0, 42)
     assert fields[2][0] == (2, b"hello")
-    assert struct.unpack("<I", fields[3][0][1])[0] == 12345
-    assert struct.unpack("<Q", fields[4][0][1])[0] == 999999
+    f3 = fields[3][0][1]
+    f4 = fields[4][0][1]
+    assert isinstance(f3, bytes) and isinstance(f4, bytes)
+    assert struct.unpack("<I", f3)[0] == 12345
+    assert struct.unpack("<Q", f4)[0] == 999999
 
 
 def test_decode_wmi_text():
@@ -1222,3 +1225,83 @@ def test_read_delimited_messages_bin_truncated_stream(tmp_path):
     msgs = increment_merger.read_delimited_messages_bin(bin_path)
     assert len(msgs) == 1
     assert msgs[0]["key_id"] == "TRUNC_1"
+
+
+def test_decode_wmi_video_regular_and_view_once():
+    """Verify decode_wmi decodes videoMessage (tag 9) for both regular (type 3) and view-once (type 43)."""
+    vid_payload = (
+        build_field(1, 2, b"https://cdn.example.com/video.mp4")
+        + build_field(2, 2, b"video/mp4")
+        + build_field(3, 2, b"\xab" * 32)
+        + build_field(4, 0, 98765)
+        + build_field(7, 2, b"Clip caption")
+    )
+    key_bytes = (
+        build_field(1, 2, b"15550101@s.whatsapp.net")
+        + build_field(2, 0, 1)
+        + build_field(3, 2, b"VID_KEY_1")
+    )
+    wmi_reg = (
+        build_field(1, 2, key_bytes)
+        + build_field(2, 2, build_field(9, 2, vid_payload))
+        + build_field(3, 0, 1729000800)
+    )
+    decoded_reg = increment_merger.decode_wmi(wmi_reg)
+    assert decoded_reg["message_type"] == 3
+    assert decoded_reg["text_data"] == "Clip caption"
+    assert decoded_reg["media_info"]["mime_type"] == "video/mp4"
+    assert decoded_reg["media_info"]["file_size"] == 98765
+
+    # View-once v2 wrapping videoMessage (tag 9)
+    vo_inner = build_field(9, 2, vid_payload)
+    vo_container = build_field(1, 2, vo_inner)
+    key_vo = (
+        build_field(1, 2, b"15550101@s.whatsapp.net")
+        + build_field(2, 0, 0)
+        + build_field(3, 2, b"VID_VO_1")
+    )
+    wmi_vo = (
+        build_field(1, 2, key_vo)
+        + build_field(2, 2, build_field(59, 2, vo_container))
+        + build_field(3, 0, 1729000801)
+    )
+    decoded_vo = increment_merger.decode_wmi(wmi_vo)
+    assert decoded_vo["message_type"] == 43
+    assert decoded_vo["is_view_once"] == 1
+
+
+def test_parse_wire_fields_fixed64_fixed32_and_truncated():
+    """Verify parse_wire_fields handles 64-bit (wire 1), 32-bit (wire 5), and truncated/unknown wire types."""
+    import struct
+
+    buf = (
+        build_field(1, 1, struct.pack("<Q", 42))
+        + build_field(2, 5, struct.pack("<I", 77))
+        + build_field(3, 2, b"ok")
+    )
+    parsed = increment_merger.parse_wire_fields(buf)
+    assert parsed[1][0] == (1, struct.pack("<Q", 42))
+    assert parsed[2][0] == (5, struct.pack("<I", 77))
+    assert parsed[3][0] == (2, b"ok")
+
+    # Truncated 64-bit field should raise ValueError
+    trunc_64 = encode_varint((1 << 3) | 1) + b"\x01\x02"
+    with pytest.raises(ValueError, match="Truncated 64-bit"):
+        increment_merger.parse_wire_fields(trunc_64)
+
+    # Truncated 32-bit field should raise ValueError
+    trunc_32 = encode_varint((1 << 3) | 5) + b"\x01\x02"
+    with pytest.raises(ValueError, match="Truncated 32-bit"):
+        increment_merger.parse_wire_fields(trunc_32)
+
+    # Unknown wire type (e.g. wire type 6) should raise ValueError
+    unknown_wt = encode_varint((1 << 3) | 6) + b"\x00"
+    with pytest.raises(ValueError, match="Unsupported wire type"):
+        increment_merger.parse_wire_fields(unknown_wt)
+
+
+def test_extract_messages_from_proto_frame_empty_and_non_history():
+    """Verify extract_messages_from_proto_frame returns empty list for empty or non-HistorySync payloads."""
+    assert increment_merger.extract_messages_from_proto_frame(b"") == []
+    # Random non-matching field
+    assert increment_merger.extract_messages_from_proto_frame(build_field(99, 0, 1)) == []

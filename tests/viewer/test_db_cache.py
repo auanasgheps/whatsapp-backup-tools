@@ -247,7 +247,7 @@ class TestDatabaseOptimizationsAndMaintenance:
     def test_cache_db_pragmas_and_covering_index(self, tmp_path):
         conn = viewer_db_cache._open_cache_db(tmp_path)
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert user_version == 1
+        assert user_version == 2
         auto_vacuum = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
         assert auto_vacuum == 2  # INCREMENTAL
         indexes = {
@@ -261,6 +261,8 @@ class TestDatabaseOptimizationsAndMaintenance:
         cache_conn = viewer_db_cache._open_cache_db(tmp_path)
         arc_conn = make_archive_db(tmp_path / ".wa_media_archiver.db")
         viewer_db_cache._run_db_maintenance(cache_conn, arc_conn)
+        assert cache_conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert arc_conn.execute("PRAGMA quick_check").fetchone()[0] == "ok"
         cache_conn.close()
         arc_conn.close()
 
