@@ -604,6 +604,37 @@ class TestBuildArchiveFilenameIndex:
         assert md5 == b"\xaa" * 16
         conn.close()
 
+    def test_verified_index_excludes_orphaned_and_missing_disk_files(self, tmp_path):
+        conn = arc.open_archive_db(str(tmp_path))
+        (tmp_path / "Contacts" / "Alice").mkdir(parents=True)
+        (tmp_path / "Contacts" / "Alice" / "present.jpg").write_bytes(b"ok")
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/present.jpg", b"\x11" * 16, 2),
+        )
+        conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/present.jpg", "Contacts/Alice/present.jpg"),
+        )
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/missing_disk.jpg", b"\x22" * 16, 100),
+        )
+        conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/missing_disk.jpg", "Contacts/Alice/missing_disk.jpg"),
+        )
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/no_copy_row.jpg", b"\x33" * 16, 100),
+        )
+        conn.commit()
+        index = arc.build_verified_archive_filename_index(conn, str(tmp_path))
+        assert "present.jpg" in index
+        assert "missing_disk.jpg" not in index
+        assert "no_copy_row.jpg" not in index
+        conn.close()
+
     def test_migration_adds_size_column_to_existing_db(self, tmp_path):
         # Create a DB without size column, then re-open — migration should add it
         import sqlite3 as _sqlite3
@@ -1976,3 +2007,114 @@ class TestDuplicateAndSkippedBreakdown:
         assert base_stats["skipped_empty_vcard"] == 1
         assert base_stats["skipped_preexisting"] == 1
         assert base_stats["skipped_duplicate"] == 1
+
+    def test_process_rows_skips_already_archived_when_missing_from_staging(self, tmp_path, logger):
+        out = tmp_path / "out"
+        out.mkdir()
+
+        folder = wa.build_contact_folder_name("Alice", "111")
+        ts = 1705276800000
+        year = wa.get_year(ts, None)
+        archived_dir = out / "Contacts" / folder / year / "Received"
+        archived_dir.mkdir(parents=True)
+        archived_file = archived_dir / "IMG-20240115-WA0001.jpg"
+        archived_file.write_bytes(b"archived-bytes")
+
+        file_path = "Media/WhatsApp Images/IMG-20240115-WA0001.jpg"
+        expected_rel = f"Contacts/{folder}/{year}/Received/IMG-20240115-WA0001.jpg"
+        archived_file_set = {(file_path, expected_rel, b"\x11" * 16)}
+
+        rows = [
+            (
+                101,
+                ts,
+                file_path,
+                "image/jpeg",
+                1,
+                None,
+                "111",
+                0,
+                None,
+                None,
+            )
+        ]
+
+        stats, _, _, missing_rows = wa.process_rows(
+            rows,
+            1,
+            {"111": "Alice"},
+            {},
+            {},
+            {},
+            lambda _fp: None,
+            str(out),
+            logger,
+            False,
+            None,
+            None,
+            False,
+            {},
+            archived_file_set=archived_file_set,
+        )
+
+        assert stats["skipped"] == 1
+        assert stats["skipped_preexisting"] == 1
+        assert stats["missing"] == 0
+        assert missing_rows == []
+
+    def test_process_rows_uses_existing_archive_copy_when_missing_from_staging(
+        self, tmp_path, logger
+    ):
+        out = tmp_path / "out"
+        out.mkdir()
+
+        ts = 1705276800000
+        year = wa.get_year(ts, None)
+        old_dir = out / "Contacts" / "Old Name (111)" / year / "Received"
+        old_dir.mkdir(parents=True)
+        old_file = old_dir / "IMG-20240115-WA0002.jpg"
+        old_file.write_bytes(b"archived-bytes")
+
+        file_path = "Media/WhatsApp Images/IMG-20240115-WA0002.jpg"
+        old_rel = f"Contacts/Old Name (111)/{year}/Received/IMG-20240115-WA0002.jpg"
+        archived_file_set = {(file_path, old_rel, b"\x22" * 16)}
+
+        rows = [
+            (
+                102,
+                ts,
+                file_path,
+                "image/jpeg",
+                1,
+                None,
+                "111",
+                0,
+                None,
+                None,
+            )
+        ]
+
+        stats, _, _, missing_rows = wa.process_rows(
+            rows,
+            1,
+            {"111": "Alice"},
+            {},
+            {},
+            {},
+            lambda _fp: None,
+            str(out),
+            logger,
+            False,
+            None,
+            None,
+            False,
+            {},
+            archived_file_set=archived_file_set,
+        )
+
+        new_folder = wa.build_contact_folder_name("Alice", "111")
+        new_file = out / "Contacts" / new_folder / year / "Received" / "IMG-20240115-WA0002.jpg"
+        assert stats["copied"] == 1
+        assert stats["missing"] == 0
+        assert missing_rows == []
+        assert new_file.read_bytes() == b"archived-bytes"

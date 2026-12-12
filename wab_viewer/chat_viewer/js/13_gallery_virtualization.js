@@ -1,15 +1,12 @@
 // ---- media gallery -------------------------------------------------------
 
   const EMPTY_GALLERY_PIX = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
-  const videoThumbCache = new Map();
-  const MAX_CONCURRENT_VIDEO_PROBES = 2;
-  let activeVideoProbes = 0;
-  const videoProbeQueue = [];
   let galleryMediaObserver = null;
   let archiveMediaObserver = null;
   let archiveViewActive = false;
   let currentGalleryItems = [];
   let currentArchiveItems = [];
+  let currentArchiveItemIds = new Set();
   let archiveAllLoaded = false;
   let currentGalleryStats = null;
   const galleryCountsCache = new Map();
@@ -20,7 +17,7 @@
   let allMediaStreamLoaded = false;
   let streamHasFilteredTail = false;
   const PRIMARY_MEDIA_TYPES = new Set(['image', 'video']);
-  const SECONDARY_TYPES = new Set(['link', 'vcard']);  // non-file types, hidden by default in archive view
+  const ARCHIVE_EXCLUDED_TYPES = new Set(['link']);  // links are never archived on disk
   const DEFAULT_DESELECTED_TYPES = new Set(['voice', 'audio', 'gif', 'sticker', 'document', 'vcard', 'link']);  // hidden by default, toggle exclusive
   const MEDIA_TYPE_PLURALS = {
     image: 'images',
@@ -34,6 +31,13 @@
     vcard: 'contacts',
     total: 'media',
   };
+
+  function _galleryTypePlural(type) {
+    const key = `gallery.pills.${type}_other`;
+    const translated = t(key);
+    if (translated !== key) return translated;
+    return MEDIA_TYPE_PLURALS[type] || t('gallery.pills.total_other');
+  }
   let galleryAllLoaded = false;
   let galleryLoadingMore = false;
   let linksAllLoaded = false;
@@ -48,6 +52,15 @@
   let galleryCurrentAbortController = null;
   let galleryPendingScrollCheck = false;
   let galleryLinkObserver = null;
+
+  function resetGalleryScrollState(grid) {
+    if (grid) {
+      grid.scrollTop = 0;
+    }
+    lastGalleryScrollTop = 0;
+    galleryScrollDirection = 'down';
+    galleryPendingScrollCheck = false;
+  }
 
   function teardownMediaObservers() {
     if (galleryMediaObserver) {
@@ -151,13 +164,15 @@
   }
 
   function _hydrateVisibleGalleryItems() {
-    const grid = document.getElementById('media-gallery-grid');
-    if (!grid) return;
-    const gRect = grid.getBoundingClientRect();
-    const cells = grid.querySelectorAll('.gallery-item[data-hydrated="false"]:not(.type-hidden):not([data-type="link"])');
+    const container = archiveViewActive
+      ? document.getElementById('media-archive-tree')
+      : document.getElementById('media-gallery-grid');
+    if (!container) return;
+    const cRect = container.getBoundingClientRect();
+    const cells = container.querySelectorAll('.gallery-item[data-hydrated="false"]:not(.type-hidden):not([data-type="link"])');
     for (const cell of cells) {
       const r = cell.getBoundingClientRect();
-      if (r.bottom >= gRect.top - 200 && r.top <= gRect.bottom + 600) {
+      if (r.bottom >= cRect.top - 200 && r.top <= cRect.bottom + 600) {
         hydrateGalleryItem(cell);
       }
     }
@@ -169,10 +184,15 @@
     if (!grid) return;
     const linkCells = [...grid.querySelectorAll('.gallery-item[data-type="link"]')];
     let oldestTs = Infinity;
+    let oldestId = null;
     if (linkCells.length > 0) {
       for (let i = linkCells.length - 1; i >= 0; i--) {
         const ts = parseInt(linkCells[i].dataset.ts || '0', 10);
-        if (ts > 0 && ts < oldestTs) oldestTs = ts;
+        if (ts > 0 && ts < oldestTs) {
+          oldestTs = ts;
+          const id = parseInt(linkCells[i].dataset.msgId || '', 10);
+          oldestId = !isNaN(id) ? id : null;
+        }
       }
     }
     const gen = galleryOpenGen;
@@ -186,14 +206,16 @@
       if (!scrollLoader) {
         scrollLoader = document.createElement('div');
         scrollLoader.className = 'gallery-scroll-loading';
-        scrollLoader.innerHTML = '<span class="gallery-filter-spinner"></span><span>Loading older links…</span>';
+        scrollLoader.innerHTML = `<span class="gallery-filter-spinner"></span><span>${esc(t('gallery.loading_older_links'))}</span>`;
         const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
         grid.insertBefore(scrollLoader, sentinel);
       }
     }
 
     try {
-      const beforeParam = (oldestTs !== Infinity && oldestTs > 0) ? '&before=' + oldestTs : '';
+      const beforeParam = (oldestTs !== Infinity && oldestTs > 0)
+        ? '&before=' + oldestTs + (oldestId != null ? '&before_id=' + oldestId : '')
+        : '';
       const qs = 'chat_id=' + encodeURIComponent(currentChat.id) +
                  '&chat_type=' + encodeURIComponent(currentChat.type) +
                  '&limit=30' + beforeParam;
@@ -220,7 +242,7 @@
     }
   }
 
-  function _getOldestTimestampForActiveTypes(grid) {
+  function _getOldestCursorForActiveTypes(grid) {
     if (!grid) return null;
     const isDocOrLinkOnly = activeTypes.size === 1 && (activeTypes.has('document') || activeTypes.has('link'));
     let selector = '.gallery-item:not([data-prepopulated="true"])';
@@ -233,7 +255,10 @@
     if (!items.length) return null;
     for (let i = items.length - 1; i >= 0; i--) {
       const ts = parseInt(items[i].dataset.ts || '0', 10);
-      if (ts > 0) return ts;
+      if (ts > 0) {
+        const id = parseInt(items[i].dataset.msgId || '', 10);
+        return { ts, id: !isNaN(id) ? id : null };
+      }
     }
     return null;
   }
@@ -283,8 +308,8 @@
     }
 
     if (visibleCount < expectedCount && !typesAllLoaded.has(typesKey)) {
-      const oldestTs = _getOldestTimestampForActiveTypes(grid);
-      await _loadGalleryPage(oldestTs);
+      const cursor = _getOldestCursorForActiveTypes(grid);
+      await _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
     }
 
     visibleCount = 0;
@@ -298,23 +323,6 @@
     if (visibleCount >= expectedCount && expectedCount > 0) {
       typesAllLoaded.add(typesKey);
       _syncGalleryNotices();
-    }
-  }
-
-  async function _loadGalleryPageForType(type) {
-    const grid = document.getElementById('media-gallery-grid');
-    if (!grid || !currentChat) return;
-    try {
-      const url = API + '/media?chat_id=' + encodeURIComponent(currentChat.id) +
-                  '&chat_type=' + encodeURIComponent(currentChat.type) +
-                  '&types=' + encodeURIComponent(type);
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const items = await res.json();
-      currentGalleryItems.push(...items);
-      _insertGalleryGridBatch(grid, items);
-    } catch (e) {
-      console.warn('Failed to fetch gallery items for type', type, e);
     }
   }
 
@@ -338,15 +346,15 @@
     if (typesAllLoaded.has(typesKey)) return;
     if (activeTypes.size === 0 && galleryAllLoaded) return;
 
-    const oldestTs = _getOldestTimestampForActiveTypes(grid);
-    if (oldestTs == null) {
+    const cursor = _getOldestCursorForActiveTypes(grid);
+    if (cursor == null) {
       _loadGalleryPage(null);
       return;
     }
 
     const distFromBottom = grid.scrollHeight - (grid.scrollTop + grid.clientHeight);
     if (distFromBottom <= 800 || grid.scrollHeight <= grid.clientHeight) {
-      _loadGalleryPage(oldestTs);
+      _loadGalleryPage(cursor.ts, cursor.id);
     }
   }
 
@@ -359,8 +367,8 @@
   function onGalleryScroll() {
     galleryIsScrolling = true;
     clearTimeout(galleryScrollIdleTimer);
-    // Pause queued tasks while user is actively scrolling
-    videoProbeQueue.length = 0;
+    // Pause queued gallery tasks while user is actively scrolling
+    clearVideoProbeQueue();
 
     const grid = document.getElementById('media-gallery-grid');
     if (grid && !archiveViewActive) {
@@ -406,6 +414,7 @@
       )
     ];
     for (const cell of videoCells) {
+      if (cell.dataset.thumbSrc) continue;
       const archivePath = cell.dataset.archivePath;
       if (!archivePath) continue;
       const img = cell.querySelector('.gallery-thumb');

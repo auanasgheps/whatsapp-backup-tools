@@ -1114,3 +1114,177 @@ def test_diff_and_extract_ios_link_preview(tmp_path: Path) -> None:
     assert meta4["link_preview"]["url"] == "https://archive.org"
     assert "thumbnail_b64" in meta4["link_preview"]
     assert base64.b64decode(meta4["link_preview"]["thumbnail_b64"]) == ac_thumb_bytes
+
+
+def test_ios_link_preview_url_fallback_and_meta_merge(tmp_path: Path) -> None:
+    """Verify hydrate_ios_link_previews extracts www. URL from text_body and merges service_metadata."""
+    db_path = tmp_path / "ChatStorage.sqlite"
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ZWAMEDIAITEM (
+                Z_PK INTEGER PRIMARY KEY, ZTITLE TEXT, ZMEDIALOCALPATH TEXT,
+                ZMEDIAURL TEXT, ZXMPPTHUMBPATH TEXT, ZTHUMBNAILLOCALPATH TEXT, ZMETADATA BLOB
+            );
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY, ZMEDIAITEM INTEGER, ZTEXT TEXT
+            );
+            CREATE TABLE ZWAMESSAGEDATAITEM (
+                Z_PK INTEGER PRIMARY KEY, ZMESSAGE INTEGER, ZINDEX INTEGER, ZSUMMARY TEXT, ZTITLE TEXT, ZCONTENT1 TEXT
+            );
+            INSERT INTO ZWAMEDIAITEM VALUES (1, 'Site Title', NULL, NULL, NULL, NULL, NULL);
+            INSERT INTO ZWAMESSAGE VALUES (10, 1, 'Visit www.example.com.');
+            INSERT INTO ZWAMESSAGEDATAITEM VALUES (1, 10, 0, 'Summary', 'Site Title', NULL);
+            """
+        )
+
+    rows = [
+        {
+            "msg_id": 10,
+            "media_type": "link",
+            "text_body": "Visit www.example.com.",
+            "service_metadata": '{"existing_key": 1}',
+        }
+    ]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("ATTACH DATABASE ? AS old_db", (str(db_path),))
+        preservation.hydrate_ios_link_previews(
+            conn,
+            rows,
+            {"ZWAMEDIAITEM", "ZWAMESSAGEDATAITEM"},
+            {
+                "Z_PK",
+                "ZTITLE",
+                "ZMEDIALOCALPATH",
+                "ZMEDIAURL",
+                "ZXMPPTHUMBPATH",
+                "ZTHUMBNAILLOCALPATH",
+                "ZMETADATA",
+            },
+            False,
+            tmp_path,
+            tmp_path,
+        )
+
+    meta = json.loads(rows[0]["service_metadata"])
+    assert meta["existing_key"] == 1
+    assert meta["link_preview"]["url"] == "https://www.example.com"
+
+
+def test_diff_ios_minimal_schema_variants(tmp_path: Path) -> None:
+    """Verify diff_and_extract_ios handles minimal ZWAMEDIAITEM/ZWACHATSESSION/ZWAGROUPINFO columns."""
+    old_db = tmp_path / "old_chat.sqlite"
+    new_db = tmp_path / "new_chat.sqlite"
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    with sqlite3.connect(old_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT
+            );
+            CREATE TABLE ZWAGROUPINFO (
+                Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZCREATIONDATE REAL
+            );
+            CREATE TABLE ZWAMEDIAITEM (
+                Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT, ZLATITUDE REAL,
+                ZLONGITUDE REAL, ZVCARDNAME TEXT
+            );
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZSTANZAID TEXT,
+                ZISFROMME INTEGER, ZFROMJID TEXT, ZMESSAGEDATE REAL, ZMESSAGETYPE INTEGER,
+                ZTEXT TEXT, ZPUSHNAME TEXT, ZMEDIAITEM INTEGER, ZGROUPMEMBER INTEGER
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, '120363000000000001@g.us', 'Group Min');
+            INSERT INTO ZWAGROUPINFO VALUES (1, 1, 700000000.0);
+            INSERT INTO ZWAMEDIAITEM VALUES (1, NULL, 37.77, -122.41, 'Park\n123 Main St');
+            INSERT INTO ZWAMESSAGE VALUES (1, 1, 'IOS_LOC_1', 0, '15550101@s.whatsapp.net', 700000100.0, 5, '', 'Alice', 1, NULL);
+            """
+        )
+    with sqlite3.connect(new_db) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT
+            );
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZSTANZAID TEXT,
+                ZISFROMME INTEGER, ZFROMJID TEXT, ZMESSAGEDATE REAL, ZMESSAGETYPE INTEGER,
+                ZTEXT TEXT, ZPUSHNAME TEXT, ZMEDIAITEM INTEGER, ZGROUPMEMBER INTEGER
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, '120363000000000001@g.us', 'Group Min');
+            """
+        )
+
+    extracted = preservation.diff_and_extract_ios(
+        str(old_db), str(new_db), str(arch_db), _TEST_LOGGER
+    )
+    assert len(extracted) == 1
+    assert extracted[0]["location_name"] == "Park"
+    assert extracted[0]["location_address"] == "123 Main St"
+
+
+def test_diff_ios_calls_edge_cases(tmp_path: Path) -> None:
+    """Verify diff_and_extract_ios_calls handles missing DB, missing table, and no-call_id variants."""
+    old_dir = tmp_path / "old"
+    new_dir = tmp_path / "new"
+    old_dir.mkdir()
+    new_dir.mkdir()
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    old_chat = old_dir / "ChatStorage.sqlite"
+    new_chat = new_dir / "ChatStorage.sqlite"
+    old_chat.touch()
+    new_chat.touch()
+
+    # 1. Missing CallHistory.sqlite -> []
+    assert (
+        preservation.diff_and_extract_ios_calls(
+            str(old_chat), str(new_chat), str(arch_db), _TEST_LOGGER
+        )
+        == []
+    )
+
+    # 2. CallHistory.sqlite without ZWACDCALLEVENT -> []
+    old_call = old_dir / "CallHistory.sqlite"
+    with sqlite3.connect(old_call) as conn:
+        conn.execute("CREATE TABLE dummy (id INTEGER)")
+    assert (
+        preservation.diff_and_extract_ios_calls(
+            str(old_chat), str(new_chat), str(arch_db), _TEST_LOGGER
+        )
+        == []
+    )
+
+    # 3. CallHistory.sqlite without ZCALLIDSTRING / ZBYTESSENT and matching new_call -> []
+    new_call = new_dir / "CallHistory.sqlite"
+    with sqlite3.connect(old_call) as conn:
+        conn.executescript(
+            """
+            DROP TABLE dummy;
+            CREATE TABLE ZWACDCALLEVENT (
+                Z_PK INTEGER PRIMARY KEY, ZDATE REAL, ZDURATION REAL, ZBYTESRECEIVED INTEGER
+            );
+            INSERT INTO ZWACDCALLEVENT VALUES (1, 700000000.0, 12.0, 500);
+            """
+        )
+    with sqlite3.connect(new_call) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ZWACDCALLEVENT (
+                Z_PK INTEGER PRIMARY KEY, ZDATE REAL, ZDURATION REAL, ZBYTESRECEIVED INTEGER
+            );
+            INSERT INTO ZWACDCALLEVENT VALUES (1, 700000000.0, 12.0, 500);
+            """
+        )
+    assert (
+        preservation.diff_and_extract_ios_calls(
+            str(old_chat), str(new_chat), str(arch_db), _TEST_LOGGER
+        )
+        == []
+    )

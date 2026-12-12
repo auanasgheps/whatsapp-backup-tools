@@ -290,7 +290,7 @@ class TestVCardAndContactFormatting:
         # format_phone prepends '00'
         assert db.format_phone("39123456789") == "0039123456789"
         assert db.format_phone("") == ""
-        assert db.format_phone(None) == ""  # type: ignore[arg-type]
+        assert db.format_phone(None) == ""  # ty: ignore[invalid-argument-type]
 
         # build_contact_folder_name
         # 1. Normal display name and number
@@ -388,7 +388,7 @@ class TestProtobufLinkDescriptionAndSQLEscaping:
         # None and non-bytes
         assert db.extract_ios_link_description(None) is None
         assert db.extract_ios_link_description(b"") is None
-        assert db.extract_ios_link_description("not bytes") is None  # type: ignore[arg-type]
+        assert db.extract_ios_link_description("not bytes") is None  # ty: ignore[invalid-argument-type]
 
         # Truncated length-delimited payload for non-target field (field 2, len 16)
         truncated_non_target = b"\x12\x10abc"
@@ -407,4 +407,4 @@ class TestProtobufLinkDescriptionAndSQLEscaping:
             def __getitem__(self, item):
                 raise IndexError("synthetic fault")
 
-        assert db.extract_ios_link_description(FaultyBytes(b"\x08")) is None
+        assert db.extract_ios_link_description(FaultyBytes(b"\x08")) is None  # ty: ignore[invalid-argument-type]

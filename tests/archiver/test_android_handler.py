@@ -266,7 +266,7 @@ class TestLoadAndroidContacts:
         assert result == {}
 
     def test_none_path_returns_empty(self, logger):
-        result = android_handler.load_contacts(None, logger)
+        result = android_handler.load_contacts(None, logger)  # ty: ignore[invalid-argument-type]
         assert result == {}
 
     def test_empty_contacts_emits_warning(self, tmp_path, caplog):
@@ -339,14 +339,14 @@ class TestLoadAndroidContacts:
     def test_non_phone_mimetypes_ignored(self, tmp_path, logger):
         f = tmp_path / "contacts.txt"
         f.write_text(
-            "Row: 0 display_name=Eve, data1=eve@company.com, data4=NULL, "
+            "Row: 0 display_name=Eve, data1=eve@example.com, data4=NULL, "
             "mimetype=vnd.android.cursor.item/email_v2\n"
             "Row: 1 display_name=Frank, data1=+15551112222, data4=NULL, "
             "mimetype=vnd.android.cursor.item/phone_v2\n",
             encoding="utf-8",
         )
         result = android_handler.load_contacts(str(f), logger)
-        assert "eve@company.com" not in result
+        assert "eve@example.com" not in result
         assert "eve" not in result
         assert result.get("15551112222") == "Frank"
 
@@ -368,6 +368,20 @@ class TestLoadAndroidContacts:
             "Loaded 3 phone number(s) across 2 Android contact(s)." in r.message
             for r in caplog.records
         )
+
+    @pytest.mark.parametrize(
+        "encoding",
+        ["utf-16", "utf-16-le", "utf-16-be", "utf-8-sig"],
+    )
+    def test_parses_utf16_and_bom_encodings(self, tmp_path, logger, encoding):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice, data1=+15551234567, data4=+15551234567, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_bytes(text.encode(encoding))
+        result = android_handler.load_contacts(str(f), logger)
+        assert result == {"15551234567": "Alice", "0": "WhatsApp"}
 
 
 class TestValidateWaRoot:

@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.90]
+
+### 📁 WhatsApp Backup Archiver (`wab-archiver`)
+
+- **iOS E2E iCloud Backup Reader & macOS Collection Helper**:
+  - Added `wab_archiver/ios_e2e_reader.py` supporting End-to-End Encrypted iCloud WhatsApp backups (`--wa-root` + `--e2e-key` 64-char hex or key file + optional `--ios-backup`), implementing `wa_hkdf`, `pbze` / `lzfse` decompression, `.enc` HMAC/AES-CBC decryption, `.tar` ustar + header-list trailer HMAC verification, cross-archive link resolution, `collection_inventory.json` & `Backup.plist` validation, same-volume `.e2e_staging_<pid>` with `PRAGMA quick_check`, and atomic database promotion with `.bak` rollback.
+  - Added interactive macOS iCloud collection helper (`wab_archiver/ios_icloud_helper.py`, runnable via `python3 -m wab_archiver.ios_icloud_helper`) to discover, materialize (`brctl download`), verify, and export iOS E2E iCloud backups with `collection_inventory.json` SHA-256 manifests.
+- **iOS System AddressBook & Push Name Separation**:
+  - Added generic `HomeDomain` `AddressBook.sqlitedb` extraction (`backup_reader.extract_address_book`) for plaintext and encrypted iTunes backups, `ABPersonLink.PreferredNamePersonID` support in `ios_handler.load_ios_address_book_contacts`, and `LID.sqlite` (`ZWAZACCOUNT`) mapping (`load_ios_lid_db_map`).
+  - Strictly separated iOS `ZWAPROFILEPUSHNAME` display names from saved `contacts` in `.wa_media_archiver.db`, keeping 1:1 folders and saved contacts clean while retaining friendly sender names in group media filenames.
+- **Backup Monitoring Notifications (`--ping-url` & `--ping-format`)**: Added `wab_archiver/ping.py` with upfront URL validation and push notification support for Uptime Kuma (`uptime-kuma` default) and Healthchecks.io (`healthchecks`, reporting exit codes).
+- **Contact Lock Persistence**: Migrated `.wa_media_archiver.db` `contacts` table (`PRAGMA user_version = 4`) with `is_user_locked` and `updated_at` so contact names and folder mappings edited or imported in the Viewer are preserved across subsequent archiver runs until explicitly unlocked.
+- **Preservation Engine Schema v4**: Bumped `preserved_messages.db` to `PRAGMA user_version = 4`, preserving `is_forwarded`, `is_frequently_forwarded`, `is_broadcast`, `album_id`, `quoted_thumbnail` (`BLOB`), `view_once_state`, `ephemeral_duration`, and `is_archived` across Android (including incremental deletions and pin hydration) and iOS (with `ExtChatDatabase.sqlite` album grouping and `ZMETADATA` Tag 19 quoted thumbnails).
+- **Android Chat Settings Sync (`chatsettingsbackup.db`)**: Added `pull_chat_settings` and `_sync_chat_settings_db` to pull and decrypt `chatsettingsbackup.db(.crypt15/.crypt14)` alongside `msgstore.db` for pinned chat metadata.
+- **Automatic `--msgstore` Discovery & Folder Input**: Updated `--msgstore` to accept a folder path and auto-detect `msgstore.db(.crypt14/15)` or `ChatStorage.sqlite` inside `--wa-root` (`<root>/Databases/` then `<root>/`) when omitted.
+- **Configuration Template Generation (`config generate`)**: Updated `wab-archiver config generate` to write `example-config.toml` to the current working directory (`_cwd`) instead of the package directory.
+- **UTF-16 Contacts & Folder Sync Reconciliation**: Added `_read_text_auto_encoding()` in `android_handler.py` for UTF-16 LE/BE and BOM contacts files, plus `archive_copies` collision deduplication (`_rename_archive_copy_prefix`) and stale prefix reconciliation (`_reconcile_stale_contact_archive_copies`) during contact and group folder renames.
+- **ADB Staging & Incremental/Preservation Hardening**: Added `build_verified_archive_filename_index()`, `_is_done_path_valid()`, and on-disk `archive_copies` checks in `process_rows()` so ADB pulls and staging-absent runs verify archived files on disk; hardened `increment_merger.py` (`_upsert_user_receipts`, `_upsert_message_media`, and `active_inc_keys` protection in `apply_message_deletions()` for `link_preview_info` and `embedded_reactions` updates), iOS `AddressBook.sqlitedb` fallback when `ContactsV2.sqlite` is empty, `--dry-run --preserve-deleted` isolation, and WAL-safe `backup_sqlite_db()`.
+- **iOS Encrypted Backup & CLI Hardening**: Added compatibility for `iphone-backup-decrypt` v0.11+ `IncorrectPassphraseError` and `BackupNotEncryptedError` exceptions, hardened ADB quoting, and clarified `wab-archiver restore` vs. `wab-sweeper restore` CLI help and documentation.
+
+### 🧹 WhatsApp Backup Sweeper (`wab-sweeper`) - *New Tool*
+
+- **Android Media Management & Precision Restitution CLI (`wab-sweeper`)**:
+  - Added `wab_sweeper` (`list-chats`, `config generate`, `sweep`, `restore`, `undo`) and shared ADB transport (`shared/adb.py`) and shared TOML Windows-path normalization (`shared/toml_config.py`) to safely reclaim storage on Android devices by removing media files verified in the archive and restoring them on demand.
+  - Enforces a 4-gate verification pipeline (archive DB presence, non-zero local file, remote presence, and MD5 checksum with `exif_stamped` size-bypass awareness) while opening archive databases strictly read-only (`?mode=ro`).
+  - Supports dry-run mode by default, interactive `CONFIRM` / `CONFIRM-SHARED` safety handshakes, cross-chat forwarding protection (`sweep_shared`), starred and preserved message protection, filters (`--chat`, age, size, media type, `keep_last`, `target_free` quota), active WhatsApp backup guards, resumable `.wab-sweeper.db` state (`PRAGMA user_version = 2` with `config_hash` batch isolation) and SQLite tuning PRAGMAs/finalization maintenance, `Whatsapp Databases/` DB path resolution, EXIF-stamped MD5 verification on `restore`/`undo`, `--execute` CLI enforcement, precision `restore` back to the device, `--version`, and idempotent `undo --last` (with confirmation and support for contacts renamed in the Viewer).
+
+### 🌐 WhatsApp Backup Viewer (`wab-viewer`)
+
+- **Global & Per-Chat Statistics Dashboards**:
+  - Added `stats_bp` (`/api/global-stats/{overview,activity,users,storage,preserved}` and `/api/chat-stats/<chat_id>/{overview,timeline,storage}`) with `stats_cache` in `.wa_viewer.db` (`PRAGMA user_version = 2`), progressive skeleton hydration, and click-through navigation.
+  - Features message/media/call totals, archived vs. expected media space, hardlink deduplication savings, preserved chats breakdown (`#gs-preserved-chats`), 7×24 activity heatmaps, interactive stock-style time-series charts (`6M`, `1Y`, `2Y`, `5Y`, `All`, `Auto`/`Months`/`Quarters`/`Years`), instant hover/focus chart tooltips, **Media Share by Conversation** SVG donut chart (`By Size` / `By Count`), conversation streaks and starters, voice note & call duration averages/medians, group active member time-window filters (`All`, `12M`, `3M`, `1M`), largest groups with Communities toggle, info tooltips, iOS call/community/storage alignment, and accessible color palette selection in Settings.
+- **Contact Management & vCard/CSV Import**:
+  - Added Contacts pane (`#pane-contacts`), `/api/contacts/*` endpoints, and `wab_viewer/contacts_io.py` supporting `.vcf` (vCard 2.1/3.0/4.0) and Google/Microsoft `.csv` address book imports with conflict preview.
+  - Supports renaming contacts, grouping multiple numbers with atomic media folder renaming and cross-DB path alignment (`.wa_media_archiver.db`, `preserved_messages.db`, `.wab-sweeper.db`), user-lock persistence, E.164 vs. local phone formatting, iOS `AddressBook.sqlitedb` fallback and italic `~PushName` hints for unsaved contacts, and click-to-open 1:1 chats.
+- **Multi-Language Support (`en`, `de`, `fr`, `it`, `es`)**:
+  - Added full viewer localization across English, German, French, Italian, and Spanish with automatic browser language detection, manual Settings selector, localized call events, chat info labels, statistics, and localized `@all` group mention highlighting and FTS5 search (`@all`, `@alle`, `@tous`, `@tutti`, `@todos`).
+- **Communities & Group Hierarchies**:
+  - Added **Communities** filter tab and expandable accordion tree nesting Announcement groups, joined sub-groups, and named unjoined sub-groups across Android and iOS (`ZSESSIONTYPE = 4` + protobuf Tag 10/131), plus Parent Community & Sibling Groups navigation in Chat Info.
+- **Offline Chat Parity & Context Inspection**:
+  - Added pinned chat indicators, **Unread** filter pill and unread count badges, disappearing message clock badges, **Business** header/info badges, forwarded & frequently forwarded bubble tags (`↪` / `↪↪`), preserved broadcast & view-once status badges, preserved quoted thumbnails, and album grouping.
+  - Expanded Chat Info with group role pills (`Creator & Admin`, `Creator`, `Group Admin`), inline participant search, iOS Contact "About" bio & business details, **Groups in Common**, and one-click phone/message copy actions.
+- **Customizable Chat Backgrounds & UI Polish**:
+  - Added 5 dual-theme WhatsApp-style chat background presets (`tinted`, `doodles`, `geometric`, `botanical`, `solid`) and reorganized Settings into a 2-column layout with dropdown statistics palette preview.
+  - Fixed first-frame video and circular video note poster previews in chat view, stripped decorative punctuation from avatar initials, aligned Contact Info rows, resolved `@mention`/`@lid` tokens in `/api/chats` sidebar previews, ignored `privacy_message_type = 1` in Android business detection, and fixed quoted thumbnail 404 retry loops.
+  - Remediated Media Gallery & Archive View: eliminated `archive_copies` count fan-out, added `before_id` cursor tie-breaking, synchronized per-tab Archive stat pills, prevented `/api/media/count` races in Archive View, fixed light-theme `.archive-year-header` Pico contrast, enabled collapsed-year lightbox traversal, and localized gallery notices/loading indicators.
+- **Performance, Concurrency & Modularization**:
+  - Implemented incremental DOM reconciliation in `renderWindow()`, `rAF`-gated scroll handling, and serialized LIFO background FTS indexing.
+  - Added thread-local `cache_conn` / `archive_conn` (`ViewerContext.get_cache()`, `get_archive()`), `recent_messages` v9 (`is_forwarded`/`is_frequently_forwarded`), WAL-aware stats cache fingerprinting, `_sanitize_fts_query`, and HTTP `Range` / thumbnail path containment hardening.
+  - Eliminated automatic `/api/chat-info` fetches on 1:1 chat open, deduplicated group read receipts across Android and iOS, fixed iOS pinned chat detection via `ZLASTMESSAGEDATE` sentinel, and optimized global statistics queries to eliminate $O(M \times P)$ correlated subqueries.
+  - Modularized `wab_viewer/queries/stats/` and `wab_viewer/queries/chats/` into cohesive subpackages.
+
+### 🐳 Docker & Packaging
+
+- **Official Docker Image & Compose Setup**: Added `Dockerfile`, `docker-entrypoint.sh` (with `PUID`/`PGID` privilege dropping via `setpriv`), `docker/docker-compose.yml` (with `wab-viewer` and idle `init: true` `wab-archiver` services), `docker/env.example`, and GHCR release publishing, supporting `WAB_MODE` (`viewer` / `archiver`), `WAB_CONFIG`, `WAB_PORT`, and `WAB_ARCHIVE_DIR`, plus Ofelia `job-exec` sidecar scheduling documentation.
+- **Packaging & CI**: Bumped version to `0.90`, added `lzfse` dependency, adopted `ty` static type checking across production packages and `tests/`, and updated GitHub Actions CI to install `.[test,lint]`.
+
+### 🧪 Test Suite & Architecture
+
+- Added comprehensive unit, integration, and headless browser UI test coverage across `wab-sweeper` (97% coverage), `preservation` (94% coverage), `increment_merger`, `ios_e2e_reader`, `ios_icloud_helper`, `ios_address_book`, `contacts_management`, `stats`, `communities`, `forwarded_tags`, `chat_list_parity`, and `tests/ui/test_viewer_ui.py`.
+
+---
+
 ## [0.80]
 
 ### 📁 WhatsApp Backup Archiver (`wab-archiver`)

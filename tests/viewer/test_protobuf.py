@@ -74,7 +74,7 @@ class TestGroupDescriptionExtraction:
 
     def test_none_or_empty_input(self) -> None:
         assert _extract_ios_group_description("") is None
-        assert _extract_ios_group_description(None) is None  # type: ignore[arg-type]
+        assert _extract_ios_group_description(None) is None  # ty: ignore[invalid-argument-type]
 
     def test_invalid_base64(self) -> None:
         assert _extract_ios_group_description("!!!NotValidBase64!!!") is None
@@ -186,7 +186,7 @@ class TestPollBlobParsing:
 
     def test_none_or_empty_blob(self) -> None:
         assert _parse_ios_poll_blob(b"") is None
-        assert _parse_ios_poll_blob(None) is None  # type: ignore[arg-type]
+        assert _parse_ios_poll_blob(None) is None  # ty: ignore[invalid-argument-type]
 
     def test_blob_without_field_8(self) -> None:
         data = build_field(1, 2, b"other data") + build_field(2, 0, 100)
@@ -506,7 +506,7 @@ class TestQuotedInfoExtraction:
     def test_none_or_empty_metadata(self) -> None:
         assert _extract_ios_quoted_info(None) is None
         assert _extract_ios_quoted_info(b"") is None
-        assert _extract_ios_quoted_info("not bytes") is None  # type: ignore[arg-type]
+        assert _extract_ios_quoted_info("not bytes") is None  # ty: ignore[invalid-argument-type]
 
     def test_quoted_text_message(self) -> None:
         sub_msg = build_field(1, 2, b"Quoted text content")
@@ -719,7 +719,7 @@ class TestQuotedInfoExtraction:
             def __len__(self) -> int:
                 return 10
 
-            def __getitem__(self, item: object) -> object:
+            def __getitem__(self, item: object) -> object:  # ty: ignore[incompatible-method-override]
                 raise RuntimeError("Synthetic simulated extraction crash")
 
         assert _extract_ios_quoted_info(FaultyBytes()) is None
@@ -775,7 +775,7 @@ class TestLinkDescriptionAndMentions:
             def __len__(self) -> int:
                 return 10
 
-            def __getitem__(self, item: object) -> object:
+            def __getitem__(self, item: object) -> object:  # ty: ignore[incompatible-method-override]
                 raise RuntimeError("Synthetic simulated link crash")
 
         assert _extract_ios_link_description(FaultyLinkBytes()) is None

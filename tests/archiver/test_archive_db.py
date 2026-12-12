@@ -75,7 +75,7 @@ class TestCheckDbHealth:
     def test_archive_db_user_version_and_reactions_cache(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert user_version == 3
+        assert user_version == 4
         auto_vacuum = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
         assert auto_vacuum == 2  # INCREMENTAL
         tables = {
@@ -141,7 +141,7 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated_conn = arc.open_archive_db(str(tmp_path))
-        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in migrated_conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {
@@ -157,7 +157,7 @@ class TestArchiveDbMigrationV2:
 
     def test_fresh_db_is_v3_with_is_hardlink_and_view_once(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
@@ -208,7 +208,7 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated = arc.open_archive_db(str(tmp_path))
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert "is_view_once" in cols
         row = migrated.execute(
@@ -293,6 +293,145 @@ class TestSyncFolderNames:
         assert "222" in result
         assert result["222"][0] == "Alice (00222)"
 
+    def test_rename_deduplicates_colliding_archive_copies(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Pap├á (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_dup.jpg",
+            b"m1",
+            "Contacts/Pap├á (00111)/2024/Received/dup.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        arc.record_file_archived(
+            cur,
+            "orig_dup.jpg",
+            b"m1",
+            "Contacts/Papà (00111)/2024/Received/dup.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        arc.record_file_archived(
+            cur,
+            "orig_only_old.jpg",
+            b"m2",
+            "Contacts/Pap├á (00111)/2024/Received/only_old.jpg",
+            200,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("Pap├á (00111)", "Pap├á")}
+        result = arc.sync_folder_names(
+            {"111": "Papà"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["111"] == ("Papà (00111)", "Papà")
+        assert (contacts_root / "Papà (00111)").exists()
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {
+            "Contacts/Papà (00111)/2024/Received/dup.jpg",
+            "Contacts/Papà (00111)/2024/Received/only_old.jpg",
+        }
+        conn.close()
+
+    def test_reconciles_archive_copies_when_folder_already_renamed_on_disk(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Papà (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_photo.jpg",
+            b"m1",
+            "Contacts/Pap├á (00111)/2024/Received/photo.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("Pap├á (00111)", "Pap├á")}
+        result = arc.sync_folder_names(
+            {"111": "Papà"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["111"] == ("Papà (00111)", "Papà")
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/Papà (00111)/2024/Received/photo.jpg"}
+        conn.close()
+
+    def test_reconciles_stale_archive_copies_when_index_already_updated(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "Agata ♥️ (00393454408875)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_ptt.opus",
+            b"m1",
+            "Contacts/Agata ÔÖÑ´©Å (00393454408875)/2026/Received/PTT-20260331-WA0010.opus",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        # Index already holds the clean folder name, so old_folder == new_folder
+        folder_index = {"393454408875": ("Agata ♥️ (00393454408875)", "Agata ♥️")}
+        result = arc.sync_folder_names(
+            {"393454408875": "Agata ♥️"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["393454408875"] == ("Agata ♥️ (00393454408875)", "Agata ♥️")
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/Agata ♥️ (00393454408875)/2026/Received/PTT-20260331-WA0010.opus"}
+        conn.close()
+
+    def test_does_not_rewrite_archive_copies_if_old_folder_still_exists(self, tmp_path, logger):
+        contacts_root = tmp_path / "Contacts"
+        contacts_root.mkdir()
+        (contacts_root / "OldName (00111)").mkdir()
+        (contacts_root / "NewName (00111)").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig.jpg",
+            b"m1",
+            "Contacts/OldName (00111)/2024/Received/orig.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        folder_index = {"111": ("NewName (00111)", "NewName")}
+        arc.sync_folder_names(
+            {"111": "NewName"}, {}, str(tmp_path), folder_index, logger, conn=conn
+        )
+        conn.commit()
+
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Contacts/OldName (00111)/2024/Received/orig.jpg"}
+        conn.close()
+
 
 class TestSyncGroupNames:
     def test_unchanged_subject_leaves_folder_intact(self, tmp_path, logger):
@@ -330,33 +469,94 @@ class TestSyncGroupNames:
         result = arc.sync_group_names({"99": "Brand New Group"}, str(tmp_path), {}, logger)
         assert "99" not in result
 
+    def test_reconciles_archive_copies_when_group_already_renamed_on_disk(self, tmp_path, logger):
+        groups_root = tmp_path / "Groups"
+        groups_root.mkdir()
+        (groups_root / "NewGroup").mkdir()
+
+        conn = arc.open_archive_db(str(tmp_path))
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "orig_grp.jpg",
+            b"m1",
+            "Groups/OldGroup/2024/Received/orig_grp.jpg",
+            100,
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        group_index = {"42": {"folder": "OldGroup", "subject": "OldGroup"}}
+        result = arc.sync_group_names(
+            {"42": "NewGroup"}, str(tmp_path), group_index, logger, conn=conn
+        )
+        conn.commit()
+
+        assert result["42"]["folder"] == "NewGroup"
+        paths = {r[0] for r in conn.execute("SELECT archive_path FROM archive_copies").fetchall()}
+        assert paths == {"Groups/NewGroup/2024/Received/orig_grp.jpg"}
+        conn.close()
+
 
 class TestResolveGroupFolder:
     def test_new_group_assigned_sanitized_name(self):
         index = {}
-        folder = arc.resolve_group_folder("42", "Family Chat", index)
+        folder = arc.resolve_group_folder("42", "Family Chat", index)  # ty: ignore[invalid-argument-type]
         assert folder == "Family Chat"
         assert index["42"]["folder"] == "Family Chat"
 
     def test_existing_group_returns_stable_name(self):
         # Even if subject has changed, the stable folder from the index is returned.
         index = {"42": {"folder": "OldName", "subject": "OldName"}}
-        folder = arc.resolve_group_folder("42", "NewName", index)
+        folder = arc.resolve_group_folder("42", "NewName", index)  # ty: ignore[invalid-argument-type]
         assert folder == "OldName"
 
     def test_none_subject_gets_unknown_fallback(self):
         index = {}
-        folder = arc.resolve_group_folder("99", None, index)
+        folder = arc.resolve_group_folder("99", None, index)  # ty: ignore[invalid-argument-type]
         assert "Unknown Group" in folder
         assert "99" in folder
 
     def test_name_collision_with_existing_group_disambiguated(self):
         index = {"10": {"folder": "Friends", "subject": "Friends"}}
-        folder = arc.resolve_group_folder("20", "Friends", index)
+        folder = arc.resolve_group_folder("20", "Friends", index)  # ty: ignore[invalid-argument-type]
         assert folder == "Friends (2)"
 
     def test_special_chars_in_subject_sanitized(self):
         index = {}
-        folder = arc.resolve_group_folder("1", "Chat: Family/Work", index)
+        folder = arc.resolve_group_folder("1", "Chat: Family/Work", index)  # ty: ignore[invalid-argument-type]
         assert "/" not in folder
         assert ":" not in folder
+
+
+class TestUserLockedContacts:
+    def test_save_contacts_to_db_respects_is_user_locked(self, tmp_path):
+        conn = arc.open_archive_db(str(tmp_path))
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES ('15550101', 'Custom Alice (0015550101)', 'Custom Alice', 1)"
+        )
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES ('15550102', 'Old Bob (0015550102)', 'Old Bob', 0)"
+        )
+        conn.commit()
+
+        assert arc.load_locked_contacts(conn) == {"15550101"}
+
+        arc.save_contacts_to_db(
+            conn,
+            {
+                "15550101": ("Overwritten (0015550101)", "Overwritten"),
+                "15550102": ("New Bob (0015550102)", "New Bob"),
+                "15550103": ("Carol (0015550103)", "Carol"),
+            },
+        )
+        conn.commit()
+
+        loaded = arc.load_contacts_from_db(conn)
+        assert loaded["15550101"] == ("Custom Alice (0015550101)", "Custom Alice")
+        assert loaded["15550102"] == ("New Bob (0015550102)", "New Bob")
+        assert loaded["15550103"] == ("Carol (0015550103)", "Carol")
+        conn.close()

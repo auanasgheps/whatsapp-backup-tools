@@ -5,6 +5,7 @@ on:
     paths:
       - '**.py'
       - 'wab_viewer/chat_viewer/**'
+      - 'wab_viewer/locales/**'
       - 'pyproject.toml'
       - '.github/workflows/tests.yml'
       - '!**.png'
@@ -18,6 +19,7 @@ on:
     paths:
       - '**.py'
       - 'wab_viewer/chat_viewer/**'
+      - 'wab_viewer/locales/**'
       - 'pyproject.toml'
       - '.github/workflows/tests.yml'
       - '!**.png'
@@ -48,6 +50,22 @@ jobs:
       - name: Check lint
         run: ruff check .
 
+  typecheck:
+    name: Type Check (ty)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -e ".[test,lint]"
+
+      - name: Run ty
+        run: ty check --output-format github
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -64,7 +82,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install pytest pytest-cov flask wa-crypt-tools iphone-backup-decrypt tzdata cryptography
+        run: pip install -e ".[test]"
 
       - name: Run tests
         shell: bash
@@ -72,7 +90,7 @@ jobs:
           if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
             echo "### Test Coverage Summary" >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
-            pytest tests/ -v --cov=wab_archiver --cov=wab_viewer --cov=shared --cov-report=term-missing --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
+            pytest tests/ -v --cov=wab_archiver --cov=wab_viewer --cov=wab_sweeper --cov=shared --cov-report=term-missing --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
           else
             pytest tests/ -v
           fi

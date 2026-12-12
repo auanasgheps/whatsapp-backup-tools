@@ -190,17 +190,28 @@ wadecrypt your_key msgstore.db.crypt15 msgstore.db
 
 > ⚠️ Repeat these two steps every time you want to update your archive with new media.
 
-Alternatively, skip the manual decrypt and let the archiver handle it by passing the `.crypt15` file directly:
+Alternatively, skip the manual decrypt and let the archiver handle it.
+
+- **If `Databases/` is inside your `--wa-root` folder**, you can omit `--msgstore`—the archiver automatically detects `msgstore.db.crypt15`, `msgstore.db.crypt14`, `msgstore.db`, or the latest rotated backup inside `<wa_root>/Databases/` (or `<wa_root>/`), along with any co-located `msgstore-increment-*` files (falling back to `./msgstore.db` in the current directory if none is found in `--wa-root`):
 
 ```bash
 wab-archiver archive \
-  --msgstore /path/to/msgstore.db.crypt15 \
+  --wa-root /path/to/WhatsApp \
+  --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+  --output /path/to/output
+```
+
+- **If your database is stored in a different location**, pass `--msgstore` pointing to either the database file **or** the folder containing it (`--msgstore` always takes precedence over `--wa-root` auto-detection):
+
+```bash
+wab-archiver archive \
+  --msgstore /path/to/Databases \
   --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
   --wa-root /path/to/WhatsApp/storage \
   --output /path/to/output
 ```
 
-> ⚠️ If `--msgstore` points to a `.crypt15` file and `--e2e-key` is not provided, the archiver will exit with an error.
+> ⚠️ If the resolved database is `.crypt15`/`.crypt14` and `--e2e-key` is not provided, the archiver will exit with an error.
 
 ---
 
@@ -221,7 +232,9 @@ adb shell content query \
 
 Pass the file to the archiver with `--contacts`.
 
-> 💡 This command runs directly across Linux, macOS, and Windows (PowerShell or cmd.exe) without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
+> 💡 This command runs directly on Linux, macOS, and Windows **Command Prompt (`cmd.exe`)** without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
+>
+> ⚠️ **Windows users:** Use **Command Prompt (`cmd.exe`)** rather than **Windows PowerShell**. Windows PowerShell 5.1 intercepts `adb` output using the legacy console codepage and writes the redirected file as UTF-16 LE, which corrupts emojis and non-ASCII contact names. (If you must use PowerShell, run `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` first, or use `cmd /c "adb shell content query ... > wa_contacts"`.)
 >
 > Alternatively, `--contacts` also accepts a plain text or CSV file with lines formatted as `phone_number,contact_name` (e.g. `+15551234567, Alice` or `15551234567, Alice`).
 

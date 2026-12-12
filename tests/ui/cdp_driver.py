@@ -15,6 +15,7 @@ import subprocess
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 
 class SimpleWS:
@@ -60,24 +61,27 @@ class SimpleWS:
         frame.extend(bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload)))
         self.s.sendall(frame)
 
+    def _recv_exact(self, n: int) -> bytes:
+        buf = bytearray()
+        while len(buf) < n:
+            chunk = self.s.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("WebSocket connection closed unexpectedly")
+            buf.extend(chunk)
+        return bytes(buf)
+
     def recv_json(self, timeout: float) -> dict:
         self.s.settimeout(timeout)
-        b1 = self.s.recv(1)[0]
-        b2 = self.s.recv(1)[0]
+        header = self._recv_exact(2)
+        b2 = header[1]
         masked = bool(b2 & 0x80)
         length = b2 & 0x7F
         if length == 126:
-            length = int.from_bytes(self.s.recv(2), "big")
+            length = int.from_bytes(self._recv_exact(2), "big")
         elif length == 127:
-            length = int.from_bytes(self.s.recv(8), "big")
-        if masked:
-            mask = self.s.recv(4)
-        payload = b""
-        while len(payload) < length:
-            chunk = self.s.recv(min(4096, length - len(payload)))
-            if not chunk:
-                break
-            payload += chunk
+            length = int.from_bytes(self._recv_exact(8), "big")
+        mask = self._recv_exact(4) if masked else b""
+        payload = self._recv_exact(length)
         if masked:
             payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         return json.loads(payload.decode("utf-8", errors="ignore"))
@@ -128,7 +132,7 @@ class CDPSession:
         self.cdp_port = cdp_port
         self._next_id = 100
 
-    def evaluate(self, expr: str, timeout: float) -> dict | list | str | int | float | bool | None:
+    def evaluate(self, expr: str, timeout: float) -> Any:
         """Evaluate an async or sync JavaScript expression and await the result."""
         req_id = self._next_id
         self._next_id += 1
@@ -153,6 +157,8 @@ class CDPSession:
             except TimeoutError:
                 continue
             if msg.get("id") == req_id:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP error: {msg['error']}")
                 res = msg.get("result", {})
                 if "exceptionDetails" in res:
                     raise RuntimeError(f"Browser evaluation error: {res['exceptionDetails']}")
@@ -224,42 +230,62 @@ def launch_browser_session(
         target_url,
     ]
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    tabs = None
-    last_err: Exception | None = None
-    for _ in range(max_connection_retries):
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=2.0) as r:
-                tabs = json.loads(r.read().decode("utf-8"))
-                if tabs:
+    ws: SimpleWS | None = None
+    try:
+        tabs = None
+        last_err: Exception | None = None
+        for _ in range(max_connection_retries):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=2.0) as r:
+                    tabs = json.loads(r.read().decode("utf-8"))
+                    if tabs:
+                        break
+            except Exception as exc:
+                last_err = exc
+                time.sleep(retry_delay_seconds)
+
+        if not tabs:
+            raise RuntimeError(f"Failed to connect to browser CDP JSON endpoint: {last_err}")
+
+        target_tab = tabs[0]
+        for tab in tabs:
+            if target_url in tab.get("url", ""):
+                target_tab = tab
+                break
+
+        ws_url = target_tab.get("webSocketDebuggerUrl")
+        if not ws_url:
+            raise RuntimeError(f"No webSocketDebuggerUrl found in tab: {target_tab}")
+
+        ws_path = ws_url.split(f"{cdp_port}")[1]
+        time.sleep(0.5)
+
+        ws = SimpleWS("127.0.0.1", cdp_port, ws_path)
+        session = CDPSession(ws, proc, user_data_dir, cdp_port)
+        session.ws.send_json({"id": 1, "method": "Runtime.enable"})
+        session.ws.send_json({"id": 2, "method": "Page.enable"})
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            try:
+                ready = session.evaluate(
+                    "document.readyState === 'complete' && location.href.startsWith('http')",
+                    2.0,
+                )
+                if ready:
                     break
-        except Exception as exc:
-            last_err = exc
-            time.sleep(retry_delay_seconds)
-
-    if not tabs:
+            except Exception:
+                pass
+            time.sleep(0.1)
+        return session
+    except Exception:
+        if ws is not None:
+            ws.close()
         proc.terminate()
+        try:
+            proc.wait(timeout=3.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
         shutil.rmtree(user_data_dir, ignore_errors=True)
-        raise RuntimeError(f"Failed to connect to browser CDP JSON endpoint: {last_err}")
-
-    target_tab = tabs[0]
-    for tab in tabs:
-        if target_url in tab.get("url", ""):
-            target_tab = tab
-            break
-
-    ws_url = target_tab.get("webSocketDebuggerUrl")
-    if not ws_url:
-        proc.terminate()
-        shutil.rmtree(user_data_dir, ignore_errors=True)
-        raise RuntimeError(f"No webSocketDebuggerUrl found in tab: {target_tab}")
-
-    ws_path = ws_url.split(f"{cdp_port}")[1]
-    time.sleep(0.5)
-
-    ws = SimpleWS("127.0.0.1", cdp_port, ws_path)
-    session = CDPSession(ws, proc, user_data_dir, cdp_port)
-    session.ws.send_json({"id": 1, "method": "Runtime.enable"})
-    session.ws.send_json({"id": 2, "method": "Page.enable"})
-    return session
+        raise

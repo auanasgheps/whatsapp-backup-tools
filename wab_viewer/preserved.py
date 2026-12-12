@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 
 def _detect_preserved_db(output_root: Path) -> Path | None:
@@ -54,6 +55,66 @@ def _query_preserved_messages(
         """
         rows = pres_conn.execute(sql, [chat_id] + type_params + [limit]).fetchall()
 
+    return _hydrate_preserved_rows(rows)
+
+
+def _query_preserved_media(
+    pres_conn: sqlite3.Connection,
+    chat_id: str,
+    chat_type: str | None,
+    media_types: set[str] | None,
+    include_voice: bool,
+    include_audio: bool,
+    archived_only: bool,
+    before_ts: int | None,
+    before_id: int | None,
+    limit: int,
+) -> list[dict]:
+    """Query preserved media/link rows with SQL-level type, archive, and cursor filters."""
+    clauses = ["chat_id = ?"]
+    params: list[Any] = [chat_id]
+    if chat_type:
+        clauses.append("chat_type = ?")
+        params.append(chat_type)
+    if archived_only:
+        clauses.append("archive_path IS NOT NULL AND archive_path != ''")
+    if media_types is not None:
+        if not media_types:
+            return []
+        sorted_types = sorted(media_types)
+        placeholders = ", ".join("?" for _ in sorted_types)
+        clauses.append(f"media_type IN ({placeholders})")
+        params.extend(sorted_types)
+        if "audio" in media_types:
+            vn_expr = (
+                "(LOWER(COALESCE(archive_path, original_path, '')) LIKE '%voice notes%' "
+                "OR LOWER(COALESCE(archive_path, original_path, '')) LIKE '%.opus')"
+            )
+            if include_voice and not include_audio:
+                clauses.append(f"(media_type != 'audio' OR {vn_expr})")
+            elif include_audio and not include_voice:
+                clauses.append(f"(media_type != 'audio' OR NOT {vn_expr})")
+    if before_ts is not None:
+        if before_id is not None:
+            clauses.append("(timestamp_ms < ? OR (timestamp_ms = ? AND -rowid < ?))")
+            params.extend([before_ts, before_ts, before_id])
+        else:
+            clauses.append("timestamp_ms < ?")
+            params.append(before_ts)
+
+    where_sql = " AND ".join(clauses)
+    sql = f"""
+        SELECT rowid, * FROM preserved_messages
+        WHERE {where_sql}
+        ORDER BY timestamp_ms DESC, rowid ASC LIMIT ?
+    """
+    params.append(limit)
+    rows = pres_conn.execute(sql, params).fetchall()
+    return _hydrate_preserved_rows(rows)
+
+
+def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
+    """Hydrate raw preserved_messages SQLite rows into viewer message dicts."""
     result = []
     for r in rows:
         d = dict(r)
@@ -64,6 +125,13 @@ def _query_preserved_messages(
         d["is_edited"] = int(d.get("is_edited") or 0)
         d["is_starred"] = int(d.get("is_starred") or 0)
         d["is_pinned"] = int(d.get("is_pinned") or 0)
+        d["is_forwarded"] = int(d.get("is_forwarded") or 0)
+        d["is_frequently_forwarded"] = int(d.get("is_frequently_forwarded") or 0)
+        d["is_broadcast"] = int(d.get("is_broadcast") or 0)
+        d["view_once_state"] = int(d.get("view_once_state") or 0)
+        q_thumb = d.pop("quoted_thumbnail", None)
+        if q_thumb:
+            d["quoted_has_thumb"] = 1
         d["quoted_msg_id"] = None
         path_check = (d.get("archive_path") or d.get("original_path") or "").lower()
         d["is_voice_note"] = (
@@ -75,7 +143,9 @@ def _query_preserved_messages(
         if d.get("media_type") == "audio":
             if d["is_voice_note"]:
                 d["media_name"] = "Voice message"
-            elif not d.get("media_name") or d.get("media_name").endswith(".opus"):
+            elif not (media_name := d.get("media_name")) or (
+                isinstance(media_name, str) and media_name.endswith(".opus")
+            ):
                 d["media_name"] = "Audio"
         if d.get("live_location_share_duration") and d.get("media_type") == "location":
             d["media_type"] = "live_location"
@@ -258,6 +328,7 @@ def _resolve_quoted_msg_ids(
 
         ph = ",".join("?" * len(still_needed))
         try:
+            live_map: dict[str, Any]
             if source_type == "android":
                 live_matches = wa_conn.execute(
                     f"SELECT key_id AS stanza_id, _id AS live_id, timestamp, message_type FROM message WHERE key_id IN ({ph})",
@@ -465,6 +536,12 @@ def _merge_preserved_chats(
         c.setdefault("is_preserved_only", False)
         c.setdefault("is_archived", 0)
         c.setdefault("description", None)
+        c.setdefault("unread_count", 0)
+        c.setdefault("ephemeral_duration", 0)
+        c.setdefault("is_pinned", False)
+        c.setdefault("pinned_time", 0)
+        c.setdefault("is_business", False)
+        c.setdefault("business_name", None)
 
     try:
         pres_cols = {
@@ -478,6 +555,23 @@ def _merge_preserved_chats(
         select_cols.append("subject")
     if "description" in pres_cols:
         select_cols.append("description")
+    if "ephemeral_duration" in pres_cols:
+        select_cols.append("ephemeral_duration")
+    if "is_archived" in pres_cols:
+        select_cols.append("is_archived")
+
+    try:
+        pm_cols = {
+            c[1] for c in pres_conn.execute("PRAGMA table_info(preserved_messages)").fetchall()
+        }
+    except sqlite3.OperationalError:
+        pm_cols = set()
+    pm_select_cols = ["text_body", "media_type", "from_me", "media_name"]
+    if "is_view_once" in pm_cols:
+        pm_select_cols.append("is_view_once")
+    if "mentions" in pm_cols:
+        pm_select_cols.append("mentions")
+    pm_select_sql = ", ".join(pm_select_cols)
 
     try:
         pres_chats = pres_conn.execute(
@@ -534,37 +628,34 @@ def _merge_preserved_chats(
             else:
                 display_name = f"+{cid}"
 
-        try:
-            last_msg = pres_conn.execute(
-                """
-                SELECT text_body, media_type, from_me, media_name, is_view_once
-                FROM preserved_messages
-                WHERE chat_id = ? AND chat_type = ?
-                ORDER BY timestamp_ms DESC LIMIT 1
-                """,
-                (cid, ctype),
-            ).fetchone()
-        except sqlite3.OperationalError:
-            last_msg = pres_conn.execute(
-                """
-                SELECT text_body, media_type, from_me, media_name
-                FROM preserved_messages
-                WHERE chat_id = ? AND chat_type = ?
-                ORDER BY timestamp_ms DESC LIMIT 1
-                """,
-                (cid, ctype),
-            ).fetchone()
+        last_msg = pres_conn.execute(
+            f"""
+            SELECT {pm_select_sql}
+            FROM preserved_messages
+            WHERE chat_id = ? AND chat_type = ?
+            ORDER BY timestamp_ms DESC LIMIT 1
+            """,
+            (cid, ctype),
+        ).fetchone()
 
         last_preview = ""
         last_type = "text"
         last_from_me = 0
         is_vo = 0
+        last_mentions = None
         if last_msg:
             last_preview = last_msg["text_body"] or last_msg["media_name"] or ""
             last_type = last_msg["media_type"] or "text"
             last_from_me = int(last_msg["from_me"])
             if "is_view_once" in last_msg.keys() and last_msg["is_view_once"]:
                 is_vo = int(last_msg["is_view_once"])
+            if "mentions" in last_msg.keys() and last_msg["mentions"]:
+                try:
+                    parsed_mentions = json.loads(last_msg["mentions"])
+                    if isinstance(parsed_mentions, dict):
+                        last_mentions = parsed_mentions
+                except (TypeError, ValueError):
+                    last_mentions = None
 
         result.append(
             {
@@ -577,12 +668,28 @@ def _merge_preserved_chats(
                 "last_msg_preview": last_preview,
                 "last_msg_type": last_type,
                 "last_msg_from_me": last_from_me,
+                "last_msg_mentions": last_mentions,
                 "is_view_once": is_vo,
                 "is_preserved_only": True,
-                "is_archived": 0,
+                "is_archived": (int(pc["is_archived"] or 0) if "is_archived" in pc.keys() else 0),
+                "unread_count": 0,
+                "ephemeral_duration": (
+                    int(pc["ephemeral_duration"] or 0) if "ephemeral_duration" in pc.keys() else 0
+                ),
+                "is_pinned": False,
+                "pinned_time": 0,
+                "is_business": False,
+                "business_name": None,
             }
         )
         existing_chats.add((cid, ctype))
 
-    result.sort(key=lambda c: c.get("newest_ts") or 0, reverse=True)
+    result.sort(
+        key=lambda c: (
+            bool(c.get("is_pinned")),
+            int(c.get("pinned_time") or 0),
+            int(c.get("newest_ts") or 0),
+        ),
+        reverse=True,
+    )
     return result

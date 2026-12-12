@@ -2,7 +2,7 @@ function renderGif(msg) {
     const wrap = document.createElement('div');
     wrap.className = 'msg-media msg-gif';
     wrap.setAttribute('tabindex', '0');
-    wrap.setAttribute('aria-label', 'Animated GIF: click to play');
+    wrap.setAttribute('aria-label', t('msg.gif_play'));
 
     const ratio = _extractMsgAspectRatio(msg);
     _applyMediaOrientationBox(wrap, ratio);
@@ -85,12 +85,12 @@ function renderGif(msg) {
       if (vid.paused) {
         vid.play().then(() => {
           wrap.classList.add('is-playing');
-          wrap.setAttribute('aria-label', 'Animated GIF: click to pause');
+          wrap.setAttribute('aria-label', t('msg.gif_pause'));
         }).catch(() => {});
       } else {
         vid.pause();
         wrap.classList.remove('is-playing');
-        wrap.setAttribute('aria-label', 'Animated GIF: click to play');
+        wrap.setAttribute('aria-label', t('msg.gif_play'));
       }
     }
 
@@ -117,11 +117,197 @@ function renderGif(msg) {
     if (msg.is_view_once) {
       const voBadge = document.createElement('span');
       voBadge.className = 'msg-view-once-badge';
-      voBadge.innerHTML = '<span class="vo-icon">①</span> View Once';
+      const voSuffix = msg.view_once_state === 2
+        ? ` · ${esc(t('msg.opened'))}`
+        : (msg.view_once_state === 1 ? ` · ${esc(t('msg.unopened'))}` : '');
+      voBadge.innerHTML = `<span class="vo-icon">①</span> ${esc(t('msg.view_once'))}${voSuffix}`;
       wrap.appendChild(voBadge);
     }
 
     return wrap;
+  }
+
+  function enqueueVideoFrameProbe(probeItem) {
+    videoProbeQueue.push(probeItem);
+    drainVideoProbeQueue();
+  }
+
+  function drainVideoProbeQueue() {
+    while (activeVideoProbes < MAX_CONCURRENT_VIDEO_PROBES && videoProbeQueue.length > 0) {
+      const next = videoProbeQueue.shift();
+      if (!next.isAlive()) {
+        continue;
+      }
+      if (videoThumbCache.has(next.archivePath)) {
+        next.onCached(videoThumbCache.get(next.archivePath));
+        continue;
+      }
+      activeVideoProbes++;
+      _runVideoFrameProbe(next);
+    }
+  }
+
+  function _runVideoFrameProbe(task) {
+    const vid = document.createElement('video');
+    vid.src = task.src;
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    let settled = false;
+
+    const safetyTimeout = setTimeout(() => {
+      task.onError();
+      finish();
+    }, 6000);
+
+    function finish() {
+      if (settled) return;
+      settled = true;
+      clearTimeout(safetyTimeout);
+      vid.src = '';
+      activeVideoProbes--;
+      drainVideoProbeQueue();
+    }
+
+    function captureFrame() {
+      try {
+        if (vid.videoWidth <= 0 || vid.videoHeight <= 0) {
+          task.onError();
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = vid.videoWidth;
+        canvas.height = vid.videoHeight;
+        canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        videoThumbCache.set(task.archivePath, dataUrl);
+        task.onFrame(dataUrl);
+      } catch (_e) {
+        task.onError();
+      } finally {
+        finish();
+      }
+    }
+
+    vid.addEventListener('loadeddata', () => {
+      captureFrame();
+    }, { once: true });
+
+    vid.addEventListener('error', () => {
+      try {
+        task.onError();
+      } finally {
+        finish();
+      }
+    }, { once: true });
+  }
+
+  const chatVideoPosterObserver = typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target;
+          chatVideoPosterObserver.unobserve(el);
+          const pending = el._pendingVideoPreview;
+          if (!pending) continue;
+          delete el._pendingVideoPreview;
+          _startVideoPreviewProbe(pending);
+        }
+      }, {
+        root: document.getElementById('message-scroll'),
+        rootMargin: '400px 0px',
+      })
+    : null;
+
+  function _startVideoPreviewProbe(task) {
+    if (!task.isAlive()) return;
+    if (videoThumbCache.has(task.archivePath)) {
+      task.onPreview(videoThumbCache.get(task.archivePath));
+      return;
+    }
+
+    const queueFirstFrameProbe = () => {
+      if (!task.isAlive()) return;
+      if (videoProbeQueue.some(item => item.targetEl === task.targetEl)) return;
+      enqueueVideoFrameProbe({
+        targetEl: task.targetEl,
+        src: task.src,
+        archivePath: task.archivePath,
+        isAlive: task.isAlive,
+        onCached: (dataUrl) => {
+          if (task.isAlive()) task.onPreview(dataUrl);
+        },
+        onFrame: (dataUrl) => {
+          if (task.isAlive()) task.onPreview(dataUrl);
+        },
+        onError: () => {},
+      });
+    };
+
+    if (task.thumbUrl) {
+      const probeImg = new Image();
+      probeImg.onload = () => {
+        if (task.isAlive()) {
+          task.onPreview(task.thumbUrl);
+        }
+      };
+      probeImg.onerror = () => {
+        queueFirstFrameProbe();
+      };
+      probeImg.src = task.thumbUrl;
+      return;
+    }
+
+    queueFirstFrameProbe();
+  }
+
+  function resolveVideoPreview(targetEl, src, archivePath, thumbUrl, isAlive, onPreview) {
+    if (!targetEl || !src || !archivePath) return;
+    if (videoThumbCache.has(archivePath)) {
+      onPreview(videoThumbCache.get(archivePath));
+      return;
+    }
+    const task = { targetEl, src, archivePath, thumbUrl, isAlive, onPreview };
+    if (chatVideoPosterObserver) {
+      targetEl._pendingVideoPreview = task;
+      chatVideoPosterObserver.observe(targetEl);
+    } else {
+      _startVideoPreviewProbe(task);
+    }
+  }
+
+  function attachVideoPoster(vid, src, archivePath, thumbUrl) {
+    if (!vid || !src || !archivePath) return;
+
+    // If the player itself decodes a frame first (e.g., user hits play), capture and cache it.
+    vid.addEventListener('loadeddata', () => {
+      if (!vid.poster && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = vid.videoWidth;
+          canvas.height = vid.videoHeight;
+          canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+          videoThumbCache.set(archivePath, dataUrl);
+          vid.poster = dataUrl;
+        } catch (_e) {
+          // Ignore canvas errors if frame capture fails
+        }
+      }
+    }, { once: true });
+
+    resolveVideoPreview(
+      vid,
+      src,
+      archivePath,
+      thumbUrl,
+      () => vid.isConnected && !vid.poster,
+      (previewUrl) => {
+        if (vid.isConnected && !vid.poster) {
+          vid.poster = previewUrl;
+        }
+      },
+    );
   }
 
   const VIDEO_NOTE_RING_CIRCUMFERENCE = 2 * Math.PI * 48;

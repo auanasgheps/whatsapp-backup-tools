@@ -31,7 +31,7 @@ function isLightboxMedia(m) {
       zoomBadge = document.createElement('div');
       zoomBadge.className = 'lb-zoom-badge';
       zoomBadge.style.display = 'none';
-      zoomBadge.title = 'Click to reset zoom';
+      zoomBadge.title = t('gallery.zoom_reset_title');
       lb.appendChild(zoomBadge);
     }
 
@@ -41,7 +41,7 @@ function isLightboxMedia(m) {
       currentMedia.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
       if (scale > 1) {
         currentMedia.style.cursor = isDragging ? 'grabbing' : 'grab';
-        zoomBadge.textContent = `${Math.round(scale * 100)}% \u00d7 Reset`;
+        zoomBadge.textContent = t('gallery.zoom_reset', { pct: Math.round(scale * 100) });
         zoomBadge.style.display = 'block';
       } else {
         currentMedia.style.cursor = 'zoom-in';
@@ -246,8 +246,8 @@ function isLightboxMedia(m) {
 
     const liveBtn = document.createElement('button');
     liveBtn.className = 'lb-live-btn';
-    liveBtn.innerHTML = '<span class="live-icon">◎</span> LIVE';
-    liveBtn.title = 'Toggle Live Photo playback';
+    liveBtn.innerHTML = `<span class="live-icon">◎</span> ${esc(t('msg.live'))}`;
+    liveBtn.title = t('msg.live_photo_toggle');
     let isPlaying = false;
     let lbVid = null;
     liveBtn.addEventListener('click', e => {
@@ -379,14 +379,14 @@ function isLightboxMedia(m) {
       const closeBtn = document.createElement('button');
       closeBtn.className = 'lb-close';
       closeBtn.innerHTML = '&#10005;';
-      closeBtn.title = 'Close';
+      closeBtn.title = t('common.close');
       closeBtn.addEventListener('click', () => _closeLb());
       lb.appendChild(closeBtn);
 
       const prevBtn = document.createElement('button');
       prevBtn.className = 'lb-arrow prev';
       prevBtn.innerHTML = '&#10094;';
-      prevBtn.title = 'Previous';
+      prevBtn.title = t('common.previous');
       prevBtn.addEventListener('click', e => {
         e.stopPropagation();
         const i = _nextLightboxIndex(lightboxIndex, -1);
@@ -397,17 +397,14 @@ function isLightboxMedia(m) {
       const nextBtn = document.createElement('button');
       nextBtn.className = 'lb-arrow next';
       nextBtn.innerHTML = '&#10095;';
-      nextBtn.title = 'Next';
+      nextBtn.title = t('common.next');
       nextBtn.addEventListener('click', async e => {
         e.stopPropagation();
-        let i = _nextLightboxIndex(lightboxIndex, 1);
+        const i = _nextLightboxIndex(lightboxIndex, 1);
         if (i !== -1) {
           lightboxIndex = i; openLightboxAt(lightboxIndex, 1);
-        } else if (lightboxContext === 'gallery' && !galleryAllLoaded) {
-          const oldest = currentGalleryItems[currentGalleryItems.length - 1]?.timestamp_ms;
-          await _loadGalleryPage(oldest);
-          i = _nextLightboxIndex(lightboxIndex, 1);
-          if (i !== -1) { lightboxIndex = i; openLightboxAt(lightboxIndex, 1); }
+        } else {
+          await _paginateGalleryLightboxAndAdvance();
         }
       });
       lb.appendChild(nextBtn);
@@ -425,17 +422,14 @@ function isLightboxMedia(m) {
       const pathText = document.createElement('span');
       const copyBtn = document.createElement('button');
       copyBtn.className = 'lb-copy-btn';
-      copyBtn.title = 'Copy path';
+      copyBtn.title = t('common.copy_path');
       copyBtn.innerHTML = '&#128203;';
       copyBtn.addEventListener('click', e => {
         e.stopPropagation();
         const curMsg = lightboxItems[lightboxIndex];
         if (!curMsg) return;
         const curFullPath = outputRoot.replace(/[/\\]+$/, '') + sep + curMsg.archive_path.replace(/\//g, sep);
-        navigator.clipboard.writeText(curFullPath).then(() => {
-          copyBtn.classList.add('copied');
-          setTimeout(() => copyBtn.classList.remove('copied'), 1500);
-        });
+        copyToClipboard(curFullPath, copyBtn, null);
       });
       pathRow.appendChild(pathText);
       pathRow.appendChild(copyBtn);
@@ -461,13 +455,49 @@ function isLightboxMedia(m) {
     const nextBtn = lb.querySelector('.lb-arrow.next');
     if (nextBtn) {
       nextBtn.disabled = _nextLightboxIndex(index, 1) === -1 &&
-        (lightboxContext !== 'gallery' || galleryAllLoaded);
+        (lightboxContext !== 'gallery' || _isGalleryLightboxExhausted());
     }
 
     const stage = lb.querySelector('.lb-stage');
     const seq = ++lightboxNavSeq;
     _transitionLightboxMedia(lb, stage, msg, isNewLb ? 0 : dir, seq);
     _preloadAdjacentLightboxMedia(index);
+  }
+
+  function _isGalleryLightboxExhausted() {
+    if (archiveViewActive) return archiveAllLoaded;
+    if (activeTypes.size === 0) return galleryAllLoaded;
+    const typesKey = [...activeTypes].sort().join(',');
+    return typesAllLoaded.has(typesKey);
+  }
+
+  async function _paginateGalleryLightboxAndAdvance() {
+    if (lightboxContext !== 'gallery' || _isGalleryLightboxExhausted()) return;
+    const curMsg = lightboxItems[lightboxIndex];
+    const curId = curMsg ? (curMsg.msg_id ?? curMsg.id) : null;
+    if (archiveViewActive) {
+      await _loadAllArchivePages();
+    } else {
+      const grid = document.getElementById('media-gallery-grid');
+      const cursor = _getOldestCursorForActiveTypes(grid);
+      await _loadGalleryPage(cursor ? cursor.ts : null, cursor ? cursor.id : null);
+    }
+    const items = _getGalleryLightboxItems();
+    if (items.length) {
+      lightboxItems = items;
+      if (curId != null) {
+        const preservedIdx = items.findIndex(m => (m?.msg_id ?? m?.id) === curId);
+        if (preservedIdx !== -1) lightboxIndex = preservedIdx;
+      }
+    }
+    const nextIdx = _nextLightboxIndex(lightboxIndex, 1);
+    if (nextIdx !== -1) {
+      lightboxIndex = nextIdx;
+      openLightboxAt(lightboxIndex, 1);
+    } else {
+      const nextBtn = document.querySelector('#img-lightbox .lb-arrow.next');
+      if (nextBtn) nextBtn.disabled = _isGalleryLightboxExhausted();
+    }
   }
 
   function showLightbox(msg) {

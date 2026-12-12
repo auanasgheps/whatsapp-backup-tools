@@ -9,6 +9,9 @@ from shared.db import (
     escape_like as _escape_like,
 )
 from shared.db import (
+    format_phone as _format_phone,
+)
+from shared.db import (
     sanitize_filename as _sanitize_filename,
 )
 
@@ -25,9 +28,11 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
-            number        TEXT PRIMARY KEY,
-            folder        TEXT NOT NULL,
-            display_name  TEXT NOT NULL DEFAULT ''
+            number          TEXT PRIMARY KEY,
+            folder          TEXT NOT NULL,
+            display_name    TEXT NOT NULL DEFAULT '',
+            is_user_locked  INTEGER NOT NULL DEFAULT 0,
+            updated_at      INTEGER
         );
         CREATE TABLE IF NOT EXISTS groups (
             chat_row_id  TEXT PRIMARY KEY,
@@ -110,8 +115,16 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
         conn.execute(
             "ALTER TABLE recent_messages ADD COLUMN is_view_once INTEGER NOT NULL DEFAULT 0"
         )
-    if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
-        conn.execute("PRAGMA user_version = 3")
+    existing_contacts = {r[1] for r in conn.execute("PRAGMA table_info(contacts)")}
+    if existing_contacts:
+        if "is_user_locked" not in existing_contacts:
+            conn.execute(
+                "ALTER TABLE contacts ADD COLUMN is_user_locked INTEGER NOT NULL DEFAULT 0"
+            )
+        if "updated_at" not in existing_contacts:
+            conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+        conn.execute("PRAGMA user_version = 4")
     conn.commit()
     return conn
 
@@ -147,9 +160,26 @@ def load_contacts_from_db(conn: sqlite3.Connection) -> dict:
     }
 
 
+def load_locked_contacts(conn: sqlite3.Connection) -> set[str]:
+    """Return canonical contact numbers locked by user edits in Contact Management."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(contacts)")}
+    if "is_user_locked" not in cols:
+        return set()
+    return {
+        str(row[0]) for row in conn.execute("SELECT number FROM contacts WHERE is_user_locked = 1")
+    }
+
+
 def save_contacts_to_db(conn: sqlite3.Connection, index: dict):
     conn.executemany(
-        "INSERT OR REPLACE INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        """
+        INSERT INTO contacts (number, folder, display_name)
+        VALUES (?, ?, ?)
+        ON CONFLICT(number) DO UPDATE SET
+            folder = excluded.folder,
+            display_name = excluded.display_name
+        WHERE COALESCE(contacts.is_user_locked, 0) = 0
+        """,
         ((number, folder, display_name) for number, (folder, display_name) in index.items()),
     )
 
@@ -333,18 +363,15 @@ def sync_group_names(
                     os.rename(old_path, new_path)
                     logger.info(f"RENAMED group folder: {old_folder} -> {new_folder}")
                     if conn is not None:
-                        old_prefix = f"Groups/{old_folder}/"
-                        new_prefix = f"Groups/{new_folder}/"
-                        conn.execute(
-                            "UPDATE archive_copies "
-                            "SET archive_path = ? || SUBSTR(archive_path, ?) "
-                            "WHERE archive_path LIKE ? ESCAPE '\\'",
-                            (new_prefix, len(old_prefix) + 1, f"{_escape_like(old_prefix)}%"),
+                        _rename_archive_copy_prefix(
+                            conn, f"Groups/{old_folder}/", f"Groups/{new_folder}/"
                         )
         else:
             logger.debug(
                 f"Group folder name changed but no folder on disk yet: {old_folder} -> {new_folder}"
             )
+            if not dry_run and conn is not None and os.path.exists(new_path):
+                _rename_archive_copy_prefix(conn, f"Groups/{old_folder}/", f"Groups/{new_folder}/")
 
         updated[key] = {"folder": new_folder, "subject": current_subject}
 
@@ -361,6 +388,65 @@ def resolve_group_folder(chat_row_id: int, chat_subject: str | None, group_index
     folder = _unique_group_name(desired, existing)
     group_index[key] = {"folder": folder, "subject": chat_subject or ""}
     return folder
+
+
+def _rename_archive_copy_prefix(conn: sqlite3.Connection, old_prefix: str, new_prefix: str) -> None:
+    """Rewrite archive_path prefix in archive_copies, dropping rows already present at target."""
+    like_pattern = f"{_escape_like(old_prefix)}%"
+    prefix_offset = len(old_prefix) + 1
+    conn.execute(
+        "DELETE FROM archive_copies "
+        "WHERE archive_path LIKE ? ESCAPE '\\' "
+        "AND EXISTS ("
+        "  SELECT 1 FROM archive_copies AS existing "
+        "  WHERE existing.original_path = archive_copies.original_path "
+        "    AND existing.archive_path = ? || SUBSTR(archive_copies.archive_path, ?)"
+        ")",
+        (like_pattern, new_prefix, prefix_offset),
+    )
+    conn.execute(
+        "UPDATE archive_copies "
+        "SET archive_path = ? || SUBSTR(archive_path, ?) "
+        "WHERE archive_path LIKE ? ESCAPE '\\'",
+        (new_prefix, prefix_offset, like_pattern),
+    )
+
+
+def _reconcile_stale_contact_archive_copies(
+    conn: sqlite3.Connection,
+    contacts_root: str,
+    updated_index: dict,
+    logger: logging.Logger,
+) -> None:
+    """Rewrite stale Contacts/<old_folder>/ prefixes in archive_copies when missing on disk."""
+    suffix_to_folder: dict[str, str] = {}
+    for canonical, (folder, _display_name) in updated_index.items():
+        formatted = _format_phone(canonical)
+        if formatted:
+            suffix_to_folder[f" ({formatted})"] = folder
+
+    if not suffix_to_folder:
+        return
+
+    rows = conn.execute(
+        "SELECT DISTINCT SUBSTR(archive_path, 10, INSTR(SUBSTR(archive_path, 10), '/') - 1) "
+        "FROM archive_copies "
+        "WHERE archive_path LIKE 'Contacts/%/%' "
+        "  AND INSTR(SUBSTR(archive_path, 10), '/') > 1"
+    ).fetchall()
+
+    for (ac_folder,) in rows:
+        if not ac_folder or os.path.exists(os.path.join(contacts_root, ac_folder)):
+            continue
+        idx = ac_folder.rfind(" (")
+        if idx == -1:
+            continue
+        new_folder = suffix_to_folder.get(ac_folder[idx:])
+        if not new_folder or new_folder == ac_folder:
+            continue
+        if os.path.isdir(os.path.join(contacts_root, new_folder)):
+            _rename_archive_copy_prefix(conn, f"Contacts/{ac_folder}/", f"Contacts/{new_folder}/")
+            logger.info(f"RECONCILED stale archive_copies prefix: {ac_folder} -> {new_folder}")
 
 
 def sync_folder_names(
@@ -407,20 +493,22 @@ def sync_folder_names(
                     os.rename(old_path, new_path)
                     logger.info(f"RENAMED contact folder: {old_folder} -> {new_folder}")
                     if conn is not None:
-                        old_prefix = f"Contacts/{old_folder}/"
-                        new_prefix = f"Contacts/{new_folder}/"
-                        conn.execute(
-                            "UPDATE archive_copies "
-                            "SET archive_path = ? || SUBSTR(archive_path, ?) "
-                            "WHERE archive_path LIKE ? ESCAPE '\\'",
-                            (new_prefix, len(old_prefix) + 1, f"{_escape_like(old_prefix)}%"),
+                        _rename_archive_copy_prefix(
+                            conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
                         )
         else:
             logger.debug(
                 f"Folder name changed but no folder on disk yet: {old_folder} -> {new_folder}"
             )
+            if not dry_run and conn is not None and os.path.exists(new_path):
+                _rename_archive_copy_prefix(
+                    conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
+                )
 
         updated_index[canonical] = (new_folder, display_name)
+
+    if not dry_run and conn is not None:
+        _reconcile_stale_contact_archive_copies(conn, contacts_root, updated_index, logger)
 
     return updated_index
 
@@ -439,6 +527,22 @@ def build_archive_filename_index(conn: sqlite3.Connection) -> dict:
     """
     index = {}
     for original_path, md5, size in conn.execute("SELECT original_path, md5, size FROM files"):
+        basename = os.path.basename(original_path.replace("\\", "/"))
+        index[basename] = (size, md5)
+    return index
+
+
+def build_verified_archive_filename_index(conn: sqlite3.Connection, output_root: str) -> dict:
+    """Return {basename: (size_or_none, md5)} for files present in archive_copies on disk."""
+    index = {}
+    rows = conn.execute(
+        "SELECT f.original_path, f.md5, f.size, ac.archive_path "
+        "FROM files f "
+        "JOIN archive_copies ac ON ac.original_path = f.original_path"
+    ).fetchall()
+    for original_path, md5, size, archive_path in rows:
+        if output_root and not os.path.isfile(os.path.join(output_root, archive_path)):
+            continue
         basename = os.path.basename(original_path.replace("\\", "/"))
         index[basename] = (size, md5)
     return index

@@ -13,7 +13,7 @@
 
   function fmtReceipt(ts) {
     if (!ts) return '—';
-    return new Date(ts).toLocaleString(undefined, {
+    return new Date(ts).toLocaleString(getActiveLang(), {
       month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     });
   }
@@ -22,36 +22,38 @@
   // longer store the precise read time. Show that state instead of a blank dash.
   function fmtRead(entry) {
     if (entry.read_ts) return fmtReceipt(entry.read_ts);
-    if (entry.read_known) return '<span class="msg-details-na">Read (time not stored)</span>';
+    if (entry.read_known) return `<span class="msg-details-na">${esc(t('details.read_time_not_stored'))}</span>`;
     return '—';
   }
 
   function showCallDetails(msg, anchorEl) {
     const c = msg.call || {};
-    const kind = (c.is_group ? 'Group ' : '') + (c.video ? 'Video call' : 'Voice call');
-    const dir = c.from_me ? 'Outgoing' : 'Incoming';
+    const kind = c.video
+      ? t(c.is_group ? 'calls.group_video_call' : 'calls.video_call')
+      : t(c.is_group ? 'calls.group_voice_call' : 'calls.voice_call');
+    const dir = t(c.from_me ? 'calls.outgoing' : 'calls.incoming');
     const outcomeMap = {
-      answered: 'Answered',
-      missed: 'Missed',
-      declined: 'Declined',
-      canceled: 'Canceled',
-      unanswered: 'No answer'
+      answered: t('calls.answered'),
+      missed: t('calls.missed'),
+      declined: t('calls.declined'),
+      canceled: t('calls.canceled'),
+      unanswered: t('calls.no_answer')
     };
-    const statusLabel = outcomeMap[c.outcome] || 'Recorded';
+    const statusLabel = outcomeMap[c.outcome] || t('calls.no_answer');
     const durText = (c.duration_sec && c.duration_sec > 0) ? fmtDurationLong(c.duration_sec) : '—';
 
     let html =
-      `<div class="msg-details-row"><span class="msg-details-label">Type</span><span class="msg-details-value">${esc(kind)}</span></div>` +
-      `<div class="msg-details-row"><span class="msg-details-label">Direction</span><span class="msg-details-value">${esc(dir)}</span></div>` +
-      `<div class="msg-details-row"><span class="msg-details-label">Outcome</span><span class="msg-details-value">${esc(statusLabel)}</span></div>` +
-      `<div class="msg-details-row"><span class="msg-details-label">Duration</span><span class="msg-details-value">${esc(durText)}</span></div>` +
-      `<div class="msg-details-row"><span class="msg-details-label">Time</span><span class="msg-details-value">${esc(fmtTime(msg.timestamp_ms))}</span></div>`;
+      `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.outcome'))}</span><span class="msg-details-value">${esc(kind)}</span></div>` +
+      `<div class="msg-details-row"><span class="msg-details-label">${esc(t('calls.direction'))}</span><span class="msg-details-value">${esc(dir)}</span></div>` +
+      `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.outcome'))}</span><span class="msg-details-value">${esc(statusLabel)}</span></div>` +
+      `<div class="msg-details-row"><span class="msg-details-label">${esc(t('calls.duration'))}</span><span class="msg-details-value">${esc(durText)}</span></div>` +
+      `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.time'))}</span><span class="msg-details-value">${esc(fmtTime(msg.timestamp_ms))}</span></div>`;
 
     if (c.is_group && c.participants > 1) {
-      html += `<div class="msg-details-row"><span class="msg-details-label">Participants</span><span class="msg-details-value">${esc(String(c.participants))}</span></div>`;
+      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.participants'))}</span><span class="msg-details-value">${esc(String(c.participants))}</span></div>`;
     }
     if (msg.is_preserved) {
-      html += `<div class="msg-details-row"><span class="msg-details-label">Source</span><span class="msg-details-value">Preserved from backup</span></div>`;
+      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.source'))}</span><span class="msg-details-value">${esc(t('details.preserved_from_backup'))}</span></div>`;
     }
 
     msgDetailsPopup.innerHTML = html;
@@ -59,33 +61,35 @@
     msgDetailsPopup.classList.add('visible');
   }
 
-  async function showMsgDetails(msgId, anchorEl, archivePath, presInfo, editInfo) {
+  async function showMsgDetails(msgId, anchorEl, archivePath, presInfo, editInfo, copyInfo) {
     let html = '';
 
     if (presInfo) {
       const reasonText = presInfo.reason === 'revoked_by_sender'
-        ? 'Revoked by sender'
-        : (presInfo.reason === 'chat_deleted' ? 'Chat deleted on device' : 'Deleted on device');
+        ? t('details.reason_msg_deleted')
+        : (presInfo.reason === 'chat_deleted' ? t('details.reason_chat_deleted') : t('details.reason_msg_deleted'));
       const presTs = typeof presInfo.at === 'number' ? presInfo.at * 1000 : Date.parse(presInfo.at);
       const atText = !isNaN(presTs) ? fmtTime(presTs) : (presInfo.at || '');
       const platformText = presInfo.platform ? (' • ' + esc(presInfo.platform)) : '';
-      const backupPrefix = atText ? `Preserved from backup (${atText})` : 'Preserved from backup';
-      html += `<div class="msg-details-row"><span class="msg-details-label">Preserved</span><span class="msg-details-value">${backupPrefix} • ${reasonText}${platformText}</span></div>`;
+      const backupPrefix = atText ? `${t('details.preserved_from_backup')} (${atText})` : t('details.preserved_from_backup');
+      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.preserved_label'))}</span><span class="msg-details-value">${backupPrefix} • ${reasonText}${platformText}</span></div>`;
     }
 
     if (editInfo && (editInfo.original_text || editInfo.edited_ts)) {
       html += '<div class="msg-details-section msg-edit-history">';
       if (editInfo.original_text) {
-        html += `<div class="msg-details-row"><span class="msg-details-label">Original (Pre-edit)</span><span class="msg-details-value msg-pre-edit-text">${esc(resolveMentionsPlainText(editInfo.original_text, editInfo.mentions))}</span></div>`;
+        html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.original_pre_edit'))}</span><span class="msg-details-value msg-pre-edit-text">${esc(resolveMentionsPlainText(editInfo.original_text, editInfo.mentions, Boolean(currentChat && currentChat.type === 'group')))}</span></div>`;
       }
       if (editInfo.edited_ts) {
-        html += `<div class="msg-details-row"><span class="msg-details-label">Edited On</span><span class="msg-details-value">${fmtTime(editInfo.edited_ts)}</span></div>`;
+        html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.edited_on'))}</span><span class="msg-details-value">${fmtTime(editInfo.edited_ts)}</span></div>`;
       }
       html += '</div>';
     }
 
+    const hasCopyText = Boolean(copyInfo && copyInfo.textBody);
+
     if (msgId !== null) {
-      msgDetailsPopup.innerHTML = '<span style="color:var(--text-muted)">Loading…</span>';
+      msgDetailsPopup.innerHTML = `<span style="color:var(--text-muted)">${esc(t('common.loading'))}</span>`;
       positionPopup(anchorEl);
       msgDetailsPopup.classList.add('visible');
 
@@ -97,37 +101,53 @@
         data = { available: false };
       }
 
-      if (!data.available || !(data.members || []).length) {
-        if (!html) {
-          html = '<span class="msg-details-na">No receipt data available.</span>';
+      if (data.available && (data.members || []).length) {
+        if (data.members.length === 1) {
+          html +=
+            `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.delivered'))}</span><span class="msg-details-value">${fmtReceipt(data.delivered_ts)}</span></div>` +
+            `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.read'))}</span><span class="msg-details-value">${fmtRead(data)}</span></div>`;
+        } else {
+          let rows = '';
+          for (const m of data.members) {
+            rows += `<tr><td>${esc(m.name || m.jid || '?')}</td><td>${fmtReceipt(m.delivered_ts)}</td><td>${fmtRead(m)}</td></tr>`;
+          }
+          html += `<table class="msg-details-table"><thead><tr><th>${esc(t('details.participants'))}</th><th>${esc(t('details.delivered'))}</th><th>${esc(t('details.read'))}</th></tr></thead><tbody>${rows}</tbody></table>`;
         }
-      } else if (data.members.length === 1) {
-        html +=
-          `<div class="msg-details-row"><span class="msg-details-label">Delivered</span><span class="msg-details-value">${fmtReceipt(data.delivered_ts)}</span></div>` +
-          `<div class="msg-details-row"><span class="msg-details-label">Read</span><span class="msg-details-value">${fmtRead(data)}</span></div>`;
-      } else {
-        let rows = '';
-        for (const m of data.members) {
-          rows += `<tr><td>${esc(m.name || m.jid || '?')}</td><td>${fmtReceipt(m.delivered_ts)}</td><td>${fmtRead(m)}</td></tr>`;
-        }
-        html += `<table class="msg-details-table"><thead><tr><th>Member</th><th>Delivered</th><th>Read</th></tr></thead><tbody>${rows}</tbody></table>`;
       }
     }
 
-    if (archivePath) {
-      html += `<div class="msg-details-copy-row"><button class="msg-details-copy-btn" data-path="${esc(archivePath)}">Copy path</button></div>`;
+    if (!html && !archivePath && !hasCopyText) {
+      html = `<span class="msg-details-na">${esc(t('details.no_receipt_data'))}</span>`;
+    }
+
+    if (archivePath || hasCopyText) {
+      html += '<div class="msg-details-copy-row">';
+      if (hasCopyText) {
+        html += `<button type="button" class="msg-details-copy-btn" data-copy-action="text">${esc(t('common.copy_text'))}</button>`;
+      }
+      if (archivePath) {
+        html += `<button type="button" class="msg-details-copy-btn" data-copy-action="path" data-path="${esc(archivePath)}">${esc(t('common.copy_path'))}</button>`;
+      }
+      html += '</div>';
     }
 
     msgDetailsPopup.innerHTML = html;
-    msgDetailsPopup.querySelector('.msg-details-copy-btn')?.addEventListener('click', e => {
+    msgDetailsPopup.querySelector('[data-copy-action="text"]')?.addEventListener('click', e => {
+      e.stopPropagation();
+      const btn = e.currentTarget;
+      const resolvedText = resolveMentionsPlainText(
+        copyInfo.textBody,
+        copyInfo.mentions,
+        Boolean(currentChat && currentChat.type === 'group')
+      );
+      copyToClipboard(resolvedText, btn, t('common.copied'));
+    });
+    msgDetailsPopup.querySelector('[data-copy-action="path"]')?.addEventListener('click', e => {
       e.stopPropagation();
       const btn = e.currentTarget;
       const sep = outputRoot.includes('\\') ? '\\' : '/';
       const fullPath = outputRoot.replace(/[/\\]+$/, '') + sep + btn.dataset.path.replace(/\//g, sep);
-      navigator.clipboard.writeText(fullPath).then(() => {
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy path'; }, 1500);
-      });
+      copyToClipboard(fullPath, btn, t('common.copied'));
     });
 
     positionPopup(anchorEl);

@@ -23,11 +23,11 @@ from tests.archiver.conftest import (
 
 class TestCheckAdb:
     def test_found(self, logger):
-        with patch("wab_archiver.adb_extractor.shutil.which", return_value="/usr/bin/adb"):
+        with patch("shared.adb.shutil.which", return_value="/usr/bin/adb"):
             assert adb.check_adb(logger) is True
 
     def test_not_found(self, logger):
-        with patch("wab_archiver.adb_extractor.shutil.which", return_value=None):
+        with patch("shared.adb.shutil.which", return_value=None):
             assert adb.check_adb(logger) is False
 
 
@@ -73,9 +73,7 @@ class TestCheckDeviceConnected:
     def test_device_connected(self, logger):
         output = "List of devices attached\nemulator-5554\tdevice\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "info") as mock_info,
         ):
             assert adb.check_device_connected(logger) is True
@@ -84,9 +82,7 @@ class TestCheckDeviceConnected:
     def test_no_devices(self, logger):
         output = "List of devices attached\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -104,9 +100,7 @@ class TestCheckDeviceConnected:
     def test_unauthorized_device_exit(self, logger, is_tty, user_input):
         output = "List of devices attached\n98abc123\tunauthorized\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch("sys.stdin.isatty", return_value=is_tty),
             patch("builtins.input", return_value=user_input),
             patch.object(logger, "error") as mock_err,
@@ -125,7 +119,7 @@ class TestCheckDeviceConnected:
 
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=[unauth_out, kill_out, unauth_out, auth_out],
             ) as mock_run,
             patch("sys.stdin.isatty", return_value=True),
@@ -146,7 +140,7 @@ class TestCheckDeviceConnected:
 
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=[unauth_out, kill_out, unauth_out, unauth_out],
             ),
             patch("sys.stdin.isatty", return_value=True),
@@ -165,7 +159,7 @@ class TestCheckDeviceConnected:
 
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=[unauth_out, kill_out, unauth_out],
             ),
             patch("sys.stdin.isatty", return_value=True),
@@ -179,9 +173,7 @@ class TestCheckDeviceConnected:
     def test_offline_device(self, logger):
         output = "List of devices attached\n98abc123\toffline\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -190,9 +182,7 @@ class TestCheckDeviceConnected:
     def test_no_permissions_device(self, logger):
         output = "List of devices attached\n98abc123\tno permissions (missing udev rules?)\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -201,9 +191,7 @@ class TestCheckDeviceConnected:
     def test_recovery_device(self, logger):
         output = "List of devices attached\n98abc123\trecovery\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -212,9 +200,7 @@ class TestCheckDeviceConnected:
     def test_multiple_devices(self, logger):
         output = "List of devices attached\ndev1\tdevice\ndev2\tdevice\n"
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", return_value=self._make_result(output)
-            ),
+            patch("shared.adb.subprocess.run", return_value=self._make_result(output)),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -222,7 +208,7 @@ class TestCheckDeviceConnected:
 
     def test_adb_failure(self, logger):
         with patch(
-            "wab_archiver.adb_extractor.subprocess.run",
+            "shared.adb.subprocess.run",
             side_effect=subprocess.CalledProcessError(1, "adb", stderr=b"error"),
         ):
             assert adb.check_device_connected(logger) is False
@@ -331,24 +317,24 @@ class TestPullContacts:
 class TestGetDeviceSerial:
     def test_returns_serial(self, logger):
         mock = MagicMock(returncode=0, stdout=b"emulator-5554\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             assert adb.get_device_serial(logger) == "emulator-5554"
 
     def test_nonzero_returncode_raises(self, logger):
         mock = MagicMock(returncode=1, stdout=b"", stderr=b"no device")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             with pytest.raises(RuntimeError):
                 adb.get_device_serial(logger)
 
     def test_empty_output_raises(self, logger):
         mock = MagicMock(returncode=0, stdout=b"\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             with pytest.raises(RuntimeError):
                 adb.get_device_serial(logger)
 
     def test_unknown_output_raises(self, logger):
         mock = MagicMock(returncode=0, stdout=b"unknown\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             with pytest.raises(RuntimeError):
                 adb.get_device_serial(logger)
 
@@ -356,17 +342,17 @@ class TestGetDeviceSerial:
 class TestProbeMd5Binary:
     def test_md5sum_found(self, logger):
         mock = MagicMock(returncode=0, stdout=b"/usr/bin/md5sum\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             assert adb.probe_md5_binary(logger) == "md5sum"
 
     def test_md5_found(self, logger):
         mock = MagicMock(returncode=0, stdout=b"/usr/bin/md5\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             assert adb.probe_md5_binary(logger) == "md5"
 
     def test_neither_found_raises(self, logger):
         mock = MagicMock(returncode=0, stdout=b"\n", stderr=b"")
-        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock):
+        with patch("shared.adb.subprocess.run", return_value=mock):
             with pytest.raises(RuntimeError):
                 adb.probe_md5_binary(logger)
 
@@ -375,8 +361,8 @@ class TestRunAdb:
     def test_success_returns_result(self, logger):
         mock = MagicMock(returncode=0, stdout=b"", stderr=b"")
         with (
-            patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock),
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.subprocess.run", return_value=mock),
+            patch("shared.adb.time.sleep"),
         ):
             result = adb._run_adb(["adb", "pull", "/remote", "/local"], logger)
         assert result is mock
@@ -385,10 +371,8 @@ class TestRunAdb:
         first = MagicMock(returncode=1, stdout=b"", stderr=b"error: closed")
         second = MagicMock(returncode=0, stdout=b"", stderr=b"")
         with (
-            patch(
-                "wab_archiver.adb_extractor.subprocess.run", side_effect=[first, second]
-            ) as mock_run,
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.subprocess.run", side_effect=[first, second]) as mock_run,
+            patch("shared.adb.time.sleep"),
         ):
             result = adb._run_adb(["adb", "test"], logger)
         assert mock_run.call_count == 2
@@ -397,8 +381,8 @@ class TestRunAdb:
     def test_non_transient_error_raises_immediately(self, logger):
         mock = MagicMock(returncode=1, stdout=b"", stderr=b"fatal: something")
         with (
-            patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock) as mock_run,
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.subprocess.run", return_value=mock) as mock_run,
+            patch("shared.adb.time.sleep"),
         ):
             with pytest.raises(subprocess.CalledProcessError):
                 adb._run_adb(["adb", "test"], logger)
@@ -407,10 +391,10 @@ class TestRunAdb:
     def test_timeout_retries_then_raises(self, logger):
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=subprocess.TimeoutExpired("adb", 120),
             ) as mock_run,
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.time.sleep"),
         ):
             with pytest.raises(RuntimeError):
                 adb._run_adb(["adb", "test"], logger)
@@ -419,15 +403,15 @@ class TestRunAdb:
     def test_transient_exhausted_raises(self, logger):
         mock = MagicMock(returncode=1, stdout=b"", stderr=b"error: closed")
         with (
-            patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock) as mock_run,
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.subprocess.run", return_value=mock) as mock_run,
+            patch("shared.adb.time.sleep"),
         ):
             with pytest.raises(subprocess.CalledProcessError):
                 adb._run_adb(["adb", "test"], logger)
         assert mock_run.call_count == adb._ADB_RETRIES + 1
 
     def test_exhausted_loop_fallback(self, logger):
-        with patch("wab_archiver.adb_extractor._ADB_RETRIES", -1):
+        with patch("shared.adb._ADB_RETRIES", -1):
             with pytest.raises(subprocess.CalledProcessError):
                 adb._run_adb(["adb", "test"], logger)
 
@@ -458,26 +442,26 @@ class TestClassifyAdbError:
 class TestEnumerateRemoteFiles:
     def test_parses_path_and_size(self, logger):
         stdout = b"/storage/WA/Media/img.jpg\t12345\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert entries == [("/storage/WA/Media/img.jpg", 12345)]
 
     def test_multiple_files(self, logger):
         stdout = b"/storage/WA/Media/img.jpg\t12345\n/storage/WA/Media/vid.mp4\t67890\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert len(entries) == 2
         assert entries[1] == ("/storage/WA/Media/vid.mp4", 67890)
 
     def test_skips_permission_denied_lines(self, logger):
         stdout = b"/storage/WA/Media/img.jpg\t12345\n/storage/WA/restricted: Permission denied\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert entries == [("/storage/WA/Media/img.jpg", 12345)]
 
     def test_skips_unparseable_lines(self, logger):
         stdout = b"badline\n/storage/WA/Media/img.jpg\t12345\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert entries == [("/storage/WA/Media/img.jpg", 12345)]
 
@@ -488,14 +472,14 @@ _EMPTY_MD5_HEX = "d41d8cd98f00b204e9800998ecf8427e"
 class TestRemoteMd5:
     def test_md5sum_format(self, logger):
         stdout = f"{_EMPTY_MD5_HEX}  /path/file\n".encode()
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             result = adb._remote_md5("/path/file", "md5sum", logger)
         assert result == bytes.fromhex(_EMPTY_MD5_HEX)
 
     def test_md5_format(self, logger):
         # "<name>: <hash>" format produced by older md5 binaries on non-absolute paths
         stdout = f"img.jpg: {_EMPTY_MD5_HEX}\n".encode()
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             result = adb._remote_md5("img.jpg", "md5", logger)
         assert result == bytes.fromhex(_EMPTY_MD5_HEX)
 
@@ -570,7 +554,12 @@ class TestPullMedia:
 
     def test_already_done_file_skipped(self, tmp_path, logger):
         conn = self._make_conn(tmp_path)
-        remote_path = "/storage/WA/Media/img.jpg"
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(b"\x00" * 1024)
         arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
@@ -580,12 +569,110 @@ class TestPullMedia:
                 return_value=[(remote_path, 1024)],
             ),
         ):
-            pulled, skipped, conflicts = adb.pull_media(
-                str(tmp_path / "stage"), False, conn, logger, None
-            )
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
         assert pulled == 0
         assert skipped == 1
         assert conflicts == []
+        conn.close()
+
+    def test_stale_done_file_in_archive_db_but_missing_from_staging_verifies_md5(
+        self, tmp_path, logger
+    ):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        md5_bytes = bytes.fromhex("11" * 16)
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img.jpg",
+            "Contacts/Alice/2025/Received/img.jpg",
+            md5_bytes,
+            1024,
+        )
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, 1024)],
+            ),
+            patch("wab_archiver.adb_extractor._remote_md5", return_value=md5_bytes) as mock_md5,
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+        assert pulled == 0
+        assert skipped == 1
+        assert conflicts == []
+        mock_md5.assert_called_once()
+        conn.close()
+
+    def test_stale_done_file_missing_from_staging_and_archive_repulled(self, tmp_path, logger):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        remote_size = 100
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                os.makedirs(os.path.dirname(local), exist_ok=True)
+                with open(local, "wb") as f:
+                    f.write(b"\x00" * remote_size)
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, remote_size)],
+            ),
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.exists(local)
+        assert remote_path in arc.get_adb_done_paths(conn, "serial-1")
+        conn.close()
+
+    def test_stale_done_file_truncated_in_staging_repulled(self, tmp_path, logger):
+        conn = self._make_conn(tmp_path)
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img.jpg"
+        stage_dir = str(tmp_path / "stage")
+        remote_size = 100
+        local = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        os.makedirs(os.path.dirname(local), exist_ok=True)
+        with open(local, "wb") as f:
+            f.write(b"\x00" * 10)
+        arc.upsert_adb_pull_state(conn, remote_path, "serial-1", "done")
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                with open(local, "wb") as f:
+                    f.write(b"\x00" * remote_size)
+            return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value="serial-1"),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, remote_size)],
+            ),
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.getsize(local) == remote_size
+        assert remote_path in arc.get_adb_done_paths(conn, "serial-1")
         conn.close()
 
     def test_new_file_pulled_marks_done(self, tmp_path, logger):
@@ -916,10 +1003,10 @@ class TestInteractivePromptsAndServerLifecycle:
     def test_restart_adb_server_handles_errors(self, logger):
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=subprocess.CalledProcessError(1, "adb kill-server"),
             ),
-            patch("wab_archiver.adb_extractor.time.sleep") as mock_sleep,
+            patch("shared.adb.time.sleep") as mock_sleep,
             patch.object(logger, "warning") as mock_warn,
         ):
             adb._restart_adb_server(logger)
@@ -929,10 +1016,10 @@ class TestInteractivePromptsAndServerLifecycle:
 
         with (
             patch(
-                "wab_archiver.adb_extractor.subprocess.run",
+                "shared.adb.subprocess.run",
                 side_effect=subprocess.TimeoutExpired("adb kill-server", 120),
             ),
-            patch("wab_archiver.adb_extractor.time.sleep"),
+            patch("shared.adb.time.sleep"),
             patch.object(logger, "warning") as mock_warn,
         ):
             adb._restart_adb_server(logger)
@@ -945,7 +1032,7 @@ class TestDeviceConnectedAdditionalStates:
             output = f"List of devices attached\nDEV123\t{state}\n"
             r = MagicMock(stdout=output.encode())
             with (
-                patch("wab_archiver.adb_extractor.subprocess.run", return_value=r),
+                patch("shared.adb.subprocess.run", return_value=r),
                 patch.object(logger, "error") as mock_err,
             ):
                 assert adb.check_device_connected(logger) is False
@@ -955,7 +1042,7 @@ class TestDeviceConnectedAdditionalStates:
         output = "List of devices attached\nDEV123\tauthorizing\n"
         r = MagicMock(stdout=output.encode())
         with (
-            patch("wab_archiver.adb_extractor.subprocess.run", return_value=r),
+            patch("shared.adb.subprocess.run", return_value=r),
             patch.object(logger, "error") as mock_err,
         ):
             assert adb.check_device_connected(logger) is False
@@ -1017,6 +1104,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res) as mock_run:
             base, incs = adb.enumerate_remote_backup_files(business=True, logger=logger)
 
+        assert base is not None
         assert "com.whatsapp.w4b" in base
         cmd = mock_run.call_args[0][0]
         assert "com.whatsapp.w4b" in cmd[2]
@@ -1031,6 +1119,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res):
             base, incs = adb.enumerate_remote_backup_files(business=False, logger=logger)
 
+        assert base is not None
         assert base.endswith("msgstore-2024-02-01.1.db.crypt15")
 
     def test_active_increments_filtering(self, logger):
@@ -1045,6 +1134,7 @@ class TestEnumerateRemoteBackupFiles:
         with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res):
             base, incs = adb.enumerate_remote_backup_files(business=False, logger=logger)
 
+        assert base is not None
         assert base.endswith("msgstore.db.crypt15")
         assert len(incs) == 1
         assert incs[0].endswith("msgstore-increment-1.db.crypt15")
@@ -1141,7 +1231,7 @@ class TestPullMsgstoreAndIncrements:
         remote_base = "/storage/Databases/msgstore.db.crypt15"
         remote_incs = ["/storage/Databases/msgstore-increment-1.db.crypt15"]
 
-        def _fake_run(cmd, check=True, stderr=None):
+        def _fake_run(cmd, check=True, stderr=None, **_kwargs):
             if cmd[2] == remote_incs[0]:
                 raise subprocess.CalledProcessError(1, cmd, stderr=b"increment pull failed")
             return MagicMock(returncode=0)
@@ -1162,15 +1252,31 @@ class TestPullMsgstoreAndIncrements:
 class TestEnumerateRemoteFilesEdgeCases:
     def test_skips_no_such_file_and_empty_lines(self, logger):
         stdout = b"\n   \n/storage/WA/Media/missing: No such file or directory\n/storage/WA/Media/img.jpg\t500\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert entries == [("/storage/WA/Media/img.jpg", 500)]
 
     def test_skips_invalid_size_integer(self, logger):
         stdout = b"/storage/WA/Media/img.jpg\tnot_a_number\n/storage/WA/Media/valid.jpg\t250\n"
-        with patch("wab_archiver.adb_extractor._run_adb", return_value=MagicMock(stdout=stdout)):
+        with patch("shared.adb._run_adb", return_value=MagicMock(stdout=stdout)):
             entries = adb.enumerate_remote_files("/storage/WA/Media", logger)
         assert entries == [("/storage/WA/Media/valid.jpg", 250)]
+
+
+def _seed_archived_file(conn, output_root, original_path, archive_path, md5_bytes, size):
+    """Insert files + archive_copies rows and create the archived file on disk."""
+    dest = output_root / archive_path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"\x00" * (size if size is not None else 1))
+    conn.execute(
+        "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+        (original_path, md5_bytes, size),
+    )
+    conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        (original_path, archive_path),
+    )
+    conn.commit()
 
 
 class TestPullMediaAdvancedScenarios:
@@ -1205,11 +1311,14 @@ class TestPullMediaAdvancedScenarios:
         stage_dir = str(tmp_path / "stage")
         md5_bytes = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_match.jpg", md5_bytes, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_match.jpg",
+            "Contacts/Alice/2025/Received/img_match.jpg",
+            md5_bytes,
+            1024,
         )
-        conn.commit()
 
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
@@ -1238,11 +1347,14 @@ class TestPullMediaAdvancedScenarios:
         archived_md5 = bytes.fromhex("11" * 16)
         remote_md5 = bytes.fromhex("22" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_conflict.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_conflict.jpg",
+            "Contacts/Alice/2025/Received/img_conflict.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         with (
             patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
@@ -1275,11 +1387,14 @@ class TestPullMediaAdvancedScenarios:
         local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
         archived_md5 = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_diff_size.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_diff_size.jpg",
+            "Contacts/Alice/2025/Received/img_diff_size.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         def _fake_run_adb(cmd, logger):
             if cmd[1] == "pull":
@@ -1313,11 +1428,14 @@ class TestPullMediaAdvancedScenarios:
         local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
         archived_md5 = bytes.fromhex("11" * 16)
 
-        conn.execute(
-            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
-            ("Media/WhatsApp Images/img_md5_err.jpg", archived_md5, 1024),
+        _seed_archived_file(
+            conn,
+            tmp_path,
+            "Media/WhatsApp Images/img_md5_err.jpg",
+            "Contacts/Alice/2025/Received/img_md5_err.jpg",
+            archived_md5,
+            1024,
         )
-        conn.commit()
 
         def _fake_run_adb(cmd, logger):
             if cmd[1] == "pull":
@@ -1342,6 +1460,50 @@ class TestPullMediaAdvancedScenarios:
         assert pulled == 1
         assert any("Could not hash remote file" in str(c) for c in mock_warn.call_args_list)
         assert remote_path in arc.get_adb_done_paths(conn, serial)
+        conn.close()
+
+    def test_orphaned_files_row_missing_from_archive_disk_triggers_pull(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        serial = "DEV_SYNTH_01"
+        remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/img_orphan.jpg"
+        stage_dir = str(tmp_path / "stage")
+        local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+        md5_bytes = bytes.fromhex("33" * 16)
+
+        conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("Media/WhatsApp Images/img_orphan.jpg", md5_bytes, 1024),
+        )
+        conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("Media/WhatsApp Images/img_orphan.jpg", "Contacts/Alice/2025/Received/img_orphan.jpg"),
+        )
+        conn.commit()
+
+        def _fake_run_adb(cmd, logger):
+            if cmd[1] == "pull":
+                os.makedirs(os.path.dirname(local_path), exist_ok=True)
+                with open(local_path, "wb") as f:
+                    f.write(b"\x00" * 1024)
+            return MagicMock(returncode=0)
+
+        with (
+            patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
+            patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+            patch(
+                "wab_archiver.adb_extractor.enumerate_remote_files",
+                return_value=[(remote_path, 1024)],
+            ),
+            patch("wab_archiver.adb_extractor._remote_md5") as mock_md5,
+            patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+        ):
+            pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+        mock_md5.assert_not_called()
+        assert pulled == 1
+        assert skipped == 0
+        assert conflicts == []
+        assert os.path.exists(local_path)
         conn.close()
 
     def test_pull_keyboard_interrupt_preserves_partial_state(self, tmp_path, logger):
@@ -1501,3 +1663,21 @@ class TestPullMediaAdvancedScenarios:
         assert skipped == 0
         assert conflicts == []
         conn.close()
+
+
+def test_enumerate_remote_backup_files_sorts_rotated_bases_numerically(logger):
+    ls_output = "\n".join(
+        [
+            "msgstore-2026-10-10.9.db.crypt15",
+            "msgstore-2026-10-10.10.db.crypt15",
+            "msgstore-2026-10-10.2.db.crypt15",
+        ]
+    )
+    mock_res = MagicMock(returncode=0, stdout=ls_output.encode("utf-8"))
+    with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res) as mock_run:
+        base_file, incs = adb.enumerate_remote_backup_files(False, logger)
+
+    assert base_file is not None
+    assert base_file.endswith("msgstore-2026-10-10.10.db.crypt15")
+    assert incs == []
+    assert "ls -1 '" in mock_run.call_args[0][0][2]

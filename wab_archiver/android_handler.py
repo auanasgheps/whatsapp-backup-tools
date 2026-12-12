@@ -497,6 +497,22 @@ def _parse_delimited_contact(line: str) -> tuple[str, str] | None:
     return None
 
 
+def _read_text_auto_encoding(file_path: str) -> str:
+    """Read a text file, handling UTF-16 (LE/BE, with or without BOM) and UTF-8."""
+    with open(file_path, "rb") as f:
+        raw = f.read()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw.decode("utf-8-sig", errors="replace")
+    sample = raw[:200]
+    if b"\x00" in sample:
+        # BOM-less UTF-16 places null bytes on odd (LE) or even (BE) indices for ASCII characters
+        encoding = "utf-16-le" if sample[1::2].count(0) >= sample[0::2].count(0) else "utf-16-be"
+        return raw.decode(encoding, errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
 def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
     """
     Load Android contacts from an ADB-exported contacts file or CSV.
@@ -505,8 +521,7 @@ def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
     if not file_path:
         return {}
     try:
-        with open(file_path, encoding="utf-8", errors="replace") as f:
-            content = f.read()
+        content = _read_text_auto_encoding(file_path)
     except OSError as e:
         logger.warning(f"Could not read contacts file ({e}); proceeding without names.")
         return {}

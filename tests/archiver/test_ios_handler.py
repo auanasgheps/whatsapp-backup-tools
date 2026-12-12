@@ -345,7 +345,7 @@ class TestLoadIosContacts:
             tmp_path,
             [
                 ("111@s.whatsapp.net", "Alice"),
-                ("222@other.net", "Bob"),
+                ("222@example.net", "Bob"),
             ],
         )
         result = ios.load_ios_contacts(path, logger)
@@ -692,6 +692,7 @@ class TestIosHdDeduplication:
         ):
             args = parse_args()
         run_forward_mode(args, logger)
+        assert (output_dir / ".wa_media_archiver.db").exists()
 
     def test_run_forward_mode_ios_with_ext_db(self, tmp_path, logger):
         from wab_archiver.main import parse_args, run_forward_mode
@@ -732,6 +733,7 @@ class TestIosHdDeduplication:
         ):
             args = parse_args()
         run_forward_mode(args, logger)
+        assert (output_dir / ".wa_media_archiver.db").exists()
 
 
 class TestIosCallHistoryExtraction:
@@ -1247,3 +1249,171 @@ class TestPrepareInputIos:
         assert existing_db.exists()
         assert existing_db.read_bytes() == b"INITIAL_IOS_DB"
         assert not (db_dir / "ChatStorage.sqlite.old").exists()
+
+    def test_prepare_input_ios_preserve_deleted_rotates_auxiliary_dbs_and_restores_on_error(
+        self, tmp_path, logger
+    ):
+        db_dir = tmp_path / "Whatsapp Databases"
+        db_dir.mkdir(parents=True, exist_ok=True)
+        existing_chat = db_dir / "ChatStorage.sqlite"
+        existing_call = db_dir / "CallHistory.sqlite"
+        existing_ext = db_dir / "ExtChatDatabase.sqlite"
+        existing_chat.write_bytes(b"OLD_CHAT")
+        existing_call.write_bytes(b"OLD_CALL")
+        existing_ext.write_bytes(b"OLD_EXT")
+
+        args = argparse.Namespace(
+            ios_backup=str(tmp_path / "backup"),
+            ios_password=None,
+            ios_contacts=None,
+            business=False,
+            output=str(tmp_path),
+            from_adb=False,
+            contacts=None,
+            msgstore="dummy",
+            preserve_deleted=True,
+            dry_run=False,
+        )
+
+        def _fake_extract_plaintext(_bdir, out_dir, _c, _biz, _log):
+            target_dir = tmp_path / "Whatsapp Databases"
+            (target_dir / "ChatStorage.sqlite").write_bytes(b"NEW_CHAT")
+            (target_dir / "CallHistory.sqlite").write_bytes(b"NEW_CALL")
+            (target_dir / "ExtChatDatabase.sqlite").write_bytes(b"NEW_EXT")
+            return ({}, str(target_dir / "ChatStorage.sqlite"), None)
+
+        seen_old_files: dict[str, bytes] = {}
+
+        def _fake_preserve_fail(old_p, new_p, *_args):
+            seen_old_files["chat"] = (db_dir / "ChatStorage.sqlite.old").read_bytes()
+            seen_old_files["call"] = (db_dir / "CallHistory.sqlite.old").read_bytes()
+            seen_old_files["ext"] = (db_dir / "ExtChatDatabase.sqlite.old").read_bytes()
+            raise RuntimeError("boom")
+
+        with (
+            patch("wab_archiver.backup_reader.detect_encrypted", return_value=False),
+            patch(
+                "wab_archiver.backup_reader.extract_plaintext", side_effect=_fake_extract_plaintext
+            ),
+            patch(
+                "wab_archiver.preservation.preserve_deleted_messages",
+                side_effect=_fake_preserve_fail,
+            ),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            wa._prepare_input(args, None, logger)
+
+        assert seen_old_files == {"chat": b"OLD_CHAT", "call": b"OLD_CALL", "ext": b"OLD_EXT"}
+        assert existing_chat.read_bytes() == b"OLD_CHAT"
+        assert existing_call.read_bytes() == b"OLD_CALL"
+        assert existing_ext.read_bytes() == b"OLD_EXT"
+        assert not (db_dir / "CallHistory.sqlite.old").exists()
+        assert not (db_dir / "ExtChatDatabase.sqlite.old").exists()
+
+    def test_prepare_input_ios_dry_run_preserve_deleted_is_readonly(self, tmp_path, logger):
+        db_dir = tmp_path / "Whatsapp Databases"
+        db_dir.mkdir(parents=True, exist_ok=True)
+        existing_chat = db_dir / "ChatStorage.sqlite"
+        existing_chat.write_bytes(b"LIVE_CHAT_UNTOUCHED")
+
+        args = argparse.Namespace(
+            ios_backup=str(tmp_path / "backup"),
+            ios_password=None,
+            ios_contacts=None,
+            business=False,
+            output=str(tmp_path),
+            from_adb=False,
+            contacts=None,
+            msgstore="dummy",
+            preserve_deleted=True,
+            dry_run=True,
+        )
+        extracted_targets: list[str] = []
+
+        def _fake_extract_plaintext(_bdir, out_dir, _c, _biz, _log):
+            extracted_targets.append(out_dir)
+            staged = os.path.join(out_dir, "Whatsapp Databases", "ChatStorage.sqlite")
+            os.makedirs(os.path.dirname(staged), exist_ok=True)
+            with open(staged, "wb") as f:
+                f.write(b"DRY_RUN_CHAT")
+            return ({}, staged, None)
+
+        with (
+            patch("wab_archiver.backup_reader.detect_encrypted", return_value=False),
+            patch(
+                "wab_archiver.backup_reader.extract_plaintext", side_effect=_fake_extract_plaintext
+            ),
+            patch("wab_archiver.preservation.preserve_deleted_messages") as mock_pres,
+        ):
+            platform, _, _, _ = wa._prepare_input(args, None, logger)
+
+        assert platform == "ios"
+        mock_pres.assert_not_called()
+        assert extracted_targets and extracted_targets[0] != str(tmp_path)
+        assert existing_chat.read_bytes() == b"LIVE_CHAT_UNTOUCHED"
+        assert not (tmp_path / "preserved_messages.db").exists()
+
+
+class TestPushnameMapGroupOnlyRouting:
+    def test_pushname_map_applies_only_to_group_routing(self, tmp_path, logger):
+        src_dir = tmp_path / "src"
+        src_dir.mkdir()
+        (src_dir / "pic1.jpg").write_bytes(b"\xff\xd8\xff\xe0PIC1")
+        (src_dir / "pic2.jpg").write_bytes(b"\xff\xd8\xff\xe0PIC2")
+
+        rows = [
+            # Group message from unknown contact with pushname "Pushy Alice"
+            (
+                1,
+                1729000000000,
+                "Media/pic1.jpg",
+                "image/jpeg",
+                10,
+                "Family Chat",
+                "15550109",
+                0,
+                "",
+                "pic1.jpg",
+            ),
+            # 1-to-1 message from the same unknown contact
+            (
+                2,
+                1729000001000,
+                "Media/pic2.jpg",
+                "image/jpeg",
+                11,
+                None,
+                "15550109",
+                0,
+                "",
+                "pic2.jpg",
+            ),
+        ]
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        wa.process_rows(
+            rows=rows,
+            total=2,
+            contacts={},
+            number_map={},
+            folder_index={},
+            group_index={},
+            media_resolver=lambda fp: str(src_dir / os.path.basename(fp)),
+            output_root=str(out_dir),
+            logger=logger,
+            dry_run=False,
+            conn=None,
+            tz=None,
+            link_duplicates=False,
+            hash_to_canonical={},
+            pushname_map={"15550109": "Pushy Alice"},
+        )
+
+        group_files = list((out_dir / "Groups").rglob("*.jpg"))
+        assert len(group_files) == 1
+        assert "Pushy Alice" in group_files[0].name
+
+        contact_files = list((out_dir / "Contacts").rglob("*.jpg"))
+        assert len(contact_files) == 1
+        assert "Unknown (0015550109)" in str(contact_files[0])
+        assert "Pushy Alice" not in str(contact_files[0])

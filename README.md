@@ -10,6 +10,15 @@
 </p>
 
 <p align="center">
+ <a href="https://www.python.org/downloads"><img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python 3.11+"></a>
+ <a href="#installation--quick-start"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platforms"></a>
+ <a href="#installation--quick-start"><img src="https://img.shields.io/badge/backups-Android%20%26%20iOS-25D366.svg" alt="Mobile Backups"></a>
+<a href="https://github.com/auanasgheps/whatsapp-backup-tools/tree/master/tests"><img src="https://img.shields.io/badge/tests-1000%2B%20passed-brightgreen" alt="Tests Count"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+</p>
+
+
+<p align="center">
   <a href="#features">Features</a> •
   <a href="#installation--quick-start">Quick Start</a> •
   <a href="#archive-structure">How It Works</a> •
@@ -17,29 +26,21 @@
 </p>
 
 <p align="center">
-  <a href="https://pypi.org/project/whatsapp-backup-tools/"><img src="https://img.shields.io/pypi/v/whatsapp-backup-tools" alt="PyPI Version"></a>
-  <a href="https://github.com/auanasgheps/whatsapp-backup-tools/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/auanasgheps/whatsapp-backup-tools/tests.yml?branch=master&label=tests" alt="Tests Status"></a>
-  <a href="https://github.com/auanasgheps/whatsapp-backup-tools/tree/master/tests"><img src="https://img.shields.io/badge/tests-1000%2B%20passed-brightgreen" alt="Tests Count"></a>
-  <a href="https://pypi.org/project/whatsapp-backup-tools/"><img src="https://img.shields.io/badge/python-3.11+-blue" alt="Python Version"></a>
-  <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Code style: ruff"></a>
-  <a href="https://github.com/auanasgheps/whatsapp-backup-tools/blob/master/LICENSE"><img src="https://img.shields.io/github/license/auanasgheps/whatsapp-backup-tools" alt="License"></a>
-</p>
-
-<p align="center">
-  <img src="docs/images/viewer_dark_1_shots_so.jpg" alt="WhatsApp Backup Tools Viewer Hero" width="100%"/>
+  <img src="docs/images/viewer_dark_1_shots_so.png" alt="WhatsApp Backup Tools Viewer Hero" width="100%"/>
 </p>
 
 > **⚡️ 100% Local & Private** — No cloud accounts, no telemetry, no data leaves your machine. Full native support for **Android & iOS** backups on Windows, macOS, and Linux.
 
 ## Overview
 
-WhatsApp Backup Tools is a suite to archive and access your WhatsApp data.
-Consists of two complementary programs:
+WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp data.
+Consists of three complementary programs:
 
 - **wab-archiver** (WhatsApp Backup Archiver) organises your WhatsApp media into a structured folder hierarchy using metadata from the WhatsApp database. Instead of an unstructured dump, you get a browsable archive sorted by contact or group, year, and direction (Sent/Received), with original message timestamps preserved.
-- **wab-viewer** (WhatsApp Backup Viewer) lets you browse and search your archived chats through a local web UI, replicating WhatsApp Web. 
+- **wab-viewer** (WhatsApp Backup Viewer) lets you browse and search your archived chats through a local web UI, replicating WhatsApp Web.
+- **wab-sweeper** (WhatsApp Backup Sweeper) safely reclaims storage on your phone by removing media that is already verified in your archive, with precision `restore` and `undo` support. _Android only_.
 
-Both tools run locally — **no data leaves your machine**. Windows, Linux, and macOS are supported. Python 3.11 required.
+All tools run locally — **no data leaves your machine**. Windows, Linux, and macOS are supported. Python 3.11 required.
 
 > ⚠️ **These tools are designed to run on a backup copy of your WhatsApp data — never on live device files.** The archiver always makes a copy of your data.
 
@@ -52,11 +53,13 @@ Both tools run locally — **no data leaves your machine**. Windows, Linux, and 
 - [Features](#features)
   - [WhatsApp Backup Archiver](#whatsapp-backup-archiver)
   - [WhatsApp Backup Viewer](#whatsapp-backup-viewer)
+  - [WhatsApp Backup Sweeper](#whatsapp-backup-sweeper)
 - [Archive Structure](#archive-structure)
 - [Installation & Quick Start](#installation--quick-start)
   - [Step 1: Install the Tool](#step-1-install-the-tool)
   - [Step 2: Get the Files from Your Phone](#step-2-get-the-files-from-your-phone)
   - [Step 3: Archive & View](#step-3-archive--view)
+  - [Step 4: Reclaim Phone Storage (Optional, Android)](#step-4-reclaim-phone-storage-optional-android)
 - [Re-running the Archiver](#re-running-the-archiver)
 - [Prerequisites](#prerequisites)
 - [Known Limitations](#known-limitations)
@@ -74,17 +77,18 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 
 #### 🗂️ Organization & Metadata Stamping
 - **Structured & Human-Readable**: Organises media into `Contacts/` and `Groups/` sorted by year and `Sent/Received`, with original WhatsApp message timestamps preserved.
-- **EXIF & Container Metadata Writing**: Optionally writes original WhatsApp message timestamps directly into image EXIF metadata and MP4/M4A video/audio headers so third-party photo managers (Google Photos, Immich, Apple Photos) index media on chronological timelines. Includes a dedicated `update-metadata` command to retroactively backfill existing archives in-place.
+- **EXIF & Video Metadata**: writes original WhatsApp message timestamps directly into image EXIF metadata and MP4/M4A video/audio headers so third-party photo managers (Google Photos, Immich, Apple Photos) index media on chronological timelines. Includes a dedicated `update-metadata` command to retroactively backfill existing archives in-place.
 - **Supported Media**: Images, Videos, Audio, Voice notes, Video messages, Animated GIFs, Documents, Stickers, and Contact cards (.vcf).
 
 #### ⚡ Ingestion & Incremental Merging
-- **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`) with full entity resolution for reactions, polls, pins, locations, and edits.
-- **Cross-Platform Extraction**: Works with both Android (no root required; USB ADB mode supported) and iOS (via local device backups), with optional restore mode to reconstruct Android media layouts.
+- **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
+- **User Friendly Extraction**: extractions procedures are automated and simplified as much as possible.
+- **Cross-Platform Support**: Works with Android and iOS (local device backups & E2E iCloud), with optional restore mode to reconstruct Android media layouts.
 - **Smart Identity Tracking**: Automatically detects contact renames, phone number migrations, and groups with identical names across runs.
 
 #### 🛡️ Safety & Preservation
 - **Deleted Message & Chat Preservation**: Seamlessly retains messages and chats deleted from your phone or revoked by senders across backup cycles (`-P`/`--preserve-deleted`), including call logs, interactive polls, shared locations, and progressive edit history.
-- **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), and exports duplicate, missing, and conflicting media CSV audit reports.
+- **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), exports CSV audit reports, and supports webhook monitoring (`--ping-url`).
 
 ### WhatsApp Backup Viewer
 Explore and search your archived chats through a local web UI replicating WhatsApp Web.
@@ -94,17 +98,21 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 </p>
 
 #### 🖥️ WhatsApp Web Experience & Navigation
-- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, contact avatars, customizable font size, and regional date formats. On phones, the chat list and the chat open as two levels like the WhatsApp app, with back navigation.
-- **Dedicated Navigation Tabs**: Browse **Chats**, **Call History**, **Starred Bookmarks**, and **Archived Chats** from the sidebar, with tab-aware search and instant keyboard shortcuts (`Ctrl+K` / `/`).
-- **Full-Text & Contextual Search**: Search across all chats or within a single conversation, jump directly to matches, or jump to specific dates with the date picker.
+- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, 5 customizable chat backgrounds, contact avatars, customizable font size, and regional date formats. On phones, the chat list and chat open as two levels with back navigation.
+- **Multi-Language Interface**: Available in English, German, French, Italian, and Spanish, with automatic browser language detection and manual selection in **Settings**.
+- **Dedicated Navigation & Filters**: Browse **Chats**, **Communities** (with nested Announcement and sub-group trees), **Call History**, **Starred Bookmarks**, and **Archived Chats**, with **Unread** / **Groups** filters, pinned chat indicators, and keyboard shortcuts (`Ctrl+K` / `/`).
+- **Full-Text & Contextual Search**: Search across all chats or within a single conversation (including localized `@all` mentions), jump directly to matches, or jump to specific dates with the date picker.
 
-#### 💬 Rich Timeline & Interactive Messaging
+#### 💬 Rich Timeline & Chat Info
 - **In-Chat Call Bubbles**: Voice and video calls rendered chronologically in chat timelines with call duration, status, and 1-click jump to context.
 - **Interactive WhatsApp Polls**: Native poll cards with option percentages, checkmarks, and an interactive "View votes" popup detailing voter identities.
-- **Pinned Messages Banner Strip**: Authentic banner strip beneath the chat header to cycle through pinned messages and jump directly to them with emerald highlights.
-- **Progressive Edit History**: Inspect original text and edit timestamps for modified messages.
-- **Interactive Mentions & Sender Colors**: Group `@mentions` styled as badges opening 1-to-1 chats, with theme-adaptive participant sender colors.
+- **Pinned Messages, Edits & Tags**: Pinned messages banner strip, progressive edit history, forwarded/frequently forwarded tags, disappearing message timers, and **Business** badges.
+- **Interactive Mentions & Chat Info**: Group `@mentions` opening 1-to-1 chats, participant role pills (`Creator`, `Admin`), **Groups in Common**, and iOS contact bios.
 - **Collapsible Long Messages**: Neatly trimmed long text and media captions with a "Read More" toggle.
+
+#### 📊 Statistics & Contact Management
+- **Global & Per-Chat Statistics**: Interactive activity charts, 7×24 heatmaps, media share donut breakdown, conversation streaks, top group members, and deduplication savings.
+- **Contact Management & Import**: Rename contacts, group multi-number identities (with automatic media folder renaming), and import `.vcf` or `.csv` address books with lock persistence across future archive runs.
 
 #### 🎙️ Media, Voice Waveforms & Video Notes
 - **Voice Message Waveforms**: Authentic sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x` to `2x`), and duration badges.
@@ -113,8 +121,16 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 
 #### 🛡️ Privacy & Flexible Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
-- **Sub-Path & Reverse Proxy Hosting**: Serve under custom base URLs (e.g. `/whatsapp`) behind Nginx, Traefik, or Caddy via `--base-path`.
+- **Docker & Reverse Proxy Ready**: Official multi-arch Docker image (`ghcr.io/auanasgheps/whatsapp-backup-tools`) and Compose setup, plus `--base-path` sub-path hosting behind reverse proxies.
 - **External Storage Support**: Whitelisted symlinks and Windows NTFS Directory Junctions to keep heavy media folders on secondary hard drives.
+
+### WhatsApp Backup Sweeper
+Safely reclaim storage on your Android phone by removing media that has already been verified and archived.
+
+- **Safety first**: Never deletes a file on your phone unless it is cataloged in `.wa_media_archiver.db`, physically present in your local archive, confirmed on the device, and passes MD5 content verification (EXIF-stamp aware).
+- **Flexible Policies & Single-Chat**: Filter by age, space quota (sorted by oldest or largest), minimum file size, media type, or target a single chat.
+- **Built-in Protections**: Defaults to dry-run preview, requires confirmation before deleting, and protects starred messages, preserved/revoked media, shared cross-chat media, system folders, and active WhatsApp backups.
+- **Precision Restore & Undo**: Push archived media back to your phone (`wab-sweeper restore`) or roll back the most recent sweep (`wab-sweeper undo --last`), restoring file permissions and original timestamps while tracking resumable state in `.wab-sweeper.db`.
 
 ---
 
@@ -193,10 +209,15 @@ pip install whatsapp-backup-tools
   cd whatsapp-backup-tools
   pip install .
   ```
+- **Docker (servers and NAS):** a multi-arch image is published on every release, see the [Docker Guide](docs/docker.md):
+  ```bash
+  docker pull ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+  ```
 - **Manual execution without pip:**
   ```bash
   python -m wab_archiver --help
   python -m wab_viewer --help
+  python -m wab_sweeper --help
   ```
 </details>
 
@@ -209,7 +230,7 @@ Choose your platform for a step-by-step extraction walkthrough:
 | 🤖 Android | 🍏 iOS / iPhone |
 | :--- | :--- |
 | **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (save 64-digit key)<br>• **Media Sync**: Pull automatically over USB (`--from-adb`) or via Syncthing<br>• **Root**: *Not required* | • **In-App E2E Backup**: **Disabled**<br>• **Backup Source**: Local backup via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **Type**: *Standard unencrypted backup* |
+| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
 
 ---
 
@@ -245,15 +266,14 @@ wab-archiver archive
 **Android example:**
 ```bash
 wab-archiver archive \
-  --msgstore "/path/to/WhatsApp/Databases/msgstore.db.crypt15" \
-  --e2e-key YOUR_64_CHAR_KEY \
   --wa-root "/path/to/WhatsApp" \
+  --e2e-key YOUR_64_CHAR_KEY \
   --output "/path/to/my-archive" \
   --dry-run
 ```
-*(Alternatively, if your phone is connected via USB, use `--from-adb` to pull and decrypt the database automatically.)*
+*(Automatically detects `msgstore.db[.crypt15]` inside `--wa-root/Databases/`; pass `--msgstore` if your database is stored elsewhere, or use `--from-adb` to pull and decrypt over USB.)*
 
-**iOS example:**
+**iOS example (iTunes / Finder backup):**
 ```bash
 wab-archiver archive \
   --ios-backup "/path/to/Backup/<UDID>" \
@@ -284,6 +304,21 @@ Open your browser at `http://127.0.0.1:5000` to browse, search, and relive your 
 
 ---
 
+### Step 4: Reclaim Phone Storage (Android only)
+
+Once your archive is verified, you can free up space on your Android device via ADB without losing your media. wab-sweeper always previews in dry-run mode first:
+
+```bash
+wab-sweeper config generate                      # Generate sweeper-example.config.toml
+# Rename sweeper-example.config.toml to config.toml and edit 'archive'
+wab-sweeper sweep --config config.toml           # Preview (dry-run)
+wab-sweeper sweep --config config.toml --execute # Delete verified files
+```
+
+See the **[Sweeper Guide](docs/sweeper/index.md)** for single-chat targeting, `restore`, and `undo`.
+
+---
+
 ## Re-running the Archiver
 
 The archiver is **safe to re-run** on an existing archive:
@@ -298,13 +333,13 @@ The archiver is **safe to re-run** on an existing archive:
 ## Prerequisites
 
 - **Python 3.11** or later is required
-- **Core Dependencies**: Required Python packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`) are installed automatically by `pip`. See [docs/prerequisites.md](docs/prerequisites.md) for complete technical details.
+- **Core Dependencies**: Required Python packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are installed automatically by `pip`. See [docs/prerequisites.md](docs/prerequisites.md) for complete technical details.
 - **Android**: 
   - End-to-end encrypted backup must be **enabled** in WhatsApp before pulling the database. Root is not required
   - ADB is installed
 - **iOS/iPadOS**: 
-  - End-to-end encrypted backup must be **disabled**
-  - An iOS backup on your computer
+  - **Local device backup (Recommended)**: In-app WhatsApp end-to-end encrypted backup must be **disabled**, with an iPhone/iPad backup on your computer
+  - **E2E iCloud backup**: Requires a Mac signed into iCloud to collect the backup, your 64-digit E2E key, and a local device backup for saved contact names (see [docs/archiver/setup-ios.md](docs/archiver/setup-ios.md))
 
 See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: E2E backup configuration, database extraction (Android and iOS), contacts pull, and locating your media folder.
 
@@ -314,15 +349,20 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 ### Archiver
 
-- **Year folders reflect the local time of the machine running the script**, not UTC. A message sent just after midnight on 1 January will be filed under the new year only if your machine's clock agrees. This is intentional — the archive reflects your local experience of when media was shared
-- **iOS restore mode is not supported.** Restore mode reconstructs the Android `Media/` folder layout, which has no equivalent on iOS. Running `wab-archiver restore` on an iOS archive exits with a clear error
-- **iOS number change tracking is best-effort.** Contacts present in the device address book are consolidated automatically. Contacts not saved to the address book appear as separate folders
-- **Recent Android link previews and media thumbnails may be missing until the next full backup.** To save space and mobile data, WhatsApp's daily incremental backups only save message text and details, leaving out image previews. Once WhatsApp completes its next full base backup on your phone (typically created every 5 to 7 days, or when manually triggering a backup in WhatsApp settings), those missing previews will appear in your archive after running the archiver again. Because this tool runs 100% locally and offline, it never connects to WhatsApp servers to download missing previews.
+- **iOS restore mode is not supported**: Restore mode reconstructs the Android `Media/` folder layout, which is not possible on iOS because Apple locks down app storage.
+- **iOS number change tracking is best-effort**: Unlike Android, iOS backups do not record an explicit number-change table. Saved address book contacts with a single number change consolidate automatically; unsaved contacts or contacts with multiple number changes appear as separate folders.
+- **iOS E2E encrypted backup extraction**: can only be done on macOS, using a dedicated helper, since the iCloud backup folder is only exposed there.
+
 ### Viewer
 
-- **Profile pictures are not displayed**: Local WhatsApp backups do not store contact avatars (requires live WhatsApp connection or unbacked-up sandbox databases).
-- **Unsaved contact push names on Android require root**: Friendly push names for unsaved numbers reside in private application storage (`wa.db`), excluded from backups. Unsaved numbers display their international phone number.
+- **Profile pictures are not displayed**: Local WhatsApp backups do not store contact avatars.
+- **About/Bio text, full Business profiles and unsaved contact push names on Android require root**: Contact "About" / bio text, Friendly push names, and full WhatsApp Business profile details reside in private application storage (`wa.db`), which is excluded/stripped from local backups. Unsaved numbers display their international phone number, and Android contact bios are omitted.
+- **Recent Android link previews and media thumbnails may be missing until the next full backup**: To save space and mobile data, WhatsApp's daily incremental backups only save message text and details, leaving out image previews. Once WhatsApp completes its next full base backup on your phone (typically every 5 to 7 days, or when manually triggering a backup in WhatsApp settings), those missing previews will appear after updating your archive. Because this tool runs 100% locally and offline, it never connects to WhatsApp servers to download missing previews.
 - See [viewer known limitations](docs/viewer/index.md#known-limitations) for full technical details on receipts and incremental preview caches.
+
+### Sweeper
+
+- **iOS is not supported**: Apple locks down app storage on iPhones and iPads, so external tools cannot delete or restore individual WhatsApp media files directly on the device. Because iOS backups on your computer are read-only snapshots rather than live phone storage, `wab-sweeper` only works with Android devices via ADB.
 
 ---
 
@@ -342,10 +382,10 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 - Inspired by [Wa_Immich_Tagger](https://github.com/mac12m99/Wa_Immich_Tagger) by mac12m99 — provided the initial Android DB query pattern
 - iOS backup reading approach inspired by [whatsapp-chat-exporter](https://github.com/KnugiHK/whatsapp-chat-exporter) by KnugiHK
-- Decryption powered by [wa-crypt-tools](https://github.com/eladnava/wa-crypt-tools) (Android) and [iphone-backup-decrypt](https://github.com/johanley/iphone-backup-decrypt) (iOS)
+- Decryption powered by [wa-crypt-tools](https://github.com/ElDavoo/wa-crypt-tools) (Android) and [iphone-backup-decrypt](https://github.com/jsharkey13/iphone_backup_decrypt) (iOS Device Backup)
+- Initial iOS E2E Encrypted Backup research by @nnathan
 - WebUI styled with [Pico CSS](https://picocss.com/)
 - Protobuf schema and wire tag definitions cross-referenced with [wa-proto](https://github.com/wppconnect-team/wa-proto) by WPPConnect and [Baileys](https://github.com/WhiskeySockets/Baileys) by WhiskeySockets
-
 ---
 
 ## Development Philosophy

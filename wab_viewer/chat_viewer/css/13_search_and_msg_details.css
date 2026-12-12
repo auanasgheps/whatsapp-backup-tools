@@ -6,6 +6,19 @@
     }
     .search-result-item:hover { background: var(--surface2); }
     .search-result-item .sr-chat { font-weight: 600; font-size: 12px; margin-bottom: 2px; }
+    .chat-archived-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 500;
+      line-height: 1.2;
+      padding: 1px 6px;
+      margin-left: 6px;
+      border-radius: 999px;
+      background: var(--surface2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      vertical-align: middle;
+    }
     .search-result-item .sr-text { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .search-result-item .sr-time { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
     mark { background: #ffe082; color: #111; border-radius: 2px; padding: 0 1px; }
@@ -119,7 +132,7 @@
       font-size: 16px;
       font-weight: 700;
       color: var(--bubble-meta);
-      opacity: 0.95;
+      opacity: 0.55;
       cursor: pointer;
       user-select: none;
       vertical-align: middle;
@@ -128,7 +141,8 @@
       border-radius: 50%;
       transition: background 0.15s, color 0.15s, opacity 0.15s;
     }
-    .msg-info-btn:hover { background: var(--accent); color: #fff; }
+    .msg-info-btn:hover,
+    .msg-info-btn:focus-visible { opacity: 1; background: var(--accent); color: #fff; }
     .msg-info-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
     #msg-details-popup {
@@ -160,7 +174,14 @@
     .msg-details-table td:first-child { color: var(--text); }
     .msg-details-table td:not(:first-child) { color: var(--text-muted); white-space: nowrap; }
     .msg-details-na { color: var(--text-muted); font-style: italic; }
-    .msg-details-copy-row { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+    .msg-details-copy-row {
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
     .msg-details-copy-btn {
       background: var(--surface); border: 1px solid var(--border);
       color: var(--text-muted); border-radius: 5px;
@@ -168,6 +189,7 @@
       transition: color 0.15s, border-color 0.15s;
     }
     .msg-details-copy-btn:hover { color: var(--text); border-color: var(--accent); }
+    .msg-details-copy-btn.copied { color: var(--accent); border-color: var(--accent); }
     .msg-details-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
     .msg-details-section:first-child { margin-top: 0; padding-top: 0; border-top: none; }
     .msg-pre-edit-text { font-style: italic; max-width: 280px; overflow-wrap: break-word; word-break: break-word; color: var(--text); }

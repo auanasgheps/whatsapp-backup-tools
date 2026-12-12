@@ -848,7 +848,7 @@ def test_hydrate_poll_rows_resilience():
     _hydrate_poll_rows(rows, "android", conn)
 
     poll_data = rows[0]["poll"]
-    assert poll_data is not None
+    assert isinstance(poll_data, dict)
     assert poll_data["question"] == "Do you agree?"
     assert poll_data["total_voters"] == 4
     assert poll_data["total_votes"] == 4
@@ -1764,7 +1764,7 @@ def test_step6b_phantom_cleanup_preserves_add_on_parents(mock_db, tmp_path):
         "CREATE TABLE IF NOT EXISTS message_text (message_row_id INTEGER PRIMARY KEY, url TEXT)"
     )
     cur.execute(
-        "CREATE TABLE IF NOT EXISTS receipt_user (message_row_id INTEGER, receipt_user_jid_row_id INTEGER, read_timestamp INTEGER)"
+        "CREATE TABLE IF NOT EXISTS receipt_user (_id INTEGER PRIMARY KEY AUTOINCREMENT, message_row_id INTEGER NOT NULL, receipt_user_jid_row_id INTEGER NOT NULL, read_timestamp INTEGER)"
     )
 
     cur.execute(

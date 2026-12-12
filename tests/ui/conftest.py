@@ -39,7 +39,7 @@ def ui_demo_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     temp_dir = tmp_path_factory.mktemp("ui_demo_data")
     out_dir = temp_dir / "Demo Output"
     logger = _demo_mod.configure_logger("ui_test_demo")
-    _demo_mod.generate_demo(out_dir, logger)
+    _demo_mod.generate_demo(out_dir, logger, False)
     return out_dir
 
 
@@ -110,6 +110,12 @@ def reset_ui_state(browser: CDPSession) -> Generator[None, None, None]:
             if (detailsPopup) detailsPopup.classList.remove('visible');
             const lbClose = document.querySelector('#img-lightbox .lb-close');
             if (lbClose) lbClose.click();
+            const gsClose = document.getElementById('global-stats-close-btn');
+            if (gsClose) gsClose.click();
+            const csClose = document.getElementById('chat-stats-close-btn');
+            if (csClose) csClose.click();
+            const contactsClose = document.getElementById('contacts-close-btn');
+            if (contactsClose) contactsClose.click();
         })()
         """,
         3.0,

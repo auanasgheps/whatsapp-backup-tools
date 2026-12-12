@@ -802,7 +802,7 @@ def test_decrypt_msgstore_preservation_lifecycle_and_rollback(tmp_path: Path, mo
     from wa_crypt_tools.lib.props import Props
 
     key_hex = "22" * 32
-    key = KeyFactory.new(key_hex)
+    key = KeyFactory.new(key_hex)  # ty: ignore[invalid-argument-type]
     db15 = Database15(key=key)
 
     # 1. Prepare original msgstore.db on disk
@@ -1724,3 +1724,205 @@ def test_record_preserved_messages_empty_revoked_ignored(tmp_path: Path) -> None
         assert rows[0][1] == "I had text before revoking"
     finally:
         pres_conn.close()
+
+
+def test_preserve_incremental_deletions_rich_hydration_and_empty(tmp_path: Path) -> None:
+    """Verify preserve_incremental_deletions hydrates reactions, pins, link previews, and mentions."""
+    output_root = tmp_path / "archive"
+    output_root.mkdir()
+    _make_dummy_archive_db(output_root / ".wa_media_archiver.db")
+
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL, subject TEXT);
+        CREATE TABLE message (
+            _id INTEGER PRIMARY KEY, chat_row_id INTEGER NOT NULL, from_me INTEGER NOT NULL,
+            key_id TEXT NOT NULL, sender_jid_row_id INTEGER, timestamp INTEGER,
+            message_type INTEGER, text_data TEXT, origination_flags INTEGER DEFAULT 0
+        );
+        CREATE TABLE message_media (
+            message_row_id INTEGER PRIMARY KEY, file_path TEXT, file_length INTEGER
+        );
+        CREATE TABLE message_add_on (
+            _id INTEGER PRIMARY KEY, parent_message_row_id INTEGER NOT NULL,
+            message_add_on_type INTEGER NOT NULL, expiry_timestamp INTEGER
+        );
+        CREATE TABLE message_add_on_reaction (
+            message_add_on_row_id INTEGER PRIMARY KEY, reaction TEXT
+        );
+        CREATE TABLE message_add_on_pin_in_chat (
+            message_add_on_row_id INTEGER PRIMARY KEY, pin_in_chat_state INTEGER
+        );
+        CREATE TABLE message_text (
+            message_row_id INTEGER PRIMARY KEY, description TEXT, page_title TEXT,
+            url TEXT, preview_type INTEGER
+        );
+        CREATE TABLE message_thumbnail (
+            message_row_id INTEGER PRIMARY KEY, thumbnail BLOB
+        );
+        CREATE TABLE message_mentions (
+            _id INTEGER PRIMARY KEY, message_row_id INTEGER NOT NULL, jid_row_id INTEGER NOT NULL
+        );
+
+        INSERT INTO jid VALUES (1, '15550101', '15550101@s.whatsapp.net');
+        INSERT INTO jid VALUES (2, '15550102', '15550102@s.whatsapp.net');
+        INSERT INTO chat VALUES (1, 1, NULL);
+
+        INSERT INTO message VALUES (
+            10, 1, 0, 'INC_RICH_1', 2, 1700000000000, 0,
+            'Hey @15550102 check https://example.com', 1
+        );
+        INSERT INTO message_media VALUES (10, 'Media/doc.pdf', 4096);
+        INSERT INTO message_add_on VALUES (1, 10, 56, NULL);
+        INSERT INTO message_add_on_reaction VALUES (1, '🎉');
+        INSERT INTO message_add_on VALUES (2, 10, 79, 888888);
+        INSERT INTO message_add_on_pin_in_chat VALUES (2, 1);
+        INSERT INTO message_text VALUES (10, 'Desc', 'Example', 'https://example.com', 1);
+        INSERT INTO message_thumbnail VALUES (10, X'FFD8FFE000104A46494600FFD9');
+        INSERT INTO message_mentions VALUES (1, 10, 2);
+
+        -- Empty system stub that should be filtered out
+        INSERT INTO message VALUES (11, 1, 0, 'INC_STUB', 2, 1700000001000, 7, '', 0);
+        """
+    )
+
+    # Filtered-out stub only -> returns 0
+    assert (
+        preservation.preserve_incremental_deletions(conn, [11], str(output_root), _TEST_LOGGER) == 0
+    )
+
+    # Rich message -> returns 1 and populates preserved_messages.db
+    count = preservation.preserve_incremental_deletions(conn, [10], str(output_root), _TEST_LOGGER)
+    assert count == 1
+    conn.close()
+
+    with preservation.open_preservation_db(str(output_root)) as pconn:
+        row = pconn.execute(
+            """
+            SELECT reactions, is_pinned, pin_expiry_ts, is_forwarded, media_size,
+                   service_metadata, mentions
+            FROM preserved_messages WHERE stanza_id = 'INC_RICH_1'
+            """
+        ).fetchone()
+        assert row is not None
+        assert row[0] == "🎉"
+        assert row[1] == 1
+        assert row[2] == 888888
+        assert row[3] == 1
+        assert row[4] == 4096
+        assert "link_preview" in json.loads(row[5])
+        assert "15550102" in row[6]
+
+
+def test_record_messages_and_calls_empty_and_rollback(tmp_path: Path) -> None:
+    """Verify empty early returns and ROLLBACK on database errors."""
+    pres_conn = preservation.open_preservation_db(str(tmp_path))
+    try:
+        assert preservation.record_preserved_messages(
+            pres_conn, [], "android", _TEST_LOGGER
+        ) == preservation.PreservationResult(0, 0)
+        assert preservation.record_preserved_calls(pres_conn, [], "android", _TEST_LOGGER) == 0
+
+        # Drop table to force OperationalError inside transaction -> triggers ROLLBACK & raise
+        pres_conn.execute("DROP TABLE preserved_messages")
+        with pytest.raises(sqlite3.OperationalError):
+            preservation.record_preserved_messages(
+                pres_conn,
+                [
+                    {
+                        "chat_id": "c1",
+                        "stanza_id": "s1",
+                        "msg_id": 1,
+                        "timestamp_ms": 1000,
+                        "from_me": 0,
+                        "text_body": "hi",
+                        "preservation_reason": "deleted_on_phone",
+                    }
+                ],
+                "android",
+                _TEST_LOGGER,
+            )
+
+        pres_conn.execute("DROP TABLE preserved_calls")
+        with pytest.raises(sqlite3.OperationalError):
+            preservation.record_preserved_calls(
+                pres_conn,
+                [{"call_id": "c1", "from_me": 0, "timestamp_ms": 1000}],
+                "android",
+                _TEST_LOGGER,
+            )
+    finally:
+        pres_conn.close()
+
+
+def test_preserve_deleted_messages_aborts_on_account_mismatch(tmp_path: Path) -> None:
+    """Verify preserve_deleted_messages returns (0, 0) when verify_account_match fails."""
+    old_db = tmp_path / "old.db"
+    new_db = tmp_path / "new.db"
+    arch_db = tmp_path / "arch.db"
+    _make_dummy_archive_db(arch_db)
+
+    with sqlite3.connect(old_db) as conn:
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        for i in range(1, 7):
+            conn.execute("INSERT INTO jid VALUES (?, ?)", (i, f"1555010{i}"))
+    with sqlite3.connect(new_db) as conn:
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        for i in range(1, 7):
+            conn.execute("INSERT INTO jid VALUES (?, ?)", (i, f"1555020{i}"))
+
+    res = preservation.preserve_deleted_messages(
+        str(old_db), str(new_db), str(tmp_path), str(arch_db), "android", _TEST_LOGGER
+    )
+    assert res == preservation.PreservationResult(0, 0)
+
+
+def test_decrypt_msgstore_dry_run_preserve_deleted_is_readonly(tmp_path: Path, monkeypatch) -> None:
+    """Verify _decrypt_msgstore_if_needed with dry_run=True leaves output databases and caches untouched."""
+    from wab_archiver import archive_db
+    from wab_archiver import main as wa
+
+    out_dir = tmp_path / "archive_out"
+    db_dir = out_dir / "Whatsapp Databases"
+    db_dir.mkdir(parents=True)
+    live_db = db_dir / "msgstore.db"
+    live_bytes = b"SQLite format 3\x00_LIVE_DB_UNTOUCHED"
+    live_db.write_bytes(live_bytes)
+
+    arch_conn = archive_db.open_archive_db(str(out_dir))
+    arch_conn.execute(
+        "INSERT INTO recent_messages (chat_id, chat_type, msg_id, timestamp_ms, sender, from_me, text_body) "
+        "VALUES ('15550101', 'contact', 1, 1000, 'Alice', 0, 'Cached')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    fake_crypt = tmp_path / "msgstore.db.crypt15"
+    fake_crypt.write_bytes(b"enc")
+
+    def _fake_decrypt(_src, _key, dst, _logger):
+        import contextlib
+
+        with contextlib.closing(sqlite3.connect(dst)) as c:
+            c.execute("CREATE TABLE message (_id INTEGER PRIMARY KEY)")
+            c.commit()
+        return dst
+
+    monkeypatch.setattr(wa, "decrypt_msgstore", _fake_decrypt)
+
+    args = argparse.Namespace(
+        output=str(out_dir),
+        msgstore=str(fake_crypt),
+        e2e_key="0" * 64,
+        preserve_deleted=True,
+        dry_run=True,
+    )
+    wa._decrypt_msgstore_if_needed(args, _TEST_LOGGER)
+
+    assert live_db.read_bytes() == live_bytes
+    assert not (out_dir / "preserved_messages.db").exists()
+    assert args.msgstore != str(live_db)
+    with sqlite3.connect(out_dir / ".wa_media_archiver.db") as check_conn:
+        assert check_conn.execute("SELECT COUNT(*) FROM recent_messages").fetchone()[0] == 1

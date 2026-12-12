@@ -25,7 +25,7 @@ If no subcommand is specified, `archive` is invoked by default.
 | `archive` *(default)* | Ingest, decrypt, organize, and archive WhatsApp media and databases |
 | `restore` | Reconstruct the flat `Media/` tree and `Databases/msgstore.db` from an archive |
 | `update-metadata` | Retroactively inject EXIF and container timestamps into existing archived media |
-| `config generate` | Write an `example-config.toml` template to the package folder |
+| `config generate` | Write an `example-config.toml` template to the current working folder |
 
 ---
 
@@ -42,7 +42,8 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
                      [--business] [--pull-media] [--staging PATH]
                      -o PATH [-l PATH] [--timezone TZ] [--config PATH]
                      [--dry-run] [--limit N] [--since DATE]
-                     [--link-duplicates] [-P] [--exif-timestamps] [-v]
+                     [--link-duplicates] [-P] [--exif-timestamps]
+                     [--ping-url URL] [--ping-format FORMAT] [-v]
 ```
 
 ### Options & Arguments
@@ -50,12 +51,12 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `-o`, `--output PATH` | Path | **Yes** | Destination folder for the archive (stores `Contacts/`, `Groups/`, databases, and reports). |
-| `--wa-root PATH` | Path | Android / iOS Pre-extracted | Root path of your WhatsApp folder (containing `Media/`). **Repeat the flag** to specify multiple source folders. Mutually exclusive with `--ios-backup` and `--pull-media`. |
-| `--ios-backup PATH` | Path | iOS | Path to the iPhone backup directory (containing `Manifest.db`). Mutually exclusive with `--wa-root` and `--from-adb`. |
+| `--wa-root PATH` | Path | Android / iOS Pre-extracted / iOS E2E | Root path of your WhatsApp folder (Android: folder containing `Media/`; iOS pre-extracted: `AppDomainGroup` folder; iOS E2E: collected iCloud backup folder). **Repeat the flag** for multiple Android source folders. Mutually exclusive with `--pull-media` and (except for iOS E2E) `--ios-backup`. |
+| `--ios-backup PATH` | Path | iOS | Path to the iPhone backup directory (containing `Manifest.db`). Also used optionally with an iOS E2E `--wa-root` to extract iPhone Contacts for saved contact names. Mutually exclusive with `--from-adb` and (except for iOS E2E) `--wa-root`. |
 | `--from-adb` | Flag | ADB Mode | Pull `msgstore.db.crypt15`, daily increments, and contacts automatically from a connected Android device. Mutually exclusive with `--ios-backup`. |
-| `--msgstore PATH` | Path | No | Path to `msgstore.db`, `msgstore.db.crypt15`, or `ChatStorage.sqlite`. Defaults to `msgstore.db` in the current folder. |
-| `--e2e-key KEY` | String | If Encrypted | 64-character hexadecimal key for `.crypt15` decryption. |
-| `-c`, `--contacts PATH` | Path | No | Path to an existing contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). |
+| `--msgstore PATH` | Path | No | Path to `msgstore.db[.crypt15]`, `ChatStorage.sqlite`, or a folder containing it. When omitted (and not using `--from-adb`), auto-detects inside `--wa-root` (`<wa_root>/Databases/` then `<wa_root>/`) with a fallback to `./msgstore.db` in the current folder. Explicit `--msgstore` always takes precedence. |
+| `--e2e-key KEY` | String | If Encrypted | 64-character hexadecimal key for Android `.crypt15` decryption or iOS E2E iCloud backup decryption. |
+| `-c`, `--contacts PATH` | Path | No | Path to an existing Android contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). Not supported for iOS backups (use `--ios-backup` instead). |
 | `--ios-password PASSWORD` | String | No | Password for decrypting an encrypted iPhone backup. |
 | `--ios-contacts PATH` | Path | No | Path to `ContactsV2.sqlite`. Auto-extracted from `--ios-backup` if omitted. |
 | `--business` | Flag | No | Target **WhatsApp Business** (`com.whatsapp.w4b`) instead of regular WhatsApp. |
@@ -71,12 +72,16 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | `--link-duplicates` | Flag | No | Hardlink duplicate media across chats instead of copying bytes to save disk space. Automatically falls back to standard copy on unsupported filesystems (e.g. exFAT, FAT32). |
 | `-P`, `--preserve-deleted` | Flag | No | Retain messages deleted on the phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), and deleted chats into `preserved_messages.db`. |
 | `--exif-timestamps` | Flag | No | Inject WhatsApp message timestamps directly into media headers (EXIF `DateTimeOriginal` for JPEG, QuickTime `creation_time` for MP4/MOV) for chronological cloud gallery indexing. |
+| `--ping-url URL` | URL | No | When the run ends, send an HTTP GET to this push URL to report success or failure (supports [Uptime Kuma](https://github.com/louislam/uptime-kuma) and [Healthchecks.io](https://healthchecks.io/)). Only the status is sent, never archive data. Skipped on `--dry-run`; a failed ping is logged and does not change the exit code. |
+| `--ping-format FORMAT` | String | No | Set payload format for `--ping-url`: `uptime-kuma` (for [Uptime Kuma](https://uptimekuma.co/)) or `healthchecks` (for [Healthchecks.io](https://healthchecks.io/)); both support success and failure reporting. |
 
 ---
 
 ## Subcommand: `restore`
 
-Reconstructs the original flat `WhatsApp/Media/` directory tree and restores the latest `Databases/msgstore.db` directly inside the archive folder.
+Reconstructs the original flat `WhatsApp/Media/` directory tree and restores the latest `Databases/msgstore.db` locally inside the archive folder (offline, no ADB required).
+
+> 💡 **Pushing media back to a live phone?** Use [`wab-sweeper restore`](../sweeper/index.md#wab-sweeper-restore) to push missing or filtered media directly to a connected Android device over ADB.
 
 ### Syntax
 
@@ -134,7 +139,7 @@ Generates an annotated example configuration file template.
 wab-archiver config generate
 ```
 
-Writes `example-config.toml` to the package folder and exits. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
+Writes `example-config.toml` to the current working folder and exits. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
 
 ---
 

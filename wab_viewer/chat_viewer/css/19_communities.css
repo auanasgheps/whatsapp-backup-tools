@@ -1,0 +1,249 @@
+    /* ---- communities tree, badges & drawer cards ---- */
+    .community-tree-group {
+      border-bottom: 1px solid var(--border);
+    }
+
+    .community-tree-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: none;
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .community-tree-header:hover {
+      background: var(--surface2);
+    }
+
+    .community-tree-header:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+
+    .community-tree-header .chat-name {
+      font-size: var(--font-size);
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .community-tree-header .chat-meta {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.3;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .community-avatar {
+      border-radius: 12px;
+    }
+
+    .community-tree-chevron {
+      color: var(--text-muted);
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.15s ease;
+    }
+
+    .community-tree-header.is-expanded .community-tree-chevron {
+      transform: rotate(90deg);
+    }
+
+    .community-tree-children {
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+
+    .community-section-label {
+      padding: 8px 14px 4px 28px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      background: var(--bg);
+    }
+
+    .chat-item.community-nested-item {
+      padding-left: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .chat-item.community-nested-item:last-child {
+      border-bottom: none;
+    }
+
+    .chat-item.community-nested-item.active {
+      padding-left: 25px;
+    }
+
+    .chat-item.community-nested-item.is-unjoined {
+      opacity: 0.58;
+      cursor: default;
+    }
+
+    .chat-item.community-nested-item.is-unjoined:hover {
+      background: transparent;
+    }
+
+    .chat-item.community-nested-item.is-unjoined .chat-item-avatar {
+      background: var(--surface2);
+      color: var(--text-muted);
+      box-shadow: none;
+      border: 1px solid var(--border);
+    }
+
+    .chat-item-avatar.announcement-avatar {
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--accent) 18%, var(--surface2));
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+
+    .community-ann-badge,
+    .chat-community-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      color: var(--accent);
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+
+    .community-unjoined-pill,
+    .community-archived-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      margin-left: 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      background: var(--surface2);
+      flex-shrink: 0;
+    }
+
+    .chat-community-prefix {
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .chat-header-community-link {
+      background: none;
+      border: none;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      color: var(--text-muted);
+      cursor: pointer;
+      text-align: left;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chat-header-community-link:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+
+    .chat-info-community-header {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      margin: 4px 0 6px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+
+    .chat-info-community-header:hover {
+      border-color: var(--accent);
+    }
+
+    .chat-info-community-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chat-info-community-jump {
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .chat-info-community-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin-bottom: 8px;
+    }
+
+    .chat-info-community-subhead {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      margin: 8px 0 4px;
+    }
+
+    .chat-info-common-group.is-current {
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+      cursor: default;
+    }
+
+    .chat-info-common-group.is-current .chat-info-common-sub {
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .chat-info-common-group.is-unjoined,
+    .chat-info-common-group.is-unjoined:hover {
+      opacity: 0.58;
+      cursor: default;
+      background: none;
+    }
+
+    .chat-info-common-avatar.is-announcement {
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--accent) 18%, var(--surface2));
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+
+    .chat-info-common-avatar.is-unjoined {
+      background: var(--surface);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }

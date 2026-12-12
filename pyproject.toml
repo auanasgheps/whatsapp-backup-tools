@@ -1,7 +1,7 @@
 [project]
 name = "whatsapp-backup-tools"
-version = "0.80"
-description = "Archive and browse your WhatsApp data offline. Archive media from Android and iOS backups into a structured folder hierarchy. View chats in a WebUI that mirrors WhatsApp Web."
+version = "0.90"
+description = "Own your WhatsApp data. Extract media from Android and iOS backups into clean, timestamp-preserved folders, and browse your chats offline in a local WebUI that replicates WhatsApp Web."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -24,17 +24,19 @@ classifiers = [
     "Topic :: Utilities",
     "Topic :: Database"
 ]
-keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whastapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
+keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whatsapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
 dependencies = [
     "flask",
     "wa-crypt-tools",
     "iphone-backup-decrypt",
     "cryptography",
+    "lzfse",
 ]
 
 [project.optional-dependencies]
 lint = [
     "ruff>=0.9.0",
+    "ty>=1.3.0",
 ]
 test = [
     "pytest",
@@ -43,6 +45,7 @@ test = [
 ]
 all = [
     "ruff>=0.9.0",
+    "ty>=1.3.0",
     "pytest",
     "pytest-cov",
     "tzdata",
@@ -57,21 +60,23 @@ Issues = "https://github.com/auanasgheps/whatsapp-backup-tools/issues"
 [project.scripts]
 wab-archiver = "wab_archiver.__main__:main"
 wab-viewer = "wab_viewer.__main__:main"
+wab-sweeper = "wab_sweeper.__main__:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["shared*", "wab_archiver*", "wab_viewer*"]
+include = ["shared*", "wab_archiver*", "wab_viewer*", "wab_sweeper*"]
 
 [tool.setuptools.package-data]
+"wab_viewer" = ["locales/*.json"]
 "wab_viewer.chat_viewer" = ["*.svg", "pico.min.css", "css/*.css", "js/*.js"]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["shared", "wab_archiver", "wab_viewer", "tests"]
+src = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "tests"]
 
 [tool.ruff.lint]
 select = [
@@ -96,5 +101,12 @@ ignore = [
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
+
+[tool.ty.src]
+include = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "tests"]
+exclude = ["Extras"]
+
+[tool.ty.environment]
+python-version = "3.11"
 
 

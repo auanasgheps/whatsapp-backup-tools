@@ -58,7 +58,20 @@ def parse_args():
     p.add_argument(
         "output_root", nargs="?", default=None, help="Path to the archive output directory"
     )
-    p.add_argument("--port", type=int, default=5000, help="Port to listen on (default: 5000)")
+    raw_port = os.environ.get("WAB_PORT", "").strip()
+    if raw_port:
+        try:
+            default_port = int(raw_port)
+        except ValueError:
+            p.error(f"WAB_PORT must be an integer, got: {raw_port!r}")
+    else:
+        default_port = 5000
+    p.add_argument(
+        "--port",
+        type=int,
+        default=default_port,
+        help="Port to listen on (default: $WAB_PORT, or 5000)",
+    )
     p.add_argument("--host", default="127.0.0.1", help="Host to bind to (default: 127.0.0.1)")
     p.add_argument(
         "--no-browser", action="store_true", help="Do not open the browser automatically"
@@ -131,6 +144,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     if Flask is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MiB upload cap
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
     if base_path:
@@ -150,8 +164,8 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     _indexing_lock = threading.Lock()
     _bulk_index_state: dict = {"running": False, "indexed_msgs": 0, "total_msgs": 0}
 
-    app._indexing_lock = _indexing_lock
-    app._bulk_index_state = _bulk_index_state
+    setattr(app, "_indexing_lock", _indexing_lock)
+    setattr(app, "_bulk_index_state", _bulk_index_state)
 
     schema_alert = None
     source_is_changed = False
@@ -225,15 +239,19 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
 
     from .routes import chats as chats_routes
     from .routes import collections as collections_routes
+    from .routes import contacts as contacts_routes
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
+    from .routes import stats as stats_routes
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
+    app.register_blueprint(contacts_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)
+    app.register_blueprint(stats_routes.bp)
 
     return app
 
@@ -279,9 +297,10 @@ def validate_output_root(output_root: Path) -> None:
 def main():
     if sys.platform == "win32":
         for stream in (sys.stdout, sys.stderr):
-            if hasattr(stream, "reconfigure"):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if callable(reconfigure):
                 with contextlib.suppress(Exception):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
+                    reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
     print(f"=== WhatsApp Backup Tools - Viewer v{get_version()} ===")
     raw_path = args.output_root

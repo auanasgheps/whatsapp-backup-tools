@@ -35,6 +35,7 @@ def _encode_field(tag: int, wire: int, payload: bytes | int) -> bytes:
     if wire == 0:
         return head + _encode_varint(int(payload))
     elif wire == 2:
+        assert isinstance(payload, bytes)
         return head + _encode_varint(len(payload)) + bytes(payload)
     elif wire in (1, 5):
         return head + bytes(payload)

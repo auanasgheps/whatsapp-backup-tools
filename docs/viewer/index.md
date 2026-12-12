@@ -1,4 +1,4 @@
-[← Back to Main Readme](../../README.md) • [Archiver Guide](../archiver/index.md)
+[← Back to Main Readme](../../README.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
 
 # WhatsApp Backup Viewer (`wab-viewer`)
 
@@ -7,10 +7,10 @@ Browse and search your archived WhatsApp chats offline through a local web UI re
 **WhatsApp Backup Viewer screenshots**
 
 <p float="left">
-  <img src="../images/viewer_dark_1_shots_so.jpg" width="100%" alt="WhatsApp Backup Viewer Hero" />
+  <img src="../images/viewer_dark.png" width="100%" alt="WhatsApp Backup Viewer Hero" />
 </p>
 <p float="left">
-  <img src="../images/viewer_dark.png" width="49%" alt="WhatsApp Backup Viewer Dark Mode" />
+  <img src="../images/calls-view.png" width="49%" alt="WhatsApp Backup Viewer Dark Mode" />
   <img src="../images/viewer_clean.png" width="49%" alt="WhatsApp Backup Viewer Light Mode" /> 
 </p>
 
@@ -82,10 +82,11 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 ## Features
 
 ### 🖥️ WhatsApp Web Experience & Navigation
-- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, contact avatars with generated initials, customizable display scale, and regional date formats.
-- **Dedicated Navigation Tabs**: Browse **Chats**, **Call History**, **Starred Bookmarks**, and **Archived Chats** from the sidebar bar.
+- **Authentic WhatsApp Web UI**: Fast, responsive layout with dark and light themes, 5 customizable chat background presets (`Tinted`, `Doodles`, `Geometric`, `Botanical`, `Solid`), contact avatars with cleaned initials, customizable display scale, and regional date formats.
+- **Multi-Language Interface**: Available in English, German, French, Italian, and Spanish. Automatically detects your browser language (`Auto`) or can be switched anytime in **Settings**.
+- **Dedicated Navigation Tabs & Filters**: Browse **Chats**, **Communities** (expandable tree nesting Announcement groups, joined sub-groups, and unjoined sub-groups), **Call History**, **Starred Bookmarks**, and **Archived Chats**, with **Unread** / **Groups** filter pills and pinned chat indicators.
 - **Two-Level Phone Layout**: On narrow screens ($\le 600\text{px}$), the chat list and detail conversation open as two responsive levels like the WhatsApp mobile app, with header back navigation and support for native swipe gestures.
-- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info), keeping the chat bar uncluttered.
+- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info, Chat Statistics), keeping the chat bar uncluttered.
 
 ### 💬 Rich Timeline & Interactive Messaging
 - **In-Chat Call Bubbles**: Voice and video calls rendered chronologically in chat timelines with outcome, duration, and metadata popovers.
@@ -93,11 +94,12 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 - **Starred Messages & Bookmarks Drawer**: Browse starred messages globally in the sidebar or per-chat in a slide-out drawer, with 1-click context jumping and a golden halo highlight animation.
 - **Pinned Messages Banner Strip**: Authentic banner strip beneath the chat header to cycle through pinned messages (`1 of N`) and jump directly to them with an emerald highlight.
 - **Interactive WhatsApp Polls**: Native poll cards with proportional vote bars, percentages, checkmarks, and an interactive "View votes" popup detailing voter identities (Android & iOS).
-- **Group `@mentions` with 1-to-1 Chat Links**: Mentions in group chats styled as interactive badges opening direct 1-to-1 conversations.
+- **Group `@mentions` & `@all` Highlighting**: Mentions in group chats render as interactive badges opening 1-to-1 chats, with localized `@all` mentions highlighted and bolded.
 - **Theme-Adaptive Group Sender Colors**: 10-color high-contrast participant palettes for group sender headers and quoted reply borders across dark and light themes.
 - **Progressive Edit History**: Modified messages retain their pre-edited draft; click the "Edited" badge or "ⓘ" message details button to inspect original text and edit timestamps.
 - **Collapsible Long Messages & Media Captions**: Long text and photo captions are trimmed with an accessible "Read More" / "Show Less" toggle, preserving formatting and complex emojis.
-- **Revoked & View-Once Badges**: Native tombstones ("This message was deleted") and status pills ("① Photo · Opened") for ephemeral and revoked media.
+- **Revoked, View-Once, Forwarded & Business Badges**: Native tombstones ("This message was deleted"), view-once pills ("① Photo · Opened" / "Unopened"), broadcast indicators, "Forwarded" / "Forwarded many times" tags, disappearing message clock badges, and **Business** badges.
+- **Expanded Chat Info Drawer**: View group role pills (`Creator & Admin`, `Creator`, `Group Admin`), search participants inline, jump to parent Communities or sibling groups, inspect **Groups in Common**, view iOS Contact "About" bios and business details, and copy phone numbers or message text in one click.
 - **Shared Location Cards**: Location pins render with venue names, addresses, and direct Google Maps links.
 - **Interactive Reply Jumping**: Reply bubbles jump to original quoted messages with highlight pulse and auto-expansion of collapsed quotes.
 
@@ -109,13 +111,17 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 - **Audio & Voice Note Differentiation**: Voice notes (PTT) and audio tracks are differentiated with dedicated gallery cards, duration badges, and built-in inline audio playback.
 - **Media Streaming**: Videos and audio stream directly with HTTP Range support and video seeking; animated GIFs loop cleanly with click-to-play controls.
 
+### 📊 Statistics & Contact Management
+- **Global & Per-Chat Statistics**: Explore archive-wide and per-chat analytics—message/media/call totals, archived vs. expected media space, hardlink deduplication savings, **Media Share by Conversation** donut chart, 7×24 activity heatmaps, interactive time-series charts (`6M`–`All`) with hover tooltips, conversation streaks/starters, top active group members, largest groups, and accessible chart palettes in **Settings**.
+- **Contact Management & Address Book Import**: Browse saved and unsaved contacts (with iOS push name hints), open 1-to-1 chats directly, rename contacts or group multi-number identities (automatically renaming media folders across databases), and import `.vcf` (vCard) or `.csv` address books with user-lock persistence across future archive runs.
+
 ### 🔍 Search & Keyboard Shortcuts
-- **Tab-Aware Universal Search**: Seamlessly adapts to the active tab—server-side full-text search across message bodies on Chats, or instant filtering across Call History, Starred messages, and Archived chats. Matches formatted phone numbers and group descriptions.
+- **Tab-Aware Universal Search**: Seamlessly adapts to the active tab—server-side full-text search across message bodies on Chats (including localized `@all` mentions), or instant filtering across Communities, Call History, Starred messages, and Archived chats. Matches formatted phone numbers and group descriptions.
 - **Global Keyboard Shortcuts**: Instant focus via `/` or `Ctrl+K` / `Cmd+K`, and layered `Escape` dismissal for lightboxes, drawers, and panels.
 
 ### 🛡️ Privacy, Storage & Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
-- **Sub-Path & Reverse Proxy Hosting**: Serve under custom base URLs (e.g. `/whatsapp`) behind Nginx, Traefik, or Caddy via `--base-path` or `WAB_BASE_PATH`.
+- **Docker & Sub-Path Hosting**: Run with the official [Docker setup](../docker.md) or serve under custom base URLs (e.g. `/whatsapp`) behind Nginx, Traefik, or Caddy via `--base-path` or `WAB_BASE_PATH`.
 - **External Storage Support**: Seamlessly serves media folders (`Contacts/` and `Groups/`) placed on external drives via Linux/macOS symlinks or Windows NTFS Directory Junctions.
 - **Preserved Messages & Chats**: Retains and badges messages deleted from device ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), and deleted chats when archived with `-P` / `--preserve-deleted`.
 
@@ -187,7 +193,7 @@ handle_path /whatsapp/* {
 ## Known Limitations
 
 - **Profile pictures are not displayed.** On Android this requires extracting `wa.db` (not yet implemented). On iOS no local image data is available in the backup.
-- **Friendly profile push names for unsaved contacts are not available on Android without root.** On Android, user-chosen friendly push names (`wa_name`) reside exclusively in `/data/data/com.whatsapp/databases/wa.db` within WhatsApp's private application sandbox. WhatsApp excludes contact records from local backups (`WhatsApp/Backups/wa.db.crypt14/15`), so extracting `wa.db` requires root access on the device, which is not implemented in the Viewer or Archiver. Unsaved contacts on Android will therefore display their phone number. On iOS, WhatsApp stores push names directly in `ChatStorage.sqlite` (`ZWAPROFILEPUSHNAME`), so they are preserved in standard backups.
+- **Friendly profile push names, About/Bio text, and full Business profiles are not available on Android without root.** On Android, user-chosen friendly push names (`wa_name`), contact "About" / bio text (`status`, `status_timestamp`), and full WhatsApp Business profile details (`wa_biz_profiles`) reside exclusively in `/data/data/com.whatsapp/databases/wa.db` within WhatsApp's private application sandbox. WhatsApp excludes contact records from local backups (`WhatsApp/Backups/wa.db.crypt14/15`), so extracting `wa.db` requires root access on the device, which is not implemented in the Viewer or Archiver. Unsaved contacts on Android will therefore display their phone number, and contact bios are omitted. On iOS, WhatsApp stores push names in `ChatStorage.sqlite` (`ZWAPROFILEPUSHNAME`) and About/Business metadata in `ContactsV2.sqlite` (`ZWAADDRESSBOOKCONTACT`), so they are displayed when present in the backup.
 - **iOS read and played receipts require `MessagingInfraDatabase.sqlite`.** On modern iOS backups (v2.24+), delivery, read, and voice message played timestamps are read directly from `MessagingInfraDatabase.sqlite`. For older backups or messages not recorded in it (such as those sent via web or companion devices), the viewer falls back to `ChatStorage.sqlite`'s `ZRECEIPTINFO`, which shows "Read (time not stored)" when a read state is confirmed without a timestamp.
 - **Recent Android link and media previews**: If messages were imported from WhatsApp's daily incremental backups, link previews and quoted media thumbnails will not show an image preview yet. WhatsApp omits image previews from these small updates to save mobile data. They will appear automatically once WhatsApp runs its next full base backup on your phone (typically created every 5 to 7 days, or via a manual backup in WhatsApp settings) and you update your archive, as the viewer operates completely offline and never connects to the internet to download missing files.
 
@@ -196,5 +202,6 @@ handle_path /whatsapp/* {
 ## Navigation
 
 - **Previous**: [Archiver Guide & Workflow](../archiver/index.md)
+- **Next**: [Sweeper Guide (`wab-sweeper`)](../sweeper/index.md)
 - **Home**: [Main Project Readme](../../README.md)
 

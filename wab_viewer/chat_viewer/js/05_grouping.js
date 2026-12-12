@@ -161,11 +161,12 @@
           }
           if (!isGrouableMedia(curr)) break;
           if (!sameSender(first, curr)) break;
-          if (curr.timestamp_ms - prev.timestamp_ms > MEDIA_GROUP_GAP_MS) break;
+          if ((first.album_id || curr.album_id) && curr.album_id !== first.album_id) break;
+          if (!first.album_id && (curr.timestamp_ms - prev.timestamp_ms > MEDIA_GROUP_GAP_MS)) break;
           run.push(curr);
           j++;
         }
-        if (run.length >= MEDIA_GROUP_MIN) {
+        if (run.length >= MEDIA_GROUP_MIN || (first.album_id && run.length >= 2)) {
           units.push({ type: 'group', members: run });
           i = j;
           continue;
@@ -177,20 +178,96 @@
     return units;
   }
 
+  function _unitDomKey(unit) {
+    if (unit.type === 'group') {
+      return String(unit.members[0].msg_id) + '|' + unit.members.map(m => String(m.msg_id)).join(' ');
+    }
+    return String(unit.msg.msg_id) + '|';
+  }
+
   function renderWindow() {
     const scroll = document.getElementById('message-scroll');
-    scroll.innerHTML = '';
     const units = computeRenderUnits(msgList);
+    const hasExisting = Boolean(scroll.querySelector('.msg-row[data-msg-id]'));
+
+    if (!hasExisting) {
+      scroll.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      let prevTs = null;
+      for (const unit of units) {
+        const ts = unit.type === 'group' ? unit.members[0].timestamp_ms : unit.msg.timestamp_ms;
+        if (prevTs === null || dayKey(ts) !== dayKey(prevTs)) {
+          frag.appendChild(makeDateSeparator(ts));
+        }
+        frag.appendChild(renderBubble(unit));
+        prevTs = unit.type === 'group'
+          ? unit.members[unit.members.length - 1].timestamp_ms
+          : unit.msg.timestamp_ms;
+      }
+      scroll.appendChild(frag);
+      return;
+    }
+
+    const existingRows = new Map();
+    scroll.querySelectorAll('.msg-row[data-msg-id]').forEach(row => {
+      const key = (row.dataset.msgId || '') + '|' + (row.dataset.groupIds || '');
+      existingRows.set(key, row);
+    });
+    const neededKeys = new Set(units.map(_unitDomKey));
+    existingRows.forEach((row, key) => {
+      if (!neededKeys.has(key)) {
+        row.remove();
+        existingRows.delete(key);
+      }
+    });
+
+    let cursor = scroll.firstElementChild;
     let prevTs = null;
     for (const unit of units) {
       const ts = unit.type === 'group' ? unit.members[0].timestamp_ms : unit.msg.timestamp_ms;
-      if (prevTs === null || dayKey(ts) !== dayKey(prevTs)) {
-        scroll.appendChild(makeDateSeparator(ts));
+      const dk = String(dayKey(ts));
+      if (prevTs === null || dk !== String(dayKey(prevTs))) {
+        while (cursor && cursor.classList.contains('date-separator') && cursor.dataset.dayKey !== dk) {
+          const stale = cursor;
+          cursor = cursor.nextElementSibling;
+          stale.remove();
+        }
+        if (cursor && cursor.classList.contains('date-separator') && cursor.dataset.dayKey === dk) {
+          cursor = cursor.nextElementSibling;
+        } else {
+          scroll.insertBefore(makeDateSeparator(ts), cursor);
+        }
       }
-      scroll.appendChild(renderBubble(unit));
+
+      const key = _unitDomKey(unit);
+      const existing = existingRows.get(key);
+      if (existing) {
+        while (cursor && cursor !== existing && cursor.classList.contains('date-separator')) {
+          const stale = cursor;
+          cursor = cursor.nextElementSibling;
+          stale.remove();
+        }
+        if (existing === cursor) {
+          cursor = cursor.nextElementSibling;
+        } else {
+          scroll.insertBefore(existing, cursor);
+        }
+      } else {
+        const node = renderBubble(unit);
+        if (node && node.nodeType === 1) {
+          scroll.insertBefore(node, cursor);
+        }
+      }
+
       prevTs = unit.type === 'group'
         ? unit.members[unit.members.length - 1].timestamp_ms
         : unit.msg.timestamp_ms;
+    }
+
+    while (cursor) {
+      const next = cursor.nextElementSibling;
+      cursor.remove();
+      cursor = next;
     }
   }
 
@@ -314,6 +391,12 @@
         vid.controls = (mt === 'video');
         vid.preload = 'metadata';
         vid.src = src.includes('#') ? src : `${src}#t=0.001`;
+        if (mt === 'video') {
+          const thumbUrl = msg.has_thumbnail && msg.msg_id
+            ? API + '/thumbnail/' + encodeURIComponent(msg.msg_id)
+            : '';
+          attachVideoPoster(vid, src, msg.archive_path, thumbUrl);
+        }
         const handleGridVideoError = () => {
           msg.is_missing = 1;
           const missingCard = renderMissingMedia(msg);

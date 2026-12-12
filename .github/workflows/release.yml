@@ -25,9 +25,18 @@ on:
         required: false
         type: boolean
         default: false
+      prerelease:
+        description: 'Mark GitHub Release as prerelease (if GitHub Release enabled)'
+        required: false
+        type: boolean
+        default: false
+      tag:
+        description: 'Tag name for GitHub Release (required when dispatching from a branch)'
+        required: false
+        type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   test:
@@ -44,7 +53,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install pytest pytest-cov flask wa-crypt-tools iphone-backup-decrypt tzdata cryptography
+        run: pip install -e ".[test]"
 
       - name: Run test suite
         run: pytest tests/ -v
@@ -53,8 +62,30 @@ jobs:
     name: Build Distribution Packages
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      is_prerelease: ${{ steps.tag_meta.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Classify tag
+        id: tag_meta
+        shell: bash
+        run: |
+          tag=""
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            tag="${{ inputs.tag }}"
+          fi
+          if [[ -n "$tag" ]]; then
+            if [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*(\.post[0-9]+)?$ ]]; then
+              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-python@v6
         with:
@@ -76,7 +107,7 @@ jobs:
     name: Publish to TestPyPI
     needs: build
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.is_prerelease == 'true') || (github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi')
     permissions:
       id-token: write
     steps:
@@ -95,7 +126,7 @@ jobs:
     name: Publish to PyPI
     needs: build
     runs-on: ubuntu-latest
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.build.outputs.is_prerelease != 'true') || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
     permissions:
       id-token: write
     steps:
@@ -124,28 +155,66 @@ jobs:
           name: python-package-distributions
           path: dist/
 
-      - name: Check for custom release notes
-        id: notes
+      - name: Validate release tag
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
+          if [[ "${{ github.ref }}" != refs/tags/* && -z "${{ inputs.tag }}" ]]; then
+            echo "::error::Creating a GitHub Release via workflow_dispatch from a branch requires the 'tag' input."
+            exit 1
+          fi
+
+      - name: Prepare release notes
+        id: notes
+        shell: bash
+        env:
+          IS_PRERELEASE: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}
+        run: |
+          notice_file="${RUNNER_TEMP}/release_notes.md"
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            {
+              echo "> [!WARNING]"
+              echo "> **Pre-production release:** This is a pre-release build for testing. Features, documentation, and release notes may not be completely accurate or work properly yet."
+            } > "$notice_file"
+          fi
+
           if [ -f "RELEASE_NOTES.md" ]; then
             echo "has_custom_notes=true" >> "$GITHUB_OUTPUT"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              {
+                echo ""
+                cat RELEASE_NOTES.md
+              } >> "$notice_file"
+              echo "body_path=$notice_file" >> "$GITHUB_OUTPUT"
+            else
+              echo "body_path=RELEASE_NOTES.md" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "has_custom_notes=false" >> "$GITHUB_OUTPUT"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              echo "body_path=$notice_file" >> "$GITHUB_OUTPUT"
+            else
+              echo "body_path=" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Create Release (Custom Notes)
         if: steps.notes.outputs.has_custom_notes == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           files: dist/*
-          body_path: RELEASE_NOTES.md
+          body_path: ${{ steps.notes.outputs.body_path }}
           draft: ${{ inputs.draft || false }}
+          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}
 
       - name: Create Release (Auto-Generated Notes)
         if: steps.notes.outputs.has_custom_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag }}
           files: dist/*
+          body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
           draft: ${{ inputs.draft || false }}
+          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}

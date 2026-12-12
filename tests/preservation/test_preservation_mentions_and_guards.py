@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from pathlib import Path
 
+import pytest
 from wab_archiver import preservation
 
 logger = logging.getLogger("test_preservation")
@@ -79,7 +81,9 @@ class TestAndroidMentionHydration:
         conn.close()
 
         assert "mentions" in extracted_rows[0]
-        mentions_dict = json.loads(extracted_rows[0]["mentions"])
+        raw_mentions = extracted_rows[0]["mentions"]
+        assert isinstance(raw_mentions, str)
+        mentions_dict = json.loads(raw_mentions)
 
         # JID 1 (self) resolves to "You"
         assert mentions_dict["me"]["name"] == "You"
@@ -328,7 +332,9 @@ class TestIOSMentionHydration:
         conn.close()
 
         assert "mentions" in extracted_rows[0]
-        mentions = json.loads(extracted_rows[0]["mentions"])
+        raw_mentions = extracted_rows[0]["mentions"]
+        assert isinstance(raw_mentions, str)
+        mentions = json.loads(raw_mentions)
 
         assert mentions["5550001"]["name"] == "Alice Push"
         assert mentions["5550002"]["name"] == "Bob Partner"
@@ -425,7 +431,9 @@ class TestHydrateAndroidLinkPreviews:
         conn.close()
 
         # Row 10
-        meta10 = json.loads(extracted[0]["service_metadata"])
+        raw_meta10 = extracted[0]["service_metadata"]
+        assert isinstance(raw_meta10, str)
+        meta10 = json.loads(raw_meta10)
         assert meta10["link_preview"]["title"] == "Title 1"
         assert meta10["link_preview"]["url"] == "https://example.com"
         assert "thumbnail_b64" in meta10["link_preview"]
@@ -553,3 +561,41 @@ class TestPreserveIncrementalDeletions:
         res = preservation.preserve_incremental_deletions(conn, [], "/tmp", logger)
         assert res == 0
         conn.close()
+
+
+class TestGuardAndHelperEdgeCases:
+    """Tests for verify_account_match, zmetadata mentions, and empty-input guards."""
+
+    def test_verify_account_match_missing_jid_and_corrupt_db(self, tmp_path: Path) -> None:
+        db1 = tmp_path / "db1.db"
+        db2 = tmp_path / "db2.db"
+        with sqlite3.connect(db1) as c1, sqlite3.connect(db2) as c2:
+            c1.execute("CREATE TABLE other (id INTEGER)")
+            c2.execute("CREATE TABLE other (id INTEGER)")
+        assert preservation.verify_account_match(str(db1), str(db2), "android", logger) is True
+
+        corrupt = tmp_path / "not_a_db.db"
+        corrupt.write_bytes(b"not sqlite")
+        with pytest.raises(RuntimeError, match="Account verification check failed"):
+            preservation.verify_account_match(str(corrupt), str(db2), "android", logger)
+
+    def test_empty_candidate_guards(self) -> None:
+        conn = sqlite3.connect(":memory:")
+        preservation.hydrate_android_link_previews(conn, [], "", True, True)
+        preservation.hydrate_android_mentions_for_preservation(conn, [], "", {})
+        preservation.hydrate_ios_mentions_for_preservation(conn, [], set(), set(), {})
+        conn.close()
+
+    def test_extract_zmetadata_mentions_wire_types_and_truncation(self) -> None:
+        from tests.fixtures.protobuf_factory import build_field, encode_varint
+
+        # Wire type 1 (64-bit), wire type 5 (32-bit), and truncated length
+        blob = (
+            build_field(1, 0, 1)
+            + build_field(2, 1, b"\x00" * 8)
+            + build_field(3, 5, b"\x00" * 4)
+            + encode_varint((20 << 3) | 2)
+            + encode_varint(999)
+            + b"\x01"
+        )
+        assert preservation._extract_zmetadata_mentions(blob) == []

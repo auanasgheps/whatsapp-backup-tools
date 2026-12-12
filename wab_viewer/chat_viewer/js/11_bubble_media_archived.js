@@ -66,8 +66,8 @@ function renderMedia(msg) {
         wrap.classList.add('msg-live-photo');
         const liveBadge = document.createElement('span');
         liveBadge.className = 'msg-live-badge';
-        liveBadge.innerHTML = '<span class="live-icon">◎</span> LIVE';
-        liveBadge.title = 'Live Photo: hover or click to play motion';
+        liveBadge.innerHTML = `<span class="live-icon">◎</span> ${esc(t('msg.live'))}`;
+        liveBadge.title = t('msg.live_photo_hint');
         wrap.appendChild(liveBadge);
 
         let liveVid = null;
@@ -118,6 +118,10 @@ function renderMedia(msg) {
       vid.controls = true;
       vid.preload = 'metadata';
       vid.src = src.includes('#') ? src : `${src}#t=0.001`;
+      const thumbUrl = msg.has_thumbnail && msg.msg_id
+        ? API + '/thumbnail/' + encodeURIComponent(msg.msg_id)
+        : '';
+      attachVideoPoster(vid, src, msg.archive_path, thumbUrl);
       wrap.appendChild(vid);
       const handleVideoError = () => {
         msg.is_missing = 1;
@@ -179,11 +183,11 @@ function renderMedia(msg) {
 
       const nameEl = document.createElement('div');
       nameEl.className = 'vcard-name';
-      nameEl.textContent = msg.text_body || msg.media_name || 'Contact';
+      nameEl.textContent = msg.text_body || msg.media_name || t('media.contact');
 
       const subEl = document.createElement('div');
       subEl.className = 'vcard-sub';
-      subEl.textContent = 'Contact Card';
+      subEl.textContent = t('msg.contact_card');
 
       details.appendChild(nameEl);
       details.appendChild(subEl);
@@ -197,7 +201,7 @@ function renderMedia(msg) {
         ? msg.media_name
         : ((msg.text_body ? msg.text_body : 'contact') + '.vcf');
       downloadLink.download = downloadName;
-      downloadLink.innerHTML = '<span class="vcard-download-icon">📇</span><span>View Contact (.vcf)</span>';
+      downloadLink.innerHTML = `<span class="vcard-download-icon">📇</span><span>${esc(t('msg.view_contact_vcf'))}</span>`;
 
       wrap.appendChild(card);
       wrap.appendChild(downloadLink);
@@ -213,7 +217,10 @@ function renderMedia(msg) {
     if (msg.is_view_once) {
       const voBadge = document.createElement('span');
       voBadge.className = 'msg-view-once-badge';
-      voBadge.innerHTML = '<span class="vo-icon">①</span> View Once';
+      const voSuffix = msg.view_once_state === 2
+        ? ` · ${esc(t('msg.opened'))}`
+        : (msg.view_once_state === 1 ? ` · ${esc(t('msg.unopened'))}` : '');
+      voBadge.innerHTML = `<span class="vo-icon">①</span> ${esc(t('msg.view_once'))}${voSuffix}`;
       wrap.appendChild(voBadge);
     }
     return wrap;
@@ -289,7 +296,7 @@ function renderMedia(msg) {
       img.className = 'location-map-thumb';
       img.loading = 'lazy';
       img.alt = msg.location_name || (isLive ? 'Live Location' : 'Location map');
-      img.src = API + '/thumbnail/' + msg.msg_id;
+      img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);
       img.addEventListener('error', fallbackVector, { once: true });
       mapHeader.appendChild(img);
     } else {
@@ -301,12 +308,12 @@ function renderMedia(msg) {
       mapHeader.setAttribute('role', 'button');
       mapHeader.setAttribute('tabindex', '0');
       mapHeader.setAttribute('aria-haspopup', 'dialog');
-      mapHeader.setAttribute('aria-label', (msg.location_name ? (msg.location_name + ' — ') : '') + 'Open in Maps');
-      mapHeader.title = 'Click to open in maps';
+      mapHeader.setAttribute('aria-label', (msg.location_name ? (msg.location_name + ' — ') : '') + t('msg.open_in_maps'));
+      mapHeader.title = t('msg.click_open_maps');
 
       const hoverHint = document.createElement('div');
       hoverHint.className = 'location-map-hover-hint';
-      hoverHint.innerHTML = '<span class="hover-hint-icon" aria-hidden="true">🗺️</span><span>Open in Maps</span> <span class="hover-hint-arrow" aria-hidden="true">↗</span>';
+      hoverHint.innerHTML = `<span class="hover-hint-icon" aria-hidden="true">🗺️</span><span>${esc(t('msg.open_in_maps'))}</span> <span class="hover-hint-arrow" aria-hidden="true">↗</span>`;
       mapHeader.appendChild(hoverHint);
 
       const triggerMapChooser = (e) => {
@@ -338,7 +345,7 @@ function renderMedia(msg) {
     if (isLive) {
       const liveBadge = document.createElement('div');
       liveBadge.className = 'location-live-badge';
-      liveBadge.innerHTML = '<span class="live-dot" aria-hidden="true"></span><span class="live-label">Live location ended</span>';
+      liveBadge.innerHTML = `<span class="live-dot" aria-hidden="true"></span><span class="live-label">${esc(t('msg.live_location_ended'))}</span>`;
       details.appendChild(liveBadge);
 
       if (msg.live_location_share_duration || msg.timestamp_ms) {
@@ -348,18 +355,20 @@ function renderMedia(msg) {
         const dur = Number(msg.live_location_share_duration) || 0;
         if (dur >= 3600) {
           const hrs = Math.round((dur / 3600) * 10) / 10;
-          durStr = hrs + (hrs === 1 ? ' hr' : ' hrs');
+          durStr = t(hrs === 1 ? 'media.live_duration_hr' : 'media.live_duration_hrs', { n: hrs });
         } else if (dur > 0) {
-          durStr = Math.round(dur / 60) + ' min';
+          durStr = t('media.live_duration_min', { n: Math.round(dur / 60) });
         }
 
         let endStr = '';
         if (msg.timestamp_ms && dur > 0) {
           const endDate = new Date(Number(msg.timestamp_ms) + dur * 1000);
-          endStr = 'Ended at ' + endDate.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+          endStr = t('media.live_ended_at', {
+            time: endDate.toLocaleTimeString(getActiveLang(), { hour: '2-digit', minute: '2-digit' }),
+          });
         }
 
-        const summary = [durStr ? ('Shared for ' + durStr) : '', endStr].filter(Boolean).join(' · ');
+        const summary = [durStr ? t('media.live_shared_for', { duration: durStr }) : '', endStr].filter(Boolean).join(' · ');
         if (summary) {
           timeInfo.textContent = summary;
           details.appendChild(timeInfo);
@@ -381,7 +390,7 @@ function renderMedia(msg) {
       } else {
         const nameEl = document.createElement('div');
         nameEl.className = 'location-name';
-        nameEl.textContent = 'Pinned location';
+        nameEl.textContent = t('msg.pinned_location');
         details.appendChild(nameEl);
       }
       if (msg.location_address) {
@@ -412,7 +421,7 @@ function renderMedia(msg) {
       if (!isDuplicate && cleanBody) {
         const cap = document.createElement('div');
         cap.className = 'msg-caption';
-        renderCollapsibleMessageText(cap, cleanBody, msg.msg_id, msg.mentions);
+        renderCollapsibleMessageText(cap, cleanBody, msg.msg_id, msg.mentions, Boolean(currentChat && currentChat.type === 'group'));
         wrap.appendChild(cap);
       }
     }
@@ -432,19 +441,19 @@ function renderMedia(msg) {
     const container = document.createElement('div');
     container.className = 'msg-poll';
     container.setAttribute('role', 'group');
-    container.setAttribute('aria-label', 'Poll: ' + (poll.question || 'Poll'));
+    container.setAttribute('aria-label', t('msg.poll') + ': ' + (poll.question || t('msg.poll')));
 
     const header = document.createElement('div');
     header.className = 'msg-poll-header';
 
     const q = document.createElement('div');
     q.className = 'msg-poll-question';
-    q.innerHTML = highlight(poll.question || 'Poll', '');
+    q.innerHTML = highlight(poll.question || 'Poll', '', null, false);
     header.appendChild(q);
 
     const badge = document.createElement('div');
     badge.className = 'msg-poll-badge';
-    badge.textContent = poll.multiple_answers ? 'Multiple choice' : 'Single choice';
+    badge.textContent = t(poll.multiple_answers ? 'msg.poll_multiple' : 'msg.poll_single');
     header.appendChild(badge);
 
     container.appendChild(header);
@@ -482,7 +491,7 @@ function renderMedia(msg) {
         titleEl.appendChild(checkIcon);
       }
       const nameSpan = document.createElement('span');
-      nameSpan.innerHTML = highlight(opt.name || '', '');
+      nameSpan.innerHTML = highlight(opt.name || '', '', null, false);
       titleEl.appendChild(nameSpan);
       content.appendChild(titleEl);
 
@@ -503,13 +512,13 @@ function renderMedia(msg) {
     const totalEl = document.createElement('span');
     totalEl.className = 'msg-poll-total';
     const vCount = poll.total_voters !== undefined ? poll.total_voters : totalVotes;
-    totalEl.textContent = vCount === 1 ? '1 vote' : vCount + ' votes';
+    totalEl.textContent = tp('msg.votes', vCount);
     footer.appendChild(totalEl);
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'msg-poll-view-votes-btn';
-    btn.textContent = 'View votes';
+    btn.textContent = t('msg.view_votes');
     btn.setAttribute('aria-haspopup', 'dialog');
     btn.addEventListener('click', e => {
       e.stopPropagation();
