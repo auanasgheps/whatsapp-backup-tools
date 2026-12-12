@@ -1,6 +1,8 @@
 // ---- sidebar search -------------------------------------------------------
 
   let searchTimer = null;
+  let _globalSearchGen = 0;
+  let _chatSearchGen = 0;
   const searchInputEl = document.getElementById('search-input');
   const searchClearBtn = document.getElementById('search-clear');
 
@@ -76,16 +78,19 @@
     // Show loading state while FTS fetch is in flight
     const container = document.getElementById('search-results');
     container.classList.add('has-results');
-    container.innerHTML = '<div class="sr-section-label">Searching…</div>';
+    container.innerHTML = `<div class="sr-section-label">${esc(t('search.searching'))}</div>`;
 
+    const gen = ++_globalSearchGen;
     // Full-text search across indexed chats
     const res = await fetch(API + '/search?' + new URLSearchParams({ q }));
     const data = await res.json();
+    if (gen !== _globalSearchGen) return;
 
     renderSearchResults(q, chatMatches, data.results, data.indexed_count);
   }
 
   function clearSearchResults() {
+    _globalSearchGen++;
     document.getElementById('search-results').classList.remove('has-results');
     document.getElementById('search-results').innerHTML = '';
   }
@@ -104,23 +109,25 @@
     let subHtml = '';
     if (chat.type === 'group') {
       const desc = (chat.description || '').trim();
-      subHtml = desc ? highlight(desc.replace(/\s+/g, ' '), q) : 'Group chat';
+      subHtml = desc ? highlight(desc.replace(/\s+/g, ' '), q, null, false) : esc(t('chat.group_conversation'));
     } else {
       const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
-      subHtml = formattedPhone ? highlight(formattedPhone, q) : '';
+      subHtml = formattedPhone ? highlight(formattedPhone, q, null, false) : '';
     }
 
-    const tagHtml = chat.is_preserved_only
-      ? ' <span class="chat-preserved-tag" title="Preserved from backup • Chat deleted on device">Preserved</span>'
-      : '';
+    const tagHtml = (chat.is_preserved_only
+      ? ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
+      : '')
+      + (chat.is_archived
+        ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
+        : '');
 
-    el.innerHTML = `<div class="sr-chat">${highlight(chat.display_name, q)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
+    el.innerHTML = `<div class="sr-chat">${highlight(chat.display_name, q, null, false)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
     el.addEventListener('click', () => {
       document.getElementById('search-input').value = '';
+      updateSidebarSearchClearBtn();
       clearSearchResults();
-      resetFilterTo('all');
-      const el2 = _findChatListItem(chat.id, chat.type);
-      if (el2) selectChat(chat, el2);
+      openChatInSidebar(chat);
     });
     return el;
   }
@@ -129,32 +136,39 @@
   function makeTextResultItem(r, q) {
     const el = document.createElement('div');
     el.className = 'search-result-item';
-    const chatName = allChats.find(c => c.id === r.chat_id && c.type === r.chat_type)?.display_name || r.chat_id;
+    const matchedChat = _findChatInList(r.chat_id, r.chat_type);
+    const chatName = matchedChat?.display_name || r.chat_id;
+    const archivedTag = (matchedChat && matchedChat.is_archived)
+      ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
+      : '';
     const snippet = r.text_body || (r.media_name ? '[📎 ' + r.media_name + ']' : '');
     el.innerHTML = `
-      <div class="sr-chat">${esc(chatName)}</div>
-      <div class="sr-text">${highlight(resolveMentionsPlainText(snippet, r.mentions), q)}</div>
+      <div class="sr-chat">${esc(chatName)}${archivedTag}</div>
+      <div class="sr-text">${highlight(resolveMentionsPlainText(snippet, r.mentions, r.chat_type === 'group'), q, null, false)}</div>
       <div class="sr-time">${fmtTime(r.timestamp_ms)}</div>
     `;
     el.addEventListener('click', async () => {
       document.getElementById('search-input').value = '';
+      updateSidebarSearchClearBtn();
       clearSearchResults();
-      const chat = allChats.find(c => c.id === r.chat_id && c.type === r.chat_type);
-      if (chat) {
-        resetFilterTo('all');
-        const el2 = _findChatListItem(r.chat_id, r.chat_type);
-        if (el2) {
-          await selectChat(chat, el2);
-          expandMessageRowById(r.msg_id, null);
-          const row = await jumpToTimestamp(r.timestamp_ms, null, true, 'default');
-          if (row) {
-            expandMessageRowById(row.dataset.msgId, row);
-            const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
-            if (bubble) {
-              bubble.classList.add('search-jump-highlight');
-              bubble.addEventListener('animationend', () => bubble.classList.remove('search-jump-highlight'), { once: true });
-            }
-          }
+      const targetChat = _findChatInList(r.chat_id, r.chat_type);
+      if (!targetChat) return;
+      await openChatInSidebar(targetChat);
+      if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
+      expandMessageRowById(r.msg_id, null);
+      const row = await jumpToTimestamp(r.timestamp_ms, null, true, 'default');
+      if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
+      if (row) {
+        expandMessageRowById(row.dataset.msgId, row);
+        const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
+        if (bubble) {
+          bubble.classList.add('search-jump-highlight');
+          const cleanup = () => {
+            clearTimeout(fallbackTimer);
+            bubble.classList.remove('search-jump-highlight');
+          };
+          const fallbackTimer = setTimeout(cleanup, 1200);
+          bubble.addEventListener('animationend', cleanup, { once: true });
         }
       }
     });
@@ -171,19 +185,19 @@
     container.innerHTML = '';
 
     if (chatMatches.length) {
-      container.appendChild(makeSectionLabel('Chats'));
+      container.appendChild(makeSectionLabel(t('search.chats_section')));
       chatMatches.forEach(chat => container.appendChild(makeChatResultItem(chat, q)));
     }
 
     if (textResults.length) {
-      container.appendChild(makeSectionLabel('Messages'));
+      container.appendChild(makeSectionLabel(t('search.messages_section')));
       textResults.slice(0, 50).forEach(r => container.appendChild(makeTextResultItem(r, q)));
     }
 
     if (indexedCount != null && indexedCount < allChats.length) {
       const notice = document.createElement('div');
       notice.className = 'search-index-notice';
-      notice.textContent = `Searched ${indexedCount} of ${allChats.length} chats. Open more chats to index them.`;
+      notice.textContent = t('search.indexed_progress', { indexed: indexedCount, total: allChats.length });
       container.appendChild(notice);
     }
   }
@@ -229,25 +243,29 @@
 
   async function doChatSearch(q) {
     if (!currentChat) return;
+    const gen = ++_chatSearchGen;
+    const reqChat = currentChat;
     const nav = document.getElementById('chat-search-nav');
     const count = document.getElementById('chat-search-count');
     const statusRes = await fetch(API + '/chat-index-status?chat_id=' +
-      encodeURIComponent(currentChat.id) + '&chat_type=' + encodeURIComponent(currentChat.type));
+      encodeURIComponent(reqChat.id) + '&chat_type=' + encodeURIComponent(reqChat.type));
     const statusData = await statusRes.json();
+    if (gen !== _chatSearchGen || currentChat !== reqChat) return;
     if (statusData.status !== 'done') {
       nav.style.display = 'flex';
-      count.textContent = 'Search not ready yet…';
+      count.textContent = t('search.not_ready');
       document.getElementById('search-prev').disabled = true;
       document.getElementById('search-next').disabled = true;
       return;
     }
     nav.style.display = 'flex';
-    count.textContent = 'Searching…';
+    count.textContent = t('search.searching');
     document.getElementById('search-prev').disabled = true;
     document.getElementById('search-next').disabled = true;
-    const params = new URLSearchParams({ q, chat_id: currentChat.id, chat_type: currentChat.type });
+    const params = new URLSearchParams({ q, chat_id: reqChat.id, chat_type: reqChat.type });
     const res = await fetch(API + '/search?' + params);
     const data = await res.json();
+    if (gen !== _chatSearchGen || currentChat !== reqChat) return;
     chatSearchResults = data.results;
     chatSearchIdx = chatSearchResults.length > 0 ? 0 : -1;
     updateChatSearchNav();
@@ -255,6 +273,7 @@
   }
 
   function clearChatSearch() {
+    _chatSearchGen++;
     chatSearchResults = [];
     chatSearchIdx = -1;
     document.getElementById('chat-search-nav').style.display = 'none';
@@ -274,7 +293,7 @@
     const count = document.getElementById('chat-search-count');
     nav.style.display = 'flex';
     if (!chatSearchResults.length) {
-      count.textContent = 'No results';
+      count.textContent = t('search.no_results');
       document.getElementById('search-prev').disabled = true;
       document.getElementById('search-next').disabled = true;
       return;

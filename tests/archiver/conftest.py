@@ -256,7 +256,7 @@ def _create_synthetic_crypt15(plain_bytes: bytes, key_hex: str) -> bytes:
     from wa_crypt_tools.lib.key.keyfactory import KeyFactory
     from wa_crypt_tools.lib.props import Props
 
-    key = KeyFactory.new(key_hex)
+    key = KeyFactory.new(key_hex)  # ty: ignore[invalid-argument-type]
     db15 = Database15(key=key)
     compressed = zlib.compress(plain_bytes, 1)
     return db15.encrypt(key, Props(), compressed)

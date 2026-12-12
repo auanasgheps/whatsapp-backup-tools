@@ -7,7 +7,9 @@ import json
 import os
 import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .protobuf import (
     _extract_ios_link_description,
@@ -18,8 +20,8 @@ from .protobuf import (
 )
 from .system_events import (
     ALLOWED_GROUP_SYSTEM_ACTIONS,
-    format_android_system_event,
-    format_ios_system_event,
+    build_android_system_event,
+    build_ios_system_event,
     format_participant_names,
 )
 
@@ -111,6 +113,11 @@ def _resolve_ios_jid(jid_str: str, contacts_map: dict) -> str:
 
 def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
     """Format an iOS service event row into a friendly human-readable string."""
+    return _build_ios_service_row(row, contacts_map)[0]
+
+
+def _build_ios_service_row(row: dict, contacts_map: dict) -> tuple[str, dict | None]:
+    """Build an iOS service event row returning (english_text, i18n_descriptor)."""
     ev = row.get("group_event_type")
     txt = (row.get("text_body") or "").strip()
     member_jid = (row.get("member_jid") or "").strip()
@@ -141,11 +148,14 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
                 actor = sender
             else:
                 actor = "Someone"
-        return format_ios_system_event(ev, actor, [], subj, is_from_me)
+        return build_ios_system_event(ev, actor, [], subj, is_from_me)
 
     if ev in (1, 3, 10):  # Subject, icon, or description changed
         if row.get("chat_type") == "contact":
-            return "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them."
+            return (
+                "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+                {"key": "system.e2e_notice", "params": {}},
+            )
         actor = (
             "You"
             if from_me == 1
@@ -153,7 +163,7 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
                 _resolve_ios_jid(member_jid, contacts_map) if member_jid else (sender or "Someone")
             )
         )
-        return format_ios_system_event(ev, actor, [], txt, is_from_me)
+        return build_ios_system_event(ev, actor, [], txt, is_from_me)
 
     if ev in (4, 15):  # Left or joined via invite link
         target = (
@@ -161,11 +171,14 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
             if member_jid
             else ("You" if from_me == 1 else "A participant")
         )
-        return format_ios_system_event(ev, sender or "Someone", [target], txt, is_from_me)
+        return build_ios_system_event(ev, sender or "Someone", [target], txt, is_from_me)
 
     if ev == 2:  # Participant added or joined / E2E notice for 1:1 contact chats
         if row.get("chat_type") == "contact" or (not member_jid and not txt):
-            return "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them."
+            return (
+                "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+                {"key": "system.e2e_notice", "params": {}},
+            )
         if member_jid:
             actor = (
                 "You" if from_me == 1 else (_resolve_ios_jid(txt, contacts_map) if txt else None)
@@ -180,7 +193,7 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
         else:
             actor = _resolve_ios_jid(txt, contacts_map) if txt else None
             target = "you"
-        return format_ios_system_event(ev, actor or "Someone", [target], txt, is_from_me)
+        return build_ios_system_event(ev, actor or "Someone", [target], txt, is_from_me)
 
     if ev in (21, 50):  # Multiple participants added or shared via contact
         if ";" in txt:
@@ -191,7 +204,7 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
             actor = "You" if from_me == 1 else None
             target_jids = [j.strip() for j in txt.split(",") if j.strip()]
         targets = [_resolve_ios_jid(j, contacts_map) for j in target_jids]
-        return format_ios_system_event(ev, actor or "Someone", targets, txt, is_from_me)
+        return build_ios_system_event(ev, actor or "Someone", targets, txt, is_from_me)
 
     if ev == 7:  # Participant removed
         if member_jid:
@@ -208,7 +221,7 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
         else:
             actor = _resolve_ios_jid(txt, contacts_map) if txt else None
             target = "you"
-        return format_ios_system_event(ev, actor or "Someone", [target], txt, is_from_me)
+        return build_ios_system_event(ev, actor or "Someone", [target], txt, is_from_me)
 
     if ev in (5, 9):  # Admin changed
         target = (
@@ -216,17 +229,17 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
             if member_jid
             else (_resolve_ios_jid(txt, contacts_map) if txt else "You")
         )
-        return format_ios_system_event(ev, sender or "Someone", [target], txt, is_from_me)
+        return build_ios_system_event(ev, sender or "Someone", [target], txt, is_from_me)
 
     if ev == 6:  # Phone number changed
         target_phone = _resolve_ios_jid(txt, contacts_map) if txt else ""
-        return format_ios_system_event(ev, sender or "A contact", [], target_phone, is_from_me)
+        return build_ios_system_event(ev, sender or "A contact", [], target_phone, is_from_me)
 
     if ev == 56:  # Security code changed
         contact = sender or (
             _resolve_ios_jid(member_jid, contacts_map) if member_jid else "this contact"
         )
-        return format_ios_system_event(ev, contact, [], txt, is_from_me)
+        return build_ios_system_event(ev, contact, [], txt, is_from_me)
 
     if ev in (26, 36, 37, 38, 58):  # Settings, approvals, and announcements
         actor_name = (
@@ -236,15 +249,20 @@ def _format_ios_service_row(row: dict, contacts_map: dict) -> str:
                 _resolve_ios_jid(member_jid, contacts_map) if member_jid else (sender or "Someone")
             )
         )
-        return format_ios_system_event(ev, actor_name, [], txt, is_from_me)
+        return build_ios_system_event(ev, actor_name, [], txt, is_from_me)
 
     if txt and not txt.startswith("{") and "@lid" not in txt and not txt.isdigit():
-        return txt
-    return "Group event"
+        return txt, None
+    return "Group event", {"key": "system.group_event", "params": {}}
 
 
 def _format_android_service_row(row: dict) -> str:
     """Format an Android service event row into a friendly human-readable string."""
+    return _build_android_service_row(row)[0]
+
+
+def _build_android_service_row(row: dict) -> tuple[str, dict | None]:
+    """Build an Android service event row returning (english_text, i18n_descriptor)."""
     act = row.get("action_type")
     txt = (row.get("text_body") or "").strip()
     from_me = row.get("from_me")
@@ -257,15 +275,20 @@ def _format_android_service_row(row: dict) -> str:
     # Guard: In a 1-to-1 chat, group actions must never emit group labels
     if row.get("chat_type") == "contact" and act in ALLOWED_GROUP_SYSTEM_ACTIONS:
         if act == 1:
-            return "You deleted this message" if from_me == 1 else "This message was deleted"
-        return "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them."
+            if from_me == 1:
+                return "You deleted this message", {"key": "msg.deleted_you", "params": {}}
+            return "This message was deleted", {"key": "msg.deleted_other", "params": {}}
+        return (
+            "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+            {"key": "system.e2e_notice", "params": {}},
+        )
 
     actor = sender if sender else ("You" if from_me == 1 else "Someone")
     if not targets and act in (4, 5, 13, 79, 123):
         targets = [sender] if sender else (["You"] if from_me == 1 else [])
 
     metadata = row.get("service_metadata") or {}
-    return format_android_system_event(act, actor, targets, txt, metadata)
+    return build_android_system_event(act, actor, targets, txt, metadata)
 
 
 def _hydrate_android_service_participants(
@@ -398,44 +421,47 @@ def _format_service_rows(
 
         contacts_map = {}
         if needed_jids:
-            ph = ",".join("?" * len(needed_jids))
-            try:
-                c_rows = conn.execute(
-                    f"SELECT jid, full_name, phone_number FROM _ios_contacts WHERE jid IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for cr in c_rows:
-                    contacts_map[cr["jid"]] = (cr["full_name"], cr["phone_number"])
-            except sqlite3.OperationalError:
-                pass
-            try:
-                arch_rows = conn.execute(
-                    f"SELECT number, display_name FROM arch.contacts WHERE number IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for ar in arch_rows:
-                    if ar["display_name"]:
-                        contacts_map[ar["number"]] = (ar["display_name"], ar["number"])
-                        contacts_map[f"{ar['number']}@s.whatsapp.net"] = (
-                            ar["display_name"],
-                            ar["number"],
-                        )
-            except sqlite3.OperationalError:
-                pass
-            try:
-                push_rows = conn.execute(
-                    f"SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IN ({ph})",
-                    list(needed_jids),
-                ).fetchall()
-                for pr in push_rows:
-                    if pr["ZPUSHNAME"]:
-                        if pr["ZJID"] not in contacts_map:
-                            contacts_map[pr["ZJID"]] = (pr["ZPUSHNAME"], None)
-                        bare_p = pr["ZJID"].split("@")[0]
-                        if bare_p not in contacts_map:
-                            contacts_map[bare_p] = (pr["ZPUSHNAME"], None)
-            except sqlite3.OperationalError:
-                pass
+            needed_list = list(needed_jids)
+            for i in range(0, len(needed_list), 900):
+                chunk = needed_list[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                try:
+                    c_rows = conn.execute(
+                        f"SELECT jid, full_name, phone_number FROM _ios_contacts WHERE jid IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for cr in c_rows:
+                        contacts_map[cr["jid"]] = (cr["full_name"], cr["phone_number"])
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    arch_rows = conn.execute(
+                        f"SELECT number, display_name FROM arch.contacts WHERE number IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for ar in arch_rows:
+                        if ar["display_name"]:
+                            contacts_map[ar["number"]] = (ar["display_name"], ar["number"])
+                            contacts_map[f"{ar['number']}@s.whatsapp.net"] = (
+                                ar["display_name"],
+                                ar["number"],
+                            )
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    push_rows = conn.execute(
+                        f"SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for pr in push_rows:
+                        if pr["ZPUSHNAME"]:
+                            if pr["ZJID"] not in contacts_map:
+                                contacts_map[pr["ZJID"]] = (pr["ZPUSHNAME"], None)
+                            bare_p = pr["ZJID"].split("@")[0]
+                            if bare_p not in contacts_map:
+                                contacts_map[bare_p] = (pr["ZPUSHNAME"], None)
+                except sqlite3.OperationalError:
+                    pass
 
         try:
             user_row = conn.execute(
@@ -455,7 +481,10 @@ def _format_service_rows(
             pass
 
         for r in service_rows:
-            r["text_body"] = _format_ios_service_row(r, contacts_map)
+            text_body, sys_ev = _build_ios_service_row(r, contacts_map)
+            r["text_body"] = text_body
+            if sys_ev is not None:
+                r["system_event"] = sys_ev
 
     elif source_type == "android":
         p_map = _hydrate_android_service_participants(
@@ -469,26 +498,28 @@ def _format_service_rows(
         meta_map: dict[int, dict[str, str]] = {}
         m_ids = [r["msg_id"] for r in service_rows if r.get("msg_id")]
         if m_ids:
-            ph = ",".join("?" * len(m_ids))
-            try:
-                eph_rows = conn.execute(
-                    f"SELECT message_row_id, setting_duration FROM message_ephemeral_setting WHERE message_row_id IN ({ph})",
-                    m_ids,
-                ).fetchall()
-                for er in eph_rows:
-                    meta_map.setdefault(er[0], {})["setting_duration"] = str(er[1])
-            except sqlite3.OperationalError:
-                pass
-            try:
-                priv_rows = conn.execute(
-                    f"SELECT message_row_id, verified_biz_name FROM message_system_initial_privacy_provider WHERE message_row_id IN ({ph}) AND verified_biz_name IS NOT NULL",
-                    m_ids,
-                ).fetchall()
-                for pr in priv_rows:
-                    if pr[1]:
-                        meta_map.setdefault(pr[0], {})["verified_biz_name"] = str(pr[1])
-            except sqlite3.OperationalError:
-                pass
+            for i in range(0, len(m_ids), 900):
+                chunk = m_ids[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                try:
+                    eph_rows = conn.execute(
+                        f"SELECT message_row_id, setting_duration FROM message_ephemeral_setting WHERE message_row_id IN ({ph})",
+                        chunk,
+                    ).fetchall()
+                    for er in eph_rows:
+                        meta_map.setdefault(er[0], {})["setting_duration"] = str(er[1])
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    priv_rows = conn.execute(
+                        f"SELECT message_row_id, verified_biz_name FROM message_system_initial_privacy_provider WHERE message_row_id IN ({ph}) AND verified_biz_name IS NOT NULL",
+                        chunk,
+                    ).fetchall()
+                    for pr in priv_rows:
+                        if pr[1]:
+                            meta_map.setdefault(pr[0], {})["verified_biz_name"] = str(pr[1])
+                except sqlite3.OperationalError:
+                    pass
 
         for r in service_rows:
             names = p_map.get(r["msg_id"], [])
@@ -501,13 +532,17 @@ def _format_service_rows(
             act = r.get("service_action_type") or r.get("action_type")
             if r.get("chat_type") == "contact" and act == 1:
                 r["media_type"] = "deleted"
-                r["text_body"] = (
-                    "You deleted this message"
-                    if r.get("from_me") == 1
-                    else "This message was deleted"
-                )
+                if r.get("from_me") == 1:
+                    r["text_body"] = "You deleted this message"
+                    r["system_event"] = {"key": "msg.deleted_you", "params": {}}
+                else:
+                    r["text_body"] = "This message was deleted"
+                    r["system_event"] = {"key": "msg.deleted_other", "params": {}}
             else:
-                r["text_body"] = _format_android_service_row(r)
+                text_body, sys_ev = _build_android_service_row(r)
+                r["text_body"] = text_body
+                if sys_ev is not None:
+                    r["system_event"] = sys_ev
                 if r.get("chat_type") == "contact" and r["text_body"] in (
                     "You deleted this message",
                     "This message was deleted",
@@ -1467,17 +1502,21 @@ def _hydrate_mentions(
     if source_type == "android":
         if ctx is not None and ctx.android_contact_chats_cache is not None:
             token_to_chat, jid_to_chat = ctx.android_contact_chats_cache
-        else:
+        elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_android_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
                 ctx.android_contact_chats_cache = (token_to_chat, jid_to_chat)
+        else:
+            token_to_chat, jid_to_chat = {}, {}
     else:
         if ctx is not None and ctx.ios_contact_chats_cache is not None:
             token_to_chat, jid_to_chat = ctx.ios_contact_chats_cache
-        else:
+        elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_ios_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
                 ctx.ios_contact_chats_cache = (token_to_chat, jid_to_chat)
+        else:
+            token_to_chat, jid_to_chat = {}, {}
 
     live_android_ids: list[int] = []
     ios_raw_jids_by_idx: dict[int, list[str]] = {}
@@ -1495,9 +1534,10 @@ def _hydrate_mentions(
                     row["mentions"] = None
             except ValueError:
                 row["mentions"] = None
-        if isinstance(row.get("mentions"), dict):
+        mentions_dict = row.get("mentions")
+        if isinstance(mentions_dict, dict):
             # Refresh chat_id against current chats
-            for tok, info in row["mentions"].items():
+            for tok, info in mentions_dict.items():
                 if not isinstance(info, dict):
                     continue
                 if info.get("is_self"):
@@ -1538,8 +1578,10 @@ def _hydrate_mentions(
                             all_ios_jids.add(canon)
 
     if source_type == "android":
-        per_msg, legacy_resolved = _resolve_android_mention_tokens(
-            wa_conn, live_android_ids, legacy_tokens, token_to_chat
+        per_msg, legacy_resolved = (
+            _resolve_android_mention_tokens(wa_conn, live_android_ids, legacy_tokens, token_to_chat)
+            if wa_conn is not None
+            else ({}, {})
         )
         for row in rows:
             if isinstance(row.get("mentions"), dict):
@@ -1566,8 +1608,12 @@ def _hydrate_mentions(
                 else:
                     row.pop("mentions", None)
     else:
-        jid_resolved, legacy_resolved = _resolve_ios_mention_jids(
-            wa_conn, all_ios_jids, legacy_tokens, token_to_chat, jid_to_chat
+        jid_resolved, legacy_resolved = (
+            _resolve_ios_mention_jids(
+                wa_conn, all_ios_jids, legacy_tokens, token_to_chat, jid_to_chat
+            )
+            if wa_conn is not None
+            else ({}, {})
         )
         for idx, row in enumerate(rows):
             if isinstance(row.get("mentions"), dict):
@@ -1794,7 +1840,7 @@ def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: l
             return
         cur_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
         keys = rows[0].keys()
-        col_specs: list[tuple[str, object]] = [
+        col_specs: list[tuple[str, Callable[[dict[str, Any]], Any]]] = [
             ("chat_id", lambda r: r["chat_id"]),
             ("chat_type", lambda r: r["chat_type"]),
             ("msg_id", lambda r: r["msg_id"]),
@@ -1856,6 +1902,24 @@ def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: l
                     ("is_starred", lambda r: r["is_starred"] if "is_starred" in keys else 0),
                     ("is_pinned", lambda r: r["is_pinned"] if "is_pinned" in keys else 0),
                 ]
+            )
+        if "is_forwarded" in cur_cols:
+            col_specs.append(
+                (
+                    "is_forwarded",
+                    lambda r: int(r["is_forwarded"] or 0) if "is_forwarded" in keys else 0,
+                )
+            )
+        if "is_frequently_forwarded" in cur_cols:
+            col_specs.append(
+                (
+                    "is_frequently_forwarded",
+                    lambda r: (
+                        int(r["is_frequently_forwarded"] or 0)
+                        if "is_frequently_forwarded" in keys
+                        else 0
+                    ),
+                )
             )
         if "mentions" in cur_cols:
             col_specs.append(
@@ -2100,14 +2164,27 @@ def _parse_ios_receipt_blob(blob: bytes, conn, is_group: bool = False, msg_ts_s:
         pass
     phone_col_expr = ", phone_number" if has_phone_col else ", NULL AS phone_number"
 
-    members = []
+    merged_members: dict[str, dict] = {}
+    anon_idx = 0
     for lid, delivered_delta, read_delta in parsed:
         name = lid
+        resolved_phone = None
         if lid:
-            row = conn.execute(
-                f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?",
-                (f"{lid}@lid",),
-            ).fetchone()
+            row = None
+            try:
+                row = conn.execute(
+                    f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?",
+                    (f"{lid}@lid",),
+                ).fetchone()
+                if not row:
+                    row = conn.execute(
+                        f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?",
+                        (f"{lid}@s.whatsapp.net",),
+                    ).fetchone()
+            except Exception:
+                row = None
+            if row and row[1]:
+                resolved_phone = row[1]
             if row and row[0]:
                 name = row[0]
             elif row and row[1]:
@@ -2119,23 +2196,52 @@ def _parse_ios_receipt_blob(blob: bytes, conn, is_group: bool = False, msg_ts_s:
                 else:
                     name = f"+{row[1]}"
             else:
-                row = conn.execute(
+                c_row = conn.execute(
                     "SELECT display_name FROM arch.contacts WHERE number = ?", (lid,)
                 ).fetchone()
-                if row and row[0]:
-                    name = row[0]
-        members.append(
-            {
+                if c_row and c_row[0]:
+                    name = c_row[0]
+                    resolved_phone = lid
+
+        deliv_ts = (anchor + delivered_delta) * 1000 if delivered_delta is not None else None
+        read_ts = (anchor + read_delta) * 1000 if read_delta is not None else None
+
+        if resolved_phone:
+            key = f"phone:{resolved_phone}"
+        elif lid:
+            key = f"id:{lid}"
+        else:
+            key = f"anon:{anon_idx}"
+            anon_idx += 1
+
+        if key not in merged_members:
+            merged_members[key] = {
                 "name": name or lid or "",
                 "jid": lid or "",
-                "delivered_ts": (anchor + delivered_delta) * 1000
-                if delivered_delta is not None
-                else None,
-                "read_ts": (anchor + read_delta) * 1000 if read_delta is not None else None,
+                "delivered_ts": deliv_ts,
+                "read_ts": read_ts,
                 "played_ts": None,
             }
+        else:
+            entry = merged_members[key]
+            if name and (not entry["name"] or entry["name"] == entry["jid"]):
+                entry["name"] = name
+            _merge_receipt_timestamps(entry, deliv_ts, read_ts, None)
+    return list(merged_members.values())
+
+
+def _merge_receipt_timestamps(entry: dict, deliv, read, played) -> None:
+    """Merge earliest non-None delivery/read/played timestamps into an existing receipt dict."""
+    if deliv is not None:
+        entry["delivered_ts"] = (
+            min(entry["delivered_ts"], deliv) if entry["delivered_ts"] is not None else deliv
         )
-    return members
+    if read is not None:
+        entry["read_ts"] = min(entry["read_ts"], read) if entry["read_ts"] is not None else read
+    if played is not None:
+        entry["played_ts"] = (
+            min(entry["played_ts"], played) if entry["played_ts"] is not None else played
+        )
 
 
 def _ios_read_without_timestamp(msg_status: int, read_ts) -> bool:
@@ -2148,45 +2254,70 @@ def _ios_read_without_timestamp(msg_status: int, read_ts) -> bool:
 
 
 def _parse_ios_receipt_device_rows(infra_rows: list, conn, is_group: bool) -> list[dict]:
-    """Group per-device receipt rows from infra.receipt_device by user_jid."""
+    """Group per-device receipt rows from infra.receipt_device by canonical user identity."""
+    has_phone_col = False
+    try:
+        ic_cols = {
+            r["name"] if isinstance(r, sqlite3.Row) else r[1]
+            for r in conn.execute("PRAGMA table_info(_ios_contacts)").fetchall()
+        }
+        has_phone_col = "phone_number" in ic_cols
+    except Exception:
+        pass
+    phone_col_expr = ", phone_number" if has_phone_col else ", NULL AS phone_number"
+
+    lid_to_canonical: dict[str, str] = {}
     by_user: dict[str, dict] = {}
     for row in infra_rows:
         ujid = row["user_jid"]
         if not ujid:
             continue
+        if ":" in ujid and "@" in ujid:
+            user_part, domain_part = ujid.split("@", 1)
+            clean_ujid = f"{user_part.split(':', 1)[0]}@{domain_part}"
+        else:
+            clean_ujid = ujid
+
+        canonical_jid = clean_ujid
+        if has_phone_col and (clean_ujid.endswith("@lid") or "@" not in clean_ujid):
+            if clean_ujid in lid_to_canonical:
+                canonical_jid = lid_to_canonical[clean_ujid]
+            else:
+                lookup_jid = clean_ujid if "@" in clean_ujid else f"{clean_ujid}@lid"
+                try:
+                    p_row = conn.execute(
+                        "SELECT phone_number FROM _ios_contacts WHERE jid = ?",
+                        (lookup_jid,),
+                    ).fetchone()
+                    if p_row and p_row[0]:
+                        canonical_jid = f"{p_row[0]}@s.whatsapp.net"
+                except Exception:
+                    pass
+                lid_to_canonical[clean_ujid] = canonical_jid
+
         deliv = row["delivered_timestamp"]
         read = row["read_timestamp"]
         played = row["played_timestamp"]
 
-        if ujid not in by_user:
-            by_user[ujid] = {
-                "delivered_sec": deliv,
-                "read_sec": read,
-                "played_sec": played,
+        if canonical_jid not in by_user:
+            by_user[canonical_jid] = {
+                "delivered_ts": deliv,
+                "read_ts": read,
+                "played_ts": played,
+                "alt_jids": [clean_ujid] if clean_ujid != canonical_jid else [],
             }
         else:
-            entry = by_user[ujid]
-            if deliv is not None:
-                entry["delivered_sec"] = (
-                    min(entry["delivered_sec"], deliv)
-                    if entry["delivered_sec"] is not None
-                    else deliv
-                )
-            if read is not None:
-                entry["read_sec"] = (
-                    min(entry["read_sec"], read) if entry["read_sec"] is not None else read
-                )
-            if played is not None:
-                entry["played_sec"] = (
-                    min(entry["played_sec"], played) if entry["played_sec"] is not None else played
-                )
+            entry = by_user[canonical_jid]
+            if clean_ujid != canonical_jid and clean_ujid not in entry["alt_jids"]:
+                entry["alt_jids"].append(clean_ujid)
+            _merge_receipt_timestamps(entry, deliv, read, played)
 
     if not is_group:
         delivered_secs = [
-            d["delivered_sec"] for d in by_user.values() if d["delivered_sec"] is not None
+            d["delivered_ts"] for d in by_user.values() if d["delivered_ts"] is not None
         ]
-        read_secs = [d["read_sec"] for d in by_user.values() if d["read_sec"] is not None]
-        played_secs = [d["played_sec"] for d in by_user.values() if d["played_sec"] is not None]
+        read_secs = [d["read_ts"] for d in by_user.values() if d["read_ts"] is not None]
+        played_secs = [d["played_ts"] for d in by_user.values() if d["played_ts"] is not None]
         if not delivered_secs and not read_secs and not played_secs:
             return []
         deliv_ts = min(delivered_secs) * 1000 if delivered_secs else None
@@ -2203,34 +2334,25 @@ def _parse_ios_receipt_device_rows(infra_rows: list, conn, is_group: bool) -> li
             }
         ]
 
-    has_phone_col = False
-    try:
-        ic_cols = {
-            r["name"] if isinstance(r, sqlite3.Row) else r[1]
-            for r in conn.execute("PRAGMA table_info(_ios_contacts)").fetchall()
-        }
-        has_phone_col = "phone_number" in ic_cols
-    except Exception:
-        pass
-    phone_col_expr = ", phone_number" if has_phone_col else ", NULL AS phone_number"
-
     members = []
     for ujid, data in by_user.items():
         name = None
-        c_row = conn.execute(
-            f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?", (ujid,)
-        ).fetchone()
-        if c_row and c_row[0]:
-            name = c_row[0]
-        elif c_row and c_row[1]:
-            con_row = conn.execute(
-                "SELECT display_name FROM arch.contacts WHERE number = ?", (c_row[1],)
+        for lookup_jid in [ujid, *data["alt_jids"]]:
+            c_row = conn.execute(
+                f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?",
+                (lookup_jid,),
             ).fetchone()
-            if con_row and con_row[0]:
-                name = con_row[0]
-            else:
-                name = f"+{c_row[1]}"
-        else:
+            if c_row and c_row[0]:
+                name = c_row[0]
+                break
+            if c_row and c_row[1]:
+                con_row = conn.execute(
+                    "SELECT display_name FROM arch.contacts WHERE number = ?", (c_row[1],)
+                ).fetchone()
+                name = con_row[0] if (con_row and con_row[0]) else f"+{c_row[1]}"
+                break
+
+        if not name:
             prefix = ujid.split("@")[0]
             c_row2 = conn.execute(
                 f"SELECT full_name {phone_col_expr} FROM _ios_contacts WHERE jid = ?", (prefix,)
@@ -2241,23 +2363,22 @@ def _parse_ios_receipt_device_rows(infra_rows: list, conn, is_group: bool) -> li
                 con_row = conn.execute(
                     "SELECT display_name FROM arch.contacts WHERE number = ?", (c_row2[1],)
                 ).fetchone()
-                if con_row and con_row[0]:
-                    name = con_row[0]
-                else:
-                    name = f"+{c_row2[1]}"
+                name = con_row[0] if (con_row and con_row[0]) else f"+{c_row2[1]}"
             else:
-                p_row = conn.execute(
-                    "SELECT ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID = ?", (ujid,)
-                ).fetchone()
-                if p_row and p_row[0]:
-                    name = p_row[0]
-                else:
+                for lookup_jid in [ujid, *data["alt_jids"]]:
+                    p_row = conn.execute(
+                        "SELECT ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID = ?", (lookup_jid,)
+                    ).fetchone()
+                    if p_row and p_row[0]:
+                        name = p_row[0]
+                        break
+                if not name:
                     name = prefix
 
         jid_clean = ujid.split("@")[0]
-        deliv_ts = data["delivered_sec"] * 1000 if data["delivered_sec"] is not None else None
-        read_ts = data["read_sec"] * 1000 if data["read_sec"] is not None else None
-        played_ts = data["played_sec"] * 1000 if data["played_sec"] is not None else None
+        deliv_ts = data["delivered_ts"] * 1000 if data["delivered_ts"] is not None else None
+        read_ts = data["read_ts"] * 1000 if data["read_ts"] is not None else None
+        played_ts = data["played_ts"] * 1000 if data["played_ts"] is not None else None
 
         members.append(
             {

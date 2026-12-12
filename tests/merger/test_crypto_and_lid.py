@@ -313,7 +313,7 @@ class TestPostRestoreLidMigration:
         conn = sqlite3.connect(":memory:")
         cur = conn.cursor()
         cur.executescript("""
-            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, device INTEGER DEFAULT 0, raw_string TEXT);
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL, device INTEGER DEFAULT 0, raw_string TEXT);
             CREATE TABLE jid_map (lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL);
             CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
             CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, text_data TEXT);
@@ -478,3 +478,42 @@ class TestArchiveDecryptionAndUnpack:
         assert (dest_dir / "test_file.txt").read_bytes() == b"Extracted content"
         # Temp zip file must be cleaned up
         assert not (dest_dir / "_temp_increment.zip").exists()
+
+
+def test_resolve_e2e_key_edge_cases(tmp_path):
+    """Verify resolve_e2e_key handles valid 64-hex strings, missing files, and invalid lengths."""
+    hex_key = "ab" * 32
+    key_obj = increment_merger.resolve_e2e_key(hex_key, logger)
+    assert hex_key in repr(key_obj)
+
+    missing_path = str(tmp_path / "nonexistent.key")
+    with pytest.raises((FileNotFoundError, ValueError, RuntimeError, OSError)):
+        increment_merger.resolve_e2e_key(missing_path, logger)
+
+    bad_hex = "not_a_valid_key"
+    with pytest.raises((FileNotFoundError, ValueError, RuntimeError, OSError)):
+        increment_merger.resolve_e2e_key(bad_hex, logger)
+
+
+def test_decrypt_increment_archive_corrupted_raises(tmp_path):
+    """Verify decrypt_increment_archive raises explicitly on malformed crypt15 payload."""
+    enc_path = tmp_path / "corrupt.crypt15"
+    enc_path.write_bytes(b"NOT_A_VALID_CRYPT15_ARCHIVE")
+    out_zip = tmp_path / "out.zip"
+    with pytest.raises(Exception):
+        increment_merger.decrypt_increment_archive(
+            str(enc_path), b"\x11" * 32, str(out_zip), logger
+        )
+
+
+def test_migrate_restored_backup_to_lid_without_jid_map_is_noop(tmp_path):
+    """Verify migrate_restored_backup_to_lid returns cleanly when jid_map table does not exist."""
+    db_path = tmp_path / "no_jid_map.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL)"
+    )
+    conn.execute("CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER)")
+    conn.commit()
+    increment_merger.migrate_restored_backup_to_lid(conn, logger)
+    conn.close()

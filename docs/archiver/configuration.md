@@ -14,7 +14,7 @@ Generate a ready-to-edit configuration template directly from the CLI:
 wab-archiver config generate
 ```
 
-This writes `example-config.toml` next to the package. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.
+This writes `example-config.toml` in your current working folder. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.
 
 ---
 
@@ -34,6 +34,8 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # debug    = false                      # Enable debug logging in the log file (default: false, INFO level)
 # timezone = ""                         # IANA timezone (e.g. Europe/Rome, UTC) for folders & reports
 # business = false                      # Target WhatsApp Business instead of regular WhatsApp
+# ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
+# ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
 
 # --- Archiving Features & Filtering ---
 # preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
@@ -42,8 +44,8 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
 
 # --- Source: Android (Local Files & Folders) ---
-# msgstore = "msgstore.db"              # Path to msgstore.db or msgstore.db.crypt15
-# e2e_key  = ""                         # 64-char hex key for encrypted .crypt15 backups
+# msgstore = ""                         # Optional: path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
+# e2e_key  = ""                         # 64-char hex key for Android .crypt15 or iOS E2E iCloud backups
 # contacts = ""                         # Path to contacts CSV or exported wa_contacts
 # wa_root  = "/path/to/WhatsApp"        # Single source folder (containing Media/)
 # wa_root  = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]  # Multiple source folders
@@ -53,10 +55,11 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # pull_media = false                    # Also pull media files from phone storage via ADB
 # staging    = ""                       # Permanent local phone backup folder (copied to output)
 
-# --- Source: iOS (iPhone Backup) ---
-# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db)
+# --- Source: iOS (iPhone Backup or E2E iCloud Backup) ---
+# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for iPhone Contacts
 # ios_password = ""                     # Password for encrypted iPhone backup
 # ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
+# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
 ```
 
 > 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The archiver automatically converts backslashes to forward slashes and updates the config file in place on run.

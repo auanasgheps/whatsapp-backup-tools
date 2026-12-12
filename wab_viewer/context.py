@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .db_cache import _ensure_jid_map_resolved, _find_ios_db
+from shared import db
+
+from .db_cache import _ensure_jid_map_resolved, _find_ios_db, get_cache_db_path
 
 if TYPE_CHECKING:
     from flask import Flask
@@ -111,6 +113,23 @@ class SchemaCapabilities:
     has_msg_origin: bool
     has_ios_media_origin: bool
     has_audio_data: bool
+    has_chat_unseen: bool = False
+    has_chat_ephemeral: bool = False
+    has_chat_business_state: bool = False
+    has_msg_sys_biz_state: bool = False
+    has_cs_unread: bool = False
+    has_cs_last_msg_text: bool = False
+    has_msg_origination_flags: bool = False
+    has_message_forwarded: bool = False
+    has_mf_forward_score: bool = False
+    has_ios_zflags: bool = False
+    has_chat_group_type: bool = False
+    has_community_chat: bool = False
+    has_msg_sys_group_nodes: bool = False
+    has_msg_sys_comm_link: bool = False
+    has_msg_sys_group_parent: bool = False
+    has_msg_sys_sibling_link: bool = False
+    has_parent_group_participants: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +155,8 @@ class QuerySet:
     ios_is_document_undownloaded: str
     android_media_id_select: str | None = None
     ios_media_id_select: str | None = None
+    android_emd_join: str = ""
+    android_archive_copies_join: str = ""
 
 
 _ALLOWED_MEDIA_CONTAINERS = ("Contacts", "Groups")
@@ -194,8 +215,10 @@ class ViewerContext:
         self.wa_db_path = wa_db_path
         self.archive_db_path = archive_db_path
         self.preserved_db_path = preserved_db_path
+        self.cache_db_path = get_cache_db_path(output_root)
         self.cache_conn = cache_conn
         self.archive_conn = archive_conn
+        self._owner_tid = threading.get_ident()
         self.wa_local = threading.local()
         self.indexing_state = indexing_state
         self.indexing_lock = indexing_lock
@@ -208,13 +231,69 @@ class ViewerContext:
         self.ios_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.thumbnail_404_cache: set[str] = set()
         self.media_counts_cache: dict[tuple[str, str], dict] = {}
+        self.android_communities_cache: dict | None = None
+        self.ios_communities_cache: dict | None = None
+        self.stats_cache_lock = threading.Lock()
+        self.cache_write_lock = threading.Lock()
+        self.archive_lock = threading.RLock()
+        self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
+        self.stats_inflight_lock = threading.Lock()
+        self.stats_inflight: dict[tuple[str, str], dict] = {}
+        self.contacts_generation: int = 0
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
+
+    def invalidate_contacts_cache(self) -> None:
+        """Invalidate contact, chat, and stats caches after a Contact Management update."""
+        self.android_contact_chats_cache = None
+        self.ios_contact_chats_cache = None
+        with self.stats_cache_lock:
+            self.contacts_generation += 1
+            self.stats_lru_cache.clear()
+            try:
+                cache = self.get_cache()
+                cache.execute("DELETE FROM stats_cache")
+                cache.commit()
+            except sqlite3.OperationalError:
+                pass
+
+    def get_source_fingerprint(self) -> str:
+        """Return a stable fingerprint of source, archive, and preserved DB mtimes, WAL sidecars, and contacts generation."""
+        parts: list[str] = []
+        for raw_path in (self.wa_db_path, self.archive_db_path, self.preserved_db_path):
+            if not raw_path:
+                parts.append("none")
+                continue
+            p = Path(raw_path)
+            try:
+                st = p.stat()
+                part = f"{st.st_mtime_ns}:{st.st_size}"
+            except OSError:
+                part = "missing"
+            wal_p = p.with_name(p.name + "-wal")
+            try:
+                wst = wal_p.stat()
+                part = f"{part}:wal={wst.st_mtime_ns}:{wst.st_size}"
+            except OSError:
+                part = f"{part}:wal=none"
+            parts.append(part)
+        parts.append(f"cg={self.contacts_generation}")
+        return "|".join(parts)
 
     def get_wa(self) -> sqlite3.Connection | None:
         """Return thread-local SQLite connection to the WhatsApp source DB with ancillary attaches."""
-        if self.source_type is None:
+        if self.source_type is None or self.wa_db_path is None:
             return None
         conn = getattr(self.wa_local, "conn", None)
+        if (
+            conn is not None
+            and getattr(self.wa_local, "contacts_gen", 0) != self.contacts_generation
+        ):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = None
+            self.wa_local.conn = None
         if conn is None:
             conn = sqlite3.connect(self.wa_db_path, check_same_thread=False)
             conn.row_factory = sqlite3.Row
@@ -223,17 +302,66 @@ class ViewerContext:
             conn.execute("PRAGMA temp_store = MEMORY")
             conn.execute("ATTACH DATABASE ? AS arch", (str(self.archive_db_path),))
             if self.source_type == "android":
-                _ensure_jid_map_resolved(conn, self.archive_conn)
+                _ensure_jid_map_resolved(conn, self.get_archive())
             if self.source_type == "ios":
                 self._init_ios_connection(conn)
             self.wa_local.conn = conn
+            self.wa_local.contacts_gen = self.contacts_generation
         return conn
+
+    def _populate_ios_address_book_contacts(
+        self, conn: sqlite3.Connection, address_book_db: Path
+    ) -> None:
+        """Populate ``_ios_contacts`` from iOS ``AddressBook.sqlitedb`` when ``ContactsV2.sqlite`` is absent."""
+        try:
+            ab_contacts = db.load_ios_address_book_contacts(str(address_book_db))
+        except sqlite3.Error:
+            return
+        if not ab_contacts:
+            return
+
+        rows_to_insert: list[tuple[str, str, str]] = []
+        for digits, name in ab_contacts.items():
+            rows_to_insert.append((f"{digits}@s.whatsapp.net", name, digits))
+            rows_to_insert.append((digits, name, digits))
+
+        conn.executemany(
+            """
+            INSERT INTO _ios_contacts (jid, full_name, phone_number)
+            VALUES (?, ?, ?)
+            ON CONFLICT(jid) DO UPDATE SET
+                full_name = COALESCE(NULLIF(_ios_contacts.full_name, ''), excluded.full_name),
+                phone_number = COALESCE(_ios_contacts.phone_number, excluded.phone_number)
+            """,
+            rows_to_insert,
+        )
+
+        pending_rows = conn.execute(
+            "SELECT jid, phone_number FROM _ios_contacts "
+            "WHERE phone_number IS NOT NULL AND (full_name IS NULL OR full_name = '')"
+        ).fetchall()
+        updates: list[tuple[str, str]] = []
+        for jid, phone_number in pending_rows:
+            digits = "".join(ch for ch in str(phone_number) if ch.isdigit())
+            name = ab_contacts.get(digits)
+            if name:
+                updates.append((name, jid))
+        if updates:
+            conn.executemany(
+                "UPDATE _ios_contacts SET full_name = ? "
+                "WHERE jid = ? AND (full_name IS NULL OR full_name = '')",
+                updates,
+            )
 
     def _init_ios_connection(self, conn: sqlite3.Connection) -> None:
         """Attach ancillary iOS databases and populate the temporary contact resolution table."""
+        if not self.wa_db_path:
+            return
         conn.execute(
             "CREATE TEMP TABLE IF NOT EXISTS _ios_contacts "
-            "(jid TEXT PRIMARY KEY, full_name TEXT, phone_number TEXT)"
+            "(jid TEXT PRIMARY KEY, full_name TEXT, phone_number TEXT, "
+            "business_name TEXT, disappearing_duration INTEGER DEFAULT 0, "
+            "about TEXT, about_ts INTEGER, business_desc TEXT, business_cat TEXT)"
         )
         contacts_v2 = _find_ios_db(self.wa_db_path, "ContactsV2.sqlite", self.output_root)
         if contacts_v2:
@@ -242,66 +370,139 @@ class ViewerContext:
                 r["name"]
                 for r in conn.execute("PRAGMA cv.table_info(ZWAADDRESSBOOKCONTACT)").fetchall()
             }
+            biz_col = "NULLIF(ZBUSINESSNAME, '')" if "ZBUSINESSNAME" in cv_cols else "NULL"
+            dis_col = (
+                "COALESCE(ZDISAPPEARINGMODEDURATION, 0)"
+                if "ZDISAPPEARINGMODEDURATION" in cv_cols
+                else "0"
+            )
+            about_col = (
+                "NULLIF(TRIM(ZABOUTTEXT), '')"
+                if "ZABOUTTEXT" in cv_cols
+                else ("NULLIF(TRIM(ZSTATUS), '')" if "ZSTATUS" in cv_cols else "NULL")
+            )
+            about_ts_col = (
+                "CASE WHEN ZABOUTTIMESTAMP IS NOT NULL AND ZABOUTTIMESTAMP > 0 "
+                "THEN CAST((ZABOUTTIMESTAMP + 978307200) * 1000 AS INTEGER) ELSE NULL END"
+                if "ZABOUTTIMESTAMP" in cv_cols
+                else "NULL"
+            )
+            biz_desc_col = (
+                "NULLIF(TRIM(ZBUSINESSDESCRIPTION), '')"
+                if "ZBUSINESSDESCRIPTION" in cv_cols
+                else "NULL"
+            )
+            biz_cat_col = (
+                "NULLIF(TRIM(ZBUSINESSCATEGORY), '')" if "ZBUSINESSCATEGORY" in cv_cols else "NULL"
+            )
             if "ZLID" in cv_cols:
-                conn.execute("""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number)
+                conn.execute(f"""
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         ZLID AS jid,
                         ZFULLNAME AS full_name,
                         CASE WHEN ZWHATSAPPID LIKE '%@s.whatsapp.net'
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
-                        END AS phone_number
+                        END AS phone_number,
+                        {biz_col} AS business_name,
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZLID IS NOT NULL
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net'))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
-                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number)
+                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
+                        business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
-                conn.execute("""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number)
+                conn.execute(f"""
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         SUBSTR(ZLID, 1, INSTR(ZLID, '@') - 1) AS jid,
                         ZFULLNAME AS full_name,
                         CASE WHEN ZWHATSAPPID LIKE '%@s.whatsapp.net'
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
-                        END AS phone_number
+                        END AS phone_number,
+                        {biz_col} AS business_name,
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZLID LIKE '%@lid'
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net'))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
-                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number)
+                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
+                        business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
             if "ZWHATSAPPID" in cv_cols:
-                conn.execute("""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number)
+                conn.execute(f"""
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         ZWHATSAPPID AS jid,
                         ZFULLNAME AS full_name,
                         CASE WHEN ZWHATSAPPID LIKE '%@s.whatsapp.net'
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
-                        END AS phone_number
+                        END AS phone_number,
+                        {biz_col} AS business_name,
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZWHATSAPPID IS NOT NULL
-                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net'))
+                      AND ((ZFULLNAME IS NOT NULL AND ZFULLNAME != '') OR (ZWHATSAPPID LIKE '%@s.whatsapp.net') OR ({biz_col} IS NOT NULL) OR ({about_col} IS NOT NULL))
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
-                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number)
+                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
+                        business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
-                conn.execute("""
-                    INSERT INTO _ios_contacts (jid, full_name, phone_number)
+                conn.execute(f"""
+                    INSERT INTO _ios_contacts (jid, full_name, phone_number, business_name, disappearing_duration, about, about_ts, business_desc, business_cat)
                     SELECT
                         SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1) AS jid,
                         ZFULLNAME AS full_name,
                         CASE WHEN ZWHATSAPPID LIKE '%@s.whatsapp.net'
                              THEN SUBSTR(ZWHATSAPPID, 1, INSTR(ZWHATSAPPID, '@') - 1)
-                        END AS phone_number
+                        END AS phone_number,
+                        {biz_col} AS business_name,
+                        {dis_col} AS disappearing_duration,
+                        {about_col} AS about,
+                        {about_ts_col} AS about_ts,
+                        {biz_desc_col} AS business_desc,
+                        {biz_cat_col} AS business_cat
                     FROM cv.ZWAADDRESSBOOKCONTACT
                     WHERE ZWHATSAPPID LIKE '%@s.whatsapp.net'
                     ON CONFLICT(jid) DO UPDATE SET
                         full_name = COALESCE(excluded.full_name, _ios_contacts.full_name),
-                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number)
+                        phone_number = COALESCE(excluded.phone_number, _ios_contacts.phone_number),
+                        business_name = COALESCE(excluded.business_name, _ios_contacts.business_name),
+                        disappearing_duration = MAX(COALESCE(_ios_contacts.disappearing_duration, 0), COALESCE(excluded.disappearing_duration, 0)),
+                        about = COALESCE(excluded.about, _ios_contacts.about),
+                        about_ts = COALESCE(excluded.about_ts, _ios_contacts.about_ts),
+                        business_desc = COALESCE(excluded.business_desc, _ios_contacts.business_desc),
+                        business_cat = COALESCE(excluded.business_cat, _ios_contacts.business_cat)
                 """)
 
         lid_db = _find_ios_db(self.wa_db_path, "LID.sqlite", self.output_root)
@@ -337,6 +538,13 @@ class ViewerContext:
                     ON CONFLICT(jid) DO UPDATE SET
                         phone_number = COALESCE(_ios_contacts.phone_number, excluded.phone_number)
                 """)
+
+        if not contacts_v2:
+            address_book_db = _find_ios_db(
+                self.wa_db_path, "AddressBook.sqlitedb", self.output_root
+            )
+            if address_book_db:
+                self._populate_ios_address_book_contacts(conn, address_book_db)
 
         try:
             conn.execute("""
@@ -672,7 +880,7 @@ class ViewerContext:
         return conn
 
     def close_wa_conn(self, exc: BaseException | None) -> None:
-        """Commit thread-local SQLite connections on Flask appcontext teardown."""
+        """Commit (or roll back on error) thread-local SQLite connections on Flask appcontext teardown."""
         if self.source_type is not None:
             conn = getattr(self.wa_local, "conn", None)
             if conn is not None:
@@ -686,14 +894,54 @@ class ViewerContext:
                 pres_conn.commit()
             except sqlite3.Error:
                 pass
+        for attr in ("cache_conn", "archive_conn"):
+            t_conn = getattr(self.wa_local, attr, None)
+            if t_conn is not None and t_conn.in_transaction:
+                try:
+                    if exc is not None:
+                        t_conn.rollback()
+                    else:
+                        t_conn.commit()
+                except sqlite3.Error:
+                    pass
+        if threading.get_ident() == self._owner_tid:
+            for owner_conn in (self.cache_conn, self.archive_conn):
+                if owner_conn is not None and owner_conn.in_transaction:
+                    try:
+                        if exc is not None:
+                            owner_conn.rollback()
+                        else:
+                            owner_conn.commit()
+                    except sqlite3.Error:
+                        pass
 
     def get_cache(self) -> sqlite3.Connection:
-        """Return shared FTS/preference cache DB connection."""
-        return self.cache_conn
+        """Return thread-local FTS/preference cache DB connection."""
+        if threading.get_ident() == self._owner_tid or not self.cache_db_path.is_file():
+            return self.cache_conn
+        conn = getattr(self.wa_local, "cache_conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.cache_db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            conn.execute("PRAGMA cache_size = -8000")
+            self.wa_local.cache_conn = conn
+        return conn
 
     def get_archive(self) -> sqlite3.Connection:
-        """Return shared `.wa_media_archiver.db` connection."""
-        return self.archive_conn
+        """Return thread-local `.wa_media_archiver.db` connection."""
+        if threading.get_ident() == self._owner_tid or not self.archive_db_path.is_file():
+            return self.archive_conn
+        conn = getattr(self.wa_local, "archive_conn", None)
+        if conn is None:
+            conn = sqlite3.connect(str(self.archive_db_path), check_same_thread=False)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 5000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            self.wa_local.archive_conn = conn
+        return conn
 
 
 def get_viewer_context() -> ViewerContext:

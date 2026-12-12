@@ -71,13 +71,23 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS stats_cache (
+    cache_key    TEXT PRIMARY KEY,
+    fingerprint  TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
 """
 
 
 VALID_PREF_VALUES = {
     "theme": {"dark", "light"},
+    "chat_bg": {"solid", "doodles", "tinted", "geometric", "botanical"},
     "date_format": {"DD/MM/YYYY", "MM/DD/YYYY", "YYYY/MM/DD"},
     "font_size": {"small", "medium", "large"},
+    "language": {"auto", "en", "de", "fr", "it", "es"},
+    "stats_palette": {"default", "blue_orange", "teal_magenta", "violet_gold", "high_contrast"},
 }
 
 
@@ -331,14 +341,15 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
     _ensure_writable(cache_path)
     try:
         conn = sqlite3.connect(str(cache_path), check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.execute("PRAGMA cache_size = -8000")
         conn.executescript(CACHE_SCHEMA)
         conn.execute("SELECT 1 FROM message_index_fts LIMIT 0")
-        if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
-            conn.execute("PRAGMA user_version = 1")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
+            conn.execute("PRAGMA user_version = 2")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(
@@ -860,14 +871,16 @@ def open_and_migrate_archive_db(
     """Open .wa_media_archiver.db, ensure tables/migrations, and report if recent cache cleared."""
     _ensure_writable(archive_db_path)
     archive_conn = sqlite3.connect(str(archive_db_path), check_same_thread=False)
-    archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.execute("PRAGMA busy_timeout = 5000")
+    archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.row_factory = sqlite3.Row
     archive_conn.executescript("""
         CREATE TABLE IF NOT EXISTS contacts (
-            number TEXT PRIMARY KEY,
-            folder TEXT NOT NULL DEFAULT '',
-            display_name TEXT NOT NULL DEFAULT ''
+            number          TEXT PRIMARY KEY,
+            folder          TEXT NOT NULL DEFAULT '',
+            display_name    TEXT NOT NULL DEFAULT '',
+            is_user_locked  INTEGER NOT NULL DEFAULT 0,
+            updated_at      INTEGER
         );
         CREATE TABLE IF NOT EXISTS groups (
             chat_row_id TEXT PRIMARY KEY,
@@ -909,6 +922,8 @@ def open_and_migrate_archive_db(
             quoted_has_thumb INTEGER NOT NULL DEFAULT 0,
             is_starred     INTEGER NOT NULL DEFAULT 0,
             is_pinned      INTEGER NOT NULL DEFAULT 0,
+            is_forwarded   INTEGER NOT NULL DEFAULT 0,
+            is_frequently_forwarded INTEGER NOT NULL DEFAULT 0,
             mentions       TEXT,
             waveform       BLOB,
             PRIMARY KEY (chat_id, chat_type, msg_id)
@@ -925,6 +940,14 @@ def open_and_migrate_archive_db(
             PRIMARY KEY (chat_id, msg_id)
         );
     """)
+    contact_cols = {r[1] for r in archive_conn.execute("PRAGMA table_info(contacts)").fetchall()}
+    if "is_user_locked" not in contact_cols:
+        archive_conn.execute(
+            "ALTER TABLE contacts ADD COLUMN is_user_locked INTEGER NOT NULL DEFAULT 0"
+        )
+    if "updated_at" not in contact_cols:
+        archive_conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
+
     copy_cols = [r[1] for r in archive_conn.execute("PRAGMA table_info(archive_copies)").fetchall()]
     if "is_hardlink" not in copy_cols:
         archive_conn.execute(
@@ -950,6 +973,8 @@ def open_and_migrate_archive_db(
         ("quoted_has_thumb", "INTEGER NOT NULL DEFAULT 0"),
         ("is_starred", "INTEGER NOT NULL DEFAULT 0"),
         ("is_pinned", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_forwarded", "INTEGER NOT NULL DEFAULT 0"),
+        ("is_frequently_forwarded", "INTEGER NOT NULL DEFAULT 0"),
         ("mentions", "TEXT"),
         ("waveform", "BLOB"),
     ):
@@ -967,8 +992,8 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 7:
-        archive_conn.execute("PRAGMA user_version = 7")
+    if arch_user_ver < 9:
+        archive_conn.execute("PRAGMA user_version = 9")
     try:
         archive_conn.execute(
             """UPDATE recent_messages

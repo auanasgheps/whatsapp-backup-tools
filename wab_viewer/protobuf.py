@@ -19,6 +19,138 @@ def _read_varint(data: bytes, offset: int) -> tuple[int, int]:
     raise ValueError("Truncated varint in protobuf payload")
 
 
+def _parse_ios_chat_session_meta(raw_b64: str) -> tuple[int, bool, int]:
+    """Extract (ephemeral_duration, is_pinned, pinned_time_ms) from iOS ZLASTMESSAGETEXT."""
+    if not raw_b64:
+        return 0, False, 0
+    try:
+        data = base64.b64decode(raw_b64)
+    except Exception:
+        return 0, False, 0
+
+    ephemeral_duration = 0
+    is_pinned = False
+    pinned_time = 0
+    offset = 0
+    while offset < len(data):
+        try:
+            tag, offset = _read_varint(data, offset)
+        except ValueError:
+            break
+        field_num = tag >> 3
+        wire_type = tag & 0x07
+        if wire_type == 0:
+            try:
+                val, offset = _read_varint(data, offset)
+            except ValueError:
+                break
+            if field_num == 2 and val > 0:
+                ephemeral_duration = int(val)
+        elif wire_type == 1:
+            offset += 8
+        elif wire_type == 2:
+            try:
+                length, offset = _read_varint(data, offset)
+            except ValueError:
+                break
+            offset += length
+        elif wire_type == 5:
+            offset += 4
+        else:
+            break
+    return ephemeral_duration, is_pinned, pinned_time
+
+
+def _parse_ios_community_link_entry(payload: bytes) -> dict | None:
+    """Parse a single Tag 10 submessage from iOS ZLASTMESSAGETEXT."""
+    jid = ""
+    subject = ""
+    is_announcement = False
+    offset = 0
+    while offset < len(payload):
+        try:
+            tag, offset = _read_varint(payload, offset)
+        except ValueError:
+            break
+        fnum = tag >> 3
+        wtype = tag & 0x07
+        if wtype == 0:
+            try:
+                val, offset = _read_varint(payload, offset)
+            except ValueError:
+                break
+            if fnum == 4 and val == 1:
+                is_announcement = True
+        elif wtype == 1:
+            offset += 8
+        elif wtype == 2:
+            try:
+                length, offset = _read_varint(payload, offset)
+            except ValueError:
+                break
+            chunk = payload[offset : offset + length]
+            offset += length
+            if fnum == 1:
+                jid = chunk.decode("utf-8", errors="replace").strip()
+            elif fnum == 2:
+                subject = chunk.decode("utf-8", errors="replace").strip()
+        elif wtype == 5:
+            offset += 4
+        else:
+            break
+    if not jid:
+        return None
+    return {"jid": jid, "subject": subject, "is_announcement": is_announcement}
+
+
+def parse_ios_community_meta(raw_b64: str) -> dict | None:
+    """Extract community role_tag (Tag 131) and linked group entries (Tag 10) from iOS ZLASTMESSAGETEXT."""
+    if not raw_b64:
+        return None
+    try:
+        data = base64.b64decode(raw_b64)
+    except Exception:
+        return None
+
+    role_tag: int | None = None
+    links: list[dict] = []
+    offset = 0
+    while offset < len(data):
+        try:
+            tag, offset = _read_varint(data, offset)
+        except ValueError:
+            break
+        fnum = tag >> 3
+        wtype = tag & 0x07
+        if wtype == 0:
+            try:
+                val, offset = _read_varint(data, offset)
+            except ValueError:
+                break
+            if fnum == 131:
+                role_tag = int(val)
+        elif wtype == 1:
+            offset += 8
+        elif wtype == 2:
+            try:
+                length, offset = _read_varint(data, offset)
+            except ValueError:
+                break
+            chunk = data[offset : offset + length]
+            offset += length
+            if fnum == 10:
+                entry = _parse_ios_community_link_entry(chunk)
+                if entry is not None:
+                    links.append(entry)
+        elif wtype == 5:
+            offset += 4
+        else:
+            break
+    if role_tag is None and not links:
+        return None
+    return {"role_tag": role_tag, "links": links}
+
+
 def _extract_ios_group_description(raw_pic_id: str) -> str | None:
     """Extract group description text from iOS ZWAGROUPINFO.ZPICTUREID protobuf."""
     if not raw_pic_id:

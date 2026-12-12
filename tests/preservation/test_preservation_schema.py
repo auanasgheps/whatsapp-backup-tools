@@ -6,6 +6,9 @@ import logging
 import os
 import sqlite3
 from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -28,18 +31,22 @@ def test_open_preservation_db(tmp_path: Path) -> None:
     assert "preservation_runs" in tables
 
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 3
+    assert version == 4
 
-    # Verify all v2 & v3 columns are present
+    # Verify all v2, v3 & v4 columns are present
     msg_cols = {r[1] for r in conn.execute("PRAGMA table_info(preserved_messages)").fetchall()}
     for col_name, _ in preservation.NEW_V2_MESSAGE_COLUMNS:
         assert col_name in msg_cols, f"Missing v2 column {col_name} in preserved_messages"
     for col_name, _ in preservation.NEW_V3_MESSAGE_COLUMNS:
         assert col_name in msg_cols, f"Missing v3 column {col_name} in preserved_messages"
+    for col_name, _ in preservation.NEW_V4_MESSAGE_COLUMNS:
+        assert col_name in msg_cols, f"Missing v4 column {col_name} in preserved_messages"
 
     chat_cols = {r[1] for r in conn.execute("PRAGMA table_info(preserved_chats)").fetchall()}
     for col_name, _ in preservation.NEW_V2_CHAT_COLUMNS:
         assert col_name in chat_cols, f"Missing v2 column {col_name} in preserved_chats"
+    for col_name, _ in preservation.NEW_V4_CHAT_COLUMNS:
+        assert col_name in chat_cols, f"Missing v4 column {col_name} in preserved_chats"
 
     run_cols = {r[1] for r in conn.execute("PRAGMA table_info(preservation_runs)").fetchall()}
     assert "calls_preserved" in run_cols
@@ -119,7 +126,7 @@ def test_preservation_db_v1_to_v2_migration(tmp_path: Path) -> None:
 
     # 2. Open with open_preservation_db to trigger automated migration
     migrated_conn = preservation.open_preservation_db(str(tmp_path))
-    assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
     # Check that existing data is intact
     msgs = migrated_conn.execute(
@@ -219,11 +226,13 @@ def test_check_preserved_db_health_failures(tmp_path: Path) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.commit()
 
-        try:
+        with pytest.raises(sqlite3.IntegrityError):
             preservation.check_preserved_db_health(conn, _TEST_LOGGER)
-            raise AssertionError("Expected IntegrityError for foreign key violation")
-        except sqlite3.IntegrityError:
-            pass
+
+    mock_conn = MagicMock()
+    mock_conn.execute.return_value.fetchone.return_value = ("database disk image is malformed",)
+    with pytest.raises(sqlite3.DatabaseError):
+        preservation.check_preserved_db_health(mock_conn, _TEST_LOGGER)
 
 
 def test_preserved_index_order_migration(tmp_path: Path) -> None:
@@ -246,5 +255,74 @@ def test_preserved_index_order_migration(tmp_path: Path) -> None:
     try:
         new_info = reopened.execute("PRAGMA index_info(idx_pres_chat_type_ts)").fetchall()
         assert [r[2] for r in new_info[:2]] == ["chat_id", "chat_type"]
+    finally:
+        reopened.close()
+
+
+def test_has_preserved_content_all_branches() -> None:
+    """Verify _has_preserved_content detects every valid content field and rejects empty stubs."""
+    assert preservation._has_preserved_content({"text_body": "hello"}) is True
+    assert preservation._has_preserved_content({"archive_path": "a/b.jpg"}) is True
+    assert preservation._has_preserved_content({"original_path": "Media/b.jpg"}) is True
+    assert preservation._has_preserved_content({"poll_data": "{}"}) is True
+    assert preservation._has_preserved_content({"poll": {"options": []}}) is True
+    assert preservation._has_preserved_content({"latitude": 0.0}) is True
+    assert preservation._has_preserved_content({"location_name": "Park"}) is True
+    assert preservation._has_preserved_content({"vcard_data": "BEGIN:VCARD"}) is True
+    for mtype in ("image", "video", "audio", "document", "sticker", "gif"):
+        assert preservation._has_preserved_content({"media_type": mtype}) is True
+    assert preservation._has_preserved_content({"text_body": "   ", "media_type": "text"}) is False
+
+
+def test_check_preserved_db_health_quick_check_failure() -> None:
+    """Verify check_preserved_db_health raises DatabaseError when PRAGMA quick_check fails."""
+
+    class _BadConn:
+        def execute(self, sql: str):  # type: ignore[no-untyped-def]
+            class _Cur:
+                def fetchall(self):  # type: ignore[no-untyped-def]
+                    return [("*** in database main ***",)]
+
+            return _Cur()
+
+    import pytest
+
+    with pytest.raises(sqlite3.DatabaseError, match="quick_check failed"):
+        preservation.check_preserved_db_health(_BadConn(), _TEST_LOGGER)  # ty: ignore[invalid-argument-type]
+
+
+def test_v1_migration_adds_missing_participant_name(tmp_path: Path) -> None:
+    """Verify v1 schema without participant_name gets participant_name added cleanly."""
+    db_path = preservation.get_preserved_db_path(str(tmp_path))
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE preserved_messages (
+                chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, stanza_id TEXT NOT NULL,
+                msg_id INTEGER NOT NULL, timestamp_ms INTEGER NOT NULL, sender TEXT NOT NULL,
+                from_me INTEGER NOT NULL, text_body TEXT NOT NULL DEFAULT '',
+                media_type TEXT NOT NULL DEFAULT 'text', preserved_at TEXT NOT NULL,
+                preservation_reason TEXT NOT NULL, source_platform TEXT NOT NULL,
+                PRIMARY KEY (chat_id, stanza_id)
+            );
+            CREATE TABLE preserved_chats (
+                chat_id TEXT NOT NULL, chat_type TEXT NOT NULL,
+                newest_ts INTEGER NOT NULL, msg_count INTEGER NOT NULL,
+                PRIMARY KEY (chat_id, chat_type)
+            );
+            CREATE TABLE preservation_runs (
+                run_id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT NOT NULL,
+                source_platform TEXT NOT NULL, messages_preserved INTEGER NOT NULL,
+                chats_affected INTEGER NOT NULL, notes TEXT
+            );
+            PRAGMA user_version = 1;
+            """
+        )
+    reopened = preservation.open_preservation_db(str(tmp_path))
+    try:
+        cols = {r[1] for r in reopened.execute("PRAGMA table_info(preserved_messages)").fetchall()}
+        assert "participant_name" in cols
+        assert reopened.execute("PRAGMA user_version").fetchone()[0] == 4
     finally:
         reopened.close()

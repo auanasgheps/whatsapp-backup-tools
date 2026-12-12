@@ -65,7 +65,7 @@ class TestBuildContactFolderName:
 
     def test_unknown_contact_uses_unknown_prefix(self):
         # display_name is None
-        result = wa.build_contact_folder_name(None, "391234567890")
+        result = wa.build_contact_folder_name(None, "391234567890")  # ty: ignore[invalid-argument-type]
         assert result == "Unknown (00391234567890)"
 
     def test_display_name_equals_number_treated_as_unknown(self):
@@ -249,3 +249,27 @@ class TestProbeHardlinkSupport:
     def test_probe_cleanup_os_error_suppressed(self, tmp_path, logger):
         with patch("os.remove", side_effect=OSError("Remove failed")):
             assert wa.probe_hardlink_support(str(tmp_path), logger) is True
+
+
+def test_backup_sqlite_db_preserves_uncheckpointed_wal_pages(tmp_path):
+    import sqlite3
+
+    from shared import db
+
+    src = tmp_path / "src.db"
+    dst = tmp_path / "dst.db"
+
+    conn = sqlite3.connect(str(src))
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA wal_autocheckpoint = 0")
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, val TEXT)")
+    conn.execute("INSERT INTO items VALUES (1, 'in_wal')")
+    conn.commit()
+    try:
+        db.backup_sqlite_db(str(src), str(dst))
+    finally:
+        conn.close()
+
+    with sqlite3.connect(str(dst)) as check_conn:
+        rows = check_conn.execute("SELECT id, val FROM items").fetchall()
+    assert rows == [(1, "in_wal")]

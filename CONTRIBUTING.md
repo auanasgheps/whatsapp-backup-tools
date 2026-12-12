@@ -85,9 +85,9 @@ pytest tests/ --cov=wab_archiver --cov=wab_viewer --cov=shared --cov-report=html
 
 > **Exemptions**: Unavoidable OS-specific branches (such as platform-specific subprocess signals or live USB ADB transport) that cannot be simulated deterministically in test runners may use `# pragma: no cover` accompanied by a brief explanatory comment.
 
-### 3. Lint and format checks
+### 3. Lint, format, and type checks
 
-We use [Ruff](https://astral.sh/ruff) for linting and code formatting:
+We use [Ruff](https://astral.sh/ruff) for linting and code formatting, and [ty](https://docs.astral.sh/ty/) for static type checking:
 
 ```bash
 # Check formatting
@@ -95,6 +95,9 @@ ruff format --check .
 
 # Run linter
 ruff check .
+
+# Run type checker
+ty check
 
 # Automatically apply safe fixes and formatting
 ruff check --fix .
@@ -143,6 +146,6 @@ The chat viewer Web UI uses a zero-build, pure Python assembly architecture:
    - [ ] Added unit or integration tests covering new logic or bug fixes.
    - [ ] Verified test coverage meets or exceeds **90%** on changed modules (`--cov-report=term-missing`).
    - [ ] Synthetic data standards strictly followed (zero real personal numbers, names, or device dumps).
-   - [ ] Code passes Ruff formatting and linting (`ruff format --check .` and `ruff check .`).
+   - [ ] Code passes Ruff formatting/linting (`ruff format --check .` and `ruff check .`) and type checking (`ty check`).
    - [ ] All tests pass cleanly (`pytest tests/ -v`).
 4. **Push your branch and open a Pull Request** targeting the `dev` branch.

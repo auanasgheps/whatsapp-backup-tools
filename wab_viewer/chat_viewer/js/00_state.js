@@ -11,16 +11,21 @@ const outputRoot = window.OUTPUT_ROOT;
   let currentChat = null;
   let msgList = [];
   let suppressScroll = false;
-  let prefs = { theme: 'dark', date_format: 'DD/MM/YYYY', font_size: 'medium' };
+  let prefs = { theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' };
 
   async function loadPrefs() {
     const res = await fetch(API + '/preferences');
-    prefs = await res.json();
+    const loaded = await res.json();
+    prefs = Object.assign({ theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' }, loaded);
+    const resolvedLang = resolveLanguage(prefs.language);
+    await ensureLocaleLoaded(resolvedLang);
     applyPrefs();
+    applyDOMTranslations();
   }
 
   function applyPrefs() {
     document.documentElement.dataset.theme = prefs.theme;
+    document.documentElement.dataset.chatBg = prefs.chat_bg || 'tinted';
     const scheme = prefs.theme === 'light' ? 'light' : 'dark';
     document.documentElement.style.colorScheme = scheme;
     document.getElementById('meta-color-scheme').content = scheme;
@@ -34,8 +39,20 @@ const outputRoot = window.OUTPUT_ROOT;
     document.documentElement.style.setProperty('--media-w-port', portMap[prefs.font_size] || '260px');
     document.documentElement.style.setProperty('--media-grid-size', landSize);
     document.documentElement.dataset.fontSize = prefs.font_size || 'medium';
+    document.documentElement.dataset.statsPalette = prefs.stats_palette || 'default';
     document.querySelectorAll('.pref-btn').forEach(btn => {
       btn.classList.toggle('active', prefs[btn.dataset.pref] === btn.dataset.value);
     });
+    document.querySelectorAll('.stats-palette-select').forEach(sel => {
+      sel.value = prefs.stats_palette || 'default';
+    });
+    const langSelect = document.getElementById('pref-language');
+    if (langSelect) {
+      langSelect.value = prefs.language || 'auto';
+    }
   }
   const MAX_WINDOW = 150;
+  const videoThumbCache = new Map();
+  const MAX_CONCURRENT_VIDEO_PROBES = 2;
+  let activeVideoProbes = 0;
+  const videoProbeQueue = [];
