@@ -116,6 +116,7 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 
 #### 🎙️ Media, Voice Waveforms & Video Notes
 - **Voice Message Waveforms**: Authentic sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x` to `2x`), and duration badges.
+- **Voice Note Transcription & De-Mumbling**: Transcribe voice notes offline using your own local AI server (Speaches, `whisper.cpp`), with word-synced playback, click-to-seek, full-text search indexing, and optional LLM de-mumbling (Ollama, LM Studio). See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
 - **Circular Video Notes**: Signature circular push-to-video player with live countdown rings.
 - **In-Browser Gallery & Lightbox**: Stream videos/audio, open photos in a full-screen lightbox with pan/zoom, and explore categorized media (photos, videos, audio, voice notes, documents, stickers).
 
