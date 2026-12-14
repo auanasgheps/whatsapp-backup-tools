@@ -85,12 +85,14 @@ add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
 
 ## Docker Compose
 
-A ready-to-use Compose file and environment template are available in [`docker/docker-compose.yml`](../docker/docker-compose.yml) and [`docker/env.example`](../docker/env.example):
+A ready-to-use Compose file, environment template, and archiver config template are available in [`docker/docker-compose.yml`](../docker/docker-compose.yml), [`docker/env.example`](../docker/env.example), and [`docker/config.toml.example`](../docker/config.toml.example):
 
 ```bash
 cd docker
 cp env.example .env
 # Edit .env with your host paths and optional settings
+mkdir -p config && cp config.toml.example config/config.toml
+# Edit config/config.toml if needed (e.g. e2e_key, timezone, ping_url)
 docker compose up -d
 ```
 
