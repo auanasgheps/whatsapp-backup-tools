@@ -414,3 +414,9 @@
       font-size: 12px;
       color: var(--accent);
     }
+    .vt-inline-status.is-error,
+    .vt-caption-inline-error {
+      font-size: 12px;
+      color: var(--call-missed);
+      margin-top: 4px;
+    }

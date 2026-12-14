@@ -541,10 +541,97 @@ def bg_index_all(ctx: ViewerContext) -> None:
         cache_bulk.execute("PRAGMA optimize")
         cache_bulk.execute("PRAGMA wal_checkpoint(PASSIVE)")
         cache_bulk.commit()
+        needs_row = cache_bulk.execute(
+            "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
+        ).fetchone()
+        deferred_rebuild = bool(needs_row and needs_row["value"] == "1")
         cache_bulk.close()
     except Exception:
+        deferred_rebuild = False
         print(f"[wab_viewer] Bulk index error:\n{traceback.format_exc()}")
     finally:
         with ctx.indexing_lock:
             ctx.bulk_index_state["running"] = False
             ctx.bulk_index_state["indexed_msgs"] = ctx.bulk_index_state["total_msgs"]
+    if deferred_rebuild:
+        rebuild_indexed_fts(ctx, None)
+
+
+_SYNC_REBUILD_CHAT_LIMIT = 10
+
+
+def rebuild_indexed_fts(
+    ctx: ViewerContext,
+    priority_chat: tuple[str, str] | None = None,
+) -> None:
+    """Immediately rebuild FTS5 for indexed chats after transcription updates or deletions.
+
+    If <= 10 chats are indexed, rebuilds all synchronously. Otherwise rebuilds
+    ``priority_chat`` synchronously first and enqueues remaining chats in the background.
+    Defers via ``fts_needs_rebuild`` if a bulk indexing pass is currently active.
+    """
+    if ctx.wa_db_path is None or ctx.source_type is None:
+        return
+    with ctx.indexing_lock:
+        if ctx.bulk_index_state.get("running"):
+            deferred = True
+        else:
+            deferred = False
+    if deferred:
+        with ctx.cache_write_lock:
+            cache_conn = ctx.get_cache()
+            cache_conn.execute(
+                "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
+            )
+            cache_conn.commit()
+        return
+
+    with ctx.cache_write_lock:
+        cache_conn = ctx.get_cache()
+        prev_rows = cache_conn.execute("SELECT chat_id, chat_type FROM indexed_chats").fetchall()
+        prev_chats = [(str(r["chat_id"]), str(r["chat_type"])) for r in prev_rows]
+        if not prev_chats:
+            cache_conn.execute("DELETE FROM sync_meta WHERE key = 'fts_needs_rebuild'")
+            cache_conn.commit()
+            return
+        if priority_chat and priority_chat in prev_chats:
+            prev_chats = [priority_chat] + [c for c in prev_chats if c != priority_chat]
+        _clear_fts_index(cache_conn)
+        cache_conn.commit()
+
+    with ctx.indexing_lock:
+        for chat_key in prev_chats:
+            ctx.indexing_state.pop(chat_key, None)
+
+    if len(prev_chats) <= _SYNC_REBUILD_CHAT_LIMIT:
+        with ctx.cache_write_lock:
+            cache_conn = ctx.get_cache()
+            for cid, ctype in prev_chats:
+                _build_fts_chat(cache_conn, ctx.source_type, ctx.wa_db_path, cid, ctype)
+        return
+
+    remaining = prev_chats
+    if priority_chat and priority_chat in prev_chats:
+        with ctx.cache_write_lock:
+            _build_fts_chat(
+                ctx.get_cache(),
+                ctx.source_type,
+                ctx.wa_db_path,
+                priority_chat[0],
+                priority_chat[1],
+            )
+        remaining = [c for c in prev_chats if c != priority_chat]
+
+    # Enqueue in reverse order because _bg_index_worker pops from the tail of the list
+    cache_conn = ctx.get_cache()
+    for cid, ctype in reversed(remaining):
+        _maybe_start_indexing(
+            cid,
+            ctype,
+            cache_conn,
+            ctx.source_type,
+            ctx.wa_db_path,
+            ctx.output_root,
+            ctx.indexing_state,
+            ctx.indexing_lock,
+        )

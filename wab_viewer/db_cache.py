@@ -9,6 +9,7 @@ import stat
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 
 def get_cache_db_path(output_root: Path) -> Path:
@@ -121,7 +122,24 @@ VALID_PREF_VALUES = {
     "language": {"auto", "en", "de", "fr", "it", "es"},
     "stats_palette": {"default", "blue_orange", "teal_magenta", "violet_gold", "high_contrast"},
     "vt_enabled": {"0", "1"},
-    "vt_language": {"auto", "en", "de", "fr", "it", "es"},
+    "vt_language": {
+        "auto",
+        "ar",
+        "de",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "ru",
+        "tr",
+        "uk",
+        "zh",
+    },
     "vt_cleanup_enabled": {"0", "1"},
 }
 
@@ -143,9 +161,18 @@ SECRET_PREF_KEYS = frozenset({"vt_stt_api_key", "vt_llm_api_key"})
 URL_PREF_KEYS = frozenset({"vt_stt_url", "vt_llm_url"})
 
 
+def _is_link_local_ip(ip: Any) -> bool:
+    """Return True if an IPv4/IPv6 object (or its IPv4-mapped form) is link-local."""
+    if ip.is_link_local:
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_link_local)
+
+
 def validate_endpoint_url(raw_url: str) -> str | None:
     """Return an error message if raw_url is not a safe http/https URL, else None."""
     import ipaddress
+    import socket
     from urllib.parse import urlparse
 
     url = (raw_url or "").strip()
@@ -161,10 +188,23 @@ def validate_endpoint_url(raw_url: str) -> str | None:
         return "Link-local or cloud metadata hosts are not allowed"
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_link_local:
+        if _is_link_local_ip(ip):
             return "Link-local IP addresses are not allowed"
+        return None
     except ValueError:
         pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if _is_link_local_ip(resolved_ip):
+            return "Host resolves to a disallowed link-local IP address"
     return None
 
 

@@ -156,7 +156,7 @@
       await openChatInSidebar(targetChat);
       if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
       expandMessageRowById(r.msg_id, null);
-      const row = await jumpToTimestamp(r.timestamp_ms, null, true, 'default');
+      const row = await jumpToTimestamp(r.timestamp_ms, r.msg_id, true, 'default');
       if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
       if (row) {
         expandMessageRowById(row.dataset.msgId, row);
@@ -281,7 +281,9 @@
     chatSearchIdx = -1;
     document.getElementById('chat-search-nav').style.display = 'none';
     document.getElementById('chat-search-count').textContent = '';
-    document.querySelectorAll('.search-highlight').forEach(el => el.classList.remove('search-highlight'));
+    document.querySelectorAll('.search-highlight, .vt-search-hit').forEach(el => {
+      el.classList.remove('search-highlight', 'vt-search-hit');
+    });
   }
 
   function navigateChatSearch(delta) {
@@ -309,7 +311,9 @@
   async function jumpToChatSearchResult(idx) {
     const result = chatSearchResults[idx];
     if (!result) return;
-    document.querySelectorAll('.search-highlight').forEach(el => el.classList.remove('search-highlight'));
+    document.querySelectorAll('.search-highlight, .vt-search-hit').forEach(el => {
+      el.classList.remove('search-highlight', 'vt-search-hit');
+    });
     const existing = rowForMsgId(result.msg_id);
     expandMessageRowById(result.msg_id, existing);
     const chatQ = (document.getElementById('chat-search-input')?.value || '').trim();

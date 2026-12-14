@@ -6,11 +6,13 @@ import json
 import sqlite3
 import threading
 from typing import Any
+from urllib.parse import urlparse
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from ..context import get_viewer_context
 from ..db_cache import MASKED_SECRET_PLACEHOLDER, VALID_PREF_VALUES
+from ..fts import rebuild_indexed_fts
 from ..preserved import _query_preserved_media
 from ..queries.sql_builder import _ios_chat_filter, _resolve_android_chat_filter
 from ..transcriber import (
@@ -26,6 +28,28 @@ from ..transcriber import (
 )
 
 bp = Blueprint("transcription", __name__)
+
+
+def _parse_json_body() -> tuple[dict[str, Any] | None, tuple[Response, int] | None]:
+    """Parse a strict JSON dict body, rejecting non-JSON requests."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None, (jsonify({"error": "JSON request body required"}), 400)
+    return data, None
+
+
+def _same_endpoint_origin(url_a: str, url_b: str) -> bool:
+    """Return True if two http/https URLs share the same scheme, host, and port."""
+    pa = urlparse((url_a or "").strip())
+    pb = urlparse((url_b or "").strip())
+    if not pa.scheme or not pb.scheme or pa.scheme.lower() != pb.scheme.lower():
+        return False
+    ha = (pa.hostname or "").lower()
+    hb = (pb.hostname or "").lower()
+    if not ha or ha != hb:
+        return False
+    default_port = 443 if pa.scheme.lower() == "https" else 80
+    return (pa.port or default_port) == (pb.port or default_port)
 
 
 def _format_vt_payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -62,15 +86,15 @@ def _format_vt_payload(row: dict[str, Any]) -> dict[str, Any]:
 def _lookup_single_audio_msg(
     ctx, msg_id: int, chat_id: str, chat_type: str
 ) -> dict[str, Any] | None:
-    """Look up a single audio message (live or preserved) returning msg_id, archive_path, timestamp_ms, media_type."""
+    """Look up a single audio message (live or preserved) scoped to (chat_id, chat_type)."""
     if msg_id < 0:
         pres = ctx.get_preserved()
         if pres is None:
             return None
         row = pres.execute(
             "SELECT rowid, chat_id, chat_type, timestamp_ms, media_type, archive_path "
-            "FROM preserved_messages WHERE rowid = ?",
-            (abs(msg_id),),
+            "FROM preserved_messages WHERE rowid = ? AND chat_id = ? AND chat_type = ?",
+            (abs(msg_id), chat_id, chat_type),
         ).fetchone()
         if row is None:
             return None
@@ -89,9 +113,15 @@ def _lookup_single_audio_msg(
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
     extra = ctx.queries.android_filter if ctx.source_type == "android" else ctx.queries.ios_filter
     id_col = "m._id" if ctx.source_type == "android" else "m.Z_PK"
+    if ctx.source_type == "android":
+        chat_pred, chat_params = _resolve_android_chat_filter(
+            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+        )
+    else:
+        chat_pred, chat_params = _ios_chat_filter(chat_id)
     row = conn.execute(
-        f"{select} WHERE {id_col} = ? {extra} LIMIT 1",
-        (msg_id,),
+        f"{select} WHERE {id_col} = ? AND {chat_pred} {extra} LIMIT 1",
+        (msg_id, *chat_params),
     ).fetchone()
     if row is None:
         return None
@@ -181,7 +211,9 @@ def _fetch_chat_voice_notes(ctx, chat_id: str, chat_type: str) -> list[dict[str,
 @bp.route("/api/transcribe/message", methods=["POST"])
 def api_transcribe_message():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     try:
         msg_id = int(data["msg_id"])
     except (KeyError, TypeError, ValueError):
@@ -221,7 +253,9 @@ def api_transcribe_message():
 @bp.route("/api/transcribe/cleanup", methods=["POST"])
 def api_transcribe_cleanup():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     try:
         msg_id = int(data["msg_id"])
     except (KeyError, TypeError, ValueError):
@@ -250,8 +284,14 @@ def api_transcribe_cleanup():
     return jsonify({"ok": True, "transcription": _format_vt_payload(row)})
 
 
-def _delete_transcriptions_where(ctx, where_sql: str, params: tuple[Any, ...]) -> int:
-    """Delete matching voice_transcriptions rows and mark FTS rebuild if any were indexed."""
+def _delete_transcriptions_where(
+    ctx,
+    where_sql: str,
+    params: tuple[Any, ...],
+    priority_chat: tuple[str, str] | None = None,
+) -> int:
+    """Delete matching voice_transcriptions rows and immediately rebuild FTS5 if needed."""
+    needs_rebuild = False
     with ctx.cache_write_lock:
         cache = ctx.get_cache()
         indexed_row = cache.execute(
@@ -259,6 +299,7 @@ def _delete_transcriptions_where(ctx, where_sql: str, params: tuple[Any, ...]) -
             params,
         ).fetchone()
         if indexed_row is not None:
+            needs_rebuild = True
             cache.execute(
                 "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
             )
@@ -267,13 +308,18 @@ def _delete_transcriptions_where(ctx, where_sql: str, params: tuple[Any, ...]) -
             params,
         )
         cache.commit()
-        return cur.rowcount
+        deleted = cur.rowcount
+    if needs_rebuild:
+        rebuild_indexed_fts(ctx, priority_chat)
+    return deleted
 
 
 @bp.route("/api/transcribe/message", methods=["DELETE"])
 def api_transcribe_delete():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     try:
         msg_id = int(data["msg_id"])
     except (KeyError, TypeError, ValueError):
@@ -283,10 +329,21 @@ def api_transcribe_delete():
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
 
+    with ctx.vt_lock:
+        if (
+            ctx.vt_state.get("running")
+            and ctx.vt_state.get("chat_id") == chat_id
+            and ctx.vt_state.get("chat_type") == chat_type
+        ):
+            return jsonify(
+                {"error": "Cannot delete while a batch job is running for this chat"}
+            ), 409
+
     _delete_transcriptions_where(
         ctx,
         "msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
+        (chat_id, chat_type),
     )
     return jsonify({"ok": True})
 
@@ -294,15 +351,28 @@ def api_transcribe_delete():
 @bp.route("/api/transcribe/chat", methods=["DELETE"])
 def api_transcribe_chat_clear():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     chat_id = str(data.get("chat_id") or "").strip()
     chat_type = str(data.get("chat_type") or "").strip()
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
 
+    with ctx.vt_lock:
+        if (
+            ctx.vt_state.get("running")
+            and ctx.vt_state.get("chat_id") == chat_id
+            and ctx.vt_state.get("chat_type") == chat_type
+        ):
+            return jsonify(
+                {"error": "Cannot clear while a batch job is running for this chat"}
+            ), 409
+
     deleted = _delete_transcriptions_where(
         ctx,
         "chat_id = ? AND chat_type = ?",
+        (chat_id, chat_type),
         (chat_id, chat_type),
     )
     return jsonify({"ok": True, "deleted": deleted})
@@ -311,19 +381,30 @@ def api_transcribe_chat_clear():
 @bp.route("/api/transcribe/all", methods=["DELETE"])
 def api_transcribe_clear_all():
     ctx = get_viewer_context()
-    deleted = _delete_transcriptions_where(ctx, "1 = 1", ())
+    with ctx.vt_lock:
+        if ctx.vt_state.get("running"):
+            return jsonify(
+                {"error": "Cannot clear all transcriptions while a batch job is running"}
+            ), 409
+    deleted = _delete_transcriptions_where(ctx, "1 = 1", (), None)
     return jsonify({"ok": True, "deleted": deleted})
 
 
 @bp.route("/api/transcribe/chat", methods=["POST"])
 def api_transcribe_chat():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     chat_id = str(data.get("chat_id") or "").strip()
     chat_type = str(data.get("chat_type") or "").strip()
     overwrite = bool(data.get("overwrite", False))
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
+
+    with ctx.vt_lock:
+        if ctx.vt_state["running"]:
+            return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
     cfg = get_vt_config(cache)
@@ -341,7 +422,13 @@ def api_transcribe_chat():
             (chat_id, chat_type),
         ).fetchall()
     }
-    pending = [it for it in all_items if overwrite or int(it["msg_id"]) not in done_ids]
+    pending = [
+        it
+        for it in all_items
+        if (overwrite or int(it["msg_id"]) not in done_ids)
+        and resolve_audio_disk_path(ctx.output_root, it["archive_path"], ctx.allowed_media_roots)
+        is not None
+    ]
 
     with ctx.vt_lock:
         if ctx.vt_state["running"]:
@@ -379,11 +466,17 @@ def api_transcribe_chat():
 @bp.route("/api/transcribe/chat/cleanup", methods=["POST"])
 def api_transcribe_chat_cleanup():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     chat_id = str(data.get("chat_id") or "").strip()
     chat_type = str(data.get("chat_type") or "").strip()
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
+
+    with ctx.vt_lock:
+        if ctx.vt_state["running"]:
+            return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
     cfg = get_vt_config(cache)
@@ -465,17 +558,33 @@ def api_transcribe_cancel():
 @bp.route("/api/transcribe/test", methods=["POST"])
 def api_transcribe_test():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     kind = str(data.get("kind") or "stt").strip().lower()
     url = str(data.get("url") or "").strip()
     api_key = str(data.get("api_key") or "").strip()
     if api_key == MASKED_SECRET_PLACEHOLDER:
         pref_key = "vt_stt_api_key" if kind == "stt" else "vt_llm_api_key"
-        row = (
-            ctx.get_cache()
-            .execute("SELECT value FROM user_preferences WHERE key = ?", (pref_key,))
-            .fetchone()
-        )
+        url_pref_key = "vt_stt_url" if kind == "stt" else "vt_llm_url"
+        cache = ctx.get_cache()
+        saved_url_row = cache.execute(
+            "SELECT value FROM user_preferences WHERE key = ?", (url_pref_key,)
+        ).fetchone()
+        saved_url = str(saved_url_row["value"] or "") if saved_url_row else ""
+        if not _same_endpoint_origin(url, saved_url):
+            return (
+                jsonify(
+                    {
+                        "ok": False,
+                        "error": "Please re-enter your API key when testing a different server URL",
+                    }
+                ),
+                400,
+            )
+        row = cache.execute(
+            "SELECT value FROM user_preferences WHERE key = ?", (pref_key,)
+        ).fetchone()
         api_key = str(row["value"] or "") if row else ""
     result = test_endpoint_connection(kind, url, api_key)
     status_code = 200 if result.get("ok") else 400
@@ -515,7 +624,10 @@ def api_transcribe_chat_prefs_get():
         mid = int(it["msg_id"])
         if mid in done_ids:
             done_count += 1
-        elif resolve_audio_disk_path(ctx.output_root, it["archive_path"]) is not None:
+        elif (
+            resolve_audio_disk_path(ctx.output_root, it["archive_path"], ctx.allowed_media_roots)
+            is not None
+        ):
             pending_count += 1
         else:
             missing_count += 1
@@ -539,7 +651,9 @@ def api_transcribe_chat_prefs_get():
 @bp.route("/api/transcribe/chat-prefs", methods=["POST"])
 def api_transcribe_chat_prefs_post():
     ctx = get_viewer_context()
-    data = request.get_json(force=True) or {}
+    data, err_resp = _parse_json_body()
+    if err_resp is not None or data is None:
+        return err_resp
     chat_id = str(data.get("chat_id") or "").strip()
     chat_type = str(data.get("chat_type") or "").strip()
     if not chat_id or not chat_type:

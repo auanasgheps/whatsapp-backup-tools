@@ -15,11 +15,18 @@ from wab_viewer.transcriber import (
     TranscriptionError,
     align_cleaned_words,
     call_llm_cleanup,
+    call_stt_api,
     is_hallucinated_repetition,
     normalize_words,
     parse_stt_response,
+    resolve_audio_disk_path,
     resolve_llm_endpoint,
     resolve_stt_endpoint,
+    strip_hallucinated_tail,
+    transcribe_single_message,
+)
+from wab_viewer.transcriber import (
+    test_endpoint_connection as probe_endpoint_connection,
 )
 
 
@@ -140,7 +147,7 @@ def test_llm_cleanup_chunked_and_length_ratio_guard(monkeypatch):
                 "utf-8"
             )
 
-        def read(self):
+        def read(self, n=-1):
             return self._data
 
         def __enter__(self):
@@ -506,7 +513,7 @@ def test_clear_chat_and_clear_all_transcriptions(tmp_path: Path):
         )
         cache.commit()
 
-        # Clear single chat
+        # Clear single chat -> immediate FTS5 rebuild clears fts_needs_rebuild and indexed hits
         res_chat = client.delete(
             "/api/transcribe/chat",
             json={"chat_id": "123456789", "chat_type": "contact"},
@@ -519,7 +526,7 @@ def test_clear_chat_and_clear_all_transcriptions(tmp_path: Path):
         flag = cache.execute(
             "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
         ).fetchone()
-        assert flag is not None and flag["value"] == "1"
+        assert flag is None
 
         # Clear all remaining transcriptions
         res_all = client.delete("/api/transcribe/all")
@@ -528,3 +535,295 @@ def test_clear_chat_and_clear_all_transcriptions(tmp_path: Path):
         assert cache.execute("SELECT COUNT(*) FROM voice_transcriptions").fetchone()[0] == 0
     finally:
         cache.close()
+
+
+def test_resolve_audio_disk_path_blocks_traversal_and_allows_roots(tmp_path: Path):
+    media_file = tmp_path / "Contacts" / "Alice" / "Media" / "vn.opus"
+    media_file.parent.mkdir(parents=True)
+    media_file.write_bytes(b"OggS")
+    secret = tmp_path.parent / "outside.opus"
+    secret.write_bytes(b"secret")
+
+    assert resolve_audio_disk_path(tmp_path, "Contacts/Alice/Media/vn.opus") == media_file.resolve()
+    assert resolve_audio_disk_path(tmp_path, "Contacts/../../outside.opus") is None
+    assert resolve_audio_disk_path(tmp_path, "Contacts/Alice/\x00vn.opus") is None
+    assert resolve_audio_disk_path(tmp_path, "../outside.opus") is None
+
+
+def test_security_masked_key_origin_and_non_json_rejected(tmp_path: Path):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_stt_api_key", "value": "secret-token"})
+
+    # Reject masked placeholder when URL differs from saved URL
+    res = client.post(
+        "/api/transcribe/test",
+        json={
+            "kind": "stt",
+            "url": "http://localhost:9999",
+            "api_key": viewer_db_cache.MASKED_SECRET_PLACEHOLDER,
+        },
+    )
+    assert res.status_code == 400
+    assert "re-enter" in res.get_json()["error"].lower()
+
+    # Reject cross-origin text/plain CSRF attempts
+    res_plain = client.post(
+        "/api/transcribe/message",
+        data='{"msg_id": 1, "chat_id": "123456789", "chat_type": "contact"}',
+        content_type="text/plain",
+    )
+    assert res_plain.status_code == 400
+
+
+def test_ssrf_ipv4_mapped_and_redirect_blocked(tmp_path: Path):
+    import email.message
+    import io
+    import urllib.error
+    import urllib.request
+
+    from wab_viewer.transcriber import _NoRedirectHandler, _SafeRedirectHandler
+
+    assert (
+        viewer_db_cache.validate_endpoint_url("http://[::ffff:169.254.169.254]/latest") is not None
+    )
+    assert viewer_db_cache.validate_endpoint_url("http://localhost:8000") is None
+    assert viewer_db_cache.validate_endpoint_url("http://192.168.1.50:11434") is None
+
+    handler = _SafeRedirectHandler()
+    req = urllib.request.Request(
+        "http://localhost:8000/v1/models", headers={"Authorization": "Bearer secret"}
+    )
+    with pytest.raises(urllib.error.HTTPError):
+        handler.redirect_request(
+            req,
+            io.BytesIO(b""),
+            302,
+            "Found",
+            email.message.Message(),
+            "http://169.254.169.254/latest",
+        )
+
+    post_handler = _NoRedirectHandler()
+    with pytest.raises(urllib.error.HTTPError):
+        post_handler.redirect_request(
+            req, io.BytesIO(b""), 302, "Found", email.message.Message(), "http://localhost:8001/v1"
+        )
+
+
+def test_immediate_fts5_rebuild_on_update_and_delete(tmp_path: Path, monkeypatch):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
+    client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
+
+    class _FakeResp:
+        def __init__(self, data: dict):
+            self._data = json.dumps(data).encode("utf-8")
+
+        def read(self, n=-1):
+            return self._data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_urlopen(req, timeout=30):
+        if req.full_url.endswith("/v1/audio/transcriptions"):
+            return _FakeResp({"text": "um alpha original phrase"})
+        return _FakeResp({"choices": [{"message": {"content": "beta cleaned phrase"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+
+    # Transcribe, then index the chat
+    res1 = client.post(
+        "/api/transcribe/message",
+        json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+    )
+    assert res1.status_code == 200
+
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        _build_fts_chat(cache, "android", str(tmp_path / "msgstore.db"), "123456789", "contact")
+        hits_alpha = cache.execute(
+            "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'alpha'"
+        ).fetchall()
+        assert [r[0] for r in hits_alpha] == [100]
+
+        # Cleanup updates text -> immediate rebuild replaces alpha with beta
+        res2 = client.post(
+            "/api/transcribe/cleanup",
+            json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res2.status_code == 200
+        assert (
+            cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'alpha'"
+            ).fetchall()
+            == []
+        )
+        hits_beta = cache.execute(
+            "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'beta'"
+        ).fetchall()
+        assert [r[0] for r in hits_beta] == [100]
+
+        # Delete transcription -> immediate rebuild purges beta
+        res_del = client.delete(
+            "/api/transcribe/message",
+            json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res_del.status_code == 200
+        assert (
+            cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'beta'"
+            ).fetchall()
+            == []
+        )
+    finally:
+        cache.close()
+
+
+def test_segment_alignment_think_tags_tail_trim_and_0byte_guard(tmp_path: Path, monkeypatch):
+    # Segment-level multi-word alignment
+    segs = [{"w": "hello world today", "s": 0.0, "e": 3.0}]
+    aligned = align_cleaned_words(segs, "hello world today")
+    assert len(aligned) == 3
+    assert aligned[0]["s"] == 0.0
+    assert aligned[2]["e"] == 3.0
+    assert aligned[1]["s"] > 0.0
+
+    # Hallucinated tail trimming preserves legitimate speech before repetition loop
+    mixed = "We should meet tomorrow at noon near the station " + " ".join(["thanks"] * 10)
+    trimmed = strip_hallucinated_tail(mixed)
+    assert trimmed.startswith("We should meet tomorrow")
+    assert "thanks" not in trimmed
+
+    # 0-byte audio file raises TranscriptionError
+    empty_audio = tmp_path / "empty.opus"
+    empty_audio.write_bytes(b"")
+    with pytest.raises(TranscriptionError, match="0 bytes"):
+        call_stt_api(empty_audio, "http://localhost:8000", "", "whisper-1", "en", "", 10)
+
+    # <think>...</think> reasoning block stripped from LLM cleanup output
+    class _ThinkResp:
+        def read(self, n=-1):
+            return json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "<think>internal reasoning</think>Clean result here."
+                            }
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=30: _ThinkResp())
+    cleaned = call_llm_cleanup(
+        "uh clean result here",
+        "http://localhost:11434",
+        "",
+        "qwen3",
+        10,
+    )
+    assert cleaned == "Clean result here."
+
+
+def test_probe_rejects_html_and_lookup_enforces_chat_scope(tmp_path: Path, monkeypatch):
+    class _HtmlResp:
+        def read(self, n=-1):
+            return b"<html><body>Not an API</body></html>"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=10: _HtmlResp())
+    probe = probe_endpoint_connection("stt", "http://localhost:3000", "")
+    assert probe["ok"] is False
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    res = client.post(
+        "/api/transcribe/message",
+        json={"msg_id": 100, "chat_id": "999999999", "chat_type": "group"},
+    )
+    assert res.status_code == 404
+
+
+def test_dedup_triggers_auto_cleanup_and_cancel_route(tmp_path: Path, monkeypatch):
+    from wab_viewer.context import get_viewer_context
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
+    client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
+
+    class _LlmResp:
+        def read(self, n=-1):
+            return json.dumps(
+                {"choices": [{"message": {"content": "Cleaned deduplicated text."}}]}
+            ).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=30: _LlmResp())
+
+    with app.app_context():
+        ctx = get_viewer_context()
+        cache = ctx.get_cache()
+        # Seed a completed dedup row without cleanup
+        cache.execute(
+            """
+            INSERT INTO voice_transcriptions
+                (msg_id, chat_id, chat_type, archive_path, raw_text, cleaned_text,
+                 raw_words_json, clean_words_json, timing_kind, language, stt_model,
+                 cleanup_model, status, fts_indexed, created_at, updated_at)
+            VALUES
+                (99, 'other', 'contact', 'Contacts/Alice/Voice Notes/Sent/PTT-001.opus', 'uh deduplicated raw text here',
+                 NULL, '[{"w":"uh","s":0.0,"e":0.2}]', NULL, 'word', 'auto', 'whisper-1',
+                 NULL, 'done', 0, 100, 100)
+            """
+        )
+        cache.execute(
+            "INSERT INTO chat_transcription_prefs (chat_id, chat_type, auto_cleanup) VALUES ('123456789', 'contact', 1)"
+        )
+        cache.commit()
+        row = transcribe_single_message(
+            ctx,
+            cache,
+            msg_id=100,
+            chat_id="123456789",
+            chat_type="contact",
+            archive_path="Contacts/Alice/Voice Notes/Sent/PTT-001.opus",
+            timestamp_ms=1700000000000,
+        )
+        assert row["cleaned_text"] == "Cleaned deduplicated text."
+
+    cancel_res = client.post("/api/transcribe/cancel")
+    assert cancel_res.status_code == 200
+    assert cancel_res.get_json()["ok"] is True

@@ -679,6 +679,7 @@ def api_contacts_apply():
             sweeper_conn = _open_optional_rw_db(ctx.output_root / ".wab-sweeper.db")
 
             try:
+                renamed_prefixes: list[tuple[str, str]] = []
                 archive_conn.execute("BEGIN IMMEDIATE")
                 if pres_conn is not None:
                     pres_conn.execute("BEGIN IMMEDIATE")
@@ -713,6 +714,7 @@ def api_contacts_apply():
                     if old_folder and old_folder != new_folder:
                         old_prefix = f"Contacts/{old_folder}/"
                         new_prefix = f"Contacts/{new_folder}/"
+                        renamed_prefixes.append((old_prefix, new_prefix))
 
                         _rewrite_archive_path_prefix(
                             archive_conn, "archive_copies", old_prefix, new_prefix, "", ()
@@ -751,6 +753,24 @@ def api_contacts_apply():
                     pres_conn.commit()
                 if sweeper_conn is not None:
                     sweeper_conn.commit()
+                if renamed_prefixes:
+                    with ctx.cache_write_lock:
+                        cache_conn = ctx.get_cache()
+                        has_vt = cache_conn.execute(
+                            "SELECT 1 FROM sqlite_master "
+                            "WHERE type='table' AND name='voice_transcriptions'"
+                        ).fetchone()
+                        if has_vt:
+                            for old_prefix, new_prefix in renamed_prefixes:
+                                _rewrite_archive_path_prefix(
+                                    cache_conn,
+                                    "voice_transcriptions",
+                                    old_prefix,
+                                    new_prefix,
+                                    "",
+                                    (),
+                                )
+                            cache_conn.commit()
             except Exception:
                 if not archive_committed:
                     try:
