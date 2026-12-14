@@ -456,3 +456,144 @@ class TestUpdateMetadataCliSubcommand:
 
         # Invalid/un-stampable files get marked 2 (skipped)
         assert status == 2
+
+    def test_update_metadata_opus_voice_notes_and_shared_audio_guard(self, tmp_path: Path) -> None:
+        """
+        Verify update-metadata stamps Android/iOS .opus voice notes, skips Android
+        Media/WhatsApp Audio/ shared .opus files, and backfills previously skipped
+        (exif_stamped=2) voice notes when run with --force.
+        """
+        out = tmp_path / "OpusArchive"
+        out.mkdir()
+
+        def _make_ogg_page(
+            htype: int, granule: int, serial: int, seq: int, payload: bytes
+        ) -> bytes:
+            lacing = b"\xff" * (len(payload) // 255) + bytes([len(payload) % 255])
+            hdr = b"OggS\x00" + struct.pack("<BQIII", htype, granule, serial, seq, 0)
+            zeroed = hdr + bytes([len(lacing)]) + lacing + payload
+            crc = metadata_writer.ogg_crc32(zeroed)
+            return zeroed[:22] + struct.pack("<I", crc) + zeroed[26:]
+
+        opus_head = b"OpusHead" + struct.pack("<BBHIhB", 1, 1, 312, 48000, 0, 0)
+        opus_tags = b"OpusTags" + struct.pack("<I", 7) + b"libopus" + struct.pack("<I", 0)
+        raw_opus = (
+            _make_ogg_page(0x02, 0, 0xCAFE, 0, opus_head)
+            + _make_ogg_page(0x00, 0, 0xCAFE, 1, opus_tags)
+            + _make_ogg_page(0x04, 960, 0xCAFE, 2, b"\xfc\x01\x02\x03")
+        )
+
+        p_android_ptt = out / "PTT-android.opus"
+        p_android_ptt.write_bytes(raw_opus)
+        p_android_aud = out / "AUD-shared.opus"
+        p_android_aud.write_bytes(raw_opus)
+        p_ios_ptt = out / "ios-voice.opus"
+        p_ios_ptt.write_bytes(raw_opus)
+        p_legacy_skipped = out / "PTT-legacy.opus"
+        p_legacy_skipped.write_bytes(raw_opus)
+
+        conn = arc.open_archive_db(str(out))
+        cur = conn.cursor()
+        ts_ms = 1715340000000  # 2024-05-10 11:20:00 UTC
+
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Voice Notes/202405/PTT-android.opus",
+            b"h1",
+            "PTT-android.opus",
+            len(raw_opus),
+            0,
+            ts_ms,
+        )
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Audio/AUD-shared.opus",
+            b"h2",
+            "AUD-shared.opus",
+            len(raw_opus),
+            0,
+            ts_ms,
+        )
+        arc.record_file_archived(
+            cur,
+            "Message/Media/15550101@s.whatsapp.net/ios-voice.opus",
+            b"h3",
+            "ios-voice.opus",
+            len(raw_opus),
+            0,
+            ts_ms,
+        )
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Voice Notes/202405/PTT-legacy.opus",
+            b"h4",
+            "PTT-legacy.opus",
+            len(raw_opus),
+            0,
+            ts_ms,
+        )
+        # Simulate an older archive where PTT-legacy.opus was previously marked skipped (2)
+        arc.mark_metadata_stamped(cur, "PTT-legacy.opus", 2)
+        conn.commit()
+        conn.close()
+
+        logger = logging.getLogger("test_opus_cli")
+
+        # Pass 1: normal update-metadata
+        wa.run_update_metadata_mode(
+            argparse.Namespace(
+                command="update-metadata",
+                output=str(out),
+                timezone="UTC",
+                force=False,
+                dry_run=False,
+            ),
+            logger,
+        )
+
+        assert b"DATE=2024-05-10T11:20:00+00:00" in p_android_ptt.read_bytes()
+        assert b"DATE=2024-05-10T11:20:00+00:00" in p_ios_ptt.read_bytes()
+        assert p_android_aud.read_bytes() == raw_opus  # Shared audio untouched
+        assert (
+            p_legacy_skipped.read_bytes() == raw_opus
+        )  # Previously skipped untouched until --force
+
+        conn = arc.open_archive_db(str(out))
+        statuses = dict(
+            conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
+        )
+        conn.close()
+        assert statuses == {
+            "PTT-android.opus": 1,
+            "AUD-shared.opus": 2,
+            "ios-voice.opus": 1,
+            "PTT-legacy.opus": 2,
+        }
+
+        # Pass 2: update-metadata --force backfills PTT-legacy.opus while keeping AUD-shared untouched
+        # and preserving exif_stamped=1 on already-stamped voice notes
+        wa.run_update_metadata_mode(
+            argparse.Namespace(
+                command="update-metadata",
+                output=str(out),
+                timezone="UTC",
+                force=True,
+                dry_run=False,
+            ),
+            logger,
+        )
+
+        assert b"DATE=2024-05-10T11:20:00+00:00" in p_legacy_skipped.read_bytes()
+        assert p_android_aud.read_bytes() == raw_opus
+
+        conn = arc.open_archive_db(str(out))
+        statuses_after = dict(
+            conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
+        )
+        conn.close()
+        assert statuses_after == {
+            "PTT-android.opus": 1,
+            "AUD-shared.opus": 2,
+            "ios-voice.opus": 1,
+            "PTT-legacy.opus": 1,
+        }

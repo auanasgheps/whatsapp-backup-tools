@@ -207,8 +207,9 @@ wab-archiver archive \
 
 > 💡 **Metadata Engine Details:**
 > - **Images (JPEG)**: Adds standard EXIF `DateTimeOriginal` and `DateTimeDigitized` tags (in local time) alongside `OffsetTimeOriginal` when a timezone is configured. Pre-existing camera capture dates and portrait orientation tags are strictly preserved.
-> - **Videos (MP4 / MOV)**: Adds QuickTime `mvhd`, `tkhd`, and `mdhd` creation and modification timestamps in UTC.
-> - **Zero Re-compression**: Operates with 100% loss-free header manipulation; pixel data and video streams are never transcoded.
+> - **Videos (MP4 / MOV / 3GP / M4A)**: Adds QuickTime `mvhd`, `tkhd`, and `mdhd` creation and modification timestamps in UTC.
+> - **Voice Notes (Ogg Opus `.opus` / `.ogg`)**: Adds an ISO-8601 `DATE` Vorbis comment to the `OpusTags` header while preserving existing encoder/vendor tags and skipping files that already carry a date tag or belong to Android's shared audio folder (`Media/WhatsApp Audio/`).
+> - **Zero Re-compression**: Operates with 100% loss-free header manipulation; pixel data, video streams, and audio frames are never transcoded.
 > - **Hardlink Protection**: Automatically skipped on hardlinked files (`--link-duplicates`) to prevent shared inodes from cross-mutating timestamps.
 
 ### 5. Retroactively Backfill Metadata on Existing Archives (`update-metadata`)

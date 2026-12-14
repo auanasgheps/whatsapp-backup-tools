@@ -266,6 +266,29 @@ def get_all_metadata_copies(
     ).fetchall()
 
 
+def get_pending_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """Return (archive_path, timestamp_ms, original_path) for files requiring metadata injection."""
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 0 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
+def get_all_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """Return (archive_path, timestamp_ms, original_path) for all non-hardlinked files with valid timestamps."""
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE is_hardlink = 0 AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
 def load_canonical_copies(conn: sqlite3.Connection, output_root: str) -> dict[bytes, str]:
     """
     Load a mapping of {md5_bytes: canonical_abs_path} from the archive database
