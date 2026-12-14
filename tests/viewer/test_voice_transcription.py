@@ -93,6 +93,124 @@ def test_normalize_words_negative_and_out_of_order():
     assert norm[1] == {"w": "b", "s": 0.1, "e": 0.1}
 
 
+def test_parse_stt_response_merges_bpe_subwords_with_and_without_spaces():
+    # 1. Leading-space BPE subwords in nested segments[*].words (whisper.cpp style)
+    payload_bpe = {
+        "text": "Diciamo che puoi provare, però l'uomo risponde.",
+        "segments": [
+            {
+                "words": [
+                    {"word": " D", "start": 0.0, "end": 0.1},
+                    {"word": "ic", "start": 0.1, "end": 0.25},
+                    {"word": "iamo", "start": 0.25, "end": 0.45},
+                    {"word": " che", "start": 0.45, "end": 0.6},
+                    {"word": " pu", "start": 0.6, "end": 0.72},
+                    {"word": "oi", "start": 0.72, "end": 0.9},
+                    {"word": " pro", "start": 0.9, "end": 1.05},
+                    {"word": "vare", "start": 1.05, "end": 1.3},
+                    {"word": ",", "start": 1.3, "end": 1.32},
+                ]
+            },
+            {
+                "words": [
+                    {"word": " per", "start": 1.4, "end": 1.55},
+                    {"word": "ò", "start": 1.55, "end": 1.7},
+                    {"word": " l", "start": 1.7, "end": 1.8},
+                    {"word": "'", "start": 1.8, "end": 1.85},
+                    {"word": "u", "start": 1.85, "end": 1.95},
+                    {"word": "omo", "start": 1.95, "end": 2.15},
+                    {"word": " ris", "start": 2.2, "end": 2.35},
+                    {"word": "p", "start": 2.35, "end": 2.45},
+                    {"word": "onde", "start": 2.45, "end": 2.7},
+                    {"word": ".", "start": 2.7, "end": 2.75},
+                ]
+            },
+        ],
+    }
+    text, words, kind = parse_stt_response(payload_bpe)
+    assert kind == "word"
+    assert text == "Diciamo che puoi provare, però l'uomo risponde."
+    assert [w["w"] for w in words] == [
+        "Diciamo",
+        "che",
+        "puoi",
+        "provare,",
+        "però",
+        "l'uomo",
+        "risponde.",
+    ]
+    assert words[0] == {"w": "Diciamo", "s": 0.0, "e": 0.45}
+    assert words[3] == {"w": "provare,", "s": 0.9, "e": 1.32}
+    assert words[5] == {"w": "l'uomo", "s": 1.7, "e": 2.15}
+
+    # 2. Pre-stripped subword tokens still reconstruct using raw_text
+    payload_stripped = {
+        "text": "Diciamo ciao!",
+        "words": [
+            {"word": "D", "start": 0.0, "end": 0.1},
+            {"word": "ic", "start": 0.1, "end": 0.2},
+            {"word": "iamo", "start": 0.2, "end": 0.4},
+            {"word": "ci", "start": 0.5, "end": 0.6},
+            {"word": "ao", "start": 0.6, "end": 0.8},
+            {"word": "!", "start": 0.8, "end": 0.82},
+        ],
+    }
+    _, s_words, s_kind = parse_stt_response(payload_stripped)
+    assert s_kind == "word"
+    assert [w["w"] for w in s_words] == ["Diciamo", "ciao!"]
+
+    # 3. Empty raw_text falls back to leading-space boundary merging
+    no_text_text, nt_words, nt_kind = parse_stt_response(
+        {
+            "text": "",
+            "words": [
+                {"word": " D", "start": 0.0, "end": 0.1},
+                {"word": "ic", "start": 0.1, "end": 0.2},
+                {"word": "iamo", "start": 0.2, "end": 0.4},
+                {"word": " ci", "start": 0.5, "end": 0.6},
+                {"word": "ao", "start": 0.6, "end": 0.8},
+            ],
+        }
+    )
+    assert nt_kind == "word"
+    assert no_text_text == "Diciamo ciao"
+    assert [w["w"] for w in nt_words] == ["Diciamo", "ciao"]
+
+    # 4. Resyncs cleanly if raw_text and words diverge mid-utterance
+    _, r_words, _ = parse_stt_response(
+        {
+            "text": "Ciao 100% mondo",
+            "words": [
+                {"word": " Ci", "start": 0.0, "end": 0.1},
+                {"word": "ao", "start": 0.1, "end": 0.3},
+                {"word": " cen", "start": 0.35, "end": 0.5},
+                {"word": "to", "start": 0.5, "end": 0.7},
+                {"word": " per", "start": 0.7, "end": 0.85},
+                {"word": " cen", "start": 0.85, "end": 1.0},
+                {"word": "to", "start": 1.0, "end": 1.2},
+                {"word": " mon", "start": 1.3, "end": 1.5},
+                {"word": "do", "start": 1.5, "end": 1.7},
+            ],
+        }
+    )
+    assert r_words[0]["w"] == "Ciao"
+    assert r_words[-1]["w"] == "mondo"
+    assert r_words[-1]["s"] == 1.3 and r_words[-1]["e"] == 1.7
+
+    # 5. Distinct short whole words must not merge
+    _, d_words, _ = parse_stt_response(
+        {
+            "text": "a b c",
+            "words": [
+                {"word": "a", "start": 0.0, "end": 0.1},
+                {"word": "b", "start": 0.2, "end": 0.3},
+                {"word": "c", "start": 0.4, "end": 0.5},
+            ],
+        }
+    )
+    assert [w["w"] for w in d_words] == ["a", "b", "c"]
+
+
 def test_align_cleaned_words_preserves_and_bounds():
     raw_words = [
         {"w": "Um", "s": 0.0, "e": 0.3},
