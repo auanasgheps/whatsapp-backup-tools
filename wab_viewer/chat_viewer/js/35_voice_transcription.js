@@ -142,7 +142,11 @@
         })
       });
       const data = await res.json().catch(() => ({}));
-      const hasValidExisting = Boolean(msg.transcription && msg.transcription.status === 'done');
+      const hasValidExisting = Boolean(
+        msg.transcription
+        && msg.transcription.status === 'done'
+        && (msg.transcription.raw_text || msg.transcription.cleaned_text || '').trim()
+      );
       if (!res.ok || !data.ok) {
         const errMsg = data.error || 'Transcription failed';
         if (overwrite && hasValidExisting) {
@@ -161,7 +165,11 @@
         liveWrap._vtRender();
       }
     } catch (err) {
-      const hasValidExisting = Boolean(msg.transcription && msg.transcription.status === 'done');
+      const hasValidExisting = Boolean(
+        msg.transcription
+        && msg.transcription.status === 'done'
+        && (msg.transcription.raw_text || msg.transcription.cleaned_text || '').trim()
+      );
       const errMsg = err?.message || 'Network error';
       if (overwrite && hasValidExisting) {
         msg._vtInlineError = errMsg;

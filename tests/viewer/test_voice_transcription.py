@@ -828,6 +828,24 @@ def test_segment_alignment_think_tags_tail_trim_and_0byte_guard(tmp_path: Path, 
     with pytest.raises(TranscriptionError, match="0 bytes"):
         call_stt_api(empty_audio, "http://localhost:8000", "", "whisper-1", "en", "", 10)
 
+    # Repetition-loop STT output raises a clear TranscriptionError instead of empty "no speech"
+    loop_audio = tmp_path / "loop.opus"
+    loop_audio.write_bytes(b"OggS\x00\x02")
+
+    class _LoopResp:
+        def read(self, n=-1):
+            return json.dumps({"text": " ".join(["Thank you."] * 12)}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=30: _LoopResp())
+    with pytest.raises(TranscriptionError, match="repetition loop"):
+        call_stt_api(loop_audio, "http://localhost:8000", "", "whisper-1", "en", "", 10)
+
     # <think>...</think> reasoning block stripped from LLM cleanup output
     class _ThinkResp:
         def read(self, n=-1):
