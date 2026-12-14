@@ -102,6 +102,57 @@
     return el;
   }
 
+  function _buildSearchSnippet(rawText, q, maxLen) {
+    const collapsed = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!collapsed || collapsed.length <= maxLen) return collapsed;
+
+    const words = String(q || '').trim().split(/\s+/).filter(Boolean);
+    const lower = collapsed.toLowerCase();
+    let matchIdx = -1;
+    for (const w of words) {
+      const idx = lower.indexOf(w.toLowerCase());
+      if (idx !== -1 && (matchIdx === -1 || idx < matchIdx)) {
+        matchIdx = idx;
+      }
+    }
+
+    let start = 0;
+    if (matchIdx > 0) {
+      start = Math.max(0, matchIdx - Math.floor(maxLen * 0.3));
+      if (start > 0 && collapsed[start - 1] !== ' ') {
+        const nextSpace = collapsed.indexOf(' ', start);
+        if (nextSpace !== -1 && nextSpace - start <= 15) {
+          start = nextSpace + 1;
+        }
+      }
+    }
+
+    let end = Math.min(collapsed.length, start + maxLen);
+    if (end < collapsed.length && collapsed[end] !== ' ') {
+      const prevSpace = collapsed.lastIndexOf(' ', end);
+      if (prevSpace > start && end - prevSpace <= 15) {
+        end = prevSpace;
+      }
+    }
+
+    let out = collapsed.slice(start, end).trim();
+    if (start > 0) out = '…' + out;
+    if (end < collapsed.length) out += '…';
+    return out;
+  }
+
+  function _highlightSearchSnippet(text, q) {
+    let html = esc(text || '');
+    const words = String(q || '').trim().split(/\s+/).filter(Boolean);
+    for (const w of words) {
+      const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      html = html.replace(/(<[^>]+>)|([^<]+)/g, (_, tag, txt) =>
+        tag ? tag : txt.replace(re, mm => '<mark>' + mm + '</mark>')
+      );
+    }
+    return html;
+  }
+
   function makeChatResultItem(chat, q) {
     const el = document.createElement('div');
     el.className = 'search-result-item';
@@ -109,10 +160,12 @@
     let subHtml = '';
     if (chat.type === 'group') {
       const desc = (chat.description || '').trim();
-      subHtml = desc ? highlight(desc.replace(/\s+/g, ' '), q, null, false) : esc(t('chat.group_conversation'));
+      subHtml = desc
+        ? _highlightSearchSnippet(_buildSearchSnippet(desc, q, 140), q)
+        : esc(t('chat.group_conversation'));
     } else {
       const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
-      subHtml = formattedPhone ? highlight(formattedPhone, q, null, false) : '';
+      subHtml = formattedPhone ? _highlightSearchSnippet(formattedPhone, q) : '';
     }
 
     const tagHtml = (chat.is_preserved_only
@@ -122,7 +175,7 @@
         ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
         : '');
 
-    el.innerHTML = `<div class="sr-chat">${highlight(chat.display_name, q, null, false)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
+    el.innerHTML = `<div class="sr-chat">${_highlightSearchSnippet(chat.display_name, q)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
     el.addEventListener('click', () => {
       document.getElementById('search-input').value = '';
       updateSidebarSearchClearBtn();
@@ -141,10 +194,12 @@
     const archivedTag = (matchedChat && matchedChat.is_archived)
       ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
       : '';
-    const snippet = r.text_body || (r.media_name ? '[📎 ' + r.media_name + ']' : '');
+    const rawSnippet = r.text_body || (r.media_name ? '[📎 ' + r.media_name + ']' : '');
+    const resolvedSnippet = resolveMentionsPlainText(rawSnippet, r.mentions, r.chat_type === 'group');
+    const trimmedSnippet = _buildSearchSnippet(resolvedSnippet, q, 140);
     el.innerHTML = `
       <div class="sr-chat">${esc(chatName)}${archivedTag}</div>
-      <div class="sr-text">${highlight(resolveMentionsPlainText(snippet, r.mentions, r.chat_type === 'group'), q, null, false)}</div>
+      <div class="sr-text">${_highlightSearchSnippet(trimmedSnippet, q)}</div>
       <div class="sr-time">${fmtTime(r.timestamp_ms)}</div>
     `;
     el.addEventListener('click', async () => {
