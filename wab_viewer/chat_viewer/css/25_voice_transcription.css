@@ -79,10 +79,18 @@
       color: var(--accent);
       border-color: var(--accent);
     }
+    .voice-vt-btn:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    .msg-row.sent .voice-vt-btn:disabled {
+      opacity: 0.42;
+    }
     .voice-vt-btn.is-unconfigured {
       opacity: 0.5;
     }
-    .voice-vt-btn.is-loading {
+    .voice-vt-btn.is-loading,
+    .voice-vt-btn.is-loading:disabled {
       opacity: 0.7;
       cursor: wait;
     }
