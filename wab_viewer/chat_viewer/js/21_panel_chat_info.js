@@ -76,6 +76,7 @@
     closeChatMenu();
     closeMediaGallery();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
     const panel = document.getElementById('chat-info-panel');
     const heading = document.getElementById('chat-info-header-heading');
     const avatar = document.getElementById('chat-info-avatar');
@@ -696,6 +697,7 @@
       const isTrigger = starredBtn && starredBtn.contains(e.target);
       if (!starredDrawer.contains(e.target) && !isTrigger) {
         closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
       }
     }
   });

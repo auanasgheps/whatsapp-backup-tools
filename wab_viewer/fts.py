@@ -138,6 +138,11 @@ def _clear_fts_index(cache_conn: sqlite3.Connection):
         ")"
     )
     cache_conn.execute("DELETE FROM indexed_chats")
+    try:
+        cache_conn.execute("UPDATE voice_transcriptions SET fts_indexed = 0")
+    except sqlite3.OperationalError:
+        pass
+    cache_conn.execute("DELETE FROM sync_meta WHERE key = 'fts_needs_rebuild'")
     cache_conn.commit()
 
 
@@ -249,6 +254,43 @@ def _fts_ios_chat(
     _stream_fts_rows(cursor, cache_conn, on_progress=on_progress)
 
 
+def _fts_voice_transcriptions_chat(
+    cache_conn: sqlite3.Connection,
+    chat_id: str,
+    chat_type: str,
+) -> None:
+    """Re-index saved voice_transcriptions for a chat into message_index_fts."""
+    try:
+        rows = cache_conn.execute(
+            """
+            SELECT msg_id,
+                   COALESCE(NULLIF(TRIM(cleaned_text), ''), NULLIF(TRIM(raw_text), '')) AS eff_text
+            FROM voice_transcriptions
+            WHERE chat_id = ? AND chat_type = ? AND status = 'done' AND fts_indexed = 0
+            """,
+            (chat_id, chat_type),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return
+    for r in rows:
+        eff_text = r["eff_text"]
+        if not eff_text:
+            continue
+        mid = int(r["msg_id"])
+        cache_conn.execute(
+            "INSERT OR IGNORE INTO message_index (rowid, chat_id, chat_type, timestamp_ms) VALUES (?, ?, ?, 0)",
+            (mid, chat_id, chat_type),
+        )
+        cache_conn.execute(
+            "INSERT OR IGNORE INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
+            (mid, eff_text),
+        )
+        cache_conn.execute(
+            "UPDATE voice_transcriptions SET fts_indexed = 1 WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
+            (mid, chat_id, chat_type),
+        )
+
+
 def _build_fts_chat(
     cache_conn: sqlite3.Connection,
     source_type: str,
@@ -293,6 +335,7 @@ def _build_fts_chat(
         except Exception:
             pass
 
+    _fts_voice_transcriptions_chat(cache_conn, chat_id, chat_type)
     cache_conn.execute(
         "INSERT OR IGNORE INTO indexed_chats (chat_id, chat_type) VALUES (?, ?)",
         (chat_id, chat_type),

@@ -78,6 +78,38 @@ CREATE TABLE IF NOT EXISTS stats_cache (
     payload_json TEXT NOT NULL,
     updated_at   INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS voice_transcriptions (
+    msg_id           INTEGER NOT NULL,
+    chat_id          TEXT NOT NULL,
+    chat_type        TEXT NOT NULL,
+    archive_path     TEXT NOT NULL,
+    raw_text         TEXT NOT NULL DEFAULT '',
+    cleaned_text     TEXT,
+    raw_words_json   TEXT,
+    clean_words_json TEXT,
+    timing_kind      TEXT NOT NULL DEFAULT 'word',
+    language         TEXT,
+    stt_model        TEXT,
+    cleanup_model    TEXT,
+    status           TEXT NOT NULL DEFAULT 'done',
+    error_msg        TEXT,
+    fts_indexed      INTEGER NOT NULL DEFAULT 0,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    PRIMARY KEY (msg_id, chat_id, chat_type)
+);
+CREATE INDEX IF NOT EXISTS idx_vt_chat ON voice_transcriptions(chat_id, chat_type);
+CREATE INDEX IF NOT EXISTS idx_vt_path ON voice_transcriptions(archive_path);
+
+CREATE TABLE IF NOT EXISTS chat_transcription_prefs (
+    chat_id      TEXT NOT NULL,
+    chat_type    TEXT NOT NULL,
+    auto_cleanup INTEGER NOT NULL DEFAULT 0,
+    language     TEXT,
+    prompt       TEXT,
+    PRIMARY KEY (chat_id, chat_type)
+);
 """
 
 
@@ -88,7 +120,52 @@ VALID_PREF_VALUES = {
     "font_size": {"small", "medium", "large"},
     "language": {"auto", "en", "de", "fr", "it", "es"},
     "stats_palette": {"default", "blue_orange", "teal_magenta", "violet_gold", "high_contrast"},
+    "vt_enabled": {"0", "1"},
+    "vt_language": {"auto", "en", "de", "fr", "it", "es"},
+    "vt_cleanup_enabled": {"0", "1"},
 }
+
+FREEFORM_PREF_KEYS = frozenset(
+    {
+        "vt_stt_url",
+        "vt_stt_api_key",
+        "vt_stt_model",
+        "vt_prompt",
+        "vt_timeout",
+        "vt_llm_url",
+        "vt_llm_api_key",
+        "vt_llm_model",
+    }
+)
+
+MASKED_SECRET_PLACEHOLDER = "••••••••"
+SECRET_PREF_KEYS = frozenset({"vt_stt_api_key", "vt_llm_api_key"})
+URL_PREF_KEYS = frozenset({"vt_stt_url", "vt_llm_url"})
+
+
+def validate_endpoint_url(raw_url: str) -> str | None:
+    """Return an error message if raw_url is not a safe http/https URL, else None."""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    url = (raw_url or "").strip()
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return "URL must use http:// or https://"
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return "URL must include a hostname"
+    if host in ("169.254.169.254", "metadata.google.internal", "metadata"):
+        return "Link-local or cloud metadata hosts are not allowed"
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local:
+            return "Link-local IP addresses are not allowed"
+    except ValueError:
+        pass
+    return None
 
 
 GALLERY_PAGE_SIZE = 100
@@ -348,8 +425,8 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA cache_size = -8000")
         conn.executescript(CACHE_SCHEMA)
         conn.execute("SELECT 1 FROM message_index_fts LIMIT 0")
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
-            conn.execute("PRAGMA user_version = 2")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
+            conn.execute("PRAGMA user_version = 3")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(

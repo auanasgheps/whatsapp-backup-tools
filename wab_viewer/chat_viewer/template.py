@@ -160,6 +160,15 @@ HTML_TEMPLATE = (
                 </svg>
                 <span class="chat-menu-item-text" data-i18n="chat.chat_statistics">Chat statistics</span>
               </button>
+              <button id="chat-transcription-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
+                <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                  <line x1="12" y1="19" x2="12" y2="23"/>
+                  <line x1="8" y1="23" x2="16" y2="23"/>
+                </svg>
+                <span class="chat-menu-item-text" data-i18n="vt.menu_item">Voice transcription</span>
+              </button>
               <button id="chat-info-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
                 <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="10"/>
@@ -211,6 +220,13 @@ HTML_TEMPLATE = (
           <span id="context-jump-text" class="context-jump-text" data-i18n="chat.context_banner">Viewing message in context</span>
         </div>
         <button id="context-jump-switch-btn" class="context-jump-action-btn" data-i18n="chat.switch_to_chat_view">Switch to Chat View &#8599;</button>
+      </div>
+      <div id="vt-progress-banner" class="vt-progress-banner" role="status" aria-live="polite" style="display:none;">
+        <div class="vt-progress-info">
+          <span class="vt-progress-spinner" aria-hidden="true"></span>
+          <span id="vt-progress-text" class="vt-progress-text"></span>
+        </div>
+        <button id="vt-progress-cancel-btn" type="button" class="vt-progress-cancel-btn" data-i18n="common.cancel">Cancel</button>
       </div>
       <div id="message-scroll"></div>
       <button id="scroll-to-bottom" title="Jump to latest" data-i18n-title="chat.jump_to_latest">&#8627;</button>
@@ -374,6 +390,60 @@ HTML_TEMPLATE = (
           <div id="chat-info-details" class="chat-info-details"></div>
         </div>
       </aside>
+
+      <!-- Per-Chat Voice Transcription Drawer -->
+      <aside id="chat-transcription-drawer" class="chat-drawer" role="region" aria-label="Voice transcription" data-i18n-aria="vt.drawer_title" style="display:none;">
+        <div class="chat-drawer-header">
+          <div class="chat-drawer-header-left">
+            <span class="chat-drawer-title" data-i18n="vt.drawer_title">Voice Transcription</span>
+          </div>
+          <button id="chat-transcription-close" class="chat-drawer-close-btn" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+        </div>
+        <div id="chat-transcription-body" class="chat-drawer-body vt-drawer-body">
+          <div class="vt-drawer-section">
+            <div class="vt-summary-grid" id="vt-drawer-summary">
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-done">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_done">Transcribed</span></div>
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-pending">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_pending">Pending</span></div>
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-missing">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_missing">Missing</span></div>
+            </div>
+            <div class="vt-drawer-actions">
+              <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
+              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing</button>
+            </div>
+            <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
+              <span data-i18n="vt.unconfigured_hint">Connect a local AI server in Settings to transcribe voice notes.</span>
+              <button id="vt-drawer-open-settings" type="button" class="vt-link-btn" data-i18n="vt.open_settings">Open Settings →</button>
+            </div>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="vt-toggle-row">
+              <input type="checkbox" id="vt-chat-auto-cleanup">
+              <span data-i18n="vt.auto_cleanup_chat">Auto de-mumble in this chat</span>
+            </label>
+            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically run Stage 2 LLM cleanup on new transcripts in this chat</div>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language override</label>
+            <select id="vt-chat-language" class="pref-select">
+              <option value="" data-i18n="vt.inherit_global">Inherit global</option>
+              <option value="auto" data-i18n="vt.lang_auto">Auto detect</option>
+              <option value="en">English (en)</option>
+              <option value="de">Deutsch (de)</option>
+              <option value="fr">Français (fr)</option>
+              <option value="it">Italiano (it)</option>
+              <option value="es">Español (es)</option>
+            </select>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Names / dialect / slang hint</label>
+            <textarea id="vt-chat-prompt" class="vt-textarea" rows="3" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder"></textarea>
+            <div class="vt-drawer-save-row">
+              <button id="vt-chat-prefs-save" type="button" class="pref-btn vt-primary-btn" data-i18n="common.save">Save</button>
+              <span id="vt-chat-prefs-status" class="vt-inline-status"></span>
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   </div>
 </div>
@@ -506,6 +576,97 @@ HTML_TEMPLATE = (
                 <button id="optimize-db-btn" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
                 <div id="optimize-db-status" class="index-progress-label" style="display:none"></div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Full-width Voice Transcription Master Bar (2 + 1 + 2 layout) -->
+        <div class="settings-group vt-settings-master" id="settings-vt-section">
+          <div class="vt-master-bar">
+            <div>
+              <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.settings_title">Voice Transcription</div>
+              <div class="settings-hint" style="margin:0;" data-i18n="vt.settings_master_hint">Transcribe voice notes using an external local OpenAI-compatible server (Speaches, whisper.cpp, Ollama, LM Studio)</div>
+            </div>
+            <div class="settings-row" style="flex-shrink:0;">
+              <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="0" data-i18n="vt.off">Off</button>
+              <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="1" data-i18n="vt.on">On</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Left: Stage 1 STT -->
+        <div class="settings-col">
+          <div class="settings-group">
+            <div class="settings-group-title" data-i18n="vt.stt_group_title">Stage 1 — Speech-to-Text (STT)</div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-stt-url" data-i18n="vt.stt_url">STT Server URL</label>
+              <input id="vt-stt-url" type="url" class="vt-input" placeholder="http://localhost:8000" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-stt-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
+              <input id="vt-stt-api-key" type="password" class="vt-input" placeholder="Bearer token" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-stt-model" data-i18n="vt.stt_model">STT Model (optional)</label>
+              <input id="vt-stt-model" type="text" class="vt-input" placeholder="whisper-1" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-language" data-i18n="vt.default_language">Default Language</label>
+              <select id="vt-language" class="pref-select" data-pref="vt_language">
+                <option value="auto" data-i18n="vt.lang_auto">Auto detect</option>
+                <option value="en">English (en)</option>
+                <option value="de">Deutsch (de)</option>
+                <option value="fr">Français (fr)</option>
+                <option value="it">Italiano (it)</option>
+                <option value="es">Español (es)</option>
+              </select>
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Default Vocabulary Hint</label>
+              <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, jargon, dialect hints…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Read Timeout (seconds)</label>
+              <input id="vt-timeout" type="number" min="5" max="3600" class="vt-input" value="300">
+            </div>
+            <div class="settings-section">
+              <div class="settings-row">
+                <button id="vt-test-stt-btn" type="button" class="pref-btn" data-i18n="vt.test_stt">Test STT Connection</button>
+              </div>
+              <div id="vt-test-stt-status" class="index-progress-label" style="display:none;margin-top:6px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Right: Stage 2 Cleanup / De-mumbling -->
+        <div class="settings-col">
+          <div class="settings-group">
+            <div class="settings-group-title" data-i18n="vt.llm_group_title">Stage 2 — Cleanup / De-mumbling (Optional)</div>
+            <div class="settings-section">
+              <div class="settings-label" data-i18n="vt.cleanup_toggle">Enable cleanup / de-mumbling</div>
+              <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Removes filler words and stutters while keeping Original view</div>
+              <div class="settings-row">
+                <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="1" data-i18n="vt.on">On</button>
+              </div>
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-llm-url" data-i18n="vt.llm_url">LLM Server URL</label>
+              <input id="vt-llm-url" type="url" class="vt-input" placeholder="http://localhost:11434" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-llm-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
+              <input id="vt-llm-api-key" type="password" class="vt-input" placeholder="Bearer token" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Cleanup Model</label>
+              <input id="vt-llm-model" type="text" class="vt-input" placeholder="llama3.2" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <div class="settings-row">
+                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test Cleanup LLM</button>
+              </div>
+              <div id="vt-test-llm-status" class="index-progress-label" style="display:none;margin-top:6px;"></div>
             </div>
           </div>
         </div>

@@ -241,6 +241,21 @@ class ViewerContext:
         self.stats_inflight: dict[tuple[str, str], dict] = {}
         self.contacts_generation: int = 0
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
+        self.vt_lock = threading.Lock()
+        self.vt_state: dict = {
+            "running": False,
+            "mode": "",
+            "chat_id": "",
+            "chat_type": "",
+            "total": 0,
+            "processed": 0,
+            "completed": 0,
+            "failed": 0,
+            "skipped_missing": 0,
+            "cancel_requested": False,
+            "aborted_reason": None,
+            "recent_results": [],
+        }
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""

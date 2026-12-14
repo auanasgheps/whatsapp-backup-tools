@@ -51,6 +51,7 @@
     if (!currentChat) return;
     closeChatMenu();
     closeChatInfo();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
     closeMediaGallery();
 
     const drawer = document.getElementById('chat-starred-drawer');

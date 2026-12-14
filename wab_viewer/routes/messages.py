@@ -20,6 +20,7 @@ from ..hydration import (
     _hydrate_mentions,
     _hydrate_poll_rows,
     _hydrate_quoted_rows,
+    _hydrate_transcriptions,
     _ios_reactions,
     _ios_read_without_timestamp,
     _merge_receipt_timestamps,
@@ -296,6 +297,7 @@ def api_messages():
                     rows = _merge_chat_calls_with_messages(
                         rows, live_calls, pres_calls, True, limit
                     )
+                    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
                     return jsonify(_normalize_message_rows(rows))
 
     conn = ctx.get_wa()
@@ -326,6 +328,7 @@ def api_messages():
             ctx.android_chat_row_ids_cache,
         )
         merged = _merge_chat_calls_with_messages(pres_rows, [], pres_calls, descending, limit)
+        _hydrate_transcriptions(merged, ctx.get_cache(), chat_id, chat_type)
         return jsonify(_normalize_message_rows(merged))
 
     assert ctx.source_type is not None
@@ -486,6 +489,7 @@ def api_messages():
         ctx.android_chat_row_ids_cache,
     )
     rows = _merge_chat_calls_with_messages(rows, live_calls, pres_calls, descending, limit)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(_normalize_message_rows(rows))
 
 
@@ -645,6 +649,7 @@ def api_messages_at():
             merged_after, pres_after + pres_calls_after, target_key
         )
         combined = list(reversed(merged_before)) + merged_after
+        _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
         return jsonify(_normalize_message_rows(combined))
 
     assert ctx.source_type is not None
@@ -799,6 +804,7 @@ def api_messages_at():
         target_key,
     )
     combined = list(reversed(final_before)) + final_after
+    _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
     return jsonify(_strip_none_reactions(_normalize_message_rows(combined)))
 
 

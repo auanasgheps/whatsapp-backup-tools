@@ -1,0 +1,788 @@
+// ---- voice transcription (caption UI, word sync, drawer & settings) ------
+
+  const VT_MIC_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+  const VT_SPIN_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>';
+
+  function isVtConfigured() {
+    return prefs.vt_enabled === '1' && Boolean((prefs.vt_stt_url || '').trim());
+  }
+
+  function isVtCleanupConfigured() {
+    return prefs.vt_cleanup_enabled === '1'
+      && Boolean((prefs.vt_llm_url || '').trim())
+      && Boolean((prefs.vt_llm_model || '').trim());
+  }
+
+  function openSettingsAtVt() {
+    const btn = document.getElementById('settings-btn');
+    if (btn) btn.click();
+    setTimeout(() => {
+      const sec = document.getElementById('settings-vt-section');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }
+
+  function refreshVoiceTranscribeButtons() {
+    const configured = isVtConfigured();
+    document.querySelectorAll('.voice-vt-wrap').forEach(wrapEl => {
+      const btn = wrapEl.querySelector('.voice-vt-btn');
+      const flyout = wrapEl.querySelector('.vt-unconfigured-flyout');
+      if (btn) btn.classList.toggle('is-unconfigured', !configured);
+      if (flyout) flyout.style.display = configured ? 'none' : '';
+    });
+  }
+
+  function buildVoiceTranscribeControl(wrap, msg) {
+    const container = document.createElement('div');
+    container.className = 'voice-vt-wrap';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'voice-vt-btn' + (isVtConfigured() ? '' : ' is-unconfigured');
+    btn.innerHTML = VT_MIC_SVG;
+    btn.setAttribute('aria-label', t('vt.transcribe_btn_aria'));
+    btn.title = t('vt.transcribe_btn_aria');
+
+    const flyout = document.createElement('div');
+    flyout.className = 'vt-unconfigured-flyout';
+    if (isVtConfigured()) flyout.style.display = 'none';
+    const flyText = document.createElement('span');
+    flyText.textContent = t('vt.unconfigured_hint');
+    const flyLink = document.createElement('button');
+    flyLink.type = 'button';
+    flyLink.className = 'vt-link-btn';
+    flyLink.textContent = t('vt.open_settings');
+    flyLink.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSettingsAtVt();
+    });
+    flyout.appendChild(flyText);
+    flyout.appendChild(flyLink);
+
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!isVtConfigured()) {
+        openSettingsAtVt();
+        return;
+      }
+      transcribeSingleVoiceMsg(wrap, msg, false, btn);
+    });
+
+    container.appendChild(btn);
+    container.appendChild(flyout);
+    return container;
+  }
+
+  async function transcribeSingleVoiceMsg(wrap, msg, overwrite, triggerBtn) {
+    if (!currentChat) return;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.classList.add('is-loading');
+      if (triggerBtn.classList.contains('voice-vt-btn')) {
+        triggerBtn.innerHTML = VT_SPIN_SVG;
+      }
+    }
+    try {
+      const res = await fetch(API + '/transcribe/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          msg_id: msg.msg_id,
+          chat_id: currentChat.id,
+          chat_type: currentChat.type,
+          overwrite: Boolean(overwrite)
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        msg.transcription = { status: 'error', error_msg: data.error || 'Transcription failed' };
+      } else {
+        msg.transcription = data.transcription;
+      }
+      if (typeof wrap._vtRender === 'function') {
+        wrap._vtRender();
+      }
+    } catch (err) {
+      msg.transcription = { status: 'error', error_msg: err?.message || 'Network error' };
+      if (typeof wrap._vtRender === 'function') {
+        wrap._vtRender();
+      }
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.classList.remove('is-loading');
+        if (triggerBtn.classList.contains('voice-vt-btn')) {
+          triggerBtn.innerHTML = VT_MIC_SVG;
+        }
+      }
+    }
+  }
+
+  async function cleanupSingleVoiceMsg(wrap, msg, triggerBtn) {
+    if (!currentChat) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    try {
+      const res = await fetch(API + '/transcribe/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          msg_id: msg.msg_id,
+          chat_id: currentChat.id,
+          chat_type: currentChat.type
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        alert(data.error || 'Cleanup failed');
+        return;
+      }
+      msg.transcription = data.transcription;
+      if (typeof wrap._vtRender === 'function') {
+        wrap._vtRender(true);
+      }
+    } catch (err) {
+      alert(err?.message || 'Cleanup failed');
+    } finally {
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
+  async function deleteSingleVoiceMsg(wrap, msg) {
+    if (!currentChat) return;
+    try {
+      const res = await fetch(API + '/transcribe/message', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          msg_id: msg.msg_id,
+          chat_id: currentChat.id,
+          chat_type: currentChat.type
+        })
+      });
+      if (res.ok) {
+        delete msg.transcription;
+        if (typeof wrap._vtRender === 'function') {
+          wrap._vtRender();
+        }
+      }
+    } catch (_) {}
+  }
+
+  function _findActiveWordIndex(words, t) {
+    if (!Array.isArray(words) || words.length === 0) return -1;
+    let lo = 0;
+    let hi = words.length - 1;
+    let best = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const w = words[mid];
+      if (t >= w.s && t <= w.e) {
+        return mid;
+      }
+      if (t > w.e) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best >= 0 && best + 1 < words.length && t < words[best + 1].s && (t - words[best].e) < 0.35) {
+      return best;
+    }
+    return -1;
+  }
+
+  function attachVoiceCaption(wrap, msg) {
+    const captionEl = document.createElement('div');
+    captionEl.className = 'vt-caption';
+    captionEl.style.display = 'none';
+    wrap.appendChild(captionEl);
+
+    let showCleaned = true;
+    let isExpanded = false;
+    let activeWords = [];
+    let wordSpans = [];
+    let lastActiveIdx = -1;
+    let rafId = null;
+
+    function clearActiveWord() {
+      if (lastActiveIdx >= 0 && wordSpans[lastActiveIdx]) {
+        wordSpans[lastActiveIdx].classList.remove('is-active');
+      }
+      lastActiveIdx = -1;
+    }
+
+    function syncAtTime(t) {
+      if (!wordSpans.length || !activeWords.length) return;
+      const idx = _findActiveWordIndex(activeWords, t);
+      if (idx === lastActiveIdx) return;
+      if (lastActiveIdx >= 0 && wordSpans[lastActiveIdx]) {
+        wordSpans[lastActiveIdx].classList.remove('is-active');
+      }
+      lastActiveIdx = idx;
+      if (idx >= 0 && wordSpans[idx]) {
+        const span = wordSpans[idx];
+        span.classList.add('is-active');
+        if (!isExpanded) {
+          const textBox = captionEl.querySelector('.vt-caption-text');
+          if (textBox && textBox.classList.contains('is-collapsed')) {
+            isExpanded = true;
+            textBox.classList.remove('is-collapsed');
+            const expBtn = captionEl.querySelector('.vt-expand-btn');
+            if (expBtn) expBtn.textContent = t('vt.collapse');
+          }
+        }
+        const scroll = document.getElementById('message-scroll');
+        if (scroll) {
+          const sRect = scroll.getBoundingClientRect();
+          const wRect = span.getBoundingClientRect();
+          if (wRect.top < sRect.top || wRect.bottom > sRect.bottom) {
+            span.scrollIntoView({ block: 'nearest' });
+          }
+        }
+      }
+    }
+
+    function stopRaf() {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    function tickRaf() {
+      if (!wrap.classList.contains('is-playing') || !wrap._vtAudio) {
+        rafId = null;
+        return;
+      }
+      syncAtTime(wrap._vtAudio.currentTime);
+      rafId = requestAnimationFrame(tickRaf);
+    }
+
+    wrap._vtSyncPlayState = (playing) => {
+      stopRaf();
+      if (playing) {
+        tickRaf();
+      } else if (wrap._vtAudio && wrap._vtAudio.ended) {
+        clearActiveWord();
+      }
+    };
+    wrap._vtSyncTime = (sec) => {
+      syncAtTime(sec);
+    };
+
+    function renderCaption(preferCleaned) {
+      if (typeof preferCleaned === 'boolean') {
+        showCleaned = preferCleaned;
+      }
+      const vt = msg.transcription;
+      captionEl.innerHTML = '';
+      activeWords = [];
+      wordSpans = [];
+      lastActiveIdx = -1;
+
+      if (!vt) {
+        captionEl.style.display = 'none';
+        return;
+      }
+      captionEl.style.display = 'block';
+
+      if (vt.status === 'error') {
+        const errDiv = document.createElement('div');
+        errDiv.className = 'vt-caption-error';
+        errDiv.textContent = vt.error_msg || t('vt.error_generic');
+        captionEl.appendChild(errDiv);
+        return;
+      }
+
+      const hasCleaned = Boolean(vt.cleaned_text && vt.cleaned_text.trim());
+      const usingCleaned = hasCleaned && showCleaned;
+      const text = usingCleaned ? vt.cleaned_text : (vt.raw_text || '');
+      const words = usingCleaned && Array.isArray(vt.clean_words) && vt.clean_words.length
+        ? vt.clean_words
+        : (Array.isArray(vt.raw_words) ? vt.raw_words : []);
+
+      if (!text.trim()) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.className = 'vt-caption-empty';
+        emptyDiv.textContent = t('vt.no_speech');
+        captionEl.appendChild(emptyDiv);
+      } else {
+        const textBox = document.createElement('div');
+        textBox.className = 'vt-caption-text';
+        const isLong = text.length > 240;
+        if (isLong && !isExpanded) {
+          textBox.classList.add('is-collapsed');
+        }
+
+        if (words.length > 0 && vt.timing_kind !== 'none') {
+          activeWords = words;
+          words.forEach((wObj, idx) => {
+            if (idx > 0) textBox.appendChild(document.createTextNode(' '));
+            const span = document.createElement('span');
+            span.className = 'vt-word';
+            span.textContent = wObj.w;
+            span.dataset.start = String(wObj.s);
+            span.dataset.end = String(wObj.e);
+            span.title = `${wObj.s.toFixed(1)}s`;
+            span.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (!wrap._vtAudio || wrap.classList.contains('is-unavailable')) return;
+              const startSec = Math.max(0, Number(wObj.s) || 0);
+              wrap._vtAudio.currentTime = startSec;
+              if (typeof wrap._vtUpdateProgress === 'function') {
+                wrap._vtUpdateProgress(startSec);
+              }
+              syncAtTime(startSec);
+              if (typeof wrap._vtStartPlayback === 'function') {
+                wrap._vtStartPlayback();
+              }
+            });
+            textBox.appendChild(span);
+            wordSpans.push(span);
+          });
+        } else {
+          textBox.textContent = text;
+        }
+        captionEl.appendChild(textBox);
+
+        if (isLong) {
+          const expBtn = document.createElement('button');
+          expBtn.type = 'button';
+          expBtn.className = 'vt-expand-btn';
+          expBtn.textContent = isExpanded ? t('vt.collapse') : t('vt.show_more');
+          expBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            isExpanded = !isExpanded;
+            textBox.classList.toggle('is-collapsed', !isExpanded);
+            expBtn.textContent = isExpanded ? t('vt.collapse') : t('vt.show_more');
+          });
+          captionEl.appendChild(expBtn);
+        }
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'vt-actions';
+
+      if (isVtCleanupConfigured() && !hasCleaned && text.trim()) {
+        const cleanBtn = document.createElement('button');
+        cleanBtn.type = 'button';
+        cleanBtn.className = 'vt-action-btn';
+        cleanBtn.textContent = '✨ ' + t('vt.clean_up');
+        cleanBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          cleanupSingleVoiceMsg(wrap, msg, cleanBtn);
+        });
+        actions.appendChild(cleanBtn);
+      }
+
+      if (hasCleaned) {
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'vt-action-btn';
+        toggleBtn.textContent = usingCleaned ? t('vt.show_original') : t('vt.show_cleaned');
+        toggleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          renderCaption(!usingCleaned);
+        });
+        actions.appendChild(toggleBtn);
+      }
+
+      if (text.trim()) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'vt-action-btn';
+        copyBtn.textContent = t('vt.copy');
+        copyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => {
+              const orig = copyBtn.textContent;
+              copyBtn.textContent = t('vt.copied');
+              setTimeout(() => { copyBtn.textContent = orig; }, 1400);
+            }).catch(() => {});
+          }
+        });
+        actions.appendChild(copyBtn);
+      }
+
+      if (isVtConfigured()) {
+        const reBtn = document.createElement('button');
+        reBtn.type = 'button';
+        reBtn.className = 'vt-action-btn';
+        reBtn.textContent = t('vt.retranscribe');
+        reBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          transcribeSingleVoiceMsg(wrap, msg, true, reBtn);
+        });
+        actions.appendChild(reBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'vt-action-btn is-danger';
+      delBtn.textContent = t('vt.delete');
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteSingleVoiceMsg(wrap, msg);
+      });
+      actions.appendChild(delBtn);
+
+      captionEl.appendChild(actions);
+    }
+
+    wrap._vtRender = renderCaption;
+    wrap._vtExpandCaption = () => {
+      isExpanded = true;
+      const textBox = captionEl.querySelector('.vt-caption-text');
+      if (textBox) textBox.classList.remove('is-collapsed');
+      const expBtn = captionEl.querySelector('.vt-expand-btn');
+      if (expBtn) expBtn.textContent = t('vt.collapse');
+    };
+
+    if (msg.transcription) {
+      renderCaption(true);
+    }
+  }
+
+  function highlightAndSeekVoiceMatch(row, query) {
+    if (!row || !query) return;
+    const player = row.querySelector('.voice-player');
+    if (!player) return;
+    if (typeof player._vtExpandCaption === 'function') {
+      player._vtExpandCaption();
+    }
+    const qTokens = query.toLowerCase().split(/\s+/).map(s => s.replace(/^[^\w]+|[^\w]+$/g, '')).filter(Boolean);
+    if (!qTokens.length) return;
+    const spans = Array.from(player.querySelectorAll('.vt-word'));
+    spans.forEach(s => s.classList.remove('vt-search-hit'));
+    let firstHit = null;
+    for (const sp of spans) {
+      const wNorm = sp.textContent.toLowerCase().replace(/^[^\w]+|[^\w]+$/g, '');
+      if (qTokens.some(qt => wNorm === qt || (qt.length >= 3 && wNorm.includes(qt)))) {
+        sp.classList.add('vt-search-hit');
+        if (!firstHit) firstHit = sp;
+      }
+    }
+    if (firstHit && player._vtAudio) {
+      const startSec = Math.max(0, Number(firstHit.dataset.start) || 0);
+      const applySeek = () => {
+        player._vtAudio.currentTime = startSec;
+        if (typeof player._vtUpdateProgress === 'function') {
+          player._vtUpdateProgress(startSec);
+        }
+      };
+      if (player._vtAudio.readyState >= 1) {
+        applySeek();
+      } else {
+        player._vtAudio.addEventListener('loadedmetadata', applySeek, { once: true });
+      }
+    }
+  }
+
+  // ---- Per-Chat Voice Transcription Drawer & Batch Poller ----------------
+
+  let _vtPollTimer = null;
+
+  function closeChatTranscriptionDrawer() {
+    const drawer = document.getElementById('chat-transcription-drawer');
+    if (drawer) {
+      drawer.classList.remove('open');
+      drawer.style.display = 'none';
+    }
+  }
+
+  async function openChatTranscriptionDrawer() {
+    if (!currentChat) return;
+    if (typeof closeChatMenu === 'function') closeChatMenu();
+    if (typeof closeChatInfo === 'function') closeChatInfo();
+    if (typeof closeChatStarred === 'function') closeChatStarred();
+
+    const drawer = document.getElementById('chat-transcription-drawer');
+    if (!drawer) return;
+    drawer.style.display = 'flex';
+    drawer.classList.add('open');
+
+    const unconfNote = document.getElementById('vt-drawer-unconfigured-note');
+    if (unconfNote) unconfNote.style.display = isVtConfigured() ? 'none' : 'flex';
+
+    const autoCleanupEl = document.getElementById('vt-chat-auto-cleanup');
+    if (autoCleanupEl) {
+      autoCleanupEl.disabled = !isVtCleanupConfigured();
+    }
+
+    try {
+      const params = new URLSearchParams({ chat_id: currentChat.id, chat_type: currentChat.type });
+      const res = await fetch(API + '/transcribe/chat-prefs?' + params);
+      const data = await res.json();
+      if (!res.ok) return;
+      document.getElementById('vt-sum-done').textContent = String(data.summary?.done ?? 0);
+      document.getElementById('vt-sum-pending').textContent = String(data.summary?.pending ?? 0);
+      document.getElementById('vt-sum-missing').textContent = String(data.summary?.missing ?? 0);
+
+      const batchBtn = document.getElementById('vt-batch-transcribe-btn');
+      const pend = data.summary?.pending ?? 0;
+      if (batchBtn) {
+        batchBtn.textContent = t('vt.transcribe_pending_count', { count: pend });
+        batchBtn.disabled = !isVtConfigured() || pend === 0;
+      }
+
+      const cleanBatchBtn = document.getElementById('vt-batch-cleanup-btn');
+      const uncleaned = data.summary?.uncleaned ?? 0;
+      if (cleanBatchBtn) {
+        if (isVtCleanupConfigured() && uncleaned > 0) {
+          cleanBatchBtn.style.display = 'block';
+          cleanBatchBtn.textContent = t('vt.cleanup_existing_count', { count: uncleaned });
+          cleanBatchBtn.disabled = false;
+        } else {
+          cleanBatchBtn.style.display = 'none';
+        }
+      }
+
+      if (autoCleanupEl) autoCleanupEl.checked = Boolean(data.auto_cleanup);
+      const langEl = document.getElementById('vt-chat-language');
+      if (langEl) langEl.value = data.language || '';
+      const promptEl = document.getElementById('vt-chat-prompt');
+      if (promptEl) promptEl.value = data.prompt || '';
+    } catch (_) {}
+  }
+
+  function _hydrateVisibleBatchResults(results) {
+    if (!Array.isArray(results) || !results.length) return;
+    const scroll = document.getElementById('message-scroll');
+    results.forEach(vt => {
+      if (!currentChat || String(vt.chat_id) !== String(currentChat.id) || vt.chat_type !== currentChat.type) {
+        return;
+      }
+      const msgObj = msgList.find(m => Number(m.msg_id) === Number(vt.msg_id));
+      if (msgObj) {
+        msgObj.transcription = vt;
+      }
+      const row = document.querySelector(`.msg-row[data-msg-id="${vt.msg_id}"]`);
+      if (!row) return;
+      const player = row.querySelector('.voice-player');
+      if (!player || typeof player._vtRender !== 'function') return;
+
+      const oldHeight = row.offsetHeight;
+      const wasAboveViewport = scroll && (row.offsetTop + oldHeight < scroll.scrollTop);
+      player._vtRender();
+      const newHeight = row.offsetHeight;
+      const delta = newHeight - oldHeight;
+      if (scroll && delta !== 0) {
+        if (isUserAtBottom) {
+          suppressScroll = true;
+          scroll.scrollTop = scroll.scrollHeight;
+          suppressScroll = false;
+        } else if (wasAboveViewport) {
+          suppressScroll = true;
+          scroll.scrollTop += delta;
+          suppressScroll = false;
+        }
+      }
+    });
+  }
+
+  function _startVtProgressPoll() {
+    if (_vtPollTimer) clearTimeout(_vtPollTimer);
+    const banner = document.getElementById('vt-progress-banner');
+    const textEl = document.getElementById('vt-progress-text');
+
+    async function poll() {
+      try {
+        const res = await fetch(API + '/transcribe/progress');
+        const st = await res.json();
+        if (st.recent_results && st.recent_results.length) {
+          _hydrateVisibleBatchResults(st.recent_results);
+        }
+        if (st.running) {
+          if (banner) banner.style.display = 'flex';
+          if (textEl) {
+            const skipPart = st.skipped_missing > 0
+              ? ` (${t('vt.skipped_count', { count: st.skipped_missing })})`
+              : '';
+            const labelKey = st.mode === 'cleanup' ? 'vt.cleanup_progress' : 'vt.batch_progress';
+            textEl.textContent = t(labelKey, { done: st.processed, total: st.total }) + skipPart;
+          }
+          _vtPollTimer = setTimeout(poll, 1200);
+        } else {
+          if (st.aborted_reason && textEl && banner) {
+            banner.style.display = 'flex';
+            textEl.textContent = st.aborted_reason;
+            setTimeout(() => { banner.style.display = 'none'; }, 5000);
+          } else if (banner) {
+            banner.style.display = 'none';
+          }
+          const drawer = document.getElementById('chat-transcription-drawer');
+          if (drawer && drawer.classList.contains('open')) {
+            openChatTranscriptionDrawer();
+          }
+        }
+      } catch (_) {
+        _vtPollTimer = setTimeout(poll, 2000);
+      }
+    }
+    poll();
+  }
+
+  // ---- Wire DOM Listeners ------------------------------------------------
+
+  const vtMenuBtn = document.getElementById('chat-transcription-btn');
+  if (vtMenuBtn) {
+    vtMenuBtn.addEventListener('click', openChatTranscriptionDrawer);
+  }
+  const vtDrawerClose = document.getElementById('chat-transcription-close');
+  if (vtDrawerClose) {
+    vtDrawerClose.addEventListener('click', closeChatTranscriptionDrawer);
+  }
+  const vtDrawerOpenSettings = document.getElementById('vt-drawer-open-settings');
+  if (vtDrawerOpenSettings) {
+    vtDrawerOpenSettings.addEventListener('click', openSettingsAtVt);
+  }
+  const vtCancelBtn = document.getElementById('vt-progress-cancel-btn');
+  if (vtCancelBtn) {
+    vtCancelBtn.addEventListener('click', () => {
+      fetch(API + '/transcribe/cancel', { method: 'POST' }).catch(() => {});
+    });
+  }
+  const vtBatchBtn = document.getElementById('vt-batch-transcribe-btn');
+  if (vtBatchBtn) {
+    vtBatchBtn.addEventListener('click', async () => {
+      if (!currentChat) return;
+      vtBatchBtn.disabled = true;
+      try {
+        const res = await fetch(API + '/transcribe/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type, overwrite: false })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(data.error || 'Batch transcription failed');
+          vtBatchBtn.disabled = false;
+          return;
+        }
+        if (data.total > 0) _startVtProgressPoll();
+      } catch (_) {
+        vtBatchBtn.disabled = false;
+      }
+    });
+  }
+  const vtBatchCleanBtn = document.getElementById('vt-batch-cleanup-btn');
+  if (vtBatchCleanBtn) {
+    vtBatchCleanBtn.addEventListener('click', async () => {
+      if (!currentChat) return;
+      vtBatchCleanBtn.disabled = true;
+      try {
+        const res = await fetch(API + '/transcribe/chat/cleanup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(data.error || 'Batch cleanup failed');
+          vtBatchCleanBtn.disabled = false;
+          return;
+        }
+        if (data.total > 0) _startVtProgressPoll();
+      } catch (_) {
+        vtBatchCleanBtn.disabled = false;
+      }
+    });
+  }
+  const vtChatSaveBtn = document.getElementById('vt-chat-prefs-save');
+  if (vtChatSaveBtn) {
+    vtChatSaveBtn.addEventListener('click', async () => {
+      if (!currentChat) return;
+      const autoCleanup = Boolean(document.getElementById('vt-chat-auto-cleanup')?.checked);
+      const language = document.getElementById('vt-chat-language')?.value || '';
+      const prompt = document.getElementById('vt-chat-prompt')?.value || '';
+      const statusEl = document.getElementById('vt-chat-prefs-status');
+      try {
+        const res = await fetch(API + '/transcribe/chat-prefs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: currentChat.id,
+            chat_type: currentChat.type,
+            auto_cleanup: autoCleanup,
+            language,
+            prompt
+          })
+        });
+        if (res.ok && statusEl) {
+          statusEl.textContent = t('vt.saved');
+          setTimeout(() => { statusEl.textContent = ''; }, 1800);
+        }
+      } catch (_) {}
+    });
+  }
+
+  // Settings form persistence
+  const _vtInputBindings = [
+    ['vt-stt-url', 'vt_stt_url'],
+    ['vt-stt-api-key', 'vt_stt_api_key'],
+    ['vt-stt-model', 'vt_stt_model'],
+    ['vt-language', 'vt_language'],
+    ['vt-prompt', 'vt_prompt'],
+    ['vt-timeout', 'vt_timeout'],
+    ['vt-llm-url', 'vt_llm_url'],
+    ['vt-llm-api-key', 'vt_llm_api_key'],
+    ['vt-llm-model', 'vt_llm_model']
+  ];
+  _vtInputBindings.forEach(([elId, prefKey]) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.addEventListener('change', async () => {
+      const val = el.value.trim();
+      prefs[prefKey] = val;
+      try {
+        const res = await fetch(API + '/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: prefKey, value: val })
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          if (d.error) alert(d.error);
+        } else {
+          refreshVoiceTranscribeButtons();
+        }
+      } catch (_) {}
+    });
+  });
+
+  function _bindTestConnection(btnId, statusId, kind, urlId, keyId) {
+    const btn = document.getElementById(btnId);
+    const statusEl = document.getElementById(statusId);
+    if (!btn || !statusEl) return;
+    btn.addEventListener('click', async () => {
+      const url = (document.getElementById(urlId)?.value || '').trim();
+      const apiKey = (document.getElementById(keyId)?.value || '').trim();
+      btn.disabled = true;
+      statusEl.style.display = 'block';
+      statusEl.textContent = t('vt.testing');
+      try {
+        const res = await fetch(API + '/transcribe/test', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, url, api_key: apiKey })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          const modelsHint = data.models && data.models.length
+            ? ` (${data.models.slice(0, 3).join(', ')})`
+            : '';
+          statusEl.textContent = t('vt.test_ok', { endpoint: data.probed }) + modelsHint;
+        } else {
+          statusEl.textContent = t('vt.test_fail', { error: data.error || 'Failed' });
+        }
+      } catch (err) {
+        statusEl.textContent = t('vt.test_fail', { error: err?.message || 'Network error' });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+  _bindTestConnection('vt-test-stt-btn', 'vt-test-stt-status', 'stt', 'vt-stt-url', 'vt-stt-api-key');
+  _bindTestConnection('vt-test-llm-btn', 'vt-test-llm-status', 'llm', 'vt-llm-url', 'vt-llm-api-key');

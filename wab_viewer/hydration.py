@@ -36,6 +36,91 @@ def _strip_none_reactions(rows: list) -> list:
     return result
 
 
+def _hydrate_transcriptions(
+    rows: list[dict[str, Any]],
+    cache_conn: sqlite3.Connection | None,
+    chat_id: str | None = None,
+    chat_type: str | None = None,
+) -> None:
+    """Attach saved voice_transcriptions payloads onto audio/voice message dicts."""
+    if not rows or cache_conn is None:
+        return
+    audio_mids: list[int] = []
+    for r in rows:
+        if r.get("media_type") == "audio" and r.get("msg_id") is not None:
+            try:
+                audio_mids.append(int(r["msg_id"]))
+            except (ValueError, TypeError):
+                continue
+    if not audio_mids:
+        return
+
+    unique_mids = list(dict.fromkeys(audio_mids))
+    placeholders = ",".join("?" * len(unique_mids))
+    try:
+        vt_rows = cache_conn.execute(
+            f"""
+            SELECT msg_id, chat_id, chat_type, raw_text, cleaned_text,
+                   raw_words_json, clean_words_json, timing_kind, language,
+                   stt_model, cleanup_model, status, error_msg
+            FROM voice_transcriptions
+            WHERE msg_id IN ({placeholders})
+            """,
+            unique_mids,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return
+
+    if not vt_rows:
+        return
+
+    by_key: dict[tuple[int, str, str], dict[str, Any]] = {}
+    by_mid: dict[int, dict[str, Any]] = {}
+    for vr in vt_rows:
+        raw_words: list = []
+        clean_words: list = []
+        if vr["raw_words_json"]:
+            try:
+                raw_words = json.loads(vr["raw_words_json"])
+            except json.JSONDecodeError:
+                raw_words = []
+        if vr["clean_words_json"]:
+            try:
+                clean_words = json.loads(vr["clean_words_json"])
+            except json.JSONDecodeError:
+                clean_words = []
+        payload = {
+            "raw_text": vr["raw_text"],
+            "cleaned_text": vr["cleaned_text"],
+            "raw_words": raw_words,
+            "clean_words": clean_words,
+            "timing_kind": vr["timing_kind"],
+            "language": vr["language"],
+            "stt_model": vr["stt_model"],
+            "cleanup_model": vr["cleanup_model"],
+            "status": vr["status"],
+            "error_msg": vr["error_msg"],
+        }
+        mid_i = int(vr["msg_id"])
+        by_key[(mid_i, str(vr["chat_id"]), str(vr["chat_type"]))] = payload
+        by_mid.setdefault(mid_i, payload)
+
+    for r in rows:
+        if r.get("media_type") != "audio" or r.get("msg_id") is None:
+            continue
+        try:
+            mid_i = int(r["msg_id"])
+        except (ValueError, TypeError):
+            continue
+        r_cid = str(r.get("chat_id") or chat_id or "")
+        r_ctype = str(r.get("chat_type") or chat_type or "")
+        payload = by_key.get((mid_i, r_cid, r_ctype))
+        if payload is None and not r_cid:
+            payload = by_mid.get(mid_i)
+        if payload is not None:
+            r["transcription"] = payload
+
+
 def _normalize_message_rows(rows: list) -> list[dict]:
     """Ensure message rows are JSON-serializable dictionaries and unpack waveform BLOBs."""
     result = []
