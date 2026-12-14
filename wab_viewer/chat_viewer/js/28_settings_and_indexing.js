@@ -60,6 +60,9 @@
       const prefVal = btn.dataset.value;
       prefs[prefKey] = prefVal;
       applyPrefs();
+      if ((prefKey === 'vt_enabled' || prefKey === 'vt_cleanup_enabled') && typeof refreshVoiceTranscribeButtons === 'function') {
+        refreshVoiceTranscribeButtons();
+      }
       fetch(API + '/preferences', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

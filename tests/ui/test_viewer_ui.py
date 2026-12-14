@@ -6705,3 +6705,67 @@ def test_search_opens_archived_chats_and_restores_panes(tmp_path: Path) -> None:
         assert phone_res["archivedStillActive"] is True
     finally:
         session.close()
+
+
+def test_voice_transcription_ui_controls(browser: CDPSession, screenshot_dir: Path) -> None:
+    """Verify VT Settings inline validation/rollback, drawer stats, and toggle refresh."""
+    open_group_chat_in_browser(browser, 15.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            // 1. Open Settings and test invalid STT URL rollback + inline error (no alert)
+            document.getElementById('settings-btn').click();
+            await new Promise(r => setTimeout(r, 80));
+            const sttUrl = document.getElementById('vt-stt-url');
+            if (!sttUrl) return { error: 'missing vt-stt-url' };
+            const origVal = sttUrl.value;
+            sttUrl.value = 'http://169.254.169.254/latest';
+            sttUrl.dispatchEvent(new Event('change'));
+            for (let i = 0; i < 30; i++) {
+                const err = sttUrl.parentElement?.querySelector('.vt-inline-status.is-error');
+                if (err) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const errEl = sttUrl.parentElement?.querySelector('.vt-inline-status.is-error');
+            const reverted = sttUrl.value === origVal;
+            const errText = errEl ? errEl.textContent : '';
+
+            // 2. Toggle vt_enabled on/off and close Settings
+            const enOn = document.querySelector('#settings-modal .pref-btn[data-pref="vt_enabled"][data-value="1"]');
+            if (enOn) enOn.click();
+            await new Promise(r => setTimeout(r, 50));
+            const enOff = document.querySelector('#settings-modal .pref-btn[data-pref="vt_enabled"][data-value="0"]');
+            if (enOff) enOff.click();
+            await new Promise(r => setTimeout(r, 50));
+            document.getElementById('settings-close').click();
+
+            // 3. Open per-chat Voice Transcription drawer and check summary & close
+            const vtBtn = document.getElementById('chat-transcription-btn');
+            if (!vtBtn) return { error: 'missing chat-transcription-btn' };
+            vtBtn.click();
+            for (let i = 0; i < 30; i++) {
+                const dr = document.getElementById('chat-transcription-drawer');
+                if (dr && dr.classList.contains('open')) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const drawerOpen = document.getElementById('chat-transcription-drawer')?.classList.contains('open');
+            const sumDone = document.getElementById('vt-sum-done')?.textContent;
+            document.getElementById('chat-transcription-close')?.click();
+
+            return {
+                ok: true,
+                reverted,
+                hasErr: Boolean(errText),
+                drawerOpen: Boolean(drawerOpen),
+                sumDoneValid: sumDone !== undefined && sumDone !== '',
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(res, dict) and res.get("ok") is True, res
+    assert res["reverted"] is True
+    assert res["hasErr"] is True
+    assert res["drawerOpen"] is True
+    assert res["sumDoneValid"] is True

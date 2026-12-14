@@ -433,6 +433,16 @@ HTML_TEMPLATE = (
               <option value="fr">Français (fr)</option>
               <option value="it">Italiano (it)</option>
               <option value="es">Español (es)</option>
+              <option value="pt">Português (pt)</option>
+              <option value="nl">Nederlands (nl)</option>
+              <option value="pl">Polski (pl)</option>
+              <option value="ru">Русский (ru)</option>
+              <option value="uk">Українська (uk)</option>
+              <option value="tr">Türkçe (tr)</option>
+              <option value="ar">العربية (ar)</option>
+              <option value="zh">中文 (zh)</option>
+              <option value="ja">日本語 (ja)</option>
+              <option value="ko">한국어 (ko)</option>
             </select>
           </div>
           <div class="vt-drawer-section">
@@ -625,6 +635,16 @@ HTML_TEMPLATE = (
                 <option value="fr">Français (fr)</option>
                 <option value="it">Italiano (it)</option>
                 <option value="es">Español (es)</option>
+                <option value="pt">Português (pt)</option>
+                <option value="nl">Nederlands (nl)</option>
+                <option value="pl">Polski (pl)</option>
+                <option value="ru">Русский (ru)</option>
+                <option value="uk">Українська (uk)</option>
+                <option value="tr">Türkçe (tr)</option>
+                <option value="ar">العربية (ar)</option>
+                <option value="zh">中文 (zh)</option>
+                <option value="ja">日本語 (ja)</option>
+                <option value="ko">한국어 (ko)</option>
               </select>
             </div>
             <div class="settings-section">

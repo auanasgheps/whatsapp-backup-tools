@@ -8,8 +8,8 @@ import json
 import mimetypes
 import re
 import sqlite3
-import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import uuid
@@ -17,16 +17,33 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from .context import _discover_allowed_media_roots
 from .db_cache import validate_endpoint_url
+from .fts import rebuild_indexed_fts
 
 if TYPE_CHECKING:
     from .context import ViewerContext
 
 _CONTRACTION_SUFFIXES = frozenset({"'s", "'t", "'re", "'ve", "'ll", "'d", "'m", "n't"})
+_ELISION_PREFIXES = frozenset({"l'", "d'", "qu'", "j'", "m'", "t'", "s'", "c'", "n'", "un'"})
 _PUNCT_STRIP_RE = re.compile(r"^[^\w]+|[^\w]+$", re.UNICODE)
 _CHUNK_WORD_LIMIT = 1200
 _CHUNK_TARGET_WORDS = 900
 _CIRCUIT_BREAKER_THRESHOLD = 3
+_MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+_AUDIO_MIME_TYPES: dict[str, str] = {
+    ".opus": "audio/ogg",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".mp3": "audio/mpeg",
+    ".aac": "audio/aac",
+    ".wav": "audio/wav",
+    ".amr": "audio/amr",
+    ".flac": "audio/flac",
+    ".webm": "audio/webm",
+}
 
 
 class TranscriptionError(RuntimeError):
@@ -35,6 +52,54 @@ class TranscriptionError(RuntimeError):
     def __init__(self, message: str, *, is_connection_error: bool = False) -> None:
         super().__init__(message)
         self.is_connection_error = is_connection_error
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate redirect targets and strip Authorization headers across origins."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        err = validate_endpoint_url(newurl)
+        if err:
+            raise urllib.error.HTTPError(newurl, code, f"Blocked redirect: {err}", headers, fp)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            orig_p = urlparse(req.full_url)
+            new_p = urlparse(newurl)
+            if (orig_p.scheme.lower(), orig_p.netloc.lower()) != (
+                new_p.scheme.lower(),
+                new_p.netloc.lower(),
+            ):
+                new_req.headers.pop("Authorization", None)
+                new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject HTTP redirects on sensitive POST endpoints."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            newurl,
+            code,
+            "Redirects are not permitted on transcription/cleanup endpoints",
+            headers,
+            fp,
+        )
+
+
+_ORIG_URLOPEN = urllib.request.urlopen
+
+
+def _open_redirect_safe(req: urllib.request.Request, timeout: int):
+    if urllib.request.urlopen is not _ORIG_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _build_redirect_safe_opener().open(req, timeout=timeout)
+
+
+def _open_no_redirect(req: urllib.request.Request, timeout: int):
+    if urllib.request.urlopen is not _ORIG_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout)
+    return _build_no_redirect_opener().open(req, timeout=timeout)
 
 
 def get_vt_config(cache_conn: sqlite3.Connection) -> dict[str, Any]:
@@ -119,6 +184,34 @@ def _format_connection_error(url: str, exc: Exception) -> str:
     return f"Could not reach {url}: {msg}"
 
 
+def _build_probe_urls(raw_url: str) -> list[str]:
+    """Build candidate health/models probe URLs preserving non-endpoint path prefixes."""
+    parsed = urlparse(raw_url.strip().rstrip("/"))
+    path = parsed.path or ""
+    is_inference = path.endswith("/inference")
+    for suffix in (
+        "/v1/audio/transcriptions",
+        "/v1/chat/completions",
+        "/inference",
+        "/v1",
+    ):
+        if path.endswith(suffix):
+            path = path[: -len(suffix)]
+            break
+    base = f"{parsed.scheme}://{parsed.netloc}{path.rstrip('/')}"
+    if is_inference:
+        return [f"{base}/health", f"{base}/v1/models"]
+    return [f"{base}/v1/models", f"{base}/health"]
+
+
+def _build_redirect_safe_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_SafeRedirectHandler())
+
+
+def _build_no_redirect_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirectHandler())
+
+
 def test_endpoint_connection(
     kind: str, raw_url: str, api_key: str, timeout: int = 10
 ) -> dict[str, Any]:
@@ -130,9 +223,7 @@ def test_endpoint_connection(
     if not url:
         return {"ok": False, "error": "Server URL is required"}
 
-    parsed = urlparse(url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-    probe_urls = [f"{origin}/v1/models", f"{origin}/health"]
+    probe_urls = _build_probe_urls(url)
 
     headers: dict[str, str] = {"Accept": "application/json"}
     if api_key:
@@ -142,19 +233,31 @@ def test_endpoint_connection(
     for probe_url in probe_urls:
         req = urllib.request.Request(probe_url, headers=headers, method="GET")
         try:
-            with urllib.request.urlopen(req, timeout=min(timeout, 15)) as resp:
-                body = resp.read(65536).decode("utf-8", errors="replace")
+            with _open_redirect_safe(req, min(timeout, 15)) as resp:
+                body = resp.read(65536).decode("utf-8", errors="replace").strip()
                 models: list[str] = []
+                is_models_probe = probe_url.endswith("/v1/models")
                 try:
                     data = json.loads(body)
+                except json.JSONDecodeError:
+                    data = None
+                if is_models_probe:
+                    if not isinstance(data, (dict, list)):
+                        last_err = f"Non-JSON response from {probe_url}"
+                        continue
                     if isinstance(data, dict) and isinstance(data.get("data"), list):
                         models = [
                             str(m.get("id"))
                             for m in data["data"]
                             if isinstance(m, dict) and m.get("id")
                         ][:20]
-                except json.JSONDecodeError:
-                    pass
+                else:
+                    lowered = body.lower()
+                    if isinstance(data, dict):
+                        pass
+                    elif lowered.startswith("<") or len(body) > 128:
+                        last_err = f"Unexpected non-JSON response from {probe_url}"
+                        continue
                 return {"ok": True, "probed": probe_url, "models": models, "kind": kind}
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):
@@ -210,9 +313,14 @@ def normalize_words(raw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
             e = max(s, float(raw_e if raw_e is not None else s))
         except (ValueError, TypeError):
             continue
+        w_norm = w.replace("\u2019", "'").lower()
+        prev_elision = (
+            bool(merged) and merged[-1]["w"].replace("\u2019", "'").lower() in _ELISION_PREFIXES
+        )
         if merged and (
-            w.lower() in _CONTRACTION_SUFFIXES
-            or (w.startswith("'") and len(w) <= 4)
+            prev_elision
+            or w_norm in _CONTRACTION_SUFFIXES
+            or (w_norm.startswith("'") and len(w_norm) <= 4)
             or w in {".", ",", "!", "?", ";", ":"}
         ):
             merged[-1]["w"] = merged[-1]["w"] + w
@@ -280,6 +388,38 @@ def parse_stt_response(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any
     return raw_text, [], "none"
 
 
+def _trailing_repetition_cut_index(text: str) -> int | None:
+    """Return word start index of a trailing n-gram repetition loop, or None."""
+    words = text.split()
+    n_tok = len(words)
+    if n_tok < 16:
+        return None
+    norm = [t.lower().strip(".,!?;:\"'()[]{}") for t in words]
+    for n in range(1, 7):
+        threshold = 8 if n == 1 else 6
+        if n_tok < n * threshold:
+            continue
+        gram = tuple(norm[n_tok - n :])
+        if not any(gram):
+            continue
+        streak = 1
+        pos = n_tok - n
+        while pos - n >= 0 and tuple(norm[pos - n : pos]) == gram:
+            streak += 1
+            pos -= n
+        if streak >= threshold:
+            return pos
+    return None
+
+
+def strip_hallucinated_tail(text: str) -> str:
+    """Trim a trailing Whisper repetition loop while preserving legitimate speech before it."""
+    cut = _trailing_repetition_cut_index(text)
+    if cut is not None and cut >= 6:
+        return " ".join(text.split()[:cut])
+    return text
+
+
 def is_hallucinated_repetition(text: str) -> bool:
     """Detect extreme Whisper silence-hallucination repetition loops."""
     tokens = [t.lower() for t in re.findall(r"\b\w+\b", text)]
@@ -314,13 +454,41 @@ def _norm_token(tok: str) -> str:
     return _PUNCT_STRIP_RE.sub("", tok.lower())
 
 
+def _expand_segment_tokens(raw_words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Expand multi-word segment entries into proportional per-word timings."""
+    if not any(" " in str(w.get("w") or "") for w in raw_words):
+        return raw_words
+    expanded: list[dict[str, Any]] = []
+    for entry in raw_words:
+        text = str(entry.get("w") or "").strip()
+        if not text:
+            continue
+        s = float(entry.get("s", 0.0))
+        e = max(s, float(entry.get("e", s)))
+        parts = text.split()
+        if len(parts) <= 1:
+            expanded.append({"w": text, "s": s, "e": e})
+            continue
+        weights = [max(1, len(p)) for p in parts]
+        total_weight = sum(weights)
+        dur = e - s
+        cur_s = s
+        for part, wt in zip(parts, weights, strict=True):
+            frac = wt / total_weight
+            cur_e = round(cur_s + dur * frac, 3)
+            expanded.append({"w": part, "s": round(cur_s, 3), "e": max(round(cur_s, 3), cur_e)})
+            cur_s = cur_e
+    return expanded
+
+
 def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> list[dict[str, Any]]:
     """Align timestamps from raw_words onto cleaned_text via difflib.SequenceMatcher."""
     cleaned_tokens = cleaned_text.split()
     if not raw_words or not cleaned_tokens:
         return []
 
-    raw_norm = [_norm_token(w["w"]) for w in raw_words]
+    expanded_raw = _expand_segment_tokens(raw_words)
+    raw_norm = [_norm_token(w["w"]) for w in expanded_raw]
     clean_norm = [_norm_token(t) for t in cleaned_tokens]
 
     matcher = difflib.SequenceMatcher(None, raw_norm, clean_norm, autojunk=False)
@@ -330,7 +498,7 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for offset in range(j2 - j1):
-                rw = raw_words[i1 + offset]
+                rw = expanded_raw[i1 + offset]
                 aligned[j1 + offset]["s"] = rw["s"]
                 aligned[j1 + offset]["e"] = rw["e"]
                 matched_flags[j1 + offset] = True
@@ -386,11 +554,18 @@ def call_stt_api(
     if not audio_path.is_file():
         raise TranscriptionError(f"Audio file not found: {audio_path}")
 
-    file_bytes = audio_path.read_bytes()
-    ctype, _ = mimetypes.guess_type(str(audio_path))
-    if audio_path.suffix.lower() == ".opus":
-        ctype = "audio/ogg"
-    elif not ctype:
+    try:
+        file_bytes = audio_path.read_bytes()
+    except OSError as e:
+        raise TranscriptionError(f"Could not read audio file {audio_path.name}: {e}") from e
+    if not file_bytes:
+        raise TranscriptionError("Audio file is empty (0 bytes)")
+
+    ext = audio_path.suffix.lower()
+    ctype = _AUDIO_MIME_TYPES.get(ext)
+    if not ctype:
+        ctype, _ = mimetypes.guess_type(str(audio_path))
+    if not ctype:
         ctype = "application/octet-stream"
 
     fields: list[tuple[str, str]] = [
@@ -416,21 +591,24 @@ def call_stt_api(
 
     req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            resp_body = resp.read().decode("utf-8", errors="replace")
+        with _open_no_redirect(req, timeout) as resp:
+            resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
     except urllib.error.HTTPError as e:
         detail = ""
         try:
-            detail = e.read().decode("utf-8", errors="replace")[:300]
+            detail = e.read(65536).decode("utf-8", errors="replace")[:300]
         except Exception:
             pass
         if e.code in (400, 415):
+            opus_hint = (
+                " For .opus/.ogg voice notes, use Speaches or whisper.cpp built with WHISPER_FFMPEG=ON."
+                if ext in (".opus", ".ogg", ".oga")
+                else ""
+            )
             raise TranscriptionError(
-                f"STT server rejected {audio_path.suffix} audio (HTTP {e.code}). "
-                "For .opus voice notes, use Speaches or whisper.cpp built with WHISPER_FFMPEG=ON. "
-                f"Details: {detail}"
+                f"STT server rejected {audio_path.suffix} audio (HTTP {e.code}): {detail}.{opus_hint}"
             ) from e
-        is_conn = e.code >= 500
+        is_conn = e.code >= 500 or e.code in (401, 403, 404)
         raise TranscriptionError(
             f"STT server returned HTTP {e.code}: {detail}",
             is_connection_error=is_conn,
@@ -446,13 +624,24 @@ def call_stt_api(
         raise TranscriptionError(f"Invalid JSON from STT server: {e}") from e
 
     raw_text, words, timing_kind = parse_stt_response(payload)
-    if raw_text and is_hallucinated_repetition(raw_text):
-        return "", [], "none"
+    if raw_text:
+        trimmed = strip_hallucinated_tail(raw_text)
+        if trimmed != raw_text:
+            raw_text = trimmed
+            if timing_kind == "word":
+                words = words[: len(trimmed.split())]
+        if is_hallucinated_repetition(raw_text):
+            return "", [], "none"
     return raw_text, words, timing_kind
 
 
+def _is_sentence_end(token: str) -> bool:
+    stripped = token.rstrip("\"'”’)]}")
+    return stripped.endswith((".", "!", "?", "。", "！", "？"))
+
+
 def _split_text_for_cleanup(raw_text: str, raw_words: list[dict[str, Any]] | None) -> list[str]:
-    """Split long transcripts (> ~1200 words) on pause or sentence boundaries."""
+    """Split long transcripts (> ~1200 words) on pause or sentence boundaries, with a hard cap."""
     words_list = raw_text.split()
     if len(words_list) <= _CHUNK_WORD_LIMIT:
         return [raw_text]
@@ -463,8 +652,8 @@ def _split_text_for_cleanup(raw_text: str, raw_words: list[dict[str, Any]] | Non
         for idx, tok in enumerate(raw_words):
             current.append(tok["w"])
             gap = raw_words[idx + 1]["s"] - tok["e"] if idx + 1 < len(raw_words) else 0.0
-            if len(current) >= _CHUNK_TARGET_WORDS and (
-                gap >= 0.8 or tok["w"].endswith((".", "!", "?"))
+            if len(current) >= _CHUNK_WORD_LIMIT or (
+                len(current) >= _CHUNK_TARGET_WORDS and (gap >= 0.8 or _is_sentence_end(tok["w"]))
             ):
                 chunks.append(" ".join(current))
                 current = []
@@ -477,7 +666,9 @@ def _split_text_for_cleanup(raw_text: str, raw_words: list[dict[str, Any]] | Non
     cur: list[str] = []
     for w in words_list:
         cur.append(w)
-        if len(cur) >= _CHUNK_TARGET_WORDS and w.endswith((".", "!", "?")):
+        if len(cur) >= _CHUNK_WORD_LIMIT or (
+            len(cur) >= _CHUNK_TARGET_WORDS and _is_sentence_end(w)
+        ):
             chunks.append(" ".join(cur))
             cur = []
     if cur:
@@ -535,17 +726,17 @@ def call_llm_cleanup(
 
         req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                resp_body = resp.read().decode("utf-8", errors="replace")
+            with _open_no_redirect(req, timeout) as resp:
+                resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
             detail = ""
             try:
-                detail = e.read().decode("utf-8", errors="replace")[:300]
+                detail = e.read(65536).decode("utf-8", errors="replace")[:300]
             except Exception:
                 pass
             raise TranscriptionError(
                 f"Cleanup LLM returned HTTP {e.code}: {detail}",
-                is_connection_error=(e.code >= 500),
+                is_connection_error=(e.code >= 500 or e.code in (401, 403, 404)),
             ) from e
         except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as e:
             raise TranscriptionError(
@@ -558,6 +749,7 @@ def call_llm_cleanup(
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             raise TranscriptionError(f"Unexpected response from cleanup LLM: {e}") from e
 
+        content = _THINK_TAG_RE.sub("", content).strip()
         cleaned_parts.append(content)
 
     cleaned = " ".join(p for p in cleaned_parts if p).strip()
@@ -572,7 +764,6 @@ def call_llm_cleanup(
 
 def sync_transcription_fts(
     cache_conn: sqlite3.Connection,
-    indexing_lock: threading.Lock,
     msg_id: int,
     chat_id: str,
     chat_type: str,
@@ -588,32 +779,39 @@ def sync_transcription_fts(
         return 1
     if not effective_text.strip():
         return 0
-    with indexing_lock:
-        cache_conn.execute(
-            "INSERT OR IGNORE INTO message_index (rowid, chat_id, chat_type, timestamp_ms) "
-            "VALUES (?, ?, ?, ?)",
-            (msg_id, chat_id, chat_type, timestamp_ms),
-        )
-        cache_conn.execute(
-            "INSERT OR IGNORE INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
-            (msg_id, effective_text),
-        )
+    cache_conn.execute(
+        "INSERT OR IGNORE INTO message_index (rowid, chat_id, chat_type, timestamp_ms) "
+        "VALUES (?, ?, ?, ?)",
+        (msg_id, chat_id, chat_type, timestamp_ms),
+    )
+    cache_conn.execute(
+        "INSERT OR IGNORE INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
+        (msg_id, effective_text),
+    )
     return 1
 
 
-def resolve_audio_disk_path(output_root: Path, archive_path: str) -> Path | None:
+def resolve_audio_disk_path(
+    output_root: Path,
+    archive_path: str,
+    allowed_roots: list[Path] | None = None,
+) -> Path | None:
     """Resolve an archive_path relative to output_root safely, returning Path if it exists."""
-    if not archive_path:
+    if not archive_path or "\x00" in archive_path:
         return None
     norm = archive_path.replace("\\", "/").lstrip("/")
-    candidate = (output_root / norm).resolve()
+    parts = [p for p in norm.split("/") if p]
+    if not parts or ".." in parts or "." in parts:
+        return None
     try:
-        root_resolved = output_root.resolve()
-        if not candidate.is_relative_to(root_resolved):
-            # Allow symlinked/junctioned Contacts or Groups containers
-            first_part = Path(norm).parts[0] if Path(norm).parts else ""
-            if first_part not in ("Contacts", "Groups"):
-                return None
+        candidate = (output_root / norm).resolve()
+        roots = (
+            allowed_roots
+            if allowed_roots is not None
+            else _discover_allowed_media_roots(output_root)
+        )
+        if not any(candidate.is_relative_to(r) for r in roots):
+            return None
     except (OSError, ValueError):
         return None
     return candidate if candidate.is_file() else None
@@ -713,7 +911,7 @@ def save_transcription_row(
     )
 
 
-def transcribe_single_message(
+def _transcribe_single_core(
     ctx: ViewerContext,
     cache_conn: sqlite3.Connection,
     *,
@@ -723,8 +921,8 @@ def transcribe_single_message(
     archive_path: str,
     timestamp_ms: int,
     overwrite: bool = False,
-) -> dict[str, Any]:
-    """Transcribe a single message (Stage 1 STT + optional per-chat auto-cleanup)."""
+) -> tuple[dict[str, Any], bool]:
+    """Transcribe a single message and return (row_dict, needs_fts_rebuild)."""
     cfg = get_vt_config(cache_conn)
     if not cfg["enabled"]:
         raise TranscriptionError("Voice transcription is disabled in Settings")
@@ -736,24 +934,23 @@ def transcribe_single_message(
         (msg_id, chat_id, chat_type),
     ).fetchone()
     if existing and existing["status"] == "done" and not overwrite:
-        return dict(existing)
+        return dict(existing), False
 
     chat_prefs = get_chat_vt_prefs(cache_conn, chat_id, chat_type)
     eff_lang = chat_prefs["language"] or cfg["language"] or "auto"
     eff_prompt = chat_prefs["prompt"] or cfg["prompt"] or ""
     eff_model = cfg["stt_model"] or "whisper-1"
 
-    disk_path = resolve_audio_disk_path(ctx.output_root, archive_path)
+    disk_path = resolve_audio_disk_path(ctx.output_root, archive_path, ctx.allowed_media_roots)
     if disk_path is None:
         raise TranscriptionError("Audio file is missing on disk")
-
-    was_fts = int(existing["fts_indexed"]) if existing else 0
 
     dedup = (
         None
         if overwrite
         else find_dedup_transcription(cache_conn, archive_path, eff_model, eff_lang)
     )
+    words: list[dict[str, Any]] = []
     if dedup is not None:
         raw_text = dedup["raw_text"]
         raw_words_json = dedup["raw_words_json"]
@@ -761,6 +958,11 @@ def transcribe_single_message(
         cleaned_text = dedup["cleaned_text"]
         clean_words_json = dedup["clean_words_json"]
         cleanup_model = dedup["cleanup_model"]
+        if raw_words_json and not cleaned_text:
+            try:
+                words = json.loads(raw_words_json)
+            except json.JSONDecodeError:
+                words = []
     else:
         raw_text, words, timing_kind = call_stt_api(
             disk_path,
@@ -776,35 +978,41 @@ def transcribe_single_message(
         clean_words_json = None
         cleanup_model = None
 
-        if (
-            raw_text
-            and cfg["cleanup_enabled"]
-            and chat_prefs["auto_cleanup"]
-            and cfg["llm_url"]
-            and cfg["llm_model"]
-        ):
-            try:
-                cleaned_text = call_llm_cleanup(
-                    raw_text,
-                    cfg["llm_url"],
-                    cfg["llm_api_key"],
-                    cfg["llm_model"],
-                    cfg["timeout"],
-                    raw_words=words,
-                )
-                aligned = align_cleaned_words(words, cleaned_text)
-                clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
-                cleanup_model = cfg["llm_model"]
-            except TranscriptionError:
-                cleaned_text = None
-                clean_words_json = None
-                cleanup_model = None
+    if (
+        raw_text
+        and not cleaned_text
+        and cfg["cleanup_enabled"]
+        and chat_prefs["auto_cleanup"]
+        and cfg["llm_url"]
+        and cfg["llm_model"]
+    ):
+        try:
+            cleaned_text = call_llm_cleanup(
+                raw_text,
+                cfg["llm_url"],
+                cfg["llm_api_key"],
+                cfg["llm_model"],
+                cfg["timeout"],
+                raw_words=words,
+            )
+            aligned = align_cleaned_words(words, cleaned_text)
+            clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
+            cleanup_model = cfg["llm_model"]
+        except TranscriptionError:
+            cleaned_text = None
+            clean_words_json = None
+            cleanup_model = None
 
     effective_text = cleaned_text if cleaned_text else raw_text
     with ctx.cache_write_lock:
+        cur_row = cache_conn.execute(
+            "SELECT fts_indexed FROM voice_transcriptions "
+            "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
+            (msg_id, chat_id, chat_type),
+        ).fetchone()
+        was_fts = int(cur_row["fts_indexed"]) if cur_row else 0
         new_fts = sync_transcription_fts(
             cache_conn,
-            ctx.indexing_lock,
             msg_id,
             chat_id,
             chat_type,
@@ -836,10 +1044,37 @@ def transcribe_single_message(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
     ).fetchone()
-    return dict(row) if row else {}
+    return (dict(row) if row else {}), bool(was_fts)
 
 
-def cleanup_single_message(
+def transcribe_single_message(
+    ctx: ViewerContext,
+    cache_conn: sqlite3.Connection,
+    *,
+    msg_id: int,
+    chat_id: str,
+    chat_type: str,
+    archive_path: str,
+    timestamp_ms: int,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Transcribe a single message (Stage 1 STT + optional per-chat auto-cleanup)."""
+    row, needs_rebuild = _transcribe_single_core(
+        ctx,
+        cache_conn,
+        msg_id=msg_id,
+        chat_id=chat_id,
+        chat_type=chat_type,
+        archive_path=archive_path,
+        timestamp_ms=timestamp_ms,
+        overwrite=overwrite,
+    )
+    if needs_rebuild:
+        rebuild_indexed_fts(ctx, (chat_id, chat_type))
+    return row
+
+
+def _cleanup_single_core(
     ctx: ViewerContext,
     cache_conn: sqlite3.Connection,
     *,
@@ -847,8 +1082,8 @@ def cleanup_single_message(
     chat_id: str,
     chat_type: str,
     timestamp_ms: int,
-) -> dict[str, Any]:
-    """Run Stage 2 LLM cleanup on an existing voice transcription."""
+) -> tuple[dict[str, Any], bool]:
+    """Run Stage 2 LLM cleanup on a single message and return (row_dict, needs_fts_rebuild)."""
     cfg = get_vt_config(cache_conn)
     if not cfg["cleanup_enabled"]:
         raise TranscriptionError("Transcript cleanup is disabled in Settings")
@@ -884,15 +1119,20 @@ def cleanup_single_message(
     clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
 
     with ctx.cache_write_lock:
+        cur_row = cache_conn.execute(
+            "SELECT fts_indexed FROM voice_transcriptions "
+            "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
+            (msg_id, chat_id, chat_type),
+        ).fetchone()
+        was_fts = int(cur_row["fts_indexed"]) if cur_row else 0
         new_fts = sync_transcription_fts(
             cache_conn,
-            ctx.indexing_lock,
             msg_id,
             chat_id,
             chat_type,
             timestamp_ms,
             cleaned_text,
-            int(existing["fts_indexed"]),
+            was_fts,
         )
         cache_conn.execute(
             """
@@ -918,7 +1158,30 @@ def cleanup_single_message(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
     ).fetchone()
-    return dict(row) if row else {}
+    return (dict(row) if row else {}), bool(was_fts)
+
+
+def cleanup_single_message(
+    ctx: ViewerContext,
+    cache_conn: sqlite3.Connection,
+    *,
+    msg_id: int,
+    chat_id: str,
+    chat_type: str,
+    timestamp_ms: int,
+) -> dict[str, Any]:
+    """Run Stage 2 LLM cleanup on an existing voice transcription."""
+    row, needs_rebuild = _cleanup_single_core(
+        ctx,
+        cache_conn,
+        msg_id=msg_id,
+        chat_id=chat_id,
+        chat_type=chat_type,
+        timestamp_ms=timestamp_ms,
+    )
+    if needs_rebuild:
+        rebuild_indexed_fts(ctx, (chat_id, chat_type))
+    return row
 
 
 def run_chat_transcription_batch(
@@ -932,10 +1195,10 @@ def run_chat_transcription_batch(
     cache_conn = sqlite3.connect(str(ctx.cache_db_path))
     cache_conn.row_factory = sqlite3.Row
     cache_conn.execute("PRAGMA busy_timeout = 5000")
-    cache_conn.execute("PRAGMA journal_mode = WAL")
     cache_conn.execute("PRAGMA synchronous = NORMAL")
 
     consecutive_conn_errors = 0
+    needs_fts_rebuild = False
     try:
         for item in items:
             with ctx.vt_lock:
@@ -946,7 +1209,9 @@ def run_chat_transcription_batch(
             msg_id = int(item["msg_id"])
             archive_path = str(item.get("archive_path") or "")
             ts_ms = int(item.get("timestamp_ms") or 0)
-            disk_path = resolve_audio_disk_path(ctx.output_root, archive_path)
+            disk_path = resolve_audio_disk_path(
+                ctx.output_root, archive_path, ctx.allowed_media_roots
+            )
             if disk_path is None:
                 with ctx.vt_lock:
                     ctx.vt_state["skipped_missing"] += 1
@@ -954,7 +1219,7 @@ def run_chat_transcription_batch(
                 continue
 
             try:
-                result = transcribe_single_message(
+                result, item_needs_rebuild = _transcribe_single_core(
                     ctx,
                     cache_conn,
                     msg_id=msg_id,
@@ -964,6 +1229,8 @@ def run_chat_transcription_batch(
                     timestamp_ms=ts_ms,
                     overwrite=overwrite,
                 )
+                if item_needs_rebuild:
+                    needs_fts_rebuild = True
                 consecutive_conn_errors = 0
                 with ctx.vt_lock:
                     ctx.vt_state["completed"] += 1
@@ -972,7 +1239,29 @@ def run_chat_transcription_batch(
                     if len(ctx.vt_state["recent_results"]) > 50:
                         ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
             except TranscriptionError as e:
+                err_row_dict: dict[str, Any] = {
+                    "msg_id": msg_id,
+                    "chat_id": chat_id,
+                    "chat_type": chat_type,
+                    "raw_text": "",
+                    "cleaned_text": None,
+                    "raw_words_json": None,
+                    "clean_words_json": None,
+                    "timing_kind": "none",
+                    "language": "",
+                    "stt_model": "",
+                    "cleanup_model": None,
+                    "status": "error",
+                    "error_msg": str(e),
+                }
                 with ctx.cache_write_lock:
+                    cur_row = cache_conn.execute(
+                        "SELECT fts_indexed FROM voice_transcriptions "
+                        "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
+                        (msg_id, chat_id, chat_type),
+                    ).fetchone()
+                    if cur_row and cur_row["fts_indexed"]:
+                        needs_fts_rebuild = True
                     save_transcription_row(
                         cache_conn,
                         msg_id=msg_id,
@@ -999,14 +1288,23 @@ def run_chat_transcription_batch(
                 with ctx.vt_lock:
                     ctx.vt_state["failed"] += 1
                     ctx.vt_state["processed"] += 1
+                    ctx.vt_state["recent_results"].append(err_row_dict)
+                    if len(ctx.vt_state["recent_results"]) > 50:
+                        ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
                 if consecutive_conn_errors >= _CIRCUIT_BREAKER_THRESHOLD:
                     with ctx.vt_lock:
                         ctx.vt_state["aborted_reason"] = (
                             f"Aborted after {_CIRCUIT_BREAKER_THRESHOLD} consecutive server errors: {e}"
                         )
                     break
+    except Exception as e:
+        print(f"[wab_viewer] Transcription batch worker crashed:\n{traceback.format_exc()}")
+        with ctx.vt_lock:
+            ctx.vt_state["aborted_reason"] = f"Unexpected worker error: {e}"
     finally:
         cache_conn.close()
+        if needs_fts_rebuild:
+            rebuild_indexed_fts(ctx, (chat_id, chat_type))
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
 
@@ -1021,10 +1319,10 @@ def run_chat_cleanup_batch(
     cache_conn = sqlite3.connect(str(ctx.cache_db_path))
     cache_conn.row_factory = sqlite3.Row
     cache_conn.execute("PRAGMA busy_timeout = 5000")
-    cache_conn.execute("PRAGMA journal_mode = WAL")
     cache_conn.execute("PRAGMA synchronous = NORMAL")
 
     consecutive_conn_errors = 0
+    needs_fts_rebuild = False
     try:
         for item in items:
             with ctx.vt_lock:
@@ -1035,7 +1333,7 @@ def run_chat_cleanup_batch(
             msg_id = int(item["msg_id"])
             ts_ms = int(item.get("timestamp_ms") or 0)
             try:
-                result = cleanup_single_message(
+                result, item_needs_rebuild = _cleanup_single_core(
                     ctx,
                     cache_conn,
                     msg_id=msg_id,
@@ -1043,6 +1341,8 @@ def run_chat_cleanup_batch(
                     chat_type=chat_type,
                     timestamp_ms=ts_ms,
                 )
+                if item_needs_rebuild:
+                    needs_fts_rebuild = True
                 consecutive_conn_errors = 0
                 with ctx.vt_lock:
                     ctx.vt_state["completed"] += 1
@@ -1064,7 +1364,13 @@ def run_chat_cleanup_batch(
                             f"Aborted after {_CIRCUIT_BREAKER_THRESHOLD} consecutive server errors: {e}"
                         )
                     break
+    except Exception as e:
+        print(f"[wab_viewer] Cleanup batch worker crashed:\n{traceback.format_exc()}")
+        with ctx.vt_lock:
+            ctx.vt_state["aborted_reason"] = f"Unexpected worker error: {e}"
     finally:
         cache_conn.close()
+        if needs_fts_rebuild:
+            rebuild_indexed_fts(ctx, (chat_id, chat_type))
         with ctx.vt_lock:
             ctx.vt_state["running"] = False

@@ -149,7 +149,9 @@ def api_preferences_get():
 @bp.route("/api/preferences", methods=["POST"])
 def api_preferences_post():
     ctx = get_viewer_context()
-    data = request.get_json(force=True)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON request body required"}), 400
     key = data.get("key", "")
     value = data.get("value", "")
     if key in VALID_PREF_VALUES:

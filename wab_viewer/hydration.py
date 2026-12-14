@@ -56,18 +56,23 @@ def _hydrate_transcriptions(
         return
 
     unique_mids = list(dict.fromkeys(audio_mids))
-    placeholders = ",".join("?" * len(unique_mids))
+    vt_rows: list[sqlite3.Row] = []
     try:
-        vt_rows = cache_conn.execute(
-            f"""
-            SELECT msg_id, chat_id, chat_type, raw_text, cleaned_text,
-                   raw_words_json, clean_words_json, timing_kind, language,
-                   stt_model, cleanup_model, status, error_msg
-            FROM voice_transcriptions
-            WHERE msg_id IN ({placeholders})
-            """,
-            unique_mids,
-        ).fetchall()
+        for idx in range(0, len(unique_mids), 500):
+            chunk = unique_mids[idx : idx + 500]
+            placeholders = ",".join("?" * len(chunk))
+            vt_rows.extend(
+                cache_conn.execute(
+                    f"""
+                    SELECT msg_id, chat_id, chat_type, raw_text, cleaned_text,
+                           raw_words_json, clean_words_json, timing_kind, language,
+                           stt_model, cleanup_model, status, error_msg
+                    FROM voice_transcriptions
+                    WHERE msg_id IN ({placeholders})
+                    """,
+                    chunk,
+                ).fetchall()
+            )
     except sqlite3.OperationalError:
         return
 
