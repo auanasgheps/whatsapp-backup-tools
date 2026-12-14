@@ -14,7 +14,8 @@
 - [What Is Supported](#what-is-supported)
 - [What We Recommend](#what-we-recommend)
 - [Quick Setup Examples](#quick-setup-examples)
-  - [Stage 1: Speaches (Recommended — GPU & CPU)](#stage-1-speaches-recommended--gpu--cpu)
+  - [Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)](#stage-1-speaches-recommended--nvidia-gpu--cpu)
+  - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc--integrated-gpus)
   - [Stage 1: whisper.cpp (Lightweight Native C++ Alternative)](#stage-1-whispercpp-lightweight-native-c-alternative)
   - [Stage 2: Ollama (Optional De-Mumbling LLM)](#stage-2-ollama-optional-de-mumbling-llm)
 - [Configuring wab-viewer](#configuring-wab-viewer)
@@ -65,11 +66,12 @@ flowchart LR
 
 ---
 
-## What We Recommend
+## Recommendations
 
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
 | **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen2.5:7b` or `llama3.1:8b` | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
+| **AMD, Intel Arc & Intel iGPU** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`whisper-base` / `whisper-large-v3-turbo` (aliased as `whisper-1`) | **LocalAI** (same container) or **Ollama** (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) | Pre-built GPU images for AMD, Intel Arc, and Intel integrated GPUs via Vulkan, Intel oneAPI, or ROCm—no compiling required. |
 | **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`qwen2.5:1.5b` or `llama3.2:3b` (or skip Stage 2) | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
 | **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2, or **Ollama** `qwen2.5:1.5b` | Single native C++ binary with quantized models and minimal RAM overhead. |
 
@@ -77,7 +79,9 @@ flowchart LR
 
 ## Quick Setup Examples
 
-### Stage 1: Speaches (Recommended — GPU & CPU)
+Please note that the following are only quick guides. For the complete setup, please check out the documentation of the solution you have choosen. 
+
+### Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)
 
 [Speaches](https://github.com/speaches-ai/speaches) is a single Docker container that serves both `faster-whisper` and **NVIDIA Parakeet** models behind an OpenAI-compatible `/v1/audio/transcriptions` API, decodes `.opus` natively, and automatically unloads models from memory when idle.
 
@@ -98,6 +102,27 @@ In `wab-viewer` **Settings → Voice Transcription**:
 - **STT Model**: `Systran/faster-whisper-small` (CPU) or `nvidia/parakeet-tdt-0.6b-v3` (NVIDIA GPU)
 
 > **Docker-to-Docker Networking:** If `wab-viewer` itself is running inside Docker, `localhost` refers to the `wab-viewer` container, not your host machine. Use `http://host.docker.internal:8000` (with `extra_hosts: ["host.docker.internal:host-gateway"]` on Linux), or place both services on the same Docker network and use `http://speaches:8000`.
+
+---
+
+### Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)
+
+[LocalAI](https://localai.io/) provides pre-built Docker images with GPU acceleration for non-NVIDIA hardware and can serve both Stage 1 (Whisper STT) and Stage 2 (Cleanup LLM) from a single container:
+
+**Universal Vulkan (AMD Radeon, Intel Arc & Intel integrated GPUs):**
+```bash
+docker run -d --name localai -p 8080:8080 \
+  --device=/dev/dri \
+  -v localai-models:/models \
+  localai/localai:latest-gpu-vulkan
+```
+
+*(For dedicated backend images, use `localai/localai:latest-gpu-intel` for Intel oneAPI/SYCL with `--device=/dev/dri`, or `localai/localai:latest-gpu-hipblas` for AMD ROCm with `--device=/dev/kfd --device=/dev/dri`.)*
+
+1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a Whisper model (e.g., `whisper-base` or `whisper-large-v3-turbo`).
+2. In `wab-viewer` **Settings → Voice Transcription**:
+   - **STT Server URL**: `http://localhost:8080`
+   - **STT Model**: Leave blank (defaults to `whisper-1`) or enter the installed model name.
 
 ---
 
