@@ -307,6 +307,8 @@ def main():
                 with contextlib.suppress(Exception):
                     reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
+    if waitress is None:
+        raise ImportError("Waitress is not installed. Run: pip install waitress")
     print(f"=== WhatsApp Backup Tools - Viewer v{get_version()} ===")
     raw_path = args.output_root
     output_root = Path(raw_path).expanduser().resolve()
@@ -328,8 +330,6 @@ def main():
     if not args.no_browser:
         browser_url = resolve_browser_url(args.host, args.port) + base_path
         webbrowser.open(browser_url)
-    if waitress is None:
-        raise ImportError("Waitress is not installed. Run: pip install waitress")
     waitress.serve(app, host=args.host, port=args.port, threads=16, ident=None)
 
 

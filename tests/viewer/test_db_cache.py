@@ -708,3 +708,22 @@ class TestViewerEntrypoint:
             expected_header = f"=== WhatsApp Backup Tools - Viewer v{viewer.get_version()} ==="
             assert expected_header in captured.out
             assert captured.out.strip().startswith(expected_header)
+
+    def test_main_raises_when_waitress_missing(self, tmp_path):
+        from unittest.mock import patch
+
+        import pytest
+
+        archive_dir = str(tmp_path)
+
+        with (
+            patch.object(sys, "argv", ["wab-viewer", archive_dir]),
+            patch("wab_viewer.main.waitress", None),
+            patch("wab_viewer.main.create_app") as mock_create_app,
+            patch("wab_viewer.main.webbrowser.open") as mock_open,
+            pytest.raises(ImportError, match="Waitress is not installed"),
+        ):
+            viewer.main()
+
+        mock_create_app.assert_not_called()
+        mock_open.assert_not_called()
