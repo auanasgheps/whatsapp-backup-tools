@@ -9,6 +9,16 @@
       gap: 16px;
       flex-wrap: wrap;
     }
+    .vt-master-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
     .vt-input,
     .vt-textarea {
       width: 100%;
@@ -385,6 +395,14 @@
       flex-shrink: 0;
       accent-color: var(--accent);
       cursor: pointer;
+    }
+    .vt-drawer-section.is-disabled .vt-toggle-row,
+    .vt-drawer-section.is-disabled .settings-hint {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .vt-drawer-section.is-disabled .vt-toggle-row input {
+      cursor: not-allowed;
     }
     .vt-drawer-save-row {
       display: flex;
