@@ -1,0 +1,206 @@
+[← Back to Main Readme](../../README.md) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
+
+# Voice Note Transcription & De-Mumbling
+
+`wab-viewer` can transcribe WhatsApp voice notes locally, highlight words in sync with audio playback, index transcripts for full-text search, and optionally clean up filler words and stutters ("de-mumbling") using a local AI server.
+
+> **100% Local & Zero Built-in AI Bloat** — `wab-viewer` does not bundle heavy AI models or Python ML frameworks. Instead, it connects to any **OpenAI-compatible** server you host on your own machine or local network (such as **Speaches**, **`whisper.cpp`**, **Ollama**, or **LM Studio**).
+
+---
+
+## Table of Contents
+
+- [How It Works](#how-it-works)
+- [What Is Supported](#what-is-supported)
+- [What We Recommend](#what-we-recommend)
+- [Quick Setup Examples](#quick-setup-examples)
+  - [Stage 1: Speaches (Recommended — GPU & CPU)](#stage-1-speaches-recommended--gpu--cpu)
+  - [Stage 1: whisper.cpp (Lightweight Native C++ Alternative)](#stage-1-whispercpp-lightweight-native-c-alternative)
+  - [Stage 2: Ollama (Optional De-Mumbling LLM)](#stage-2-ollama-optional-de-mumbling-llm)
+- [Configuring wab-viewer](#configuring-wab-viewer)
+- [Using Voice Transcription in Chats](#using-voice-transcription-in-chats)
+- [Privacy, Storage & Deduplication](#privacy-storage--deduplication)
+- [Troubleshooting & Tips](#troubleshooting--tips)
+
+---
+
+## How It Works
+
+Voice transcription uses an optional **two-stage pipeline**:
+
+```mermaid
+flowchart LR
+    A["Voice Note (.opus / .m4a)"] --> B["Stage 1: STT Server<br/>/v1/audio/transcriptions"]
+    B --> C["Raw Transcript<br/>+ Word Timestamps"]
+    C --> D{"Stage 2 Cleanup<br/>Enabled?"}
+    D -- "No" --> E["Save & Index in<br/>.wa_viewer.db"]
+    D -- "Yes" --> F["Stage 2: Cleanup LLM<br/>/v1/chat/completions"]
+    F --> G["Cleaned Transcript<br/>+ Aligned Timestamps"]
+    G --> E
+```
+
+1. **Stage 1 — Speech-to-Text (STT)** *(Required)*:
+   - Sends the voice note audio file to your local Whisper or Parakeet server (`/v1/audio/transcriptions`, or `/inference` for `whisper.cpp` with default flags).
+   - Requests `verbose_json` with **word-level timestamps** and **Voice Activity Detection (`vad_filter=true`)** to reduce silence hallucinations.
+   - Word timestamps power the interactive "karaoke" highlighting during playback and let you click any word to jump directly to that timestamp.
+2. **Stage 2 — Cleanup / De-Mumbling** *(Optional)*:
+   - Sends the raw transcript to a local chat-completion LLM (`/v1/chat/completions`, e.g., **Ollama** or **LM Studio**) at low temperature (`0.1`).
+   - Removes filler words (*"um"*, *"uh"*), stutters, and false starts while preserving the original language, tone, names, and slang.
+   - Long transcripts (over 1,200 words) are automatically split at sentence or pause boundaries, and a built-in length-ratio guard (`40%–150%` of original length) rejects truncated or hallucinated outputs.
+   - **Original is always kept**: You can toggle between **Original** and **Cleaned** text on any voice note at any time.
+
+> **Note:** **Ollama** only serves text/chat LLM endpoints (`/v1/chat/completions`) and does **not** natively run Whisper audio transcription (`/v1/audio/transcriptions`). Use **Speaches** or **`whisper.cpp`** for Stage 1 transcription, and **Ollama** (or **LM Studio**) for Stage 2 de-mumbling.
+
+---
+
+## What Is Supported
+
+- **Audio Formats**: `.opus`, `.ogg`, `.oga` (standard WhatsApp voice notes), `.m4a`, `.mp3`, `.aac`, `.wav`, `.amr`, `.flac`, `.webm`.
+- **Languages**: `Auto detect` plus 15 explicit language codes:
+  `ar` (Arabic), `de` (German), `en` (English), `es` (Spanish), `fr` (French), `it` (Italian), `ja` (Japanese), `ko` (Korean), `nl` (Dutch), `pl` (Polish), `pt` (Portuguese), `ru` (Russian), `tr` (Turkish), `uk` (Ukrainian), `zh` (Chinese).
+    - Actual language support depends on the system you choose to host.
+- **STT Servers (Stage 1)**: Any OpenAI-compatible `/v1/audio/transcriptions` endpoint, including **Speaches**, **`whisper.cpp` (`whisper-server`)**, and **LocalAI**.
+- **Cleanup LLM Servers (Stage 2)**: Any OpenAI-compatible `/v1/chat/completions` endpoint, including **Ollama**, **LM Studio**, and **LocalAI**.
+- **Authentication & Security**: Optional Bearer API key (masked in the UI). Both `http://` and `https://` URLs are supported; redirects on transcription/cleanup requests and cloud metadata/link-local IPs are blocked.
+
+---
+
+## What We Recommend
+
+| Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
+| :--- | :--- | :--- | :--- |
+| **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen2.5:7b` or `llama3.1:8b` | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
+| **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`qwen2.5:1.5b` or `llama3.2:3b` (or skip Stage 2) | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
+| **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2, or **Ollama** `qwen2.5:1.5b` | Single native C++ binary with quantized models and minimal RAM overhead. |
+
+---
+
+## Quick Setup Examples
+
+### Stage 1: Speaches (Recommended — GPU & CPU)
+
+[Speaches](https://github.com/speaches-ai/speaches) is a single Docker container that serves both `faster-whisper` and **NVIDIA Parakeet** models behind an OpenAI-compatible `/v1/audio/transcriptions` API, decodes `.opus` natively, and automatically unloads models from memory when idle.
+
+**With an NVIDIA GPU:**
+```bash
+docker run -d --name speaches -p 8000:8000 --gpus all \
+  ghcr.io/speaches-ai/speaches:latest-cuda
+```
+
+**CPU-only (no GPU required):**
+```bash
+docker run -d --name speaches -p 8000:8000 \
+  ghcr.io/speaches-ai/speaches:latest-cpu
+```
+
+In `wab-viewer` **Settings → Voice Transcription**:
+- **STT Server URL**: `http://localhost:8000`
+- **STT Model**: `Systran/faster-whisper-small` (CPU) or `nvidia/parakeet-tdt-0.6b-v3` (NVIDIA GPU)
+
+> **Docker-to-Docker Networking:** If `wab-viewer` itself is running inside Docker, `localhost` refers to the `wab-viewer` container, not your host machine. Use `http://host.docker.internal:8000` (with `extra_hosts: ["host.docker.internal:host-gateway"]` on Linux), or place both services on the same Docker network and use `http://speaches:8000`.
+
+---
+
+### Stage 1: `whisper.cpp` (Lightweight Native C++ Alternative)
+
+If you prefer a standalone native binary without Docker or Python ML dependencies, use the official `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
+
+```bash
+whisper-server \
+  --model models/ggml-small-q5_0.bin \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --convert \
+  --inference-path "/v1/audio/transcriptions"
+```
+
+- **`--convert` is required for WhatsApp voice notes**: WhatsApp stores voice notes as `.opus`/`.ogg` files. Make sure `ffmpeg` is installed and pass `--convert` (or build `whisper.cpp` with `WHISPER_FFMPEG=ON`) so `whisper-server` can decode them.
+- **Settings in `wab-viewer`**:
+  - **STT Server URL**: `http://localhost:8080` (or `http://localhost:8080/inference` if you omit `--inference-path`).
+  - **STT Model**: Leave blank (`whisper-server` loads its model at startup and ignores the `model` field; `wab-viewer` defaults to `whisper-1`).
+
+---
+
+### Stage 2: Ollama (Optional De-Mumbling LLM)
+
+[Ollama](https://ollama.com/) makes running a lightweight local LLM for Stage 2 cleanup straightforward:
+
+1. Install Ollama and pull a compact instruction-following model:
+   ```bash
+   # Lightweight / CPU-friendly (~1–2 GB RAM)
+   ollama pull qwen2.5:1.5b
+
+   # Or higher quality if you have 4+ GB VRAM/RAM to spare
+   ollama pull llama3.2:3b
+   ```
+2. Verify Ollama is running (by default it listens on `http://localhost:11434`).
+3. In `wab-viewer` **Settings → Voice Transcription → Stage 2 — Cleanup / De-mumbling**:
+   - Turn **Enable cleanup / de-mumbling** **On**.
+   - **LLM Server URL**: `http://localhost:11434`
+   - **Cleanup Model**: `qwen2.5:1.5b` (or `llama3.2:3b`)
+   - Click **Test Cleanup LLM** to verify connectivity.
+
+*(Prefer **LM Studio**? Start its local server on `http://localhost:1234` and enter that URL with your loaded model's name.)*
+
+---
+
+## Configuring `wab-viewer`
+
+Open **Settings** (gear icon) and scroll to **Voice Transcription**:
+
+1. **Master Switch**: Toggle **Voice Transcription** to **On**.
+2. **Stage 1 — Speech-to-Text (STT)**:
+   - **STT Server URL**: Base URL (e.g., `http://localhost:8000`) or full endpoint URL (e.g., `http://localhost:8080/inference`).
+   - **API Key (optional)**: Bearer token if your server requires authentication.
+   - **STT Model (optional)**: Model identifier (defaults to `whisper-1` when left blank).
+   - **Default Language**: `Auto detect` or a fixed language code.
+   - **Default Vocabulary Hint**: Comma-separated names, acronyms, or local slang to guide Whisper spelling (e.g., `Alice, Bob, Kubernetes, OAuth`).
+   - **Read Timeout (seconds)**: Request timeout (`5`–`3600`, default `300`). Increase if transcribing very long voice notes on CPU.
+   - Click **Test STT Connection** to verify the server responds.
+3. **Stage 2 — Cleanup / De-mumbling (Optional)**:
+   - Toggle **Enable cleanup / de-mumbling** to **On**.
+   - Configure **LLM Server URL**, optional **API Key**, and **Cleanup Model**, then click **Test Cleanup LLM**.
+
+---
+
+## Using Voice Transcription in Chats
+
+- **Transcribe a Single Voice Note**: Click the microphone icon beside any voice note player. *(If voice transcription is not configured yet, playing a voice note shows a muted microphone icon with a quick **Open Settings →** link.)*
+- **Word-Synced Playback & Seeking**: While playing a transcribed voice note, spoken words highlight in real time. Click any word in the transcript to jump the audio player to that exact moment.
+- **Switch Views & Actions**:
+  - Toggle **Original** / **Cleaned** when Stage 2 cleanup has been run.
+  - Use **Clean up** on an individual transcript, **Copy**, **Re-transcribe**, or **Delete**.
+- **Per-Chat Drawer (`⋮` Menu → Voice transcription)**:
+  - View **Transcribed / Pending / Missing** counts for the active chat.
+  - Batch-transcribe all pending voice notes (**Transcribe pending**) or batch-clean existing transcripts (**De-mumble transcripts**) in the background.
+  - Enable **Auto de-mumble transcripts** so new transcriptions in that chat are cleaned automatically.
+  - Set a per-chat **Language override** and **Names / dialect / slang hint** (overrides global defaults for that chat).
+- **Full-Text Search**: Transcribed voice notes are automatically indexed in `wab-viewer` search (using the **Cleaned** text if available, otherwise **Original**). Clicking a voice-note search result jumps to the message and highlights the matching snippet.
+
+---
+
+## Privacy, Storage & Deduplication
+
+- **Local Persistence**: All transcripts and per-chat preferences are stored locally in `.wa_viewer.db`. Running `wab-viewer --rescan` or clearing the FTS search index preserves your saved transcriptions and marks them for re-indexing.
+- **Content-Addressed Deduplication**: If the exact same audio file (`archive_path`) appears in another message, `wab-viewer` reuses the existing transcription instead of re-running the AI model.
+- **Deleting Transcripts**: You can delete individual transcripts, clear all transcripts in a specific chat from the **Voice transcription** drawer, or wipe all saved transcriptions across every chat from **Settings → Clear all transcribed text**.
+
+---
+
+## Troubleshooting & Tips
+
+- **`STT server rejected .opus audio (HTTP 400/415)`**
+  - Your STT server cannot decode WhatsApp's `.opus`/`.ogg` container directly. Use **Speaches**, or start `whisper.cpp` (`whisper-server`) with `--convert` and `ffmpeg` available in `PATH`.
+- **Connection refused when running in Docker**
+  - `http://localhost:...` inside a Docker container points to the container itself. Use `http://host.docker.internal:<port>` or the service's Docker network name.
+- **Mixed languages or short clips misdetected**
+  - If `Auto detect` guesses the wrong language on 2–3 second voice notes, set **Language override** in the chat's **Voice transcription** drawer (or set **Default Language** in Settings).
+- **Names or technical terms misspelled**
+  - Add common contact names, nicknames, or jargon to **Names / dialect / slang hint** in the per-chat drawer or **Default Vocabulary Hint** in Settings.
+
+---
+
+## Navigation
+
+- **Back**: [Viewer Guide](index.md)
+- **Home**: [Main Project Readme](../../README.md)
