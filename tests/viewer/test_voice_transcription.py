@@ -552,6 +552,25 @@ def test_negative_preserved_msg_id_transcription(tmp_path: Path):
     assert res.get_json()["transcription"]["msg_id"] == -1
 
 
+def test_connection_probe_reports_model_mismatch(monkeypatch):
+    class _ModelsResp:
+        def read(self, n=-1):
+            return b'{"data":[{"id":"gemma-3-4b-it"},{"id":"whisper-1"}]}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=10: _ModelsResp())
+    bad = probe_endpoint_connection("llm", "http://localhost:8080", "", "gemma3-4b-it")
+    assert bad["ok"] is False
+    assert "gemma3-4b-it" in bad["error"] and "gemma-3-4b-it" in bad["error"]
+    good = probe_endpoint_connection("llm", "http://localhost:8080", "", "gemma-3-4b-it")
+    assert good["ok"] is True
+
+
 def test_connection_probe_and_batch_chat_transcription(tmp_path: Path, monkeypatch):
     import email.message
     import io
@@ -890,7 +909,7 @@ def test_probe_rejects_html_and_lookup_enforces_chat_scope(tmp_path: Path, monke
             return False
 
     monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=10: _HtmlResp())
-    probe = probe_endpoint_connection("stt", "http://localhost:3000", "")
+    probe = probe_endpoint_connection("stt", "http://localhost:3000", "", "")
     assert probe["ok"] is False
 
     app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
