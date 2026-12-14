@@ -771,6 +771,12 @@
     "cleaning_up": "Cleaning up…",
     "testing": "Testing…",
     "test_ok": "Connected: {endpoint}",
-    "test_fail": "Failed: {error}"
+    "test_fail": "Failed: {error}",
+    "clear_all": "Clear all transcribed text",
+    "clear_all_hint": "Delete all saved voice transcriptions across all chats",
+    "clear_all_confirm": "Delete all saved voice transcriptions across all chats? This cannot be undone.",
+    "clear_chat": "Clear transcribed text",
+    "clear_chat_confirm": "Delete all saved voice transcriptions in this chat? This cannot be undone.",
+    "cleanup_unconfigured_hint": "Configure a Cleanup LLM server in Settings to enable de-mumbling."
   }
 }

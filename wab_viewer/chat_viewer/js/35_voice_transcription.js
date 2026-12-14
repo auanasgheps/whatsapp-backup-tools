@@ -548,9 +548,15 @@
     const unconfNote = document.getElementById('vt-drawer-unconfigured-note');
     if (unconfNote) unconfNote.style.display = isVtConfigured() ? 'none' : 'flex';
 
+    const cleanupConfigured = isVtCleanupConfigured();
     const autoCleanupEl = document.getElementById('vt-chat-auto-cleanup');
+    const autoCleanupSection = document.getElementById('vt-chat-auto-cleanup-section');
     if (autoCleanupEl) {
-      autoCleanupEl.disabled = !isVtCleanupConfigured();
+      autoCleanupEl.disabled = !cleanupConfigured;
+    }
+    if (autoCleanupSection) {
+      autoCleanupSection.classList.toggle('is-disabled', !cleanupConfigured);
+      autoCleanupSection.title = cleanupConfigured ? '' : t('vt.cleanup_unconfigured_hint');
     }
 
     try {
@@ -558,7 +564,8 @@
       const res = await fetch(API + '/transcribe/chat-prefs?' + params);
       const data = await res.json();
       if (!res.ok) return;
-      document.getElementById('vt-sum-done').textContent = String(data.summary?.done ?? 0);
+      const doneCount = data.summary?.done ?? 0;
+      document.getElementById('vt-sum-done').textContent = String(doneCount);
       document.getElementById('vt-sum-pending').textContent = String(data.summary?.pending ?? 0);
       document.getElementById('vt-sum-missing').textContent = String(data.summary?.missing ?? 0);
 
@@ -572,13 +579,19 @@
       const cleanBatchBtn = document.getElementById('vt-batch-cleanup-btn');
       const uncleaned = data.summary?.uncleaned ?? 0;
       if (cleanBatchBtn) {
-        if (isVtCleanupConfigured() && uncleaned > 0) {
+        if (uncleaned > 0) {
           cleanBatchBtn.style.display = 'block';
           cleanBatchBtn.textContent = t('vt.cleanup_existing_count', { count: uncleaned });
-          cleanBatchBtn.disabled = false;
+          cleanBatchBtn.disabled = !cleanupConfigured;
+          cleanBatchBtn.title = cleanupConfigured ? '' : t('vt.cleanup_unconfigured_hint');
         } else {
           cleanBatchBtn.style.display = 'none';
         }
+      }
+
+      const clearChatBtn = document.getElementById('vt-clear-chat-btn');
+      if (clearChatBtn) {
+        clearChatBtn.disabled = doneCount === 0;
       }
 
       if (autoCleanupEl) autoCleanupEl.checked = Boolean(data.auto_cleanup);
@@ -763,6 +776,64 @@
           setTimeout(() => { statusEl.textContent = ''; }, 1800);
         }
       } catch (_) {}
+    });
+  }
+
+  function _clearRenderedTranscriptions() {
+    if (Array.isArray(msgList)) {
+      msgList.forEach(m => {
+        if (m && m.transcription) m.transcription = null;
+      });
+    }
+    document.querySelectorAll('.voice-player').forEach(player => {
+      if (typeof player._vtRender === 'function') player._vtRender();
+    });
+  }
+
+  const vtClearChatBtn = document.getElementById('vt-clear-chat-btn');
+  if (vtClearChatBtn) {
+    vtClearChatBtn.addEventListener('click', async () => {
+      if (!currentChat) return;
+      if (!confirm(t('vt.clear_chat_confirm'))) return;
+      vtClearChatBtn.disabled = true;
+      try {
+        const res = await fetch(API + '/transcribe/chat', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type })
+        });
+        if (!res.ok) {
+          vtClearChatBtn.disabled = false;
+          return;
+        }
+        _clearRenderedTranscriptions();
+        openChatTranscriptionDrawer();
+      } catch (_) {
+        vtClearChatBtn.disabled = false;
+      }
+    });
+  }
+
+  const vtClearAllBtn = document.getElementById('vt-clear-all-btn');
+  if (vtClearAllBtn) {
+    vtClearAllBtn.addEventListener('click', async () => {
+      if (!confirm(t('vt.clear_all_confirm'))) return;
+      vtClearAllBtn.disabled = true;
+      try {
+        const res = await fetch(API + '/transcribe/all', { method: 'DELETE' });
+        if (!res.ok) return;
+        _clearRenderedTranscriptions();
+        const drawer = document.getElementById('chat-transcription-drawer');
+        if (drawer && drawer.classList.contains('open')) {
+          openChatTranscriptionDrawer();
+        }
+        const orig = vtClearAllBtn.textContent;
+        vtClearAllBtn.textContent = t('settings.cleared');
+        setTimeout(() => { vtClearAllBtn.textContent = orig; }, 2000);
+      } catch (_) {
+      } finally {
+        vtClearAllBtn.disabled = false;
+      }
     });
   }
 

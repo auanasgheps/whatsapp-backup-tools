@@ -408,6 +408,7 @@ HTML_TEMPLATE = (
             </div>
             <div class="vt-drawer-actions">
               <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
+              <button id="vt-clear-chat-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_chat">Clear transcribed text</button>
               <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing transcripts</button>
             </div>
             <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
@@ -415,8 +416,8 @@ HTML_TEMPLATE = (
               <button id="vt-drawer-open-settings" type="button" class="vt-link-btn" data-i18n="vt.open_settings">Open Settings →</button>
             </div>
           </div>
-          <div class="vt-drawer-section">
-            <label class="vt-toggle-row">
+          <div class="vt-drawer-section" id="vt-chat-auto-cleanup-section">
+            <label class="vt-toggle-row" id="vt-chat-auto-cleanup-row">
               <input type="checkbox" id="vt-chat-auto-cleanup">
               <span data-i18n="vt.auto_cleanup_chat">Auto de-mumble transcripts</span>
             </label>
@@ -592,6 +593,10 @@ HTML_TEMPLATE = (
               <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="0" data-i18n="vt.off">Off</button>
               <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="1" data-i18n="vt.on">On</button>
             </div>
+          </div>
+          <div class="vt-master-footer">
+            <div class="settings-hint" style="margin:0;" data-i18n="vt.clear_all_hint">Delete all saved voice transcriptions across all chats</div>
+            <button id="vt-clear-all-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_all">Clear all transcribed text</button>
           </div>
         </div>
 

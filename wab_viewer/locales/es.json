@@ -771,6 +771,12 @@
     "cleaning_up": "Limpiando…",
     "testing": "Probando…",
     "test_ok": "Conectado: {endpoint}",
-    "test_fail": "Error: {error}"
+    "test_fail": "Error: {error}",
+    "clear_all": "Borrar todo el texto transcrito",
+    "clear_all_hint": "Eliminar todas las transcripciones de voz guardadas en todos los chats",
+    "clear_all_confirm": "¿Eliminar todas las transcripciones de voz guardadas en todos los chats? Esta acción no se puede deshacer.",
+    "clear_chat": "Borrar texto transcrito",
+    "clear_chat_confirm": "¿Eliminar todas las transcripciones de voz guardadas en este chat? Esta acción no se puede deshacer.",
+    "cleanup_unconfigured_hint": "Configura un servidor LLM de limpieza en Ajustes para habilitar esta opción."
   }
 }

@@ -771,6 +771,12 @@
     "cleaning_up": "Bereinige…",
     "testing": "Teste…",
     "test_ok": "Verbunden: {endpoint}",
-    "test_fail": "Fehler: {error}"
+    "test_fail": "Fehler: {error}",
+    "clear_all": "Alle transkribierten Texte löschen",
+    "clear_all_hint": "Alle gespeicherten Sprachtranskriptionen in allen Chats löschen",
+    "clear_all_confirm": "Alle gespeicherten Sprachtranskriptionen in allen Chats löschen? Dies kann nicht rückgängig gemacht werden.",
+    "clear_chat": "Transkribierten Text löschen",
+    "clear_chat_confirm": "Alle gespeicherten Sprachtranskriptionen in diesem Chat löschen? Dies kann nicht rückgängig gemacht werden.",
+    "cleanup_unconfigured_hint": "Konfigurieren Sie einen Bereinigungs-LLM-Server in den Einstellungen, um diese Option zu aktivieren."
   }
 }

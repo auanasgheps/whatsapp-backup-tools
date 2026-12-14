@@ -771,6 +771,12 @@
     "cleaning_up": "Nettoyage…",
     "testing": "Test en cours…",
     "test_ok": "Connecté : {endpoint}",
-    "test_fail": "Échec : {error}"
+    "test_fail": "Échec : {error}",
+    "clear_all": "Effacer tout le texte transcrit",
+    "clear_all_hint": "Supprimer toutes les transcriptions vocales enregistrées dans toutes les discussions",
+    "clear_all_confirm": "Supprimer toutes les transcriptions vocales enregistrées dans toutes les discussions ? Cette action est irréversible.",
+    "clear_chat": "Effacer le texte transcrit",
+    "clear_chat_confirm": "Supprimer toutes les transcriptions vocales enregistrées dans cette discussion ? Cette action est irréversible.",
+    "cleanup_unconfigured_hint": "Configurez un serveur LLM de nettoyage dans les Paramètres pour activer cette option."
   }
 }

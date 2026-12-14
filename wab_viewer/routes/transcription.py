@@ -250,6 +250,26 @@ def api_transcribe_cleanup():
     return jsonify({"ok": True, "transcription": _format_vt_payload(row)})
 
 
+def _delete_transcriptions_where(ctx, where_sql: str, params: tuple[Any, ...]) -> int:
+    """Delete matching voice_transcriptions rows and mark FTS rebuild if any were indexed."""
+    with ctx.cache_write_lock:
+        cache = ctx.get_cache()
+        indexed_row = cache.execute(
+            f"SELECT 1 FROM voice_transcriptions WHERE {where_sql} AND fts_indexed = 1 LIMIT 1",
+            params,
+        ).fetchone()
+        if indexed_row is not None:
+            cache.execute(
+                "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
+            )
+        cur = cache.execute(
+            f"DELETE FROM voice_transcriptions WHERE {where_sql}",
+            params,
+        )
+        cache.commit()
+        return cur.rowcount
+
+
 @bp.route("/api/transcribe/message", methods=["DELETE"])
 def api_transcribe_delete():
     ctx = get_viewer_context()
@@ -263,25 +283,36 @@ def api_transcribe_delete():
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
 
-    with ctx.cache_write_lock:
-        cache = ctx.get_cache()
-        row = cache.execute(
-            "SELECT fts_indexed FROM voice_transcriptions "
-            "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
-            (msg_id, chat_id, chat_type),
-        ).fetchone()
-        if row is not None:
-            if row["fts_indexed"]:
-                cache.execute(
-                    "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
-                )
-            cache.execute(
-                "DELETE FROM voice_transcriptions "
-                "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
-                (msg_id, chat_id, chat_type),
-            )
-            cache.commit()
+    _delete_transcriptions_where(
+        ctx,
+        "msg_id = ? AND chat_id = ? AND chat_type = ?",
+        (msg_id, chat_id, chat_type),
+    )
     return jsonify({"ok": True})
+
+
+@bp.route("/api/transcribe/chat", methods=["DELETE"])
+def api_transcribe_chat_clear():
+    ctx = get_viewer_context()
+    data = request.get_json(force=True) or {}
+    chat_id = str(data.get("chat_id") or "").strip()
+    chat_type = str(data.get("chat_type") or "").strip()
+    if not chat_id or not chat_type:
+        return jsonify({"error": "chat_id and chat_type are required"}), 400
+
+    deleted = _delete_transcriptions_where(
+        ctx,
+        "chat_id = ? AND chat_type = ?",
+        (chat_id, chat_type),
+    )
+    return jsonify({"ok": True, "deleted": deleted})
+
+
+@bp.route("/api/transcribe/all", methods=["DELETE"])
+def api_transcribe_clear_all():
+    ctx = get_viewer_context()
+    deleted = _delete_transcriptions_where(ctx, "1 = 1", ())
+    return jsonify({"ok": True, "deleted": deleted})
 
 
 @bp.route("/api/transcribe/chat", methods=["POST"])

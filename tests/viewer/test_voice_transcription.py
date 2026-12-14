@@ -488,3 +488,43 @@ def test_connection_probe_and_batch_chat_transcription(tmp_path: Path, monkeypat
     assert prog["running"] is False
     assert prog["completed"] == 2
     assert prog["failed"] == 0
+
+
+def test_clear_chat_and_clear_all_transcriptions(tmp_path: Path):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        cache.execute(
+            """
+            INSERT INTO voice_transcriptions
+                (msg_id, chat_id, chat_type, archive_path, raw_text, status, fts_indexed, created_at, updated_at)
+            VALUES
+                (1, '123456789', 'contact', 'Media/a.opus', 'hello world', 'done', 1, 100, 100),
+                (2, '999999999', 'group', 'Media/b.opus', 'other chat', 'done', 0, 100, 100)
+            """
+        )
+        cache.commit()
+
+        # Clear single chat
+        res_chat = client.delete(
+            "/api/transcribe/chat",
+            json={"chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res_chat.status_code == 200
+        assert res_chat.get_json()["deleted"] == 1
+        remaining = cache.execute("SELECT msg_id, chat_id FROM voice_transcriptions").fetchall()
+        assert len(remaining) == 1
+        assert remaining[0]["chat_id"] == "999999999"
+        flag = cache.execute(
+            "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
+        ).fetchone()
+        assert flag is not None and flag["value"] == "1"
+
+        # Clear all remaining transcriptions
+        res_all = client.delete("/api/transcribe/all")
+        assert res_all.status_code == 200
+        assert res_all.get_json()["deleted"] == 1
+        assert cache.execute("SELECT COUNT(*) FROM voice_transcriptions").fetchone()[0] == 0
+    finally:
+        cache.close()

@@ -771,6 +771,12 @@
     "cleaning_up": "Pulizia…",
     "testing": "Test in corso…",
     "test_ok": "Connesso: {endpoint}",
-    "test_fail": "Errore: {error}"
+    "test_fail": "Errore: {error}",
+    "clear_all": "Cancella tutto il testo trascritto",
+    "clear_all_hint": "Elimina tutte le trascrizioni vocali salvate in tutte le chat",
+    "clear_all_confirm": "Eliminare tutte le trascrizioni vocali salvate in tutte le chat? L'operazione non può essere annullata.",
+    "clear_chat": "Cancella testo trascritto",
+    "clear_chat_confirm": "Eliminare tutte le trascrizioni vocali salvate in questa chat? L'operazione non può essere annullata.",
+    "cleanup_unconfigured_hint": "Configura un server LLM di pulizia nelle Impostazioni per abilitare questa opzione."
   }
 }
