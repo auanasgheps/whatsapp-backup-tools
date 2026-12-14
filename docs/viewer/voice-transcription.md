@@ -16,7 +16,7 @@
 - [Quick Setup Examples](#quick-setup-examples)
   - [Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)](#stage-1-speaches-recommended--nvidia-gpu--cpu)
   - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc--integrated-gpus)
-  - [Stage 1: whisper.cpp (Lightweight Native C++ Alternative)](#stage-1-whispercpp-lightweight-native-c-alternative)
+  - [Stage 1: whisper.cpp (Apple Silicon & Lightweight Native C++ Alternative)](#stage-1-whispercpp-apple-silicon--lightweight-native-c-alternative)
   - [Stage 2: Ollama (Optional De-Mumbling LLM)](#stage-2-ollama-optional-de-mumbling-llm)
 - [Configuring wab-viewer](#configuring-wab-viewer)
 - [Using Voice Transcription in Chats](#using-voice-transcription-in-chats)
@@ -68,10 +68,13 @@ flowchart LR
 
 ## Recommendations
 
+Please note that not all recommendations have been tested. Feedback is welcome!
+
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
 | **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen2.5:7b` or `llama3.1:8b` | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
 | **AMD, Intel Arc & Intel iGPU** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`whisper-base` / `whisper-large-v3-turbo` (aliased as `whisper-1`) | **LocalAI** (same container) or **Ollama** (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`) | Pre-built GPU images for AMD, Intel Arc, and Intel integrated GPUs via Vulkan, Intel oneAPI, or ROCm—no compiling required. |
+| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`qwen2.5:7b` or `llama3.1:8b` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
 | **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`qwen2.5:1.5b` or `llama3.2:3b` (or skip Stage 2) | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
 | **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2, or **Ollama** `qwen2.5:1.5b` | Single native C++ binary with quantized models and minimal RAM overhead. |
 
@@ -126,9 +129,14 @@ docker run -d --name localai -p 8080:8080 \
 
 ---
 
-### Stage 1: `whisper.cpp` (Lightweight Native C++ Alternative)
+### Stage 1: `whisper.cpp` (Apple Silicon & Lightweight Native C++ Alternative)
 
-If you prefer a standalone native binary without Docker or Python ML dependencies, use the official `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
+If you are on **Apple Silicon (macOS)** or prefer a standalone native binary without Docker or Python ML dependencies, use `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
+
+```bash
+# macOS (Apple Silicon): installs whisper-server with Metal GPU acceleration + ffmpeg
+brew install whisper-cpp ffmpeg
+```
 
 ```bash
 whisper-server \
