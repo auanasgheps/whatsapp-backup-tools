@@ -159,13 +159,18 @@ After a successful run, the archive is organised into a clean, human-readable hi
 │   │       └── 🎥 VID-20240115-WA0002_Me.mp4
 │   └── Work Team/
 │       └── 2024/
+├── 🗂️ _Orphaned/                   # Unreferenced Android media (when using --archive-orphans)
+│   ├── WhatsApp Images/
+│   │   └── Sent/
+│   └── WhatsApp Documents/
 ├── 🗄️ WhatsApp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
 ├── 🛡️ preserved_messages.db        # Deleted messages, polls & edits (when using -P)
 ├── ⚙️ .wa_media_archiver.db        # Archive cache & state tracking
 ├── 📝 wab-archiver.log             # Execution audit log
 ├── 📊 missing_media_report.csv     # Missing media report
 ├── 📊 duplicate_media_report.csv   # Deduplicated media audit
-└── 📊 source_conflicts_report.csv  # Conflicting copies across backup roots (--wa-root)
+├── 📊 source_conflicts_report.csv  # Conflicting copies across backup roots (--wa-root)
+└── 📊 orphaned_media_report.csv    # Orphaned media audit (when using --archive-orphans)
 ```
 *Please note: the actual output does not contain these emojis, they have been added here only for readability purposes.*
 

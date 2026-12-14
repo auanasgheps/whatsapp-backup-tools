@@ -257,6 +257,22 @@ Or set `ping_url = "..."` (and `ping_format = "healthchecks"` if using Healthche
 - **Never breaks the run**: if the endpoint is unreachable, a warning is logged and the archiver's exit code is unchanged.
 - **Pair with a heartbeat interval**: configure the monitor to expect a ping slightly more often than your schedule, so a run that never starts is also reported.
 
+### 7. Archive Orphaned Android Media Before Cleanup (`--archive-orphans`)
+
+When you delete a chat or group on Android without choosing "Delete media from device", its photos, videos, and documents remain in `WhatsApp/Media/` even though `msgstore.db` no longer references them. Pass `--archive-orphans` (or set `archive_orphans = true` in `config.toml`) to copy those unreferenced files into `<output>/_Orphaned/` during the same run:
+
+```bash
+wab-archiver archive \
+  --config config.toml \
+  --archive-orphans
+```
+
+- **Preserves folder structure**: Copies unreferenced files under `<output>/_Orphaned/<Subfolder>/...` (e.g. `_Orphaned/WhatsApp Images/Sent/...`) with original filesystem modification times (`mtime`), and writes `<output>/orphaned_media_report.csv`.
+- **Safe with `--since`, `--limit`, and previously archived chats**: Checks the full unfiltered `msgstore.db` as well as already-archived files in `.wa_media_archiver.db`, so active or previously archived chat media is never duplicated into `_Orphaned/`.
+- **Excludes cache, system, and sticker folders**: Automatically skips dot-prefixed directories (`.*` such as `.Links`, `.Statuses`, `.Shared`, `.thumbs`), `WhatsApp [Business] Profile Photos`, `WhatsApp [Business] Stickers`, `WhatsApp [Business] Backup Excluded Stickers`, junk/temp/encrypted files (`.nomedia`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.mcrypt1`, `*.crypt14`, `*.crypt15`, `*.tmp`, `*.part`), and 0-byte files.
+- **Works with `--link-duplicates`**: If an orphan's MD5 matches an already-archived file, it is hardlinked into `_Orphaned/` when `--link-duplicates` is active.
+- **Android only**: Skipped automatically on iOS backups.
+
 ---
 
 ## Restore Mode

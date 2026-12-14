@@ -63,8 +63,9 @@ wab-archiver archive
 
 Your output folder will contain:
 - **`Contacts/`** & **`Groups/`**: Media organized by contact/group, year, and `Sent/` / `Received/`.
+- **`_Orphaned/`**: Unreferenced Android `WhatsApp/Media/` files preserved by subfolder (when using `--archive-orphans`).
 - **`WhatsApp Databases/`** & **`.wa_media_archiver.db`**: Decrypted databases and archive state (plus `preserved_messages.db` when using `-P`).
-- **CSV Audit Reports**: `missing_media_report.csv`, `duplicate_media_report.csv`, and `source_conflicts_report.csv` (see the [Main Readme](../../README.md#archive-structure) for the full layout).
+- **CSV Audit Reports**: `missing_media_report.csv`, `duplicate_media_report.csv`, `source_conflicts_report.csv`, and `orphaned_media_report.csv` (see the [Main Readme](../../README.md#archive-structure) for the full layout).
 
 ---
 
