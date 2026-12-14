@@ -807,12 +807,19 @@ def _copy_or_skip(
 
     exif_stamped_val = 0
     if exif_timestamps and not is_hardlink and timestamp is not None:
-        try:
-            injected = write_media_timestamp(resolved, timestamp, tz, False)
-            exif_stamped_val = 1 if injected else 2
-        except Exception as e:
-            logger.debug(f"Could not write EXIF timestamp on {resolved}: {e}")
-            exif_stamped_val = 0
+        dest_ext = os.path.splitext(resolved)[1].lower()
+        if (
+            dest_ext in metadata_writer.OPUS_EXTENSIONS
+            and metadata_writer.is_android_shared_audio_path(file_path)
+        ):
+            exif_stamped_val = 2
+        else:
+            try:
+                injected = write_media_timestamp(resolved, timestamp, tz, False)
+                exif_stamped_val = 1 if injected else 2
+            except Exception as e:
+                logger.debug(f"Could not write EXIF timestamp on {resolved}: {e}")
+                exif_stamped_val = 0
 
     if timestamp is not None:
         try:
@@ -1680,7 +1687,8 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
     """
     Retroactively write EXIF and container metadata into previously archived media.
     Queries .wa_media_archiver.db for archive copies and injects timestamps into
-    supported image (.jpg, .jpeg) and video/audio (.mp4, .mov, .3gp, .m4a) containers.
+    supported image (.jpg, .jpeg), video/audio (.mp4, .mov, .3gp, .m4a), and
+    voice note (.opus, .ogg) containers.
     """
     db_path = os.path.join(args.output, ".wa_media_archiver.db")
     if not os.path.isfile(db_path):
@@ -1709,9 +1717,9 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
         archive_db.check_db_health(conn, logger)
 
         if getattr(args, "force", False):
-            pending = archive_db.get_all_metadata_copies(conn)
+            pending = archive_db.get_all_metadata_copies_with_origin(conn)
         else:
-            pending = archive_db.get_pending_metadata_copies(conn)
+            pending = archive_db.get_pending_metadata_copies_with_origin(conn)
 
         total_files = len(pending)
         if total_files == 0:
@@ -1734,7 +1742,7 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
         batch_size = 250
 
         try:
-            for idx, (archive_path, timestamp_ms) in enumerate(pending, start=1):
+            for idx, (archive_path, timestamp_ms, original_path) in enumerate(pending, start=1):
                 full_path = os.path.join(args.output, *archive_path.split("/"))
                 lp_full = db.ensure_long_path(full_path)
 
@@ -1781,7 +1789,11 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                     continue
 
                 ext = os.path.splitext(full_path)[1].lower()
-                if ext not in metadata_writer.SUPPORTED_EXTENSIONS:
+                is_android_shared_opus = (
+                    ext in metadata_writer.OPUS_EXTENSIONS
+                    and metadata_writer.is_android_shared_audio_path(original_path)
+                )
+                if ext not in metadata_writer.SUPPORTED_EXTENSIONS or is_android_shared_opus:
                     stats["skipped"] += 1
                     if not args.dry_run:
                         archive_db.mark_metadata_stamped(cursor, archive_path, 2)
@@ -2367,8 +2379,9 @@ def parse_args() -> argparse.Namespace:
         "update-metadata",
         help="Retroactively inject EXIF and container metadata into previously archived media.",
         description=(
-            "Scan .wa_media_archiver.db and inject EXIF tags (JPEGs) and container creation "
-            "timestamps (MP4/MOV/3GP/M4A) into previously archived media in the output folder."
+            "Scan .wa_media_archiver.db and inject EXIF tags (JPEGs), container creation "
+            "timestamps (MP4/MOV/3GP/M4A), and OpusTags DATE comments (voice notes .opus/.ogg) "
+            "into previously archived media in the output folder."
         ),
     )
     update_meta_p.add_argument(
