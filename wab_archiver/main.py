@@ -37,6 +37,7 @@ from . import (
     increment_merger,
     ios_e2e_reader,
     ios_handler,
+    orphan_archiver,
     ping,
     preservation,
 )
@@ -1899,6 +1900,7 @@ _VALID_CONFIG_KEYS = {
     "link_duplicates",
     "preserve_deleted",
     "exif_timestamps",
+    "archive_orphans",
     "ping_url",
     "ping_format",
 }
@@ -1932,6 +1934,7 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
 # link_duplicates  = true               # Save disk space by hardlinking duplicate media across chats
 # exif_timestamps  = true               # Write WhatsApp message timestamps to media EXIF/metadata headers
+# archive_orphans  = false              # Copy unreferenced Android WhatsApp/Media files into _Orphaned/
 # since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
 
 # -----------------------------------------------------------------------------
@@ -2297,6 +2300,14 @@ def parse_args() -> argparse.Namespace:
         dest="exif_timestamps",
         default=False,
         help="Write WhatsApp message timestamps to media EXIF/metadata headers (disabled by default).",
+    )
+    archive_p.add_argument(
+        "--archive-orphans",
+        action="store_true",
+        dest="archive_orphans",
+        default=False,
+        help="Android only: copy unreferenced media files from WhatsApp/Media into <output>/_Orphaned/ "
+        "(excluding cache/system/sticker folders) and write orphaned_media_report.csv.",
     )
     archive_p.add_argument(
         "--ping-url",
@@ -3781,6 +3792,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 
             dup_report_path = os.path.join(args.output, "duplicate_media_report.csv")
             conflict_report_path = os.path.join(args.output, "source_conflicts_report.csv")
+            orphan_report_path = os.path.join(args.output, "orphaned_media_report.csv")
             dup_summary = DuplicateReportSummary(0, 0, [])
             if not args.dry_run:
                 dup_summary = write_duplicate_report(dup_report_path, archive_conn, logger, tz)
@@ -3788,6 +3800,34 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                     write_conflict_report(
                         conflict_report_path, media_resolver.conflict_rows, logger
                     )
+
+            orphan_result: orphan_archiver.OrphanRunResult | None = None
+            if getattr(args, "archive_orphans", False):
+                if platform == "ios":
+                    logger.info(
+                        "Orphaned media archiving (--archive-orphans) is only supported on Android; skipping."
+                    )
+                else:
+                    if getattr(args, "pull_media", False) and getattr(args, "since", None):
+                        logger.warning(
+                            "Orphaned media scan with --pull-media and --since only evaluates "
+                            "files already present in --staging."
+                        )
+                    orphan_result = orphan_archiver.archive_orphans(
+                        cursor,
+                        archive_conn,
+                        args.wa_roots or [],
+                        args.output,
+                        logger,
+                        args.dry_run,
+                        link_duplicates,
+                        hash_to_canonical,
+                        tz,
+                    )
+                    if not args.dry_run:
+                        orphan_archiver.write_orphan_report(
+                            orphan_report_path, orphan_result.report_rows, logger
+                        )
 
         finally:
             archive_conn.close()
@@ -3851,6 +3891,19 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
         for sec_title, sec_groups, sec_files in getattr(dup_summary, "sections", []):
             logger.info(f"    - {sec_title:<18}: {sec_groups} group(s), {sec_files} file(s)")
 
+    if orphan_result is not None:
+        orphan_copied = orphan_result.copied + orphan_result.hardlinked
+        orphan_label = "Would copy orphans" if args.dry_run else "Orphaned media"
+        orphan_parts = [f"{orphan_copied} copied"]
+        if orphan_result.hardlinked > 0:
+            orphan_parts.append(f"{orphan_result.hardlinked} linked")
+        if orphan_result.skipped_existing > 0:
+            orphan_parts.append(f"{orphan_result.skipped_existing} skipped")
+        if orphan_result.warnings > 0:
+            orphan_parts.append(f"{orphan_result.warnings} warnings")
+        orphan_size = orphan_archiver.format_bytes(orphan_result.total_bytes)
+        logger.info(f"  {orphan_label:<20}: {', '.join(orphan_parts)} ({orphan_size})")
+
     logger.info("")
     if not args.dry_run:
         logger.info(f"  {'Archive DB':<20}: {db_path}")
@@ -3870,6 +3923,12 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
             and os.path.isfile(conflict_report_path)
         ):
             logger.info(f"  {'Conflicts report':<20}: {conflict_report_path}")
+        if (
+            orphan_result is not None
+            and orphan_result.report_rows
+            and os.path.isfile(orphan_report_path)
+        ):
+            logger.info(f"  {'Orphaned report':<20}: {orphan_report_path}")
 
 
 def main():
