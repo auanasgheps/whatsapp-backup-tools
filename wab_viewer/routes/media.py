@@ -31,6 +31,7 @@ from ..hydration import (
     _hydrate_link_preview_rows,
     _hydrate_live_photos,
     _hydrate_quoted_rows,
+    _hydrate_transcriptions,
 )
 from ..locales_loader import DEFAULT_LANGUAGE, load_locale, resolve_request_lang, server_t
 from ..preserved import (
@@ -429,6 +430,7 @@ def api_media():
         else:
             r["is_missing"] = 0
 
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 
@@ -518,6 +520,7 @@ def api_media_links():
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 
@@ -550,6 +553,7 @@ def api_media_documents():
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 

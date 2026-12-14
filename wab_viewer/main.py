@@ -249,6 +249,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import media as media_routes
     from .routes import messages as messages_routes
     from .routes import stats as stats_routes
+    from .routes import transcription as transcription_routes
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
@@ -257,6 +258,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)
     app.register_blueprint(stats_routes.bp)
+    app.register_blueprint(transcription_routes.bp)
 
     return app
 

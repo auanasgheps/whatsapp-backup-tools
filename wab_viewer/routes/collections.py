@@ -10,7 +10,12 @@ from flask import Blueprint, jsonify, request
 
 from ..context import get_viewer_context
 from ..db_cache import _find_ios_call_history_db, _find_ios_db
-from ..hydration import _hydrate_link_preview_rows, _hydrate_live_photos, _hydrate_mentions
+from ..hydration import (
+    _hydrate_link_preview_rows,
+    _hydrate_live_photos,
+    _hydrate_mentions,
+    _hydrate_transcriptions,
+)
 from ..locales_loader import SUPPORTED_LANGUAGES, load_locale
 from ..queries.calls import (
     _query_android_calls,
@@ -422,10 +427,18 @@ def api_search():
             _hydrate_mentions(pres_results, ctx.source_type, wa, pres)
             results.extend(pres_results)
 
+    _hydrate_transcriptions(results, fts_conn)
     for r in results:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+        if (
+            r.get("media_type") == "audio"
+            and not (r.get("text_body") or "").strip()
+            and r.get("transcription")
+        ):
+            vt = r["transcription"]
+            r["text_body"] = vt.get("cleaned_text") or vt.get("raw_text") or ""
     if has_all_mention:
         results = [r for r in results if _GROUP_ALL_BODY_RE.search(r.get("text_body") or "")]
     results.sort(key=lambda r: (r.get("timestamp_ms", 0), r.get("msg_id", 0)))

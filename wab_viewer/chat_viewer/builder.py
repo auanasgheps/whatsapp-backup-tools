@@ -43,6 +43,7 @@ MODULE_ORDER = [
     "32_stats.js",
     "33_contacts.js",
     "34_stats_media_pie.js",
+    "35_voice_transcription.js",
 ]
 
 CSS_MODULE_ORDER = [
@@ -71,6 +72,7 @@ CSS_MODULE_ORDER = [
     "22_stats_timeline.css",
     "23_contacts.css",
     "24_stats_pie.css",
+    "25_voice_transcription.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

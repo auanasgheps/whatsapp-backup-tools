@@ -11,12 +11,48 @@ const outputRoot = window.OUTPUT_ROOT;
   let currentChat = null;
   let msgList = [];
   let suppressScroll = false;
-  let prefs = { theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' };
+  let prefs = {
+    theme: 'dark',
+    chat_bg: 'tinted',
+    date_format: 'DD/MM/YYYY',
+    font_size: 'medium',
+    language: 'auto',
+    stats_palette: 'default',
+    vt_enabled: '0',
+    vt_stt_url: '',
+    vt_stt_api_key: '',
+    vt_stt_model: '',
+    vt_language: 'auto',
+    vt_prompt: '',
+    vt_timeout: '300',
+    vt_cleanup_enabled: '0',
+    vt_llm_url: '',
+    vt_llm_api_key: '',
+    vt_llm_model: ''
+  };
 
   async function loadPrefs() {
     const res = await fetch(API + '/preferences');
     const loaded = await res.json();
-    prefs = Object.assign({ theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' }, loaded);
+    prefs = Object.assign({
+      theme: 'dark',
+      chat_bg: 'tinted',
+      date_format: 'DD/MM/YYYY',
+      font_size: 'medium',
+      language: 'auto',
+      stats_palette: 'default',
+      vt_enabled: '0',
+      vt_stt_url: '',
+      vt_stt_api_key: '',
+      vt_stt_model: '',
+      vt_language: 'auto',
+      vt_prompt: '',
+      vt_timeout: '300',
+      vt_cleanup_enabled: '0',
+      vt_llm_url: '',
+      vt_llm_api_key: '',
+      vt_llm_model: ''
+    }, loaded);
     const resolvedLang = resolveLanguage(prefs.language);
     await ensureLocaleLoaded(resolvedLang);
     applyPrefs();
@@ -49,6 +85,26 @@ const outputRoot = window.OUTPUT_ROOT;
     const langSelect = document.getElementById('pref-language');
     if (langSelect) {
       langSelect.value = prefs.language || 'auto';
+    }
+    const vtFieldMap = {
+      'vt-stt-url': 'vt_stt_url',
+      'vt-stt-api-key': 'vt_stt_api_key',
+      'vt-stt-model': 'vt_stt_model',
+      'vt-language': 'vt_language',
+      'vt-prompt': 'vt_prompt',
+      'vt-timeout': 'vt_timeout',
+      'vt-llm-url': 'vt_llm_url',
+      'vt-llm-api-key': 'vt_llm_api_key',
+      'vt-llm-model': 'vt_llm_model'
+    };
+    Object.entries(vtFieldMap).forEach(([elId, key]) => {
+      const el = document.getElementById(elId);
+      if (el && document.activeElement !== el) {
+        el.value = prefs[key] || (key === 'vt_language' ? 'auto' : (key === 'vt_timeout' ? '300' : ''));
+      }
+    });
+    if (typeof refreshVoiceTranscribeButtons === 'function') {
+      refreshVoiceTranscribeButtons();
     }
   }
   const MAX_WINDOW = 150;

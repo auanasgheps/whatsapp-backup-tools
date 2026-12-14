@@ -7,7 +7,15 @@ import threading
 from flask import Blueprint, Response, jsonify, request
 
 from ..context import get_viewer_context
-from ..db_cache import VALID_PREF_VALUES, get_cache_db_path
+from ..db_cache import (
+    FREEFORM_PREF_KEYS,
+    MASKED_SECRET_PLACEHOLDER,
+    SECRET_PREF_KEYS,
+    URL_PREF_KEYS,
+    VALID_PREF_VALUES,
+    get_cache_db_path,
+    validate_endpoint_url,
+)
 from ..fts import _clear_fts_index, bg_index_all
 from ..locales_loader import SUPPORTED_LANGUAGES, load_locale
 
@@ -127,7 +135,15 @@ def api_index_optimize():
 def api_preferences_get():
     ctx = get_viewer_context()
     rows = ctx.get_cache().execute("SELECT key, value FROM user_preferences").fetchall()
-    return jsonify({r["key"]: r["value"] for r in rows})
+    prefs = {}
+    for r in rows:
+        k = r["key"]
+        v = r["value"]
+        if k in SECRET_PREF_KEYS and v:
+            prefs[k] = MASKED_SECRET_PLACEHOLDER
+        else:
+            prefs[k] = v
+    return jsonify(prefs)
 
 
 @bp.route("/api/preferences", methods=["POST"])
@@ -136,10 +152,30 @@ def api_preferences_post():
     data = request.get_json(force=True)
     key = data.get("key", "")
     value = data.get("value", "")
-    if key not in VALID_PREF_VALUES:
+    if key in VALID_PREF_VALUES:
+        if value not in VALID_PREF_VALUES[key]:
+            return jsonify({"error": f"invalid value for {key}"}), 400
+    elif key in FREEFORM_PREF_KEYS:
+        if not isinstance(value, str):
+            value = str(value) if value is not None else ""
+        value = value.strip()
+        if key in URL_PREF_KEYS:
+            err = validate_endpoint_url(value)
+            if err:
+                return jsonify({"error": err}), 400
+        elif key == "vt_timeout" and value:
+            try:
+                t_val = int(value)
+                if t_val < 5 or t_val > 3600:
+                    return jsonify({"error": "vt_timeout must be between 5 and 3600"}), 400
+                value = str(t_val)
+            except ValueError:
+                return jsonify({"error": "vt_timeout must be an integer"}), 400
+        elif key in SECRET_PREF_KEYS and value == MASKED_SECRET_PLACEHOLDER:
+            return jsonify({"ok": True})
+    else:
         return jsonify({"error": "unknown preference key"}), 400
-    if value not in VALID_PREF_VALUES[key]:
-        return jsonify({"error": f"invalid value for {key}"}), 400
+
     with ctx.cache_write_lock:
         cache = ctx.get_cache()
         cache.execute(

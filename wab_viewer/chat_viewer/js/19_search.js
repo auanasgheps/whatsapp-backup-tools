@@ -160,6 +160,9 @@
       if (!currentChat || String(currentChat.id) !== String(targetChat.id) || currentChat.type !== targetChat.type) return;
       if (row) {
         expandMessageRowById(row.dataset.msgId, row);
+        if (typeof highlightAndSeekVoiceMatch === 'function') {
+          highlightAndSeekVoiceMatch(row, q);
+        }
         const bubble = row.querySelector('.msg-bubble, .msg-service-bubble');
         if (bubble) {
           bubble.classList.add('search-jump-highlight');
@@ -309,13 +312,22 @@
     document.querySelectorAll('.search-highlight').forEach(el => el.classList.remove('search-highlight'));
     const existing = rowForMsgId(result.msg_id);
     expandMessageRowById(result.msg_id, existing);
+    const chatQ = (document.getElementById('chat-search-input')?.value || '').trim();
     if (existing) {
       highlightMessageRow(existing);
+      if (typeof highlightAndSeekVoiceMatch === 'function') {
+        highlightAndSeekVoiceMatch(existing, chatQ);
+      }
       return;
     }
     await jumpToTimestamp(result.timestamp_ms, result.msg_id, true, 'default');
     const loaded = rowForMsgId(result.msg_id);
-    if (loaded) highlightMessageRow(loaded);
+    if (loaded) {
+      highlightMessageRow(loaded);
+      if (typeof highlightAndSeekVoiceMatch === 'function') {
+        highlightAndSeekVoiceMatch(loaded, chatQ);
+      }
+    }
   }
 
   function highlightMessageRow(row) {
