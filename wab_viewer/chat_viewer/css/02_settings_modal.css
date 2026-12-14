@@ -159,7 +159,7 @@
     .stats-palette-swatch i { flex: 1; display: block; height: 100%; }
     .stats-palette-swatch .sp-c1 { background: var(--stats-color-1); }
     .stats-palette-swatch .sp-c2 { background: var(--stats-color-2); }
-    .settings-section .pref-select {
+    select.pref-select {
       -webkit-appearance: none;
       -moz-appearance: none;
       appearance: none;
@@ -170,11 +170,12 @@
       background-repeat: no-repeat;
       border: 1px solid var(--border);
       color: var(--text); border-radius: 8px; padding: 7px 36px 7px 12px;
-      font-size: 13px; cursor: pointer; margin: 0; width: 100%;
+      font-size: 13px; line-height: 1.4; height: auto;
+      cursor: pointer; margin: 0; width: 100%;
       transition: border-color 0.15s;
     }
     .stats-palette-settings-row .pref-select { flex: 1; min-width: 0; width: auto; }
-    .settings-section .pref-select:hover, .settings-section .pref-select:focus { border-color: var(--accent); outline: none; }
+    select.pref-select:hover, select.pref-select:focus { border-color: var(--accent); outline: none; }
     .index-progress-bar-wrap {
       height: 6px; border-radius: 3px;
       background: var(--code-bg, rgba(0,0,0,.1)); overflow: hidden; margin-bottom: 4px;
