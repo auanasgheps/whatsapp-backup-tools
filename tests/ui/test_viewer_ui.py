@@ -6769,3 +6769,151 @@ def test_voice_transcription_ui_controls(browser: CDPSession, screenshot_dir: Pa
     assert res["hasErr"] is True
     assert res["drawerOpen"] is True
     assert res["sumDoneValid"] is True
+
+
+def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
+    """Global search trims long multi-line voice transcriptions to one compact line around the match."""
+    import sqlite3
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    arch_conn = make_archive_db(arch_path)
+
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    if "archived" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+
+    wa_conn.executescript("""
+        INSERT INTO jid (_id, user, server, raw_string)
+        VALUES (1, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden, archived)
+        VALUES (10, 1, NULL, 1700000090000, 0, 0);
+        INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id)
+        VALUES (1, 10, 0, 1, 1700000010000, NULL, 2, 'VT_SEARCH_M1'),
+               (2, 10, 0, 1, 1700000020000, 'Second result with needleTranscriptWord here', 0, 'VT_SEARCH_M2');
+        INSERT INTO message_media (message_row_id, file_path, mime_type, media_name)
+        VALUES (1, 'Media/WhatsApp Voice Notes/PTT-001.opus', 'audio/ogg; codecs=opus', 'PTT-001.opus');
+    """)
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101', 'Alice (15550101)', 'Alice')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    long_transcript = (
+        "First paragraph introducing a very long voice message with lots of introductory words "
+        "to push the target term far past the initial viewport.\n\n"
+        "- Bullet one with extra context and filler words\n"
+        "- Bullet two mentioning needleTranscriptWord right in the middle of the message\n\n"
+        "Closing paragraph with even more trailing text that should also be trimmed away."
+    )
+    viewer_db = sqlite3.connect(tmp_path / ".wa_viewer.db")
+    viewer_db.execute(
+        """
+        INSERT INTO voice_transcriptions
+            (msg_id, chat_id, chat_type, archive_path, raw_text, status, fts_indexed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'done', 0, 100, 100)
+        """,
+        (1, "15550101", "contact", "Media/WhatsApp Voice Notes/PTT-001.opus", long_transcript),
+    )
+    viewer_db.commit()
+    viewer_db.close()
+
+    req = urllib.request.Request(f"{base_url}/api/index/all", data=b"", method="POST")
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        assert resp.status == 200
+    for _ in range(40):
+        with urllib.request.urlopen(f"{base_url}/api/index/progress", timeout=2.0) as resp:
+            prog = json.loads(resp.read().decode("utf-8"))
+            if not prog.get("running"):
+                break
+        time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_vt_search"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(60):
+            ready = session.evaluate(
+                "Boolean(document.getElementById('sidebar') && document.querySelector('.chat-item[data-id=\"15550101\"]'))",
+                5.0,
+            )
+            if ready:
+                break
+            time.sleep(0.15)
+
+        res = session.evaluate(
+            """
+            (async () => {
+                const searchInp = document.getElementById('search-input');
+                searchInp.value = 'needleTranscriptWord';
+                searchInp.dispatchEvent(new Event('input'));
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelectorAll('#search-results .search-result-item').length >= 2) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                const items = Array.from(document.querySelectorAll('#search-results .search-result-item'));
+                if (items.length < 2) return { error: 'expected 2 search results, got ' + items.length };
+                const firstTextEl = items[0].querySelector('.sr-text');
+                const rect = firstTextEl.getBoundingClientRect();
+                const hasBlockOrBr = Boolean(firstTextEl.querySelector('br, ul, ol, h1, h2, h3, blockquote, pre'));
+                const markText = firstTextEl.querySelector('mark')?.textContent || '';
+                return {
+                    ok: true,
+                    count: items.length,
+                    height: rect.height,
+                    hasBlockOrBr,
+                    markText,
+                    textLen: firstTextEl.textContent.length,
+                    startsWithEllipsis: firstTextEl.textContent.startsWith('…'),
+                    secondVisible: items[1].getBoundingClientRect().height > 0,
+                };
+            })()
+            """,
+            15.0,
+        )
+        assert isinstance(res, dict) and res.get("ok") is True, res
+        assert res["count"] == 2
+        assert res["hasBlockOrBr"] is False
+        assert res["height"] <= 28
+        assert res["markText"].lower() == "needletranscriptword"
+        assert res["textLen"] <= 160
+        assert res["startsWithEllipsis"] is True
+        assert res["secondVisible"] is True
+    finally:
+        session.close()
