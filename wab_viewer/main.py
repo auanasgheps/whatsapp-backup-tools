@@ -6,7 +6,7 @@ Usage:
     python -m wab_viewer <output_root> [--port PORT] [--host HOST] [--no-browser] [--rescan] [--verbose]
 
 Dependencies:
-    pip install flask
+    pip install flask waitress
 """
 
 from __future__ import annotations
@@ -27,6 +27,11 @@ try:
     from flask import Flask
 except ImportError:
     Flask = None
+
+try:
+    import waitress
+except ImportError:
+    waitress = None
 
 from .context import ViewerContext, get_version
 from .db_cache import (
@@ -309,7 +314,7 @@ def main():
     validate_output_root(output_root)
 
     log_level = logging.INFO if args.verbose else logging.ERROR
-    logging.getLogger("werkzeug").setLevel(log_level)
+    logging.getLogger("waitress").setLevel(log_level)
 
     print(f"[wab_viewer] Opening archive: {output_root}")
 
@@ -323,7 +328,9 @@ def main():
     if not args.no_browser:
         browser_url = resolve_browser_url(args.host, args.port) + base_path
         webbrowser.open(browser_url)
-    app.run(host=args.host, port=args.port, debug=False, threaded=True)
+    if waitress is None:
+        raise ImportError("Waitress is not installed. Run: pip install waitress")
+    waitress.serve(app, host=args.host, port=args.port, threads=16, ident=None)
 
 
 if __name__ == "__main__":

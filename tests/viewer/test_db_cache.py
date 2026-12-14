@@ -621,11 +621,12 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open") as mock_open,
+            patch("wab_viewer.main.waitress.serve") as mock_serve,
         ):
             viewer.main()
             mock_open.assert_called_once_with("http://192.168.1.50:5000")
-            mock_app.run.assert_called_once_with(
-                host="192.168.1.50", port=5000, debug=False, threaded=True
+            mock_serve.assert_called_once_with(
+                mock_app, host="192.168.1.50", port=5000, threads=16, ident=None
             )
 
         mock_app.reset_mock()
@@ -636,11 +637,12 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open") as mock_open,
+            patch("wab_viewer.main.waitress.serve") as mock_serve,
         ):
             viewer.main()
             mock_open.assert_called_once_with("http://127.0.0.1:5000")
-            mock_app.run.assert_called_once_with(
-                host="0.0.0.0", port=5000, debug=False, threaded=True
+            mock_serve.assert_called_once_with(
+                mock_app, host="0.0.0.0", port=5000, threads=16, ident=None
             )
 
         mock_app.reset_mock()
@@ -651,11 +653,12 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open") as mock_open,
+            patch("wab_viewer.main.waitress.serve") as mock_serve,
         ):
             viewer.main()
             mock_open.assert_not_called()
-            mock_app.run.assert_called_once_with(
-                host="127.0.0.1", port=5000, debug=False, threaded=True
+            mock_serve.assert_called_once_with(
+                mock_app, host="127.0.0.1", port=5000, threads=16, ident=None
             )
 
     def test_main_logging_level(self, tmp_path):
@@ -671,9 +674,10 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open"),
+            patch("wab_viewer.main.waitress.serve"),
         ):
             viewer.main()
-            assert logging.getLogger("werkzeug").level == logging.ERROR
+            assert logging.getLogger("waitress").level == logging.ERROR
 
         # With --verbose, log level should be INFO
         with (
@@ -681,9 +685,10 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open"),
+            patch("wab_viewer.main.waitress.serve"),
         ):
             viewer.main()
-            assert logging.getLogger("werkzeug").level == logging.INFO
+            assert logging.getLogger("waitress").level == logging.INFO
 
     def test_main_start_header(self, tmp_path, capsys):
         from unittest.mock import MagicMock, patch
@@ -696,6 +701,7 @@ class TestViewerEntrypoint:
             patch("wab_viewer.main.validate_output_root"),
             patch("wab_viewer.main.create_app", return_value=mock_app),
             patch("wab_viewer.main.webbrowser.open"),
+            patch("wab_viewer.main.waitress.serve"),
         ):
             viewer.main()
             captured = capsys.readouterr()

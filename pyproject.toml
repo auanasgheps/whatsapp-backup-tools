@@ -27,6 +27,7 @@ classifiers = [
 keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whatsapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
 dependencies = [
     "flask",
+    "waitress",
     "wa-crypt-tools",
     "iphone-backup-decrypt",
     "cryptography",
