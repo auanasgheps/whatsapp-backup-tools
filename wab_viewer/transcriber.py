@@ -821,7 +821,10 @@ def call_stt_api(
             if timing_kind == "word":
                 words = words[: len(trimmed.split())]
         if is_hallucinated_repetition(raw_text):
-            return "", [], "none"
+            raise TranscriptionError(
+                "STT server produced a repetition loop "
+                "(try a larger model or set the chat language explicitly)"
+            )
     return raw_text, words, timing_kind
 
 
