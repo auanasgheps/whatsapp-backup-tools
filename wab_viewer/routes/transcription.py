@@ -586,7 +586,8 @@ def api_transcribe_test():
             "SELECT value FROM user_preferences WHERE key = ?", (pref_key,)
         ).fetchone()
         api_key = str(row["value"] or "") if row else ""
-    result = test_endpoint_connection(kind, url, api_key)
+    model = str(data.get("model") or "").strip()
+    result = test_endpoint_connection(kind, url, api_key, model)
     status_code = 200 if result.get("ok") else 400
     return jsonify(result), status_code
 

@@ -216,9 +216,12 @@ def _build_no_redirect_opener() -> urllib.request.OpenerDirector:
 
 
 def test_endpoint_connection(
-    kind: str, raw_url: str, api_key: str, timeout: int = 10
+    kind: str, raw_url: str, api_key: str, model: str, timeout: int = 10
 ) -> dict[str, Any]:
-    """Probe /v1/models first, then fall back to /health (for whisper.cpp)."""
+    """Probe /v1/models first, then fall back to /health (for whisper.cpp).
+
+    When ``model`` is non-empty and the server lists its models, fail if ``model`` is not listed.
+    """
     err = validate_endpoint_url(raw_url)
     if err:
         return {"ok": False, "error": err}
@@ -239,6 +242,7 @@ def test_endpoint_connection(
             with _open_redirect_safe(req, min(timeout, 15)) as resp:
                 body = resp.read(65536).decode("utf-8", errors="replace").strip()
                 models: list[str] = []
+                all_model_ids: list[str] = []
                 is_models_probe = probe_url.endswith("/v1/models")
                 try:
                     data = json.loads(body)
@@ -249,11 +253,12 @@ def test_endpoint_connection(
                         last_err = f"Non-JSON response from {probe_url}"
                         continue
                     if isinstance(data, dict) and isinstance(data.get("data"), list):
-                        models = [
+                        all_model_ids = [
                             str(m.get("id"))
                             for m in data["data"]
                             if isinstance(m, dict) and m.get("id")
-                        ][:20]
+                        ]
+                        models = all_model_ids[:20]
                 else:
                     lowered = body.lower()
                     if isinstance(data, dict):
@@ -261,6 +266,15 @@ def test_endpoint_connection(
                     elif lowered.startswith("<") or len(body) > 128:
                         last_err = f"Unexpected non-JSON response from {probe_url}"
                         continue
+                wanted_model = model.strip()
+                if wanted_model and all_model_ids and wanted_model not in all_model_ids:
+                    return {
+                        "ok": False,
+                        "error": (
+                            f"Model '{wanted_model}' not found on server. "
+                            f"Available models: {', '.join(all_model_ids)}"
+                        ),
+                    }
                 return {"ok": True, "probed": probe_url, "models": models, "kind": kind}
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):

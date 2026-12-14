@@ -1107,13 +1107,14 @@
     });
   });
 
-  function _bindTestConnection(btnId, statusId, kind, urlId, keyId) {
+  function _bindTestConnection(btnId, statusId, kind, urlId, keyId, modelId) {
     const btn = document.getElementById(btnId);
     const statusEl = document.getElementById(statusId);
     if (!btn || !statusEl) return;
     btn.addEventListener('click', async () => {
       const url = (document.getElementById(urlId)?.value || '').trim();
       const apiKey = (document.getElementById(keyId)?.value || '').trim();
+      const model = (document.getElementById(modelId)?.value || '').trim();
       btn.disabled = true;
       btn.classList.add('is-loading');
       statusEl.style.display = 'block';
@@ -1122,7 +1123,7 @@
         const res = await fetch(API + '/transcribe/test', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind, url, api_key: apiKey })
+          body: JSON.stringify({ kind, url, api_key: apiKey, model })
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.ok) {
@@ -1141,5 +1142,5 @@
       }
     });
   }
-  _bindTestConnection('vt-test-stt-btn', 'vt-test-stt-status', 'stt', 'vt-stt-url', 'vt-stt-api-key');
-  _bindTestConnection('vt-test-llm-btn', 'vt-test-llm-status', 'llm', 'vt-llm-url', 'vt-llm-api-key');
+  _bindTestConnection('vt-test-stt-btn', 'vt-test-stt-status', 'stt', 'vt-stt-url', 'vt-stt-api-key', 'vt-stt-model');
+  _bindTestConnection('vt-test-llm-btn', 'vt-test-llm-status', 'llm', 'vt-llm-url', 'vt-llm-api-key', 'vt-llm-model');
