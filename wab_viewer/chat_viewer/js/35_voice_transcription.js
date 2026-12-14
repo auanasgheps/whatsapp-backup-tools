@@ -46,9 +46,26 @@
     return row ? (row.querySelector('.voice-player') || wrap) : wrap;
   }
 
+  function _isMessageTranscribed(msg) {
+    return Boolean(msg && msg.transcription && msg.transcription.status === 'done');
+  }
+
+  function _syncVoiceTranscribeBtnState(wrap, msg) {
+    if (!wrap) return;
+    const btn = wrap.querySelector('.voice-vt-btn');
+    if (!btn) return;
+    const transcribed = _isMessageTranscribed(msg || wrap._vtMsg);
+    btn.classList.toggle('is-transcribed', transcribed);
+    btn.disabled = transcribed;
+  }
+
   function _setWrapControlsDisabled(wrap, disabled) {
     if (!wrap) return;
     wrap.querySelectorAll('.vt-action-btn, .voice-vt-btn').forEach(el => {
+      if (!disabled && el.classList.contains('voice-vt-btn') && _isMessageTranscribed(wrap._vtMsg)) {
+        el.disabled = true;
+        return;
+      }
       el.disabled = Boolean(disabled);
     });
   }
@@ -57,9 +74,13 @@
     const container = document.createElement('div');
     container.className = 'voice-vt-wrap';
 
+    const transcribed = _isMessageTranscribed(msg);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'voice-vt-btn' + (isVtConfigured() ? '' : ' is-unconfigured');
+    btn.className = 'voice-vt-btn'
+      + (isVtConfigured() ? '' : ' is-unconfigured')
+      + (transcribed ? ' is-transcribed' : '');
+    btn.disabled = transcribed;
     btn.innerHTML = VT_CAPTIONS_SVG;
     btn.setAttribute('aria-label', t('vt.transcribe_btn_aria'));
     btn.title = t('vt.transcribe_btn_aria');
@@ -160,10 +181,12 @@
       }
       _setWrapControlsDisabled(liveWrap, false);
       if (triggerBtn) {
-        triggerBtn.disabled = false;
         triggerBtn.classList.remove('is-loading');
         if (triggerBtn.classList.contains('voice-vt-btn')) {
           triggerBtn.innerHTML = VT_CAPTIONS_SVG;
+          triggerBtn.disabled = _isMessageTranscribed(msg);
+        } else {
+          triggerBtn.disabled = false;
         }
       }
     }
@@ -368,6 +391,7 @@
       if (typeof preferCleaned === 'boolean') {
         showCleaned = preferCleaned;
       }
+      _syncVoiceTranscribeBtnState(wrap, msg);
       const vt = msg.transcription;
       captionEl.innerHTML = '';
       activeWords = [];
