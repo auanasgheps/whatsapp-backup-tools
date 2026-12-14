@@ -408,7 +408,7 @@ HTML_TEMPLATE = (
             </div>
             <div class="vt-drawer-actions">
               <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
-              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing</button>
+              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing transcripts</button>
             </div>
             <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
               <span data-i18n="vt.unconfigured_hint">Connect a local AI server in Settings to transcribe voice notes.</span>
@@ -418,9 +418,9 @@ HTML_TEMPLATE = (
           <div class="vt-drawer-section">
             <label class="vt-toggle-row">
               <input type="checkbox" id="vt-chat-auto-cleanup">
-              <span data-i18n="vt.auto_cleanup_chat">Auto de-mumble in this chat</span>
+              <span data-i18n="vt.auto_cleanup_chat">Auto de-mumble transcripts</span>
             </label>
-            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically run Stage 2 LLM cleanup on new transcripts in this chat</div>
+            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically polish new voice transcripts in this chat with the cleanup LLM</div>
           </div>
           <div class="vt-drawer-section">
             <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language override</label>
@@ -436,6 +436,7 @@ HTML_TEMPLATE = (
           </div>
           <div class="vt-drawer-section">
             <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Names / dialect / slang hint</label>
+            <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
             <textarea id="vt-chat-prompt" class="vt-textarea" rows="3" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder"></textarea>
             <div class="vt-drawer-save-row">
               <button id="vt-chat-prefs-save" type="button" class="pref-btn vt-primary-btn" data-i18n="common.save">Save</button>
@@ -623,6 +624,7 @@ HTML_TEMPLATE = (
             </div>
             <div class="settings-section">
               <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Default Vocabulary Hint</label>
+              <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
               <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, jargon, dialect hints…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
             </div>
             <div class="settings-section">

@@ -82,6 +82,9 @@
         triggerBtn.innerHTML = VT_SPIN_SVG;
       }
     }
+    if (typeof wrap._vtSetLoading === 'function') {
+      wrap._vtSetLoading('vt.transcribing');
+    }
     try {
       const res = await fetch(API + '/transcribe/message', {
         method: 'POST',
@@ -108,6 +111,9 @@
         wrap._vtRender();
       }
     } finally {
+      if (typeof wrap._vtSetLoading === 'function') {
+        wrap._vtSetLoading(null);
+      }
       if (triggerBtn) {
         triggerBtn.disabled = false;
         triggerBtn.classList.remove('is-loading');
@@ -120,7 +126,13 @@
 
   async function cleanupSingleVoiceMsg(wrap, msg, triggerBtn) {
     if (!currentChat) return;
-    if (triggerBtn) triggerBtn.disabled = true;
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.classList.add('is-loading');
+    }
+    if (typeof wrap._vtSetLoading === 'function') {
+      wrap._vtSetLoading('vt.cleaning_up');
+    }
     try {
       const res = await fetch(API + '/transcribe/cleanup', {
         method: 'POST',
@@ -143,7 +155,13 @@
     } catch (err) {
       alert(err?.message || 'Cleanup failed');
     } finally {
-      if (triggerBtn) triggerBtn.disabled = false;
+      if (typeof wrap._vtSetLoading === 'function') {
+        wrap._vtSetLoading(null);
+      }
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.classList.remove('is-loading');
+      }
     }
   }
 
@@ -431,6 +449,30 @@
       captionEl.appendChild(actions);
     }
 
+    wrap._vtSetLoading = (labelKey) => {
+      const existing = captionEl.querySelector('.vt-caption-loading');
+      if (existing) existing.remove();
+      if (!labelKey) {
+        if (!msg.transcription) {
+          captionEl.style.display = 'none';
+        }
+        return;
+      }
+      captionEl.style.display = 'block';
+      const loadDiv = document.createElement('div');
+      loadDiv.className = 'vt-caption-loading';
+      loadDiv.setAttribute('role', 'status');
+      loadDiv.setAttribute('aria-live', 'polite');
+      const spin = document.createElement('span');
+      spin.className = 'vt-progress-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      const lbl = document.createElement('span');
+      lbl.textContent = t(labelKey);
+      loadDiv.appendChild(spin);
+      loadDiv.appendChild(lbl);
+      captionEl.appendChild(loadDiv);
+    };
+
     wrap._vtRender = renderCaption;
     wrap._vtExpandCaption = () => {
       isExpanded = true;
@@ -649,6 +691,7 @@
     vtBatchBtn.addEventListener('click', async () => {
       if (!currentChat) return;
       vtBatchBtn.disabled = true;
+      vtBatchBtn.classList.add('is-loading');
       try {
         const res = await fetch(API + '/transcribe/chat', {
           method: 'POST',
@@ -664,6 +707,8 @@
         if (data.total > 0) _startVtProgressPoll();
       } catch (_) {
         vtBatchBtn.disabled = false;
+      } finally {
+        vtBatchBtn.classList.remove('is-loading');
       }
     });
   }
@@ -672,6 +717,7 @@
     vtBatchCleanBtn.addEventListener('click', async () => {
       if (!currentChat) return;
       vtBatchCleanBtn.disabled = true;
+      vtBatchCleanBtn.classList.add('is-loading');
       try {
         const res = await fetch(API + '/transcribe/chat/cleanup', {
           method: 'POST',
@@ -687,6 +733,8 @@
         if (data.total > 0) _startVtProgressPoll();
       } catch (_) {
         vtBatchCleanBtn.disabled = false;
+      } finally {
+        vtBatchCleanBtn.classList.remove('is-loading');
       }
     });
   }
@@ -760,6 +808,7 @@
       const url = (document.getElementById(urlId)?.value || '').trim();
       const apiKey = (document.getElementById(keyId)?.value || '').trim();
       btn.disabled = true;
+      btn.classList.add('is-loading');
       statusEl.style.display = 'block';
       statusEl.textContent = t('vt.testing');
       try {
@@ -781,6 +830,7 @@
         statusEl.textContent = t('vt.test_fail', { error: err?.message || 'Network error' });
       } finally {
         btn.disabled = false;
+        btn.classList.remove('is-loading');
       }
     });
   }
