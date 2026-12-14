@@ -2415,3 +2415,105 @@ class TestReviewFixRegressions:
             resp = client.get("/api/messages?chat_id=15559876543&chat_type=contact")
             assert resp.status_code == 200
             assert resp.get_json() == []
+
+    def test_android_composite_cursor_pagination_shared_timestamp(self, tmp_path):
+        """Paging with before + cursor_id walks through >50 messages sharing one timestamp without skipping."""
+        wa_path = tmp_path / "msgstore.db"
+        with make_android_db(wa_path) as conn:
+            conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100100', '15550100100@s.whatsapp.net')"
+            )
+            conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+            # 120 messages sharing the exact same timestamp, plus 10 older messages
+            rows = [
+                (i, 10, i % 2, 1, 1700000000000, f"same-{i}", 0, f"k-same-{i}")
+                for i in range(11, 131)
+            ] + [
+                (i, 10, i % 2, 1, 1699999000000 + i * 1000, f"old-{i}", 0, f"k-old-{i}")
+                for i in range(1, 11)
+            ]
+            conn.executemany(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            seen_ids: list[int] = []
+            before = None
+            cursor_id = None
+            for _ in range(5):
+                qs = {"chat_id": "15550100100", "chat_type": "contact", "limit": 50}
+                if before is not None:
+                    qs["before"] = before
+                    qs["inclusive"] = "1"
+                    qs["cursor_id"] = cursor_id
+                resp = client.get("/api/messages", query_string=qs)
+                assert resp.status_code == 200
+                page = resp.get_json()
+                if not page:
+                    break
+                seen_ids.extend(m["msg_id"] for m in page)
+                oldest = page[-1]
+                before = oldest["timestamp_ms"]
+                cursor_id = oldest["msg_id"]
+
+            assert len(seen_ids) == 130
+            assert seen_ids == list(range(130, 0, -1))
+
+    def test_android_incomplete_recent_messages_excludes_ancient_calls(self, tmp_path):
+        """Incomplete recent_messages (< limit) must not pull in calls older than the cached window."""
+        wa_path = tmp_path / "msgstore.db"
+        with make_android_db(wa_path) as conn:
+            conn.execute("""
+                CREATE TABLE call_log (
+                    _id INTEGER PRIMARY KEY,
+                    jid_row_id INTEGER NOT NULL,
+                    from_me INTEGER NOT NULL,
+                    timestamp INTEGER NOT NULL,
+                    video_call INTEGER NOT NULL DEFAULT 0,
+                    duration INTEGER NOT NULL DEFAULT 0,
+                    call_result INTEGER NOT NULL DEFAULT 5,
+                    call_id TEXT
+                )
+            """)
+            conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100200', '15550100200@s.whatsapp.net')"
+            )
+            conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+            conn.execute(
+                "INSERT INTO call_log VALUES (1, 1, 1, 1593169179000, 0, 10, 5, 'call-2020')"
+            )
+            # 60 messages in 2026
+            rows = [
+                (i, 10, i % 2, 1, 1790800000000 + i * 1000, f"msg-{i}", 0, f"k-{i}")
+                for i in range(1, 61)
+            ]
+            conn.executemany(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+
+        # Seed an incomplete recent_messages cache with only the 5 newest messages
+        arch_path = tmp_path / ".wa_media_archiver.db"
+        with sqlite3.connect(str(arch_path)) as aconn:
+            aconn.executemany(
+                """INSERT INTO recent_messages (
+                    msg_id, chat_id, chat_type, from_me, sender, timestamp_ms, media_type, text_body
+                ) VALUES (?, '15550100200', 'contact', 0, '+15550100200', ?, 'text', ?)""",
+                [(i, 1790800000000 + i * 1000, f"msg-{i}") for i in range(56, 61)],
+            )
+            aconn.commit()
+
+        with app.test_client() as client:
+            resp = client.get("/api/messages?chat_id=15550100200&chat_type=contact&limit=50")
+            assert resp.status_code == 200
+            msgs = resp.get_json()
+            assert len(msgs) == 5
+            assert all(m["media_type"] != "call" for m in msgs)

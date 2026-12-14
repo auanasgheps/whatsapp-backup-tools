@@ -34,12 +34,21 @@
       chat_type: currentChat.type,
       limit: 50
     });
+    // Live messages carry a positive integer id used as tie-breaker, so pages can
+    // advance through many messages that share the same timestamp.
+    const setCursor = (edge) => {
+      if (Number.isInteger(edge.msg_id) && edge.msg_id > 0 && !edge.is_preserved) {
+        params.set('cursor_id', edge.msg_id);
+      }
+    };
     if (direction === 'older' && msgList.length > 0) {
       params.set('before', msgList[0].timestamp_ms);
       params.set('inclusive', '1');
+      setCursor(msgList[0]);
     } else if (direction === 'newer' && msgList.length > 0) {
       params.set('after', msgList[msgList.length - 1].timestamp_ms);
       params.set('inclusive', '1');
+      setCursor(msgList[msgList.length - 1]);
     }
 
     showSpinner(direction === 'older' ? 'top' : 'bottom');
@@ -56,7 +65,7 @@
       }
 
       let addedCount = mergePage(msgs);
-      if (addedCount === 0 && msgs.length >= 50 && params.has('inclusive')) {
+      if (addedCount === 0 && msgs.length >= 50 && params.has('inclusive') && !params.has('cursor_id')) {
         // More than one page shares the boundary timestamp; fall back to strict < / >.
         params.delete('inclusive');
         res = await fetch(API + '/messages?' + params);

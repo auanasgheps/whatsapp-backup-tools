@@ -75,6 +75,16 @@ def _parse_limit_param(raw: str | None, default: int, max_limit: int) -> int:
     return max(1, min(val, max_limit))
 
 
+def _parse_cursor_id(raw: str | None) -> int | None:
+    """Parse the optional tie-breaking message id of a pagination cursor."""
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"cursor_id must be an integer, got {raw!r}") from None
+
+
 @bp.route("/api/messages")
 def api_messages():
     ctx = get_viewer_context()
@@ -84,6 +94,7 @@ def api_messages():
     after = request.args.get("after")
     inclusive = request.args.get("inclusive") in ("1", "true")
     limit = _parse_limit_param(request.args.get("limit"), 50, 200)
+    cursor_id = _parse_cursor_id(request.args.get("cursor_id"))
 
     b_val = None
     if before:
@@ -175,6 +186,20 @@ def api_messages():
                                     rows = [r for r in rows if r["msg_id"] not in hd_parents]
                             except sqlite3.OperationalError:
                                 pass
+                    call_after_ms = None
+                    if len(rows) < limit and wa_conn is not None and rows:
+                        chat_pred, chat_params = _resolve_android_chat_filter(
+                            wa_conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+                        )
+                        has_older = wa_conn.execute(
+                            f"""SELECT 1 FROM message m
+                                WHERE {chat_pred} AND m.timestamp < ?
+                                LIMIT 1""",
+                            chat_params + [rows[-1]["timestamp_ms"]],
+                        ).fetchone()
+                        if has_older:
+                            call_after_ms = rows[-1]["timestamp_ms"]
+                if not needs_refresh:
                     unresolved_media = [
                         r
                         for r in rows
@@ -288,9 +313,9 @@ def api_messages():
                         chat_id,
                         chat_type,
                         None,
-                        None,
+                        call_after_ms,
                         False,
-                        False,
+                        call_after_ms is not None,
                         limit,
                         ctx.android_chat_row_ids_cache,
                     )
@@ -358,7 +383,14 @@ def api_messages():
         ts_col = "m.ZMESSAGEDATE"
         sort_phys_col = "m.Z_PK"
 
-    if b_val is not None:
+    if b_val is not None and cursor_id is not None and ctx.source_type == "android":
+        # Composite (timestamp, _id) cursor: pages through messages sharing one timestamp.
+        sql = f"{select} WHERE {chat_pred} AND ({ts_col}, {sort_phys_col}) < (?, ?) {extra} ORDER BY {ts_col} DESC, {sort_phys_col} DESC LIMIT ?"
+        rows = conn.execute(sql, chat_params + [b_val, cursor_id, limit]).fetchall()
+    elif a_val is not None and cursor_id is not None and ctx.source_type == "android":
+        sql = f"{select} WHERE {chat_pred} AND ({ts_col}, {sort_phys_col}) > (?, ?) {extra} ORDER BY {ts_col} ASC, {sort_phys_col} ASC LIMIT ?"
+        rows = conn.execute(sql, chat_params + [a_val, cursor_id, limit]).fetchall()
+    elif b_val is not None:
         if ctx.source_type == "ios":
             b_op, b_param = _ios_apple_bound(b_val, inclusive, True)
         else:
