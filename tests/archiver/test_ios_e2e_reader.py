@@ -372,14 +372,27 @@ def test_tar_security_and_trailer_checks(tmp_path: Path) -> None:
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="trailer HMAC"):
         ios_e2e_reader.extract_tar_archive(bad_trailer, tmp_path / "out2", tar_root_key, [], set())
 
-    # Unsupported standalone key type 0x01
+    # Regular (non-E2E) iCloud backup key type 0x01 / 0x81
     enc_01 = tmp_path / "key01.enc"
     enc_01.write_bytes(
-        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x01)
+        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x81)
+    )
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Regular \\(non-E2E\\)"):
+        ios_e2e_reader.decrypt_standalone_file(
+            enc_01,
+            tmp_path / "out.bin",
+            ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32),
+            ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32),
+        )
+
+    # Unsupported standalone key type 0x02
+    enc_02 = tmp_path / "key02.enc"
+    enc_02.write_bytes(
+        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x02)
     )
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="Unsupported key type"):
         ios_e2e_reader.decrypt_standalone_file(
-            enc_01,
+            enc_02,
             tmp_path / "out.bin",
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32),
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32),
