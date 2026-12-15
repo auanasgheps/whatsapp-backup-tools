@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import zipfile
 from pathlib import Path
 
@@ -112,13 +113,10 @@ def test_export_html_zip_with_and_without_videos(tmp_path: Path):
     with zipfile.ZipFile(zip_all, "r") as zf:
         names = set(zf.namelist())
         assert "index.html" in names
-        assert "media/Contacts/5550103/Sent/photo_1.jpg" in names
-        assert "media/Contacts/5550103/Sent/clip_1.mp4" in names
+        assert "media/2023/Sent/photo_1.jpg" in names
+        assert "media/2023/Sent/clip_1.mp4" in names
         assert zf.getinfo("index.html").compress_type == zipfile.ZIP_DEFLATED
-        assert (
-            zf.getinfo("media/Contacts/5550103/Sent/photo_1.jpg").compress_type
-            == zipfile.ZIP_STORED
-        )
+        assert zf.getinfo("media/2023/Sent/photo_1.jpg").compress_type == zipfile.ZIP_STORED
 
     zip_no_vid = tmp_path / "no_videos.zip"
     res_no_vid = html_exporter.export_chat_html(
@@ -137,8 +135,8 @@ def test_export_html_zip_with_and_without_videos(tmp_path: Path):
     assert res_no_vid["media_count"] == 1
     with zipfile.ZipFile(zip_no_vid, "r") as zf:
         names = set(zf.namelist())
-        assert "media/Contacts/5550103/Sent/photo_1.jpg" in names
-        assert "media/Contacts/5550103/Sent/clip_1.mp4" not in names
+        assert "media/2023/Sent/photo_1.jpg" in names
+        assert "media/2023/Sent/clip_1.mp4" not in names
 
 
 def test_export_html_zip_chunked_mode(tmp_path: Path, monkeypatch):
@@ -193,6 +191,8 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
         {
             "msg_id": 999,
             "media_type": "image",
+            "timestamp_ms": 1700000020000,
+            "from_me": 1,
             "archive_path": "Contacts/5550103/Sent/photo_1.jpg",
             "live_photo_path": "Contacts/5550103/Sent/live_1.mp4",
             "has_thumbnail": 1,
@@ -201,7 +201,7 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
         opts,
         media_map,
     )
-    assert prepared["live_photo_path"] == "media/Contacts/5550103/Sent/live_1.mp4"
+    assert prepared["live_photo_path"] == "media/2023/Sent/live_1.mp4"
     assert prepared["has_thumbnail"] == 0
     assert prepared["quoted_has_thumb"] == 0
     assert live_vid.resolve() in media_map
@@ -209,3 +209,184 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
     html_doc = html_exporter._build_export_html_document("Test", {}, [], False)
     assert 'id="map-provider-google"' in html_doc
     assert 'id="map-copy-coords-btn"' in html_doc
+
+
+def _seed_hardlinked_cross_chat(wa_conn, archive_conn, root: Path) -> None:
+    other_dir = root / "Contacts" / "OtherPerson" / "2022" / "Received"
+    other_dir.mkdir(parents=True, exist_ok=True)
+    shared_img = other_dir / "shared_from_other.jpg"
+    shared_img.write_bytes(b"\xff\xd8\xff\xe0SHARED1")
+
+    grp_dir = root / "Groups" / "Secret_Group" / "2021"
+    grp_dir.mkdir(parents=True, exist_ok=True)
+    grp_vid = grp_dir / "group_video.mp4"
+    grp_vid.write_bytes(b"\x00\x00\x00\x18ftypmp42GRP")
+
+    dup_dir_a = root / "Contacts" / "ContactA" / "2022" / "Sent"
+    dup_dir_a.mkdir(parents=True, exist_ok=True)
+    (dup_dir_a / "dup.jpg").write_bytes(b"\xff\xd8\xff\xe0DUPA")
+
+    dup_dir_b = root / "Groups" / "GroupB" / "2022"
+    dup_dir_b.mkdir(parents=True, exist_ok=True)
+    (dup_dir_b / "dup.jpg").write_bytes(b"\xff\xd8\xff\xe0DUPB")
+
+    wa_conn.execute("INSERT INTO jid (_id, user) VALUES (40, '5550199')")
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+        "VALUES (40, 40, NULL, 0, 1700000030000, 502)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (501, 40, 1, 40, 1700000010000, 'Sent shared photo', 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (501, 'WhatsApp/Media/WhatsApp Images/Sent/shared_from_other.jpg', 'shared_from_other.jpg', 'image/jpeg')"
+    )
+    archive_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        (
+            "WhatsApp/Media/WhatsApp Images/Sent/shared_from_other.jpg",
+            "Contacts/OtherPerson/2022/Received/shared_from_other.jpg",
+        ),
+    )
+
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (502, 40, 0, 40, 1700000020000, 'Received group vid', 3)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (502, 'WhatsApp/Media/WhatsApp Video/group_video.mp4', 'group_video.mp4', 'video/mp4')"
+    )
+    archive_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        (
+            "WhatsApp/Media/WhatsApp Video/group_video.mp4",
+            "Groups/Secret_Group/2021/group_video.mp4",
+        ),
+    )
+
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (41, '120363000111', '120363000111@g.us')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+        "VALUES (41, 41, 'Exported Group', 0, 1700000040000, 603)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (601, 41, 1, 40, 1700000010000, 'First ref', 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (601, 'WhatsApp/Media/WhatsApp Images/Sent/shared_from_other.jpg', 'shared_from_other.jpg', 'image/jpeg')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (602, 41, 0, 40, 1700000020000, 'Second ref same file', 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (602, 'WhatsApp/Media/WhatsApp Images/Sent/shared_from_other.jpg', 'shared_from_other.jpg', 'image/jpeg')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (603, 41, 1, 40, 1700000030000, 'Dup A', 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (603, 'WhatsApp/Media/WhatsApp Images/Sent/dup_a.jpg', 'dup.jpg', 'image/jpeg')"
+    )
+    archive_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        ("WhatsApp/Media/WhatsApp Images/Sent/dup_a.jpg", "Contacts/ContactA/2022/Sent/dup.jpg"),
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (604, 41, 0, 40, 1700000040000, 'Dup B', 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+        "VALUES (604, 'WhatsApp/Media/WhatsApp Images/dup_b.jpg', 'dup.jpg', 'image/jpeg')"
+    )
+    archive_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+        ("WhatsApp/Media/WhatsApp Images/dup_b.jpg", "Groups/GroupB/2022/dup.jpg"),
+    )
+
+    wa_conn.commit()
+    archive_conn.commit()
+
+
+def test_export_html_zip_hides_hardlinked_cross_chat_paths(tmp_path: Path):
+    app = _make_android_app(tmp_path, _seed_hardlinked_cross_chat)
+    ctx = get_app_viewer_context(app)
+
+    zip_path = tmp_path / "contact_clean.zip"
+    res = html_exporter.export_chat_html(
+        ctx,
+        ExportOptions(
+            chat_id="40",
+            chat_type="contact",
+            export_format="html",
+            include_media=True,
+            include_videos=True,
+            start_ms=None,
+            end_ms=None,
+        ),
+        zip_path,
+    )
+    assert res["media_count"] == 2
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = set(zf.namelist())
+        assert "media/2023/Sent/shared_from_other.jpg" in names
+        assert "media/2023/Received/group_video.mp4" in names
+        index_html = zf.read("index.html").decode("utf-8")
+        msgs_match = re.search(r"window\.EXPORT_MESSAGES=(.*?);</script>", index_html)
+        assert msgs_match is not None
+        msgs_json = msgs_match.group(1)
+        for forbidden in ("OtherPerson", "Secret_Group", "Contacts/", "Groups/"):
+            assert all(forbidden not in n for n in names)
+            assert forbidden not in msgs_json
+
+
+def test_export_html_zip_group_chat_structure_and_dedup(tmp_path: Path):
+    app = _make_android_app(tmp_path, _seed_hardlinked_cross_chat)
+    ctx = get_app_viewer_context(app)
+
+    zip_path = tmp_path / "group_clean.zip"
+    res = html_exporter.export_chat_html(
+        ctx,
+        ExportOptions(
+            chat_id="41",
+            chat_type="group",
+            export_format="html",
+            include_media=True,
+            include_videos=True,
+            start_ms=None,
+            end_ms=None,
+        ),
+        zip_path,
+    )
+    assert res["media_count"] == 3
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = set(zf.namelist())
+        assert "media/2023/shared_from_other.jpg" in names
+        assert "media/2023/dup.jpg" in names
+        assert "media/2023/dup_2.jpg" in names
+        index_html = zf.read("index.html").decode("utf-8")
+        msgs_match = re.search(r"window\.EXPORT_MESSAGES=(.*?);</script>", index_html)
+        assert msgs_match is not None
+        msgs_json = msgs_match.group(1)
+        for forbidden in (
+            "OtherPerson",
+            "ContactA",
+            "GroupB",
+            "Contacts/",
+            "Groups/",
+            "/Sent/",
+            "/Received/",
+        ):
+            assert all(forbidden not in n for n in names)
+            assert forbidden not in msgs_json
