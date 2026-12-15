@@ -56,7 +56,7 @@ flowchart LR
 
 ## What Is Supported
 
-- **Audio Formats**: `.opus`, `.ogg`, `.oga` (standard WhatsApp voice notes), `.m4a`, `.mp3`, `.aac`, `.wav`, `.amr`, `.flac`, `.webm`.
+- **Supported Messages & Formats**: **Voice notes only** (typically `.opus`, `.ogg`, `.oga`, or `.m4a`/`.aac`/`.amr` on older/iOS backups). Regular audio/music attachments are not transcribed in the UI or batch jobs.
 - **Languages**: `Auto detect` plus 15 explicit language codes:
   `ar` (Arabic), `de` (German), `en` (English), `es` (Spanish), `fr` (French), `it` (Italian), `ja` (Japanese), `ko` (Korean), `nl` (Dutch), `pl` (Polish), `pt` (Portuguese), `ru` (Russian), `tr` (Turkish), `uk` (Ukrainian), `zh` (Chinese).
     - Actual language support depends on the system you choose to host.
@@ -70,13 +70,22 @@ flowchart LR
 
 Please note that not all recommendations have been tested. Feedback is welcome!
 
+### Docker
+
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
 | **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen3:8b` *(non-thinking / `Qwen3-4B-Instruct`)* or `eurollm:9b` *(European languages)* | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
-| **Mid-Range (AMD, Intel Arc & Intel iGPU)** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` *(recommended — fastest & best accuracy)* or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama** <br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. |
-| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
-| **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`EuroLLM-1.7B-Instruct` *(European languages, ~1.8 GB RAM)* or `Qwen3-4B-Instruct` *(~3.5 GB RAM)*, or skip Stage 2 | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
-| **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
+| **Mid-Range (AMD, Intel Arc & Intel iGPU)** | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` *(recommended — fastest & best accuracy)* or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. |
+| **CPU-only / Mini-PC / NAS** | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`EuroLLM-1.7B-Instruct` *(European languages, ~1.8 GB RAM)* or `Qwen3-4B-Instruct` *(~3.5 GB RAM)*, or skip Stage 2 | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
+
+### Native Desktop (No Docker)
+
+| Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
+| :--- | :--- | :--- | :--- |
+| **Windows GPU (NVIDIA, AMD & Intel)** *(Easiest)* | **`whisper.cpp` (`whisper-server.exe`)** *(prebuilt CUDA or Vulkan `.zip`)* + `ffmpeg`<br>`ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin` | **Ollama for Windows** or **LM Studio**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Zero-compile prebuilt Windows binaries with CUDA/Vulkan acceleration; no Docker or Python required. |
+| **Windows NVIDIA GPU** *(Parakeet TDT)* | **Speaches** *(native via `uv` + CUDA)*<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama for Windows**<br>`Qwen3-4B-Instruct` / `Qwen3-8B` or `EuroLLM-9B-Instruct` | Native `.opus` decoding, Parakeet TDT speed/accuracy, and automatic idle VRAM unloading without Docker. |
+| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp ffmpeg`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
+| **Old Hardware / Minimal Footprint** | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
 
 ---
 
@@ -99,6 +108,15 @@ docker run -d --name speaches -p 8000:8000 --gpus all \
 docker run -d --name speaches -p 8000:8000 \
   ghcr.io/speaches-ai/speaches:latest-cpu
 ```
+
+**Native Windows (no Docker, via `uv`):**
+```powershell
+git clone https://github.com/speaches-ai/speaches.git
+cd speaches
+uv sync
+uvicorn --factory --host 127.0.0.1 --port 8000 speaches.main:create_app
+```
+*(Requires Python/uv and CUDA/cuDNN on Windows for NVIDIA GPU acceleration.)*
 
 In `wab-viewer` **Settings → Voice Transcription**:
 - **STT Server URL**: `http://localhost:8000`
@@ -134,16 +152,26 @@ docker run -d --name localai -p 8080:8080 \
 
 ---
 
-### Stage 1: `whisper.cpp` (Apple Silicon & Lightweight Native C++ Alternative)
+### Stage 1: `whisper.cpp` (Windows GPU, Apple Silicon & Native C++ Alternative)
 
-If you are on **Apple Silicon (macOS)** or prefer a standalone native binary without Docker or Python ML dependencies, use `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
+If you are on **Windows** (with an NVIDIA, AMD, or Intel GPU), **Apple Silicon (macOS)**, or prefer a standalone native binary without Docker or Python ML dependencies, use `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
 
+**Windows (prebuilt CUDA or Vulkan binaries):**
+1. Download the prebuilt CUDA (NVIDIA) or Vulkan (AMD / Intel / universal) `.zip` archive from [`ggml-org/whisper.cpp` Releases](https://github.com/ggml-org/whisper.cpp/releases) and extract it.
+2. Install `ffmpeg` so `whisper-server.exe` can decode `.opus` voice notes (e.g., `winget install Gyan.FFmpeg` or `scoop install ffmpeg`).
+3. Download a GGML model (e.g., `ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin`) and start the server:
+   ```powershell
+   whisper-server.exe `
+     --model models\ggml-large-v3-turbo-q8_0.bin `
+     --host 127.0.0.1 `
+     --port 8080 `
+     --convert `
+     --inference-path "/v1/audio/transcriptions"
+   ```
+
+**macOS (Apple Silicon — Metal GPU acceleration):**
 ```bash
-# macOS (Apple Silicon): installs whisper-server with Metal GPU acceleration + ffmpeg
 brew install whisper-cpp ffmpeg
-```
-
-```bash
 whisper-server \
   --model models/ggml-small-q5_0.bin \
   --host 127.0.0.1 \
