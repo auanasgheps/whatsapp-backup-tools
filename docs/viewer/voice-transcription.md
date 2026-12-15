@@ -2,9 +2,11 @@
 
 # Voice Note Transcription & De-Mumbling
 
-`wab-viewer` can transcribe WhatsApp voice notes locally, highlight words in sync with audio playback, index transcripts for full-text search, and optionally clean up filler words and stutters ("de-mumbling") using a local AI server.
+The `Viewer` can transcribe WhatsApp voice notes, highlight words in sync with audio playback, index transcripts for full-text search, and optionally clean up filler words and stutters ("de-mumbling") using a local AI server.
 
-> **100% Local & Zero Built-in AI Bloat** — `wab-viewer` does not bundle heavy AI models or Python ML frameworks. Instead, it connects to any **OpenAI-compatible** server you host on your own machine or local network (such as **Speaches**, **`whisper.cpp`**, **Ollama**, or **LM Studio**).
+This is an advanced setup that requires understanding of hosting LLM / AI models on your own hardware.
+
+> **100% Local** — `wab-viewer` does not bundle AI models or Python ML frameworks. Instead, it connects to any **OpenAI-compatible** server you host on your own machine or local network (such as **Speaches**, **`whisper.cpp`**, **Ollama**, or **LM Studio**).
 
 ---
 
@@ -82,10 +84,9 @@ Please note that not all recommendations have been tested. Feedback is welcome!
 
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
-| **Windows GPU (NVIDIA, AMD & Intel)** *(Easiest)* | **`whisper.cpp` (`whisper-server.exe`)** *(prebuilt CUDA or Vulkan `.zip`)* + `ffmpeg`<br>`ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin` | **Ollama for Windows** or **LM Studio**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Zero-compile prebuilt Windows binaries with CUDA/Vulkan acceleration; no Docker or Python required. |
-| **Windows NVIDIA GPU** *(Parakeet TDT)* | **Speaches** *(native via `uv` + CUDA)*<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama for Windows**<br>`Qwen3-4B-Instruct` / `Qwen3-8B` or `EuroLLM-9B-Instruct` | Native `.opus` decoding, Parakeet TDT speed/accuracy, and automatic idle VRAM unloading without Docker. |
-| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp ffmpeg`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
-| **Old Hardware / Minimal Footprint** | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
+| **Windows GPU (NVIDIA, AMD & Intel)** *(Easiest)* | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server.exe`)** *(prebuilt CUDA or Vulkan `.zip`)* + `ffmpeg`<br>`ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin` | **Ollama for Windows** or **LM Studio**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Prebuilt Windows binaries with CUDA/Vulkan acceleration; no Docker or Python required. |
+| **Apple Silicon** *(macOS — Native Metal)* | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)** (`brew install whisper-cpp ffmpeg`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
+| **Old Hardware / Minimal Footprint** | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
 
 ---
 
@@ -108,15 +109,6 @@ docker run -d --name speaches -p 8000:8000 --gpus all \
 docker run -d --name speaches -p 8000:8000 \
   ghcr.io/speaches-ai/speaches:latest-cpu
 ```
-
-**Native Windows (no Docker, via `uv`):**
-```powershell
-git clone https://github.com/speaches-ai/speaches.git
-cd speaches
-uv sync
-uvicorn --factory --host 127.0.0.1 --port 8000 speaches.main:create_app
-```
-*(Requires Python/uv and CUDA/cuDNN on Windows for NVIDIA GPU acceleration.)*
 
 In `wab-viewer` **Settings → Voice Transcription**:
 - **STT Server URL**: `http://localhost:8000`
@@ -157,9 +149,9 @@ docker run -d --name localai -p 8080:8080 \
 If you are on **Windows** (with an NVIDIA, AMD, or Intel GPU), **Apple Silicon (macOS)**, or prefer a standalone native binary without Docker or Python ML dependencies, use `whisper-server` from [`ggml-org/whisper.cpp`](https://github.com/ggml-org/whisper.cpp):
 
 **Windows (prebuilt CUDA or Vulkan binaries):**
-1. Download the prebuilt CUDA (NVIDIA) or Vulkan (AMD / Intel / universal) `.zip` archive from [`ggml-org/whisper.cpp` Releases](https://github.com/ggml-org/whisper.cpp/releases) and extract it.
+1. Download the prebuilt CUDA (NVIDIA) or Vulkan (AMD / Intel / universal) `.zip` archive from [`ggml-org/whisper.cpp` Releases](https://github.com/ggml-org/whisper.cpp/releases) and extract it. *(Note: `ggml-org/whisper.cpp` often attaches Windows binaries only to **Pre-release** CI builds rather than tagged source-only releases—look for the latest **Pre-release** entry with `.zip` assets.)*
 2. Install `ffmpeg` so `whisper-server.exe` can decode `.opus` voice notes (e.g., `winget install Gyan.FFmpeg` or `scoop install ffmpeg`).
-3. Download a GGML model (e.g., `ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin`) and start the server:
+3. Download a GGML model from [`whisper.cpp/models`](https://github.com/ggml-org/whisper.cpp/tree/master/models): grab `download-ggml-model.cmd`, run it with your chosen model (e.g., `download-ggml-model.cmd large-v3-turbo-q8_0` or `small-q5_0`), and copy the resulting `.bin` file into your `whisper-server.exe` folder (e.g., `models\`), then start the server:
    ```powershell
    whisper-server.exe `
      --model models\ggml-large-v3-turbo-q8_0.bin `
