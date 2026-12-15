@@ -503,6 +503,86 @@ HTML_TEMPLATE = (
           </div>
         </div>
       </aside>
+
+      <!-- Per-Chat Export Flyout Drawer -->
+      <aside id="chat-export-drawer" class="chat-drawer" role="region" aria-label="Export Chat" data-i18n-aria="export.title" style="display:none;">
+        <div class="chat-drawer-header">
+          <div class="chat-drawer-header-left">
+            <span id="export-drawer-title" class="chat-drawer-title" data-i18n="export.title">Export Chat</span>
+          </div>
+          <button id="export-drawer-close" type="button" class="chat-drawer-close-btn" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+        </div>
+        <div class="chat-drawer-body export-drawer-body">
+          <div id="export-drawer-subtitle" class="export-drawer-subtitle"></div>
+
+          <div>
+            <div class="export-section-label" data-i18n="export.format_label">Format</div>
+            <div class="export-format-grid">
+              <label class="export-format-card is-selected">
+                <input type="radio" name="export-format" value="md" checked>
+                <span class="export-format-title" data-i18n="export.format_md">Markdown (.md)</span>
+                <span class="export-format-desc" data-i18n="export.format_md_desc">Clean text for reading &amp; LLM analysis. No media, system events, or reactions.</span>
+              </label>
+              <label class="export-format-card">
+                <input type="radio" name="export-format" value="html">
+                <span class="export-format-title" data-i18n="export.format_html">Static HTML (.html / .zip)</span>
+                <span class="export-format-desc" data-i18n="export.format_html_desc">Full offline chat viewer with optional media archive.</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <div class="export-section-label" data-i18n="export.timespan_label">Time Span</div>
+            <div class="export-span-row">
+              <label class="export-radio-label">
+                <input type="radio" name="export-span" value="all" checked>
+                <span data-i18n="export.span_all">All conversation</span>
+              </label>
+              <label class="export-radio-label">
+                <input type="radio" name="export-span" value="custom">
+                <span data-i18n="export.span_custom">Custom date range</span>
+              </label>
+            </div>
+            <div id="export-custom-dates" class="export-custom-dates">
+              <label>
+                <span data-i18n="export.date_from">From</span>
+                <input id="export-date-from" type="date">
+              </label>
+              <label>
+                <span data-i18n="export.date_to">To</span>
+                <input id="export-date-to" type="date">
+              </label>
+            </div>
+          </div>
+
+          <div id="export-html-options" class="export-html-options">
+            <label class="export-check-label">
+              <input id="export-include-media" type="checkbox">
+              <span data-i18n="export.include_media">Include media files (creates .zip archive)</span>
+            </label>
+            <label id="export-include-videos-wrap" class="export-check-label export-sub-check">
+              <input id="export-include-videos" type="checkbox" checked>
+              <span data-i18n="export.include_videos">Include videos</span>
+            </label>
+          </div>
+
+          <div id="export-estimate-summary" class="export-estimate-box"></div>
+
+          <div id="export-progress-wrap" class="export-progress-wrap">
+            <div class="export-progress-track">
+              <div id="export-progress-bar" class="export-progress-bar"></div>
+            </div>
+            <div id="export-progress-text" class="export-progress-text"></div>
+          </div>
+
+          <div id="export-error-msg" class="export-error-msg"></div>
+        </div>
+        <div class="export-drawer-footer">
+          <button id="export-drawer-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
+          <button id="export-job-cancel" type="button" class="contacts-btn" style="display:none;" data-i18n="export.cancel_export">Cancel export</button>
+          <button id="export-drawer-start" type="button" class="contacts-btn is-primary" data-i18n="export.start_btn">Export</button>
+        </div>
+      </aside>
     </div>
   </div>
 </div>
@@ -895,86 +975,6 @@ HTML_TEMPLATE = (
     <div class="contacts-modal-footer">
       <button id="contacts-import-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
       <button id="contacts-import-review-btn" type="button" class="contacts-btn is-primary" style="display:none;" data-i18n="contacts.import_review_btn">Review &amp; Apply Selected</button>
-    </div>
-  </div>
-</div>
-
-<div id="export-modal" class="export-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
-  <div class="export-modal-panel">
-    <div class="export-modal-header">
-      <div>
-        <h3 id="export-modal-title" data-i18n="export.title">Export Chat</h3>
-        <div id="export-modal-subtitle" class="export-modal-subtitle"></div>
-      </div>
-      <button id="export-modal-close" type="button" class="stats-close-btn" aria-label="Close" data-i18n-aria="common.close">&#10005;</button>
-    </div>
-    <div class="export-modal-body">
-      <div>
-        <div class="export-section-label" data-i18n="export.format_label">Format</div>
-        <div class="export-format-grid">
-          <label class="export-format-card is-selected">
-            <input type="radio" name="export-format" value="md" checked>
-            <span class="export-format-title" data-i18n="export.format_md">Markdown (.md)</span>
-            <span class="export-format-desc" data-i18n="export.format_md_desc">Clean text for reading &amp; LLM analysis. No media, system events, or reactions.</span>
-          </label>
-          <label class="export-format-card">
-            <input type="radio" name="export-format" value="html">
-            <span class="export-format-title" data-i18n="export.format_html">Static HTML (.html / .zip)</span>
-            <span class="export-format-desc" data-i18n="export.format_html_desc">Full offline chat viewer with optional media archive.</span>
-          </label>
-        </div>
-      </div>
-
-      <div>
-        <div class="export-section-label" data-i18n="export.timespan_label">Time Span</div>
-        <div class="export-span-row">
-          <label class="export-radio-label">
-            <input type="radio" name="export-span" value="all" checked>
-            <span data-i18n="export.span_all">All conversation</span>
-          </label>
-          <label class="export-radio-label">
-            <input type="radio" name="export-span" value="custom">
-            <span data-i18n="export.span_custom">Custom date range</span>
-          </label>
-        </div>
-        <div id="export-custom-dates" class="export-custom-dates">
-          <label>
-            <span data-i18n="export.date_from">From</span>
-            <input id="export-date-from" type="date">
-          </label>
-          <label>
-            <span data-i18n="export.date_to">To</span>
-            <input id="export-date-to" type="date">
-          </label>
-        </div>
-      </div>
-
-      <div id="export-html-options" class="export-html-options">
-        <label class="export-check-label">
-          <input id="export-include-media" type="checkbox">
-          <span data-i18n="export.include_media">Include media files (creates .zip archive)</span>
-        </label>
-        <label id="export-include-videos-wrap" class="export-check-label export-sub-check">
-          <input id="export-include-videos" type="checkbox" checked>
-          <span data-i18n="export.include_videos">Include videos</span>
-        </label>
-      </div>
-
-      <div id="export-estimate-summary" class="export-estimate-box"></div>
-
-      <div id="export-progress-wrap" class="export-progress-wrap">
-        <div class="export-progress-track">
-          <div id="export-progress-bar" class="export-progress-bar"></div>
-        </div>
-        <div id="export-progress-text" class="export-progress-text"></div>
-      </div>
-
-      <div id="export-error-msg" class="export-error-msg"></div>
-    </div>
-    <div class="export-modal-footer">
-      <button id="export-modal-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
-      <button id="export-job-cancel" type="button" class="contacts-btn" style="display:none;" data-i18n="export.cancel_export">Cancel export</button>
-      <button id="export-modal-start" type="button" class="contacts-btn is-primary" data-i18n="export.start_btn">Export</button>
     </div>
   </div>
 </div>

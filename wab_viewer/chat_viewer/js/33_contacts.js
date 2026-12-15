@@ -82,6 +82,8 @@
     if (typeof closeChatMenu === 'function') closeChatMenu();
     if (typeof closeChatInfo === 'function') closeChatInfo();
     if (typeof closeChatStarred === 'function') closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     if (typeof closeMediaGallery === 'function') closeMediaGallery();
     if (typeof hideMsgDetails === 'function') hideMsgDetails();
 

@@ -1,78 +1,42 @@
-/* Per-Chat Export Modal */
+/* Per-Chat Export Flyout Drawer */
 
-.export-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: var(--modal-backdrop, rgba(0, 0, 0, 0.55));
-  padding: 16px;
-}
-
-.export-modal-panel {
-  width: 100%;
-  max-width: 520px;
-  max-height: 90vh;
-  overflow-y: auto;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow-lg, 0 18px 40px rgba(0, 0, 0, 0.35));
+.export-drawer-body {
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
+  gap: 14px;
 }
 
-.export-modal-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 20px 12px;
-  border-bottom: 1px solid var(--border);
-}
-
-.export-modal-header h3 {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 600;
-}
-
-.export-modal-subtitle {
-  font-size: 0.82rem;
+.export-drawer-subtitle {
+  font-size: 12px;
   color: var(--text-muted);
-  margin-top: 2px;
-}
-
-.export-modal-body {
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: -2px;
 }
 
 .export-section-label {
-  font-size: 0.82rem;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .export-format-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 8px;
 }
 
 .export-format-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
+  gap: 3px;
+  padding: 10px;
+  margin: 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
@@ -86,24 +50,25 @@
 
 .export-format-card.is-selected {
   border-color: var(--accent);
-  background: var(--surface2, var(--surface));
+  background: var(--surface2);
 }
 
 .export-format-title {
-  font-size: 0.92rem;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
+  line-height: 1.3;
 }
 
 .export-format-desc {
-  font-size: 0.78rem;
+  font-size: 11.5px;
   color: var(--text-muted);
   line-height: 1.35;
 }
 
 .export-span-row {
   display: flex;
-  gap: 16px;
+  gap: 14px;
   align-items: center;
   flex-wrap: wrap;
 }
@@ -113,19 +78,33 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.9rem;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.export-radio-label input[type="radio"],
+.export-check-label input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
 .export-sub-check {
-  margin-left: 24px;
+  margin-left: 23px;
   margin-top: 8px;
 }
 
 .export-custom-dates {
   display: none;
-  gap: 12px;
-  margin-top: 10px;
+  gap: 8px;
+  margin-top: 8px;
   flex-wrap: wrap;
 }
 
@@ -133,10 +112,11 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 0.8rem;
+  margin: 0;
+  font-size: 11.5px;
   color: var(--text-muted);
   flex: 1;
-  min-width: 140px;
+  min-width: 120px;
 }
 
 .export-custom-dates input[type="date"] {
@@ -144,25 +124,29 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 0.85rem;
+  padding: 5px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  height: auto;
+  margin: 0;
 }
 
 .export-html-options {
   display: none;
-  padding: 12px;
+  padding: 10px 12px;
   border-radius: 8px;
-  background: var(--bg);
+  background: var(--surface2);
   border: 1px solid var(--border);
 }
 
 .export-estimate-box {
-  padding: 10px 12px;
+  padding: 8px 10px;
   border-radius: 8px;
-  background: var(--surface2, var(--bg));
+  background: var(--surface2);
   border: 1px solid var(--border);
-  font-size: 0.84rem;
+  font-size: 12px;
   color: var(--text-muted);
+  line-height: 1.4;
 }
 
 .export-progress-wrap {
@@ -171,7 +155,7 @@
 
 .export-progress-track {
   width: 100%;
-  height: 8px;
+  height: 6px;
   border-radius: 999px;
   background: var(--border);
   overflow: hidden;
@@ -186,23 +170,25 @@
 
 .export-progress-text {
   margin-top: 6px;
-  font-size: 0.82rem;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
 .export-error-msg {
   display: none;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border-radius: 6px;
   border: 1px solid var(--call-missed, var(--border));
   color: var(--call-missed, var(--text));
-  font-size: 0.84rem;
+  font-size: 12px;
+  line-height: 1.35;
 }
 
-.export-modal-footer {
+.export-drawer-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  padding: 12px 20px 16px;
+  gap: 8px;
+  padding: 12px 16px;
   border-top: 1px solid var(--border);
+  flex-shrink: 0;
 }

@@ -52,6 +52,7 @@
     closeChatMenu();
     closeChatInfo();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeMediaGallery();
 
     const drawer = document.getElementById('chat-starred-drawer');

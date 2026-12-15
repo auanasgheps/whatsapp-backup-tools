@@ -1,10 +1,10 @@
-// ---- Per-Chat Static Export Modal ----------------------------------------
-(function initExportModal() {
-  const modal = document.getElementById('export-modal');
+// ---- Per-Chat Static Export Flyout Drawer --------------------------------
+(function initExportDrawer() {
+  const drawer = document.getElementById('chat-export-drawer');
   const openBtn = document.getElementById('chat-export-btn');
-  const closeBtn = document.getElementById('export-modal-close');
-  const cancelBtn = document.getElementById('export-modal-cancel');
-  const startBtn = document.getElementById('export-modal-start');
+  const closeBtn = document.getElementById('export-drawer-close');
+  const cancelBtn = document.getElementById('export-drawer-cancel');
+  const startBtn = document.getElementById('export-drawer-start');
   const jobCancelBtn = document.getElementById('export-job-cancel');
   const fmtCards = document.querySelectorAll('input[name="export-format"]');
   const spanRadios = document.querySelectorAll('input[name="export-span"]');
@@ -20,9 +20,9 @@
   const progressBar = document.getElementById('export-progress-bar');
   const progressText = document.getElementById('export-progress-text');
   const errorEl = document.getElementById('export-error-msg');
-  const subtitleEl = document.getElementById('export-modal-subtitle');
+  const subtitleEl = document.getElementById('export-drawer-subtitle');
 
-  if (!modal || !openBtn) return;
+  if (!drawer || !openBtn) return;
 
   let activeJobId = null;
   let pollTimer = null;
@@ -159,26 +159,28 @@
     errorEl.style.display = 'none';
   }
 
-  function closeExportModal() {
+  function closeChatExportDrawer() {
     clearTimeout(pollTimer);
     clearTimeout(estimateTimer);
     if (activeJobId) {
       _cancelRunningJob();
     }
-    modal.classList.remove('open');
-    modal.style.display = 'none';
+    drawer.classList.remove('open');
+    drawer.style.display = 'none';
     if (lastTriggerEl && typeof lastTriggerEl.focus === 'function') {
       lastTriggerEl.focus();
     }
   }
+  window.closeChatExportDrawer = closeChatExportDrawer;
 
-  function openExportModal() {
+  function openChatExportDrawer() {
     if (!currentChat) return;
     lastTriggerEl = document.activeElement;
-    const dropdown = document.getElementById('chat-menu-dropdown');
-    if (dropdown) dropdown.style.display = 'none';
-    const menuBtn = document.getElementById('chat-menu-btn');
-    if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
+    if (typeof closeChatMenu === 'function') closeChatMenu();
+    if (typeof closeChatInfo === 'function') closeChatInfo();
+    if (typeof closeChatStarred === 'function') closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeMediaGallery === 'function') closeMediaGallery();
 
     _clearError();
     _setExportingState(false);
@@ -188,8 +190,8 @@
       subtitleEl.textContent = currentChat.display_name || currentChat.name || currentChat.id || '';
     }
     _syncOptionVisibility();
-    modal.style.display = 'flex';
-    modal.classList.add('open');
+    drawer.style.display = 'flex';
+    drawer.classList.add('open');
     _fetchEstimate();
     if (closeBtn) closeBtn.focus();
   }
@@ -224,7 +226,7 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
-        closeExportModal();
+        closeChatExportDrawer();
         return;
       }
       if (data.status === 'cancelled') {
@@ -298,18 +300,15 @@
     _setExportingState(false);
   }
 
-  openBtn.addEventListener('click', openExportModal);
-  if (closeBtn) closeBtn.addEventListener('click', closeExportModal);
-  if (cancelBtn) cancelBtn.addEventListener('click', closeExportModal);
+  openBtn.addEventListener('click', openChatExportDrawer);
+  if (closeBtn) closeBtn.addEventListener('click', closeChatExportDrawer);
+  if (cancelBtn) cancelBtn.addEventListener('click', closeChatExportDrawer);
   if (startBtn) startBtn.addEventListener('click', _startExport);
   if (jobCancelBtn) jobCancelBtn.addEventListener('click', _cancelRunningJob);
 
-  modal.addEventListener('click', e => {
-    if (e.target === modal) closeExportModal();
-  });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && modal.classList.contains('open')) {
-      closeExportModal();
+    if (e.key === 'Escape' && drawer.classList.contains('open')) {
+      closeChatExportDrawer();
     }
   });
 

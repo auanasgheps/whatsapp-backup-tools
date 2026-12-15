@@ -214,6 +214,8 @@
     closeChatMenu();
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeMediaGallery();
     ['chat-header', 'message-scroll', 'empty-pane', 'pane-call-inspector'].forEach(id => {
       const el = document.getElementById(id);

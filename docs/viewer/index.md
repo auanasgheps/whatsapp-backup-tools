@@ -121,7 +121,7 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 - **Global Keyboard Shortcuts**: Instant focus via `/` or `Ctrl+K` / `Cmd+K`, and layered `Escape` dismissal for lightboxes, drawers, and panels.
 
 ### 📤 Per-Chat Static Export
-Export any individual or group conversation directly from the chat header's 3-dot menu (`⋮` → **Export chat**), with a live pre-flight estimate of message count, word count, and media size:
+Export any individual or group conversation directly from the chat header's 3-dot menu (`⋮` → **Export chat**) in a slide-over flyout drawer, with a live pre-flight estimate of message count, word count, and media size:
 - **Markdown (`.md`)**: A clean, low-token transcript optimized for both reading and LLM analysis. Groups messages under date headings, converts WhatsApp formatting (`*bold*`, `_italic_`, `~strike~`) while preserving code blocks, keeps document filenames while omitting noisy auto-generated media filenames, embeds saved voice note transcripts inline, formats replies as blockquotes, and omits system events and reactions.
 - **Static HTML (`.html` / `.zip`)**: An offline, standalone WhatsApp-style archive that works directly from `file://` without running `wab-viewer`. Includes client-side pagination (500 messages per page) to keep huge chats responsive, a **Jump to month** selector, offline search, light/dark theme toggle, media lightbox, voice note playback, polls, calls, and location cards:
   - **Without media**: Downloads as a single self-contained `.html` file.

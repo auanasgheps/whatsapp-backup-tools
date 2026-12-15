@@ -77,6 +77,7 @@
     closeMediaGallery();
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     const panel = document.getElementById('chat-info-panel');
     const heading = document.getElementById('chat-info-header-heading');
     const avatar = document.getElementById('chat-info-avatar');
@@ -707,6 +708,15 @@
       const isTrigger = (vtMenuBtn && vtMenuBtn.contains(e.target)) || (vtPillBtn && vtPillBtn.contains(e.target));
       if (!vtDrawer.contains(e.target) && !isTrigger && typeof closeChatTranscriptionDrawer === 'function') {
         closeChatTranscriptionDrawer();
+      }
+    }
+
+    const exportDrawer = document.getElementById('chat-export-drawer');
+    if (exportDrawer && exportDrawer.classList.contains('open')) {
+      const exportBtn = document.getElementById('chat-export-btn');
+      const isTrigger = exportBtn && exportBtn.contains(e.target);
+      if (!exportDrawer.contains(e.target) && !isTrigger && typeof closeChatExportDrawer === 'function') {
+        closeChatExportDrawer();
       }
     }
   });

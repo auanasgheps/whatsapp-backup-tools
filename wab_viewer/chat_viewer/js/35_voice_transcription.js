@@ -742,6 +742,7 @@
     if (typeof closeChatMenu === 'function') closeChatMenu();
     if (typeof closeChatInfo === 'function') closeChatInfo();
     if (typeof closeChatStarred === 'function') closeChatStarred();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
 
     const drawer = document.getElementById('chat-transcription-drawer');
     if (!drawer) return;
