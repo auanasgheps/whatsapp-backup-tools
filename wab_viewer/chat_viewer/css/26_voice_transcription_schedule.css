@@ -1,57 +1,82 @@
-    /* ---- Voice Transcription: Progress Bar, Pause/Resume, Schedule & Task Log ---- */
-    .vt-progress-banner {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 6px;
-      padding: 8px 16px 9px;
-    }
-    .vt-progress-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      min-width: 0;
-    }
-    .vt-progress-text {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .vt-progress-pct {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--accent);
-      font-variant-numeric: tabular-nums;
-      flex-shrink: 0;
-    }
-    .vt-progress-banner.is-paused .vt-progress-pct {
-      color: var(--text-muted);
-    }
-    .vt-progress-controls {
+    /* ---- Voice Transcription: Toolbar Progress Pill, Drawer Bar, Schedule & Task Log ---- */
+    .vt-toolbar-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 5px;
+      height: 30px;
+      padding: 0 8px 0 6px;
+      margin: 0 2px 0 0;
+      border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+      background: color-mix(in srgb, var(--accent) 12%, var(--surface2));
+      color: var(--text);
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+      box-sizing: border-box;
+      transition: background-color 0.15s, border-color 0.15s;
+    }
+    .vt-toolbar-pill:hover {
+      background: color-mix(in srgb, var(--accent) 20%, var(--surface2));
+      border-color: var(--accent);
+    }
+    .vt-toolbar-pill.is-paused {
+      border-color: var(--border);
+      background: var(--surface2);
+      color: var(--text-muted);
+    }
+    .vt-toolbar-pill.is-error {
+      border-color: color-mix(in srgb, var(--call-missed) 55%, var(--border));
+      background: var(--call-missed-bg);
+      color: var(--call-missed);
+    }
+    .vt-toolbar-ring-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
       flex-shrink: 0;
     }
-    .vt-progress-ctrl-btn {
-      margin: 0;
-      padding: 4px 10px;
-      font-size: 12px;
-      font-weight: 500;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      cursor: pointer;
-      transition: border-color 0.15s, color 0.15s;
+    .vt-toolbar-ring {
+      display: block;
+      transform: rotate(-90deg);
     }
-    .vt-progress-ctrl-btn:hover:not(:disabled) {
-      border-color: var(--accent);
+    .vt-toolbar-ring-bg {
+      fill: none;
+      stroke: currentColor;
+      stroke-opacity: 0.2;
+      stroke-width: 2.2;
+    }
+    .vt-toolbar-ring-arc {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.25s ease, stroke 0.15s;
+    }
+    .vt-toolbar-pill.is-paused .vt-toolbar-ring-arc {
+      stroke: var(--text-muted);
+    }
+    .vt-toolbar-pill.is-error .vt-toolbar-ring-arc {
+      stroke: var(--call-missed);
+    }
+    .vt-toolbar-ring-icon {
+      position: absolute;
       color: var(--accent);
+      pointer-events: none;
     }
-    .vt-progress-ctrl-btn:disabled {
-      opacity: 0.5;
-      cursor: default;
+    .vt-toolbar-pill.is-paused .vt-toolbar-ring-icon {
+      color: var(--text-muted);
+    }
+    .vt-toolbar-pill.is-error .vt-toolbar-ring-icon {
+      color: var(--call-missed);
+    }
+    .vt-toolbar-pill-pct {
+      font-variant-numeric: tabular-nums;
     }
     .vt-progress-track {
       width: 100%;
@@ -67,7 +92,6 @@
       background: var(--accent);
       transition: width 0.25s ease;
     }
-    .vt-progress-banner.is-paused .vt-progress-fill,
     .vt-drawer-live-card.is-paused .vt-progress-fill {
       background: var(--text-muted);
     }
@@ -129,10 +153,18 @@
       border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
     }
 
-    /* Settings: Schedule Grid & Day Pills */
+    /* Settings: Schedule Grid & Day Pills (override Pico [type="time"] & [role="group"]) */
+    input[type="time"].vt-input {
+      background-color: var(--surface2);
+      background-image: none;
+      height: auto;
+      line-height: 1.4;
+      min-width: 112px;
+      margin: 0;
+    }
     .vt-schedule-grid {
       display: grid;
-      grid-template-columns: minmax(110px, 150px) minmax(110px, 150px) 1fr;
+      grid-template-columns: minmax(112px, 128px) minmax(112px, 128px) 1fr;
       gap: 12px;
       margin-top: 12px;
       align-items: end;
@@ -142,17 +174,26 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
+      min-width: 0;
     }
-    .vt-day-pills {
+    .vt-day-pills,
+    .vt-day-pills[role="group"] {
       display: flex;
       flex-wrap: wrap;
-      gap: 5px;
-    }
-    .vt-day-pill {
+      width: auto;
       margin: 0;
-      padding: 5px 9px;
+      gap: 4px;
+      box-shadow: none;
+    }
+    .vt-day-pill,
+    .vt-day-pills[role="group"] > .vt-day-pill {
+      flex: 0 0 auto;
+      width: auto;
+      margin: 0;
+      padding: 6px 8px;
       font-size: 12px;
       font-weight: 500;
+      line-height: 1.3;
       border-radius: 6px;
       border: 1px solid var(--border);
       background: var(--surface2);
@@ -160,11 +201,13 @@
       cursor: pointer;
       transition: background-color 0.15s, border-color 0.15s, color 0.15s;
     }
-    .vt-day-pill:hover {
+    .vt-day-pill:hover,
+    .vt-day-pills[role="group"] > .vt-day-pill:hover {
       border-color: var(--accent);
       color: var(--text);
     }
-    .vt-day-pill.active {
+    .vt-day-pill.active,
+    .vt-day-pills[role="group"] > .vt-day-pill.active {
       background: var(--accent);
       border-color: var(--accent);
       color: #fff;
@@ -172,8 +215,10 @@
     .vt-schedule-status-wrap {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: wrap;
+      flex: 1 1 240px;
+      min-width: 0;
     }
     .vt-status-pill {
       display: inline-flex;
