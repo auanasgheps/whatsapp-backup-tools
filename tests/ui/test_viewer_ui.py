@@ -6974,6 +6974,18 @@ def test_export_modal_and_static_html_file_rendering(
             customRadio.dispatchEvent(new Event('change'));
             const dateInputHeight = document.getElementById('export-date-from').getBoundingClientRect().height;
 
+            // Switch back to 'all' span and wait for /api/export/estimate to render human-readable size
+            const allRadio = document.querySelector('input[name="export-span"][value="all"]');
+            allRadio.checked = true;
+            allRadio.dispatchEvent(new Event('change'));
+            for (let i = 0; i < 30; i++) {
+                const txt = document.getElementById('export-estimate-summary')?.textContent || '';
+                if (/\\([\\d.]+ (B|KB|MB|GB)\\)/.test(txt)) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+            const estimateText = document.getElementById('export-estimate-summary')?.textContent || '';
+            const hasHumanReadableSize = /\\([\\d.]+ (KB|MB|GB)\\)/.test(estimateText);
+
             document.getElementById('export-drawer-close').click();
             const isClosed = !drawer.classList.contains('open');
             return {
@@ -6984,6 +6996,7 @@ def test_export_modal_and_static_html_file_rendering(
                 radioHeightOk: radioHeight <= 18,
                 cbHeightOk: cbHeight <= 18,
                 dateInputHeightOk: dateInputHeight <= 36,
+                hasHumanReadableSize,
                 htmlOptsVisible,
                 videosVisible,
                 isClosed,
@@ -7000,6 +7013,7 @@ def test_export_modal_and_static_html_file_rendering(
         "radioHeightOk": True,
         "cbHeightOk": True,
         "dateInputHeightOk": True,
+        "hasHumanReadableSize": True,
         "htmlOptsVisible": True,
         "videosVisible": True,
         "isClosed": True,

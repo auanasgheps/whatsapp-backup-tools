@@ -106,7 +106,7 @@
       bytes = Math.max(0, bytes - (lastEstimate.video_bytes || 0));
       count = Math.max(0, count - (lastEstimate.video_count || 0));
     }
-    const sizeStr = typeof formatBytes === 'function' ? formatBytes(bytes) : `${bytes} B`;
+    const sizeStr = typeof _formatBytes === 'function' ? _formatBytes(bytes) : `${bytes} B`;
     estimateEl.textContent = t('export.estimate_html_media', {
       messages: msgs,
       files: count.toLocaleString(),
