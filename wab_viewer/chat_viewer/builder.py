@@ -155,6 +155,7 @@ STATIC_EXPORT_CSS_MODULES = [
     "07_media_bubbles.css",
     "08_cards_vcard_polls.css",
     "09_lightbox_and_empty.css",
+    "13_search_and_msg_details.css",
     "14_location_and_previews.css",
     "16_alerts_and_highlights.css",
     "17_calls.css",

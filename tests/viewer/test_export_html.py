@@ -83,6 +83,8 @@ def test_export_html_single_file_no_media(tmp_path: Path):
     assert res["message_count"] == 3
     assert res["media_count"] == 0
     assert "STATIC_EXPORT = true" in html_text
+    assert ".direction-badge" in html_text
+    assert "margin-right: 4px" in html_text
     # Ensure </script> inside message text was escaped
     assert "<\\/script>" in html_text
     assert "Text with </script> tag" not in html_text
