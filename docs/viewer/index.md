@@ -86,7 +86,7 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 - **Multi-Language Interface**: Available in English, German, French, Italian, and Spanish. Automatically detects your browser language (`Auto`) or can be switched anytime in **Settings**.
 - **Dedicated Navigation Tabs & Filters**: Browse **Chats**, **Communities** (expandable tree nesting Announcement groups, joined sub-groups, and unjoined sub-groups), **Call History**, **Starred Bookmarks**, and **Archived Chats**, with **Unread** / **Groups** filter pills and pinned chat indicators.
 - **Two-Level Phone Layout**: On narrow screens ($\le 600\text{px}$), the chat list and detail conversation open as two responsive levels like the WhatsApp mobile app, with header back navigation and support for native swipe gestures.
-- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info, Chat Statistics), keeping the chat bar uncluttered.
+- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info, Chat Statistics, Export Chat), keeping the chat bar uncluttered.
 
 ### 💬 Rich Timeline & Interactive Messaging
 - **In-Chat Call Bubbles**: Voice and video calls rendered chronologically in chat timelines with outcome, duration, and metadata popovers.
@@ -119,6 +119,14 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 ### 🔍 Search & Keyboard Shortcuts
 - **Tab-Aware Universal Search**: Seamlessly adapts to the active tab—server-side full-text search across message bodies on Chats (including localized `@all` mentions), or instant filtering across Communities, Call History, Starred messages, and Archived chats. Matches formatted phone numbers and group descriptions.
 - **Global Keyboard Shortcuts**: Instant focus via `/` or `Ctrl+K` / `Cmd+K`, and layered `Escape` dismissal for lightboxes, drawers, and panels.
+
+### 📤 Per-Chat Static Export
+Export any individual or group conversation directly from the chat header's 3-dot menu (`⋮` → **Export chat**), with a live pre-flight estimate of message count, word count, and media size:
+- **Markdown (`.md`)**: A clean, low-token transcript optimized for both reading and LLM analysis. Groups messages under date headings, converts WhatsApp formatting (`*bold*`, `_italic_`, `~strike~`) while preserving code blocks, keeps document filenames while omitting noisy auto-generated media filenames, embeds saved voice note transcripts inline, formats replies as blockquotes, and omits system events and reactions.
+- **Static HTML (`.html` / `.zip`)**: An offline, standalone WhatsApp-style archive that works directly from `file://` without running `wab-viewer`. Includes client-side pagination (500 messages per page) to keep huge chats responsive, a **Jump to month** selector, offline search, light/dark theme toggle, media lightbox, voice note playback, polls, calls, and location cards:
+  - **Without media**: Downloads as a single self-contained `.html` file.
+  - **With media**: Downloads as a `.zip` containing `index.html` and `media/`, with an **Include videos** sub-toggle if you want to keep photos, voice notes, stickers, GIFs, and documents while excluding large video files. Chats with more than 5,000 messages automatically split message data into `data/page_NNN.js` chunks for fast browser loading.
+- **Configurable Time Span**: Export the full conversation (default) or narrow it to a custom **From** / **To** date range across both formats.
 
 ### 🛡️ Privacy, Storage & Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.

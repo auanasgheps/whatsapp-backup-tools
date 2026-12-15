@@ -124,6 +124,7 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
 - **Docker & Reverse Proxy Ready**: Official multi-arch Docker image (`ghcr.io/auanasgheps/whatsapp-backup-tools`) and Compose setup, plus `--base-path` sub-path hosting behind reverse proxies.
 - **External Storage Support**: Whitelisted symlinks and Windows NTFS Directory Junctions to keep heavy media folders on secondary hard drives.
+- **Per-Chat Static Export**: Export any conversation from the chat menu (`⋮`) to **Markdown (`.md`)** for clean reading or LLM analysis, or to a paginated offline **Static HTML / ZIP (`.html` / `.zip`)** archive with optional media/video filtering and custom date ranges.
 
 ### WhatsApp Backup Sweeper
 Safely reclaim storage on your Android phone by removing media that has already been verified and archived.
