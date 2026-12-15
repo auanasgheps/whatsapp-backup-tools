@@ -1009,6 +1009,7 @@ def call_llm_cleanup(
             {
                 "model": model.strip(),
                 "temperature": 0.1,
+                "top_p": 0.8,
                 "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": chunk},
