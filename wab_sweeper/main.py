@@ -423,7 +423,6 @@ def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
                 logger.info(
                     "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
                 )
-            write_dry_run_skipped_report(cfg.archive_dir, plan)
             print("Dry-run complete. Re-run with '--execute' to delete eligible files.")
             return 0
 
