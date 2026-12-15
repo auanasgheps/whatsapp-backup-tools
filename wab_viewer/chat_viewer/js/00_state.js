@@ -28,7 +28,11 @@ const outputRoot = window.OUTPUT_ROOT;
     vt_cleanup_enabled: '0',
     vt_llm_url: '',
     vt_llm_api_key: '',
-    vt_llm_model: ''
+    vt_llm_model: '',
+    vt_schedule_enabled: '0',
+    vt_schedule_start: '02:00',
+    vt_schedule_end: '06:00',
+    vt_schedule_days: '0,1,2,3,4,5,6'
   };
 
   async function loadPrefs() {
@@ -51,7 +55,11 @@ const outputRoot = window.OUTPUT_ROOT;
       vt_cleanup_enabled: '0',
       vt_llm_url: '',
       vt_llm_api_key: '',
-      vt_llm_model: ''
+      vt_llm_model: '',
+      vt_schedule_enabled: '0',
+      vt_schedule_start: '02:00',
+      vt_schedule_end: '06:00',
+      vt_schedule_days: '0,1,2,3,4,5,6'
     }, loaded);
     const resolvedLang = resolveLanguage(prefs.language);
     await ensureLocaleLoaded(resolvedLang);
@@ -95,14 +103,25 @@ const outputRoot = window.OUTPUT_ROOT;
       'vt-timeout': 'vt_timeout',
       'vt-llm-url': 'vt_llm_url',
       'vt-llm-api-key': 'vt_llm_api_key',
-      'vt-llm-model': 'vt_llm_model'
+      'vt-llm-model': 'vt_llm_model',
+      'vt-schedule-start': 'vt_schedule_start',
+      'vt-schedule-end': 'vt_schedule_end'
+    };
+    const vtFieldDefaults = {
+      vt_language: 'auto',
+      vt_timeout: '300',
+      vt_schedule_start: '02:00',
+      vt_schedule_end: '06:00'
     };
     Object.entries(vtFieldMap).forEach(([elId, key]) => {
       const el = document.getElementById(elId);
       if (el && document.activeElement !== el) {
-        el.value = prefs[key] || (key === 'vt_language' ? 'auto' : (key === 'vt_timeout' ? '300' : ''));
+        el.value = prefs[key] || vtFieldDefaults[key] || '';
       }
     });
+    if (typeof syncVtScheduleDaysUI === 'function') {
+      syncVtScheduleDaysUI();
+    }
     if (typeof refreshVoiceTranscribeButtons === 'function') {
       refreshVoiceTranscribeButtons();
     }

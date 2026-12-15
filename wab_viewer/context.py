@@ -242,16 +242,27 @@ class ViewerContext:
         self.contacts_generation: int = 0
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
         self.vt_lock = threading.Lock()
+        self.vt_pause_event = threading.Event()
+        self.vt_pause_event.set()
+        self.vt_scheduler_stop = threading.Event()
+        self.vt_scheduler_wakeup = threading.Event()
         self.vt_state: dict = {
             "running": False,
+            "paused": False,
             "mode": "",
+            "trigger": "",
+            "task_id": None,
             "chat_id": "",
             "chat_type": "",
+            "chat_name": "",
             "total": 0,
+            "archived_total": 0,
+            "already_done": 0,
             "processed": 0,
             "completed": 0,
             "failed": 0,
             "skipped_missing": 0,
+            "started_at": None,
             "cancel_requested": False,
             "aborted_reason": None,
             "recent_results": [],

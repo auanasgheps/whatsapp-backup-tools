@@ -982,3 +982,349 @@ def test_dedup_triggers_auto_cleanup_and_cancel_route(tmp_path: Path, monkeypatc
     cancel_res = client.post("/api/transcribe/cancel")
     assert cancel_res.status_code == 200
     assert cancel_res.get_json()["ok"] is True
+
+
+def test_schedule_window_evaluation_daytime_overnight_and_days():
+    from datetime import datetime
+
+    from wab_viewer.transcription_scheduler import is_within_schedule_window
+
+    # Daytime window 02:00 - 06:00 on Mon (0) and Wed (2)
+    cfg_day = {
+        "schedule_start": "02:00",
+        "schedule_end": "06:00",
+        "schedule_days": [0, 2],
+    }
+    # 2026-01-05 is Monday (weekday=0)
+    assert is_within_schedule_window(cfg_day, datetime(2026, 1, 5, 2, 0)) is True
+    assert is_within_schedule_window(cfg_day, datetime(2026, 1, 5, 5, 59)) is True
+    assert is_within_schedule_window(cfg_day, datetime(2026, 1, 5, 6, 0)) is False
+    assert is_within_schedule_window(cfg_day, datetime(2026, 1, 5, 1, 59)) is False
+    # Tuesday (weekday=1) is not in [0, 2]
+    assert is_within_schedule_window(cfg_day, datetime(2026, 1, 6, 3, 0)) is False
+
+    # Overnight wrap-around window 22:00 - 06:00 on Monday (0) only
+    cfg_night = {
+        "schedule_start": "22:00",
+        "schedule_end": "06:00",
+        "schedule_days": [0],
+    }
+    assert is_within_schedule_window(cfg_night, datetime(2026, 1, 5, 22, 30)) is True
+    # Tuesday 03:00 is part of Monday night's overnight window
+    assert is_within_schedule_window(cfg_night, datetime(2026, 1, 6, 3, 0)) is True
+    # Tuesday 06:00 is outside
+    assert is_within_schedule_window(cfg_night, datetime(2026, 1, 6, 6, 0)) is False
+    # Tuesday 23:00 is outside because Tuesday is not enabled
+    assert is_within_schedule_window(cfg_night, datetime(2026, 1, 6, 23, 0)) is False
+
+    # Equal start & end => all 24h on selected days
+    cfg_all = {"schedule_start": "00:00", "schedule_end": "00:00", "schedule_days": [0]}
+    assert is_within_schedule_window(cfg_all, datetime(2026, 1, 5, 14, 0)) is True
+    assert is_within_schedule_window(cfg_all, datetime(2026, 1, 6, 14, 0)) is False
+
+
+def test_schedule_preference_validation(tmp_path: Path):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_enabled", "value": "1"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_start", "value": "23:15"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_end", "value": "05:30"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_days", "value": "0,2,4"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_start", "value": "25:00"}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_schedule_days", "value": "0,9"}
+        ).status_code
+        == 400
+    )
+
+    prefs = client.get("/api/preferences").get_json()
+    assert prefs["vt_schedule_enabled"] == "1"
+    assert prefs["vt_schedule_start"] == "23:15"
+    assert prefs["vt_schedule_end"] == "05:30"
+    assert prefs["vt_schedule_days"] == "0,2,4"
+
+
+def test_schema_v3_migration_adds_auto_transcribe_and_tasks_table(tmp_path: Path):
+    cache_path = viewer_db_cache.get_cache_db_path(tmp_path)
+    conn = sqlite3.connect(str(cache_path))
+    conn.executescript(
+        """
+        CREATE TABLE chat_transcription_prefs (
+            chat_id      TEXT NOT NULL,
+            chat_type    TEXT NOT NULL,
+            auto_cleanup INTEGER NOT NULL DEFAULT 0,
+            language     TEXT,
+            prompt       TEXT,
+            PRIMARY KEY (chat_id, chat_type)
+        );
+        PRAGMA user_version = 2;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 3
+        cols = {
+            r[1] for r in migrated.execute("PRAGMA table_info(chat_transcription_prefs)").fetchall()
+        }
+        assert "auto_transcribe" in cols
+        has_tasks = migrated.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcription_tasks'"
+        ).fetchone()
+        assert has_tasks is not None
+    finally:
+        migrated.close()
+
+
+def _seed_multiple_voice_notes(conn, arch_conn, output_root: Path):
+    """Seed 2 distinct archived voice notes + 1 unarchived (missing on disk) voice note."""
+    rel1 = "Contacts/Alice/Voice Notes/Sent/PTT-001.opus"
+    rel2 = "Contacts/Alice/Voice Notes/Received/PTT-002.opus"
+    rel3 = "Contacts/Alice/Voice Notes/Received/PTT-003-missing.opus"
+    for rel in (rel1, rel2):
+        p = output_root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"OggS-fake-opus-data-" + rel.encode())
+
+    conn.execute("INSERT INTO message_media (message_row_id, file_path) VALUES (100, ?)", (rel1,))
+    conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (100, 10, 1, 1, 1700000100000, NULL, 2)"
+    )
+    conn.execute("INSERT INTO message_media (message_row_id, file_path) VALUES (101, ?)", (rel2,))
+    conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (101, 10, 0, 1, 1700000200000, NULL, 2)"
+    )
+    # 3rd voice note has NO file on disk (theoretical only)
+    conn.execute("INSERT INTO message_media (message_row_id, file_path) VALUES (102, ?)", (rel3,))
+    conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+        "VALUES (102, 10, 0, 1, 1700000300000, NULL, 2)"
+    )
+    arch_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)", (rel1, rel1)
+    )
+    arch_conn.execute(
+        "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)", (rel2, rel2)
+    )
+    conn.commit()
+    arch_conn.commit()
+
+
+def test_archived_counts_pause_resume_and_task_log_retry(tmp_path: Path, monkeypatch):
+    import threading
+    import time
+
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.transcription_scheduler import mark_interrupted_tasks_failed
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+
+    # 1. Summary accurately separates archived (2) from theoretical total (3) and missing (1)
+    prefs_res = client.get("/api/transcribe/chat-prefs?chat_id=123456789&chat_type=contact")
+    assert prefs_res.status_code == 200
+    summary = prefs_res.get_json()["summary"]
+    assert summary["total"] == 3
+    assert summary["archived"] == 2
+    assert summary["pending"] == 2
+    assert summary["missing"] == 1
+    assert summary["done"] == 0
+    assert summary["failed"] == 0
+
+    # 2. Pause & resume during a batch run
+    first_started = threading.Event()
+    release_first = threading.Event()
+    calls: list[int] = []
+
+    def _fake_stt(audio_path, *args, **kwargs):
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            first_started.set()
+            release_first.wait(timeout=5.0)
+            return "First message", [{"w": "First", "s": 0.0, "e": 0.4}], "word"
+        # Fail the second message once so we can test task log retry!
+        if len(calls) == 2:
+            raise TranscriptionError("Transient decode failure")
+        return "Second message retried", [{"w": "Second", "s": 0.0, "e": 0.4}], "word"
+
+    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+
+    start_res = client.post(
+        "/api/transcribe/chat",
+        json={"chat_id": "123456789", "chat_type": "contact"},
+    )
+    assert start_res.status_code == 200
+    start_body = start_res.get_json()
+    assert start_body["total"] == 2
+    assert start_body["archived_total"] == 2
+    task_id = start_body["task_id"]
+    assert task_id > 0
+
+    assert first_started.wait(timeout=3.0)
+    # Pause while first item is finishing
+    pause_res = client.post("/api/transcribe/pause")
+    assert pause_res.status_code == 200
+    assert pause_res.get_json()["paused"] is True
+    release_first.set()
+
+    # Wait briefly and verify worker paused before starting second item
+    time.sleep(0.25)
+    prog = client.get("/api/transcribe/progress").get_json()
+    assert prog["running"] is True
+    assert prog["paused"] is True
+    assert prog["processed"] == 1
+    assert len(calls) == 1
+
+    # Resume and let second item fail
+    resume_res = client.post("/api/transcribe/resume")
+    assert resume_res.status_code == 200
+    assert resume_res.get_json()["paused"] is False
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        st = client.get("/api/transcribe/progress").get_json()
+        if not st["running"]:
+            break
+        time.sleep(0.05)
+
+    # Task log should record 'partial' (1 completed, 1 failed) with retry enabled
+    tasks_res = client.get("/api/transcribe/tasks").get_json()
+    assert len(tasks_res["tasks"]) >= 1
+    latest = tasks_res["tasks"][0]
+    assert latest["id"] == task_id
+    assert latest["status"] == "partial"
+    assert latest["completed"] == 1
+    assert latest["failed"] == 1
+    assert latest["can_retry"] is True
+    assert latest["failed_msg_ids"] == [101]
+
+    # Retry the partial task
+    retry_res = client.post(f"/api/transcribe/tasks/{task_id}/retry")
+    assert retry_res.status_code == 200
+    assert retry_res.get_json()["total"] == 1
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        st = client.get("/api/transcribe/progress").get_json()
+        if not st["running"]:
+            break
+        time.sleep(0.05)
+
+    tasks_after = client.get("/api/transcribe/tasks").get_json()["tasks"]
+    assert tasks_after[0]["trigger"] == "retry"
+    assert tasks_after[0]["status"] == "completed"
+    assert tasks_after[0]["completed"] == 1
+
+    # Verify interrupted task recovery helper
+    with app.app_context():
+        ctx = get_viewer_context()
+        cache = ctx.get_cache()
+        cache.execute(
+            """
+            INSERT INTO transcription_tasks
+                (trigger, mode, chat_id, chat_type, chat_name, status, total, started_at)
+            VALUES ('scheduled', 'transcribe', '123456789', 'contact', 'Alice', 'running', 5, 100)
+            """
+        )
+        cache.commit()
+        recovered = mark_interrupted_tasks_failed(ctx)
+        assert recovered == 1
+
+    # Clear finished tasks
+    clr = client.delete("/api/transcribe/tasks").get_json()
+    assert clr["ok"] is True
+    assert clr["deleted"] >= 2
+
+
+def test_auto_transcribe_sweep_respects_schedule_and_transcribes_new_messages(
+    tmp_path: Path, monkeypatch
+):
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.transcription_scheduler import run_auto_transcribe_sweep
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+
+    # Flag chat for automatic transcription
+    res = client.post(
+        "/api/transcribe/chat-prefs",
+        json={"chat_id": "123456789", "chat_type": "contact", "auto_transcribe": True},
+    )
+    assert res.status_code == 200
+    assert (
+        client.get("/api/transcribe/chat-prefs?chat_id=123456789&chat_type=contact").get_json()[
+            "auto_transcribe"
+        ]
+        is True
+    )
+
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.call_stt_api",
+        lambda *args, **kwargs: ("Auto transcribed", [{"w": "Auto", "s": 0.0, "e": 0.3}], "word"),
+    )
+
+    # Enable schedule and force outside window -> sweep should do nothing
+    client.post("/api/preferences", json={"key": "vt_schedule_enabled", "value": "1"})
+    monkeypatch.setattr(
+        "wab_viewer.transcription_scheduler.is_within_schedule_window",
+        lambda cfg, now=None: False,
+    )
+    with app.app_context():
+        ctx = get_viewer_context()
+        assert run_auto_transcribe_sweep(ctx, trigger="scheduled", ignore_schedule=False) == 0
+
+    # Now inside window -> sweep transcribes the 2 archived voice notes (skipping missing #102)
+    monkeypatch.setattr(
+        "wab_viewer.transcription_scheduler.is_within_schedule_window",
+        lambda cfg, now=None: True,
+    )
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.is_within_schedule_window",
+        lambda cfg, now=None: True,
+    )
+    with app.app_context():
+        ctx = get_viewer_context()
+        assert run_auto_transcribe_sweep(ctx, trigger="scheduled", ignore_schedule=False) == 1
+
+    summary = client.get(
+        "/api/transcribe/chat-prefs?chat_id=123456789&chat_type=contact"
+    ).get_json()["summary"]
+    assert summary["done"] == 2
+    assert summary["pending"] == 0
+    assert summary["archived"] == 2
+    assert summary["missing"] == 1

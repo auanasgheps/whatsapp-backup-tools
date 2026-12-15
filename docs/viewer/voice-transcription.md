@@ -195,6 +195,10 @@ Open **Settings** (gear icon) and scroll to **Voice Transcription**:
 3. **Stage 2 — Cleanup / De-mumbling (Optional)**:
    - Toggle **Enable cleanup / de-mumbling** to **On**.
    - Configure **LLM Server URL**, optional **API Key**, and **Cleanup Model**, then click **Test Cleanup LLM**.
+4. **Transcription Schedule & Task Log (Optional)**:
+   - Toggle **Transcription Schedule** to **On** to restrict automatic background transcriptions for flagged chats to a quiet window (e.g., `02:00` – `06:00` overnight, or overnight wrap-around windows like `22:00` – `06:00` on selected days of the week).
+   - Click **Run flagged chats now** to trigger an immediate sweep across all auto-transcribe chats without waiting for the next window.
+   - Review the **Transcription Task Log** to inspect manual, automatic, and scheduled runs and click **Retry** (or **Retry failed**) on any failed, partial, or cancelled task.
 
 ---
 
@@ -206,8 +210,9 @@ Open **Settings** (gear icon) and scroll to **Voice Transcription**:
   - Toggle **Original** / **Cleaned** when Stage 2 cleanup has been run.
   - Use **Clean up** on an individual transcript, **Copy**, **Re-transcribe**, or **Delete**.
 - **Per-Chat Drawer (`⋮` Menu → Voice transcription)**:
-  - View **Transcribed / Pending / Missing** counts for the active chat.
-  - Batch-transcribe all pending voice notes (**Transcribe pending**) or batch-clean existing transcripts (**De-mumble transcripts**) in the background.
+  - View **Transcribed / Pending / Not archived** counts and an archived-only coverage progress bar (only counting voice notes actually archived on disk).
+  - Batch-transcribe all pending archived voice notes (**Transcribe pending**), retry failed notes (**Retry failed**), or batch-clean existing transcripts (**De-mumble transcripts**) in the background with a live progress bar, **Pause / Resume**, and **Cancel** controls.
+  - Enable **Keep chat transcribed automatically** to automatically transcribe new archived voice notes whenever future archives update the chat (respecting the transcription schedule window if enabled in Settings).
   - Enable **Auto de-mumble transcripts** so new transcriptions in that chat are cleaned automatically.
   - Set a per-chat **Language override** and **Names / dialect / slang hint** (overrides global defaults for that chat).
 - **Full-Text Search**: Transcribed voice notes are automatically indexed in `wab-viewer` search (using the **Cleaned** text if available, otherwise **Original**). Clicking a voice-note search result jumps to the message and highlights the matching snippet.

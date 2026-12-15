@@ -223,11 +223,20 @@ HTML_TEMPLATE = (
         <button id="context-jump-switch-btn" class="context-jump-action-btn" data-i18n="chat.switch_to_chat_view">Switch to Chat View &#8599;</button>
       </div>
       <div id="vt-progress-banner" class="vt-progress-banner" role="status" aria-live="polite" style="display:none;">
-        <div class="vt-progress-info">
-          <span class="vt-progress-spinner" aria-hidden="true"></span>
-          <span id="vt-progress-text" class="vt-progress-text"></span>
+        <div class="vt-progress-top">
+          <div class="vt-progress-info">
+            <span id="vt-progress-spinner" class="vt-progress-spinner" aria-hidden="true"></span>
+            <span id="vt-progress-text" class="vt-progress-text"></span>
+            <span id="vt-progress-pct" class="vt-progress-pct"></span>
+          </div>
+          <div class="vt-progress-controls">
+            <button id="vt-progress-pause-btn" type="button" class="vt-progress-ctrl-btn" data-i18n="vt.pause">Pause</button>
+            <button id="vt-progress-cancel-btn" type="button" class="vt-progress-cancel-btn" data-i18n="common.cancel">Cancel</button>
+          </div>
         </div>
-        <button id="vt-progress-cancel-btn" type="button" class="vt-progress-cancel-btn" data-i18n="common.cancel">Cancel</button>
+        <div id="vt-progress-bar-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="vt-progress-bar-fill" class="vt-progress-fill" style="width:0%"></div>
+        </div>
       </div>
       <div id="message-scroll"></div>
       <button id="scroll-to-bottom" title="Jump to latest" data-i18n-title="chat.jump_to_latest">&#8627;</button>
@@ -405,17 +414,48 @@ HTML_TEMPLATE = (
             <div class="vt-summary-grid" id="vt-drawer-summary">
               <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-done">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_done">Transcribed</span></div>
               <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-pending">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_pending">Pending</span></div>
-              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-missing">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_missing">Missing</span></div>
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-missing">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_missing">Not archived</span></div>
+            </div>
+            <div id="vt-drawer-coverage" class="vt-drawer-coverage" style="display:none;">
+              <div class="vt-drawer-coverage-row">
+                <span id="vt-drawer-coverage-text" class="vt-drawer-coverage-text"></span>
+                <span id="vt-drawer-coverage-pct" class="vt-drawer-coverage-pct"></span>
+              </div>
+              <div id="vt-drawer-coverage-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="vt-drawer-coverage-fill" class="vt-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+            <div id="vt-drawer-live-progress" class="vt-drawer-live-card" style="display:none;">
+              <div class="vt-drawer-coverage-row">
+                <span id="vt-drawer-live-text" class="vt-drawer-coverage-text"></span>
+                <span id="vt-drawer-live-pct" class="vt-drawer-coverage-pct"></span>
+              </div>
+              <div id="vt-drawer-live-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="vt-drawer-live-fill" class="vt-progress-fill" style="width:0%"></div>
+              </div>
+              <div class="vt-drawer-live-controls">
+                <button id="vt-drawer-pause-btn" type="button" class="pref-btn" data-i18n="vt.pause">Pause</button>
+                <button id="vt-drawer-cancel-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="common.cancel">Cancel</button>
+              </div>
             </div>
             <div class="vt-drawer-actions">
               <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
-              <button id="vt-clear-chat-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_chat">Clear transcribed text</button>
+              <button id="vt-retry-failed-chat-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.retry_failed">Retry failed</button>
               <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing transcripts</button>
+              <button id="vt-clear-chat-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_chat">Clear transcribed text</button>
             </div>
             <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
               <span data-i18n="vt.unconfigured_hint">Connect a local AI server in Settings to transcribe voice notes.</span>
               <button id="vt-drawer-open-settings" type="button" class="vt-link-btn" data-i18n="vt.open_settings">Open Settings →</button>
             </div>
+          </div>
+          <div class="vt-drawer-section" id="vt-chat-auto-transcribe-section">
+            <label class="vt-toggle-row" id="vt-chat-auto-transcribe-row">
+              <input type="checkbox" id="vt-chat-auto-transcribe">
+              <span data-i18n="vt.auto_transcribe_chat">Keep chat transcribed automatically</span>
+            </label>
+            <div class="settings-hint" data-i18n="vt.auto_transcribe_chat_hint">Automatically transcribes new archived voice notes when future archives update this chat. Respects the transcription schedule window when enabled.</div>
+            <div id="vt-drawer-schedule-note" class="vt-drawer-schedule-note" style="display:none;"></div>
           </div>
           <div class="vt-drawer-section" id="vt-chat-auto-cleanup-section">
             <label class="vt-toggle-row" id="vt-chat-auto-cleanup-row">
@@ -696,6 +736,67 @@ HTML_TEMPLATE = (
               </div>
               <div id="vt-test-llm-status" class="index-progress-label" style="display:none;margin-top:6px;"></div>
             </div>
+          </div>
+        </div>
+
+        <!-- Full-width Schedule & Automation -->
+        <div class="settings-group vt-settings-master" id="settings-vt-schedule">
+          <div class="vt-master-bar">
+            <div>
+              <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.schedule_title">Transcription Schedule</div>
+              <div class="settings-hint" style="margin:0;" data-i18n="vt.schedule_hint">Run automatic transcriptions for flagged chats only during a quiet window (e.g. overnight when the server is idle)</div>
+            </div>
+            <div class="settings-row" style="flex-shrink:0;">
+              <button type="button" class="pref-btn" data-pref="vt_schedule_enabled" data-value="0" data-i18n="vt.off">Off</button>
+              <button type="button" class="pref-btn" data-pref="vt_schedule_enabled" data-value="1" data-i18n="vt.on">On</button>
+            </div>
+          </div>
+          <div class="vt-schedule-grid">
+            <div class="vt-schedule-time-field">
+              <label class="settings-label" for="vt-schedule-start" data-i18n="vt.schedule_start">Window Start</label>
+              <input id="vt-schedule-start" type="time" class="vt-input" value="02:00">
+            </div>
+            <div class="vt-schedule-time-field">
+              <label class="settings-label" for="vt-schedule-end" data-i18n="vt.schedule_end">Window End</label>
+              <input id="vt-schedule-end" type="time" class="vt-input" value="06:00">
+            </div>
+            <div class="vt-schedule-days-field">
+              <div class="settings-label" data-i18n="vt.schedule_days">Active Days</div>
+              <div id="vt-schedule-days" class="vt-day-pills" role="group" aria-label="Active days">
+                <button type="button" class="vt-day-pill" data-day="0" data-i18n="vt.day_mon">Mon</button>
+                <button type="button" class="vt-day-pill" data-day="1" data-i18n="vt.day_tue">Tue</button>
+                <button type="button" class="vt-day-pill" data-day="2" data-i18n="vt.day_wed">Wed</button>
+                <button type="button" class="vt-day-pill" data-day="3" data-i18n="vt.day_thu">Thu</button>
+                <button type="button" class="vt-day-pill" data-day="4" data-i18n="vt.day_fri">Fri</button>
+                <button type="button" class="vt-day-pill" data-day="5" data-i18n="vt.day_sat">Sat</button>
+                <button type="button" class="vt-day-pill" data-day="6" data-i18n="vt.day_sun">Sun</button>
+              </div>
+            </div>
+          </div>
+          <div class="vt-master-footer">
+            <div class="vt-schedule-status-wrap">
+              <span id="vt-schedule-status-badge" class="vt-status-pill"></span>
+              <span id="vt-schedule-flagged-count" class="settings-hint" style="margin:0;"></span>
+            </div>
+            <button id="vt-run-scheduled-btn" type="button" class="pref-btn" data-i18n="vt.run_scheduled_now">Run flagged chats now</button>
+          </div>
+        </div>
+
+        <!-- Full-width Transcription Task Log -->
+        <div class="settings-group vt-settings-master" id="settings-vt-tasks">
+          <div class="vt-master-bar">
+            <div>
+              <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.task_log_title">Transcription Task Log</div>
+              <div class="settings-hint" style="margin:0;" data-i18n="vt.task_log_hint">Track manual, automatic, and scheduled transcription runs and retry failed tasks</div>
+            </div>
+            <div class="settings-row" style="flex-shrink:0;">
+              <button id="vt-tasks-retry-all-btn" type="button" class="pref-btn vt-primary-btn" style="display:none;" data-i18n="vt.retry_all_failed">Retry failed</button>
+              <button id="vt-tasks-refresh-btn" type="button" class="pref-btn" data-i18n="vt.refresh_log">Refresh</button>
+              <button id="vt-tasks-clear-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_log">Clear log</button>
+            </div>
+          </div>
+          <div id="vt-tasks-list" class="vt-tasks-list">
+            <div id="vt-tasks-empty" class="vt-tasks-empty" data-i18n="vt.task_log_empty">No transcription tasks recorded yet.</div>
           </div>
         </div>
       </div>

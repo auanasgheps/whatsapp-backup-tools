@@ -35,6 +35,9 @@
     const sBody = document.getElementById('settings-body');
     if (sBody) sBody.scrollTop = 0;
     document.getElementById('settings-modal').classList.add('open');
+    if (typeof loadVtTasksAndSchedule === 'function') {
+      loadVtTasksAndSchedule();
+    }
     try {
       const r = await fetch(API + '/index/progress');
       const d = await r.json();
@@ -60,13 +63,17 @@
       const prefVal = btn.dataset.value;
       prefs[prefKey] = prefVal;
       applyPrefs();
-      if ((prefKey === 'vt_enabled' || prefKey === 'vt_cleanup_enabled') && typeof refreshVoiceTranscribeButtons === 'function') {
+      if ((prefKey === 'vt_enabled' || prefKey === 'vt_cleanup_enabled' || prefKey === 'vt_schedule_enabled') && typeof refreshVoiceTranscribeButtons === 'function') {
         refreshVoiceTranscribeButtons();
       }
       fetch(API + '/preferences', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ key: prefKey, value: prefVal })
+      }).then(() => {
+        if (prefKey === 'vt_schedule_enabled' && typeof loadVtTasksAndSchedule === 'function') {
+          loadVtTasksAndSchedule();
+        }
       }).catch(() => {});
     });
   });
