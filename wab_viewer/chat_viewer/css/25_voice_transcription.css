@@ -4,10 +4,14 @@
     }
     .vt-master-bar {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       justify-content: space-between;
       gap: 16px;
       flex-wrap: wrap;
+    }
+    .vt-master-bar > div:first-child {
+      flex: 1 1 260px;
+      min-width: 0;
     }
     .vt-master-footer {
       display: flex;
@@ -275,25 +279,7 @@
       flex-shrink: 0;
     }
 
-    /* Non-blocking Batch Progress Banner */
-    .vt-progress-banner {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 8px 16px;
-      background: var(--surface2);
-      border-bottom: 1px solid var(--border);
-      font-size: 13px;
-      color: var(--text);
-      flex-shrink: 0;
-    }
-    .vt-progress-info {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
+    /* Inline loading spinner (captions) */
     .vt-progress-spinner {
       width: 14px;
       height: 14px;
@@ -302,20 +288,6 @@
       border-top-color: var(--accent);
       animation: vtSpin 0.9s linear infinite;
       flex-shrink: 0;
-    }
-    .vt-progress-cancel-btn {
-      margin: 0;
-      padding: 4px 10px;
-      font-size: 12px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text);
-      cursor: pointer;
-    }
-    .vt-progress-cancel-btn:hover {
-      border-color: var(--call-missed);
-      color: var(--call-missed);
     }
 
     /* Per-Chat Voice Transcription Drawer */

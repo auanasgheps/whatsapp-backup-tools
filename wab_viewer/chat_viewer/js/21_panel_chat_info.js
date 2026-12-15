@@ -697,7 +697,16 @@
       const isTrigger = starredBtn && starredBtn.contains(e.target);
       if (!starredDrawer.contains(e.target) && !isTrigger) {
         closeChatStarred();
-    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+      }
+    }
+
+    const vtDrawer = document.getElementById('chat-transcription-drawer');
+    if (vtDrawer && vtDrawer.classList.contains('open')) {
+      const vtMenuBtn = document.getElementById('chat-transcription-btn');
+      const vtPillBtn = document.getElementById('vt-toolbar-pill');
+      const isTrigger = (vtMenuBtn && vtMenuBtn.contains(e.target)) || (vtPillBtn && vtPillBtn.contains(e.target));
+      if (!vtDrawer.contains(e.target) && !isTrigger && typeof closeChatTranscriptionDrawer === 'function') {
+        closeChatTranscriptionDrawer();
       }
     }
   });

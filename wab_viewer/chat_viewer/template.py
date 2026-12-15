@@ -122,6 +122,20 @@ HTML_TEMPLATE = (
           </div>
         </div>
         <div id="chat-toolbar">
+          <button id="vt-toolbar-pill" type="button" class="vt-toolbar-pill" style="display:none;" title="Voice transcription" aria-label="Voice transcription" data-i18n-title="vt.drawer_title" data-i18n-aria="vt.drawer_title">
+            <span class="vt-toolbar-ring-wrap" aria-hidden="true">
+              <svg class="vt-toolbar-ring" width="20" height="20" viewBox="0 0 24 24">
+                <circle class="vt-toolbar-ring-bg" cx="12" cy="12" r="9.5"/>
+                <circle id="vt-toolbar-ring-arc" class="vt-toolbar-ring-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"/>
+              </svg>
+              <svg class="vt-toolbar-ring-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="M7 10h4"/><path d="M15 10h2"/>
+                <path d="M7 14h2"/><path d="M13 14h4"/>
+              </svg>
+            </span>
+            <span id="vt-toolbar-pill-pct" class="vt-toolbar-pill-pct">0%</span>
+          </button>
           <button id="toolbar-toggle" class="chat-toolbar-btn" title="Search &amp; date" aria-label="Search in chat" data-i18n-title="chat.search_and_date" data-i18n-aria="chat.search_in_chat_aria">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8"/>
@@ -221,22 +235,6 @@ HTML_TEMPLATE = (
           <span id="context-jump-text" class="context-jump-text" data-i18n="chat.context_banner">Viewing message in context</span>
         </div>
         <button id="context-jump-switch-btn" class="context-jump-action-btn" data-i18n="chat.switch_to_chat_view">Switch to Chat View &#8599;</button>
-      </div>
-      <div id="vt-progress-banner" class="vt-progress-banner" role="status" aria-live="polite" style="display:none;">
-        <div class="vt-progress-top">
-          <div class="vt-progress-info">
-            <span id="vt-progress-spinner" class="vt-progress-spinner" aria-hidden="true"></span>
-            <span id="vt-progress-text" class="vt-progress-text"></span>
-            <span id="vt-progress-pct" class="vt-progress-pct"></span>
-          </div>
-          <div class="vt-progress-controls">
-            <button id="vt-progress-pause-btn" type="button" class="vt-progress-ctrl-btn" data-i18n="vt.pause">Pause</button>
-            <button id="vt-progress-cancel-btn" type="button" class="vt-progress-cancel-btn" data-i18n="common.cancel">Cancel</button>
-          </div>
-        </div>
-        <div id="vt-progress-bar-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-          <div id="vt-progress-bar-fill" class="vt-progress-fill" style="width:0%"></div>
-        </div>
       </div>
       <div id="message-scroll"></div>
       <button id="scroll-to-bottom" title="Jump to latest" data-i18n-title="chat.jump_to_latest">&#8627;</button>
