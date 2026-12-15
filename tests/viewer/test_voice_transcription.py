@@ -336,9 +336,9 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
     app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
     client = app.test_client()
 
-    # Check user_version == 3
+    # Check user_version == 4
     cache_conn = viewer_db_cache._open_cache_db(tmp_path)
-    assert cache_conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert cache_conn.execute("PRAGMA user_version").fetchone()[0] == 4
     cache_conn.close()
 
     # Configure preferences including secret masking
@@ -1092,11 +1092,12 @@ def test_schema_v3_migration_adds_auto_transcribe_and_tasks_table(tmp_path: Path
 
     migrated = viewer_db_cache._open_cache_db(tmp_path)
     try:
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 4
         cols = {
             r[1] for r in migrated.execute("PRAGMA table_info(chat_transcription_prefs)").fetchall()
         }
         assert "auto_transcribe" in cols
+        assert "replacements" in cols
         has_tasks = migrated.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcription_tasks'"
         ).fetchone()
@@ -1328,3 +1329,155 @@ def test_auto_transcribe_sweep_respects_schedule_and_transcribes_new_messages(
     assert summary["pending"] == 0
     assert summary["archived"] == 2
     assert summary["missing"] == 1
+
+
+def test_parse_and_apply_replacement_rules():
+    import pytest
+    from wab_viewer.transcriber import apply_replacement_rules, parse_replacement_rules
+
+    raw = """
+    # Comment line should be ignored
+
+    jon -> John
+    new yorker -> NewYorker
+    k8s -> Kubernetes cluster
+    re:\\b([Vv])\\s?2\\b -> \\g<1>2
+    """
+    rules = parse_replacement_rules(raw)
+    assert len(rules) == 4
+
+    out = apply_replacement_rules(
+        "jon and Jonathan read the New Yorker on k8s v 2",
+        rules,
+    )
+    assert out == "John and Jonathan read the NewYorker on Kubernetes cluster v2"
+
+    with pytest.raises(ValueError, match="Line 1"):
+        parse_replacement_rules("missing separator")
+    with pytest.raises(ValueError, match="Line 1"):
+        parse_replacement_rules("re:[unclosed -> oops")
+
+
+def test_replacement_preferences_validation_and_persistence(tmp_path: Path):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+
+    # Global valid & invalid
+    assert (
+        client.post(
+            "/api/preferences",
+            json={"key": "vt_replacements", "value": "jon -> John\nre:\\bk8s\\b -> Kubernetes"},
+        ).status_code
+        == 200
+    )
+    bad_global = client.post(
+        "/api/preferences",
+        json={"key": "vt_replacements", "value": "re:[bad -> test"},
+    )
+    assert bad_global.status_code == 400
+    assert "Line 1" in bad_global.get_json()["error"]
+
+    prefs = client.get("/api/preferences").get_json()
+    assert "jon -> John" in prefs["vt_replacements"]
+
+    # Per-chat valid & invalid
+    assert (
+        client.post(
+            "/api/transcribe/chat-prefs",
+            json={
+                "chat_id": "123456789",
+                "chat_type": "contact",
+                "replacements": "alice -> Alicia",
+            },
+        ).status_code
+        == 200
+    )
+    bad_chat = client.post(
+        "/api/transcribe/chat-prefs",
+        json={
+            "chat_id": "123456789",
+            "chat_type": "contact",
+            "replacements": "no arrow here",
+        },
+    )
+    assert bad_chat.status_code == 400
+    chat_prefs = client.get(
+        "/api/transcribe/chat-prefs?chat_id=123456789&chat_type=contact"
+    ).get_json()
+    assert chat_prefs["replacements"] == "alice -> Alicia"
+
+
+def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypatch):
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.transcriber import cleanup_single_message, transcribe_single_message
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
+    client.post("/api/preferences", json={"key": "vt_llm_model", "value": "qwen2.5:7b"})
+    client.post(
+        "/api/preferences",
+        json={"key": "vt_replacements", "value": "k8s -> Kubernetes cluster"},
+    )
+    client.post(
+        "/api/transcribe/chat-prefs",
+        json={
+            "chat_id": "123456789",
+            "chat_type": "contact",
+            "auto_cleanup": True,
+            "replacements": "jon -> John",
+        },
+    )
+
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.call_stt_api",
+        lambda *args, **kwargs: (
+            "um jon uses k8s",
+            [
+                {"w": "um", "s": 0.0, "e": 0.2},
+                {"w": "jon", "s": 0.2, "e": 0.5},
+                {"w": "uses", "s": 0.5, "e": 0.8},
+                {"w": "k8s", "s": 0.8, "e": 1.2},
+            ],
+            "word",
+        ),
+    )
+    # Simulate an LLM that removes filler 'um' but accidentally reverts 'John' -> 'jon'
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.call_llm_cleanup",
+        lambda raw_text, *args, **kwargs: raw_text.replace("um ", "").replace("John", "jon"),
+    )
+
+    with app.app_context():
+        ctx = get_viewer_context()
+        cache_conn = ctx.get_cache()
+        row = transcribe_single_message(
+            ctx,
+            cache_conn,
+            msg_id=100,
+            chat_id="123456789",
+            chat_type="contact",
+            archive_path="Contacts/Alice/Voice Notes/Sent/PTT-001.opus",
+            timestamp_ms=1700000100000,
+        )
+        assert row["raw_text"] == "um John uses Kubernetes cluster"
+        assert row["cleaned_text"] == "John uses Kubernetes cluster"
+        raw_words = json.loads(row["raw_words_json"])
+        assert [w["w"] for w in raw_words] == ["um", "John", "uses", "Kubernetes", "cluster"]
+        clean_words = json.loads(row["clean_words_json"])
+        assert [w["w"] for w in clean_words] == ["John", "uses", "Kubernetes", "cluster"]
+
+        # Re-running cleanup alone should also enforce the rules
+        cleaned_row = cleanup_single_message(
+            ctx,
+            cache_conn,
+            msg_id=100,
+            chat_id="123456789",
+            chat_type="contact",
+            timestamp_ms=1700000100000,
+        )
+        assert cleaned_row["cleaned_text"] == "John uses Kubernetes cluster"

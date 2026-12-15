@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS chat_transcription_prefs (
     auto_transcribe INTEGER NOT NULL DEFAULT 0,
     language        TEXT,
     prompt          TEXT,
+    replacements    TEXT,
     PRIMARY KEY (chat_id, chat_type)
 );
 
@@ -170,6 +171,7 @@ FREEFORM_PREF_KEYS = frozenset(
         "vt_stt_api_key",
         "vt_stt_model",
         "vt_prompt",
+        "vt_replacements",
         "vt_timeout",
         "vt_llm_url",
         "vt_llm_api_key",
@@ -497,8 +499,10 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
                 "ALTER TABLE chat_transcription_prefs "
                 "ADD COLUMN auto_transcribe INTEGER NOT NULL DEFAULT 0"
             )
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
-            conn.execute("PRAGMA user_version = 3")
+        if "replacements" not in pref_cols:
+            conn.execute("ALTER TABLE chat_transcription_prefs ADD COLUMN replacements TEXT")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
+            conn.execute("PRAGMA user_version = 4")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(

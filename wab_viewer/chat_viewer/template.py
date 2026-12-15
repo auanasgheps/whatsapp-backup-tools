@@ -496,6 +496,11 @@ HTML_TEMPLATE = (
             <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Names / dialect / slang hint</label>
             <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
             <textarea id="vt-chat-prompt" class="vt-textarea" rows="3" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder"></textarea>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-replacements" data-i18n="vt.chat_replacements">Chat-specific replacements</label>
+            <div class="settings-hint" data-i18n="vt.chat_replacements_hint">One rule per line: wrong -&gt; right (or re:pattern -&gt; right). Runs after global rules.</div>
+            <textarea id="vt-chat-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;re:\bk8s\b -&gt; Kubernetes" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
             <div class="vt-drawer-save-row">
               <button id="vt-chat-prefs-save" type="button" class="pref-btn vt-primary-btn" data-i18n="common.save">Save</button>
               <span id="vt-chat-prefs-status" class="vt-inline-status"></span>
@@ -778,6 +783,11 @@ HTML_TEMPLATE = (
               <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Default Vocabulary Hint</label>
               <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
               <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, jargon, dialect hints…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
+            </div>
+            <div class="settings-section">
+              <label class="settings-label" for="vt-replacements" data-i18n="vt.default_replacements">Transcript Replacements</label>
+              <div class="settings-hint" data-i18n="vt.replacements_hint">Deterministic fixes applied after transcription (one per line: wrong -&gt; right or re:pattern -&gt; right)</div>
+              <textarea id="vt-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;re:\bk8s\b -&gt; Kubernetes" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
             </div>
             <div class="settings-section">
               <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Read Timeout (seconds)</label>

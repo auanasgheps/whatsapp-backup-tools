@@ -197,6 +197,13 @@ def api_preferences_post():
                 value = ",".join(str(d) for d in parsed_days)
         elif key in SECRET_PREF_KEYS and value == MASKED_SECRET_PLACEHOLDER:
             return jsonify({"ok": True})
+        elif key == "vt_replacements" and value:
+            from ..transcriber import parse_replacement_rules
+
+            try:
+                parse_replacement_rules(value)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
     else:
         return jsonify({"error": "unknown preference key"}), 400
 
