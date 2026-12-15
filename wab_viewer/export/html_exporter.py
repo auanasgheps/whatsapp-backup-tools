@@ -62,12 +62,49 @@ def _zip_compression_for(path: Path) -> int:
     return zipfile.ZIP_DEFLATED
 
 
+def _export_year_from_ts(timestamp_ms: Any) -> str:
+    """Extract a 4-digit year from Unix milliseconds, or 'unknown' if unavailable."""
+    try:
+        ts_val = float(timestamp_ms)
+    except (TypeError, ValueError):
+        return "unknown"
+    if ts_val <= 0:
+        return "unknown"
+    try:
+        return datetime.fromtimestamp(ts_val / 1000.0).strftime("%Y")
+    except (TypeError, ValueError, OSError, OverflowError):
+        return "unknown"
+
+
+def _build_export_media_arc_path(
+    raw_path: str,
+    chat_type: str,
+    timestamp_ms: Any,
+    from_me: Any,
+) -> str:
+    """Build a chat-scoped ZIP path under media/ without leaking other chat names."""
+    filename = Path(str(raw_path).replace("\\", "/")).name
+    if not filename or filename in (".", ".."):
+        filename = "media_file"
+    year = _export_year_from_ts(timestamp_ms)
+
+    if chat_type == "contact":
+        if from_me in (1, "1", True):
+            return f"media/{year}/Sent/{filename}"
+        if from_me in (0, "0", False):
+            return f"media/{year}/Received/{filename}"
+    return f"media/{year}/{filename}"
+
+
 def _register_media_file(
     ctx: ViewerContext,
     raw_path: str | None,
     media_type: str,
     include_media: bool,
     include_videos: bool,
+    chat_type: str,
+    timestamp_ms: Any,
+    from_me: Any,
     media_map: dict[Path, str],
 ) -> tuple[str | None, bool]:
     """Resolve and register a media file for ZIP inclusion.
@@ -86,12 +123,8 @@ def _register_media_file(
         return None, False
 
     if resolved not in media_map:
-        rel = str(raw_path).replace("\\", "/").lstrip("/")
-        if rel.startswith("media/"):
-            arc_path = rel
-        else:
-            arc_path = f"media/{rel}"
-        # Ensure uniqueness if two distinct resolved files somehow share a relative path
+        arc_path = _build_export_media_arc_path(raw_path, chat_type, timestamp_ms, from_me)
+        # Ensure uniqueness if two distinct resolved files map to the same ZIP path
         existing_arcs = set(media_map.values())
         if arc_path in existing_arcs:
             stem = Path(arc_path).stem
@@ -118,6 +151,8 @@ def _prepare_row_for_export(
     out["quoted_has_thumb"] = 0
     out["quoted_has_thumbnail"] = 0
     mtype = str(out.get("media_type") or "")
+    ts_ms = out.get("timestamp_ms")
+    from_me = out.get("from_me")
 
     if out.get("archive_path"):
         new_ap, omitted = _register_media_file(
@@ -126,6 +161,9 @@ def _prepare_row_for_export(
             mtype,
             options.include_media,
             options.include_videos,
+            options.chat_type,
+            ts_ms,
+            from_me,
             media_map,
         )
         out["archive_path"] = new_ap
@@ -140,6 +178,9 @@ def _prepare_row_for_export(
             "video",
             options.include_media,
             options.include_videos,
+            options.chat_type,
+            ts_ms,
+            from_me,
             media_map,
         )
         out["live_photo_path"] = new_lp
@@ -152,6 +193,9 @@ def _prepare_row_for_export(
             q_mtype,
             options.include_media,
             options.include_videos,
+            options.chat_type,
+            ts_ms,
+            from_me,
             media_map,
         )
         out["quoted_archive_path"] = new_qap
