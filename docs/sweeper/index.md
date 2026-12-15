@@ -43,7 +43,7 @@
    ```bash
    wab-sweeper sweep --config config.toml
    ```
-   Review the summary breakdown of eligible files and protected/skipped items (also written to `unprotected_skipped_report_<timestamp>.csv`).
+   Review the summary breakdown of eligible files and protected/skipped items.
 
 4. **Execute the sweep**:
    ```bash
@@ -245,7 +245,7 @@ All state and audit artifacts are written to your archive directory:
 
 - **`.wab-sweeper.db`**: Tracks staged, deleted, failed, and undone sweep entries as well as restore batches, allowing interrupted runs to resume cleanly.
 - **`swept_media_report_<timestamp>.csv`**: Log of all files deleted during an executed sweep (`remote_path`, `archive_path`, `file_size_bytes`, `file_hash`, `chat_jid`, `message_timestamp`, `shared_chats`).
-- **`unprotected_skipped_report_<timestamp>.csv`**: Breakdown of files skipped by safety gates or protection rules.
+- **`unprotected_skipped_report_<timestamp>.csv`**: Breakdown of files skipped by safety gates or protection rules (written during `--execute` sweeps, not dry-runs).
 - **`restore_conflicts_<timestamp>.csv`**: Any existing device files backed up before replacement during `restore` or `undo`.
 
 ---

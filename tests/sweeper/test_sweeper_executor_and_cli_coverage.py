@@ -307,6 +307,19 @@ class TestCliCommandsAndEntryPoint:
         assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute", "--yes"]) == 0
         assert run_cli(["undo", "--last", "--config", str(cfg_path), "--execute", "--yes"]) == 0
 
+    def test_cli_dry_run_skips_unprotected_report(self, tmp_path: Path, monkeypatch):
+        archive_dir, cfg_path, media_root, blobs, _ = _setup_archive_and_config(
+            tmp_path, count=1, sweep_shared=False
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        for rp, data in blobs.items():
+            dev.put_file(rp, data)
+        dev.put_file(f"{media_root}/WhatsApp Images/UNARCHIVED.jpg", b"UNARCHIVED")
+
+        assert run_cli(["sweep", "--config", str(cfg_path)]) == 0
+        assert list(archive_dir.glob("unprotected_skipped_report_*.csv")) == []
+
     def test_module_main_entry_point(self, tmp_path: Path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(sys, "argv", ["wab-sweeper", "config", "generate"])
