@@ -12,7 +12,7 @@
 
 - [How It Works](#how-it-works)
 - [What Is Supported](#what-is-supported)
-- [What We Recommend](#what-we-recommend)
+- [Recommendations](#recommendations)
 - [Quick Setup Examples](#quick-setup-examples)
   - [Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)](#stage-1-speaches-recommended--nvidia-gpu--cpu)
   - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc--integrated-gpus)
@@ -73,10 +73,10 @@ Please note that not all recommendations have been tested. Feedback is welcome!
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
 | **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen2.5:7b` or `llama3.1:8b` | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
-| **AMD, Intel Arc & Intel iGPU** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`whisper-large-v3-turbo`, `whisper-small`, or `whisper-base` (aliased as `whisper-1`) | **LocalAI** (same container) or **Ollama** (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`)<br>`qwen2.5:3b` / `gemma-3-4b-it` (4–6 GB VRAM) or `qwen2.5:7b` (8 GB+ VRAM) | Pre-built GPU images for AMD, Intel Arc, and Intel integrated GPUs via Vulkan, Intel oneAPI, or ROCm—no compiling required. |
+| **Mid-Range (AMD, Intel Arc & Intel iGPU)** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` *(recommended — fastest & best accuracy)* or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama** (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`)<br>`qwen2.5:3b` / `gemma-3-4b-it` (4–6 GB VRAM) or `qwen2.5:7b` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. Pre-built GPU images via Vulkan, Intel oneAPI, or ROCm—no compiling required. |
 | **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`qwen2.5:7b` or `llama3.1:8b` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
 | **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`qwen2.5:1.5b` or `llama3.2:3b` (or skip Stage 2) | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
-| **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2, or **Ollama** `qwen2.5:1.5b` | Single native C++ binary with quantized models and minimal RAM overhead. |
+| **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
 
 ---
 
@@ -110,7 +110,7 @@ In `wab-viewer` **Settings → Voice Transcription**:
 
 ### Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)
 
-[LocalAI](https://localai.io/) provides pre-built Docker images with GPU acceleration for non-NVIDIA hardware and can serve both Stage 1 (Whisper STT) and Stage 2 (Cleanup LLM) from a single container:
+[LocalAI](https://localai.io/) provides pre-built Docker images with GPU acceleration for non-NVIDIA and mid-range hardware and can serve both Stage 1 (Parakeet / Whisper STT) and Stage 2 (Cleanup LLM) from a single container:
 
 **Universal Vulkan (AMD Radeon, Intel Arc & Intel integrated GPUs):**
 ```bash
@@ -122,11 +122,13 @@ docker run -d --name localai -p 8080:8080 \
 
 *(For dedicated backend images, use `localai/localai:latest-gpu-intel` for Intel oneAPI/SYCL with `--device=/dev/dri`, or `localai/localai:latest-gpu-hipblas` for AMD ROCm with `--device=/dev/kfd --device=/dev/dri`.)*
 
-1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a **Whisper** model for Stage 1 STT (e.g., `whisper-large-v3-turbo` for 6–8 GB+ VRAM, or `whisper-small` / `whisper-base` for 4 GB GPUs/iGPUs).
+1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a Stage 1 STT model:
+   - **`parakeet-cpp-tdt-0.6b-v3-silero-vad`** *(Recommended)*: Best overall speed and accuracy on mid-range GPUs and integrated graphics (tested on Intel 8th-gen i3 iGPU).
+   - **`ggml-large-v3-turbo-q8_0`**: Strong Whisper alternative if you need broader language coverage or prefer Whisper's output style (use `whisper-small` / `whisper-base` for very constrained VRAM).
    - *(Optional Stage 2)* If you also want LocalAI to run de-mumbling cleanup in the same container, install a lightweight quantized GGUF chat model from the gallery (e.g., `qwen2.5:3b` or `gemma-3-4b-it` for 4–6 GB VRAM, or `qwen2.5:7b` for 8 GB+ VRAM).
 2. In `wab-viewer` **Settings → Voice Transcription**:
    - **STT Server URL**: `http://localhost:8080`
-   - **STT Model**: Leave blank (defaults to `whisper-1`) or enter the installed Whisper model name.
+   - **STT Model**: Enter the installed model name (e.g., `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0`), or leave blank if aliased to `whisper-1`.
    - *(Optional Stage 2)* **LLM Server URL**: `http://localhost:8080`, **Cleanup Model**: your installed chat model name.
 
 ---
