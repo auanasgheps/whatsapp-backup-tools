@@ -40,6 +40,8 @@ _CHUNK_WORD_LIMIT = 1200
 _CHUNK_TARGET_WORDS = 900
 _CIRCUIT_BREAKER_THRESHOLD = 3
 _MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
+_MAX_REPLACEMENT_RULES = 500
+_MAX_REPLACEMENT_CHARS = 32768
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
 _AUDIO_MIME_TYPES: dict[str, str] = {
     ".opus": "audio/ogg",
@@ -129,6 +131,7 @@ def get_vt_config(cache_conn: sqlite3.Connection) -> dict[str, Any]:
         "stt_model": (raw.get("vt_stt_model") or "").strip(),
         "language": (raw.get("vt_language") or "auto").strip() or "auto",
         "prompt": (raw.get("vt_prompt") or "").strip(),
+        "replacements": (raw.get("vt_replacements") or "").strip(),
         "timeout": timeout,
         "cleanup_enabled": raw.get("vt_cleanup_enabled") == "1",
         "llm_url": (raw.get("vt_llm_url") or "").strip(),
@@ -146,8 +149,8 @@ def get_chat_vt_prefs(
 ) -> dict[str, Any]:
     """Read per-chat transcription overrides from chat_transcription_prefs."""
     row = cache_conn.execute(
-        "SELECT auto_cleanup, auto_transcribe, language, prompt FROM chat_transcription_prefs "
-        "WHERE chat_id = ? AND chat_type = ?",
+        "SELECT auto_cleanup, auto_transcribe, language, prompt, replacements "
+        "FROM chat_transcription_prefs WHERE chat_id = ? AND chat_type = ?",
         (chat_id, chat_type),
     ).fetchone()
     if row is None:
@@ -156,12 +159,14 @@ def get_chat_vt_prefs(
             "auto_transcribe": False,
             "language": None,
             "prompt": None,
+            "replacements": None,
         }
     return {
         "auto_cleanup": bool(row["auto_cleanup"]),
         "auto_transcribe": bool(row["auto_transcribe"]),
         "language": row["language"],
         "prompt": row["prompt"],
+        "replacements": row["replacements"],
     }
 
 
@@ -606,6 +611,76 @@ def parse_stt_response(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any
             return raw_text, norm_segs, "segment"
 
     return raw_text, [], "none"
+
+
+def parse_replacement_rules(raw_rules: str) -> list[tuple[re.Pattern[str], str]]:
+    """Parse and compile newline-separated 'from -> to' or 're:pattern -> to' rules."""
+    if not raw_rules or not raw_rules.strip():
+        return []
+    if len(raw_rules) > _MAX_REPLACEMENT_CHARS:
+        raise ValueError(
+            f"Replacement rules exceed maximum length of {_MAX_REPLACEMENT_CHARS} characters"
+        )
+    compiled: list[tuple[re.Pattern[str], str]] = []
+    for line_no, raw_line in enumerate(raw_rules.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "->" not in line:
+            raise ValueError(f"Line {line_no}: expected 'pattern -> replacement'")
+        left, right = line.split("->", 1)
+        src = left.strip()
+        dst = right.strip()
+        if not src:
+            raise ValueError(f"Line {line_no}: pattern before '->' cannot be empty")
+        if len(compiled) >= _MAX_REPLACEMENT_RULES:
+            raise ValueError(f"Too many replacement rules (maximum {_MAX_REPLACEMENT_RULES})")
+        if src.startswith("re:"):
+            pattern_str = src[3:].strip()
+            if not pattern_str:
+                raise ValueError(f"Line {line_no}: regex pattern after 're:' cannot be empty")
+            try:
+                pat = re.compile(pattern_str)
+            except re.error as e:
+                raise ValueError(f"Line {line_no}: invalid regex ({e})") from e
+        else:
+            escaped = re.escape(src)
+            if re.match(r"^\w", src):
+                escaped = rf"\b{escaped}"
+            if re.search(r"\w$", src):
+                escaped = rf"{escaped}\b"
+            pat = re.compile(escaped, re.IGNORECASE)
+        compiled.append((pat, dst))
+    return compiled
+
+
+def apply_replacement_rules(text: str, rules: list[tuple[re.Pattern[str], str]]) -> str:
+    """Apply compiled deterministic replacement rules sequentially to text."""
+    if not text or not rules:
+        return text
+    result = text
+    for pat, dst in rules:
+        try:
+            result = pat.sub(dst, result)
+        except re.error as e:
+            raise ValueError(f"Invalid replacement template {dst!r}: {e}") from e
+    if result != text:
+        result = re.sub(r" {2,}", " ", result).strip()
+    return result
+
+
+def _load_effective_replacement_rules(
+    cfg: dict[str, Any], chat_prefs: dict[str, Any]
+) -> list[tuple[re.Pattern[str], str]]:
+    """Compile global rules followed by per-chat override rules."""
+    rules: list[tuple[re.Pattern[str], str]] = []
+    for raw_rules in (cfg.get("replacements") or "", chat_prefs.get("replacements") or ""):
+        if raw_rules.strip():
+            try:
+                rules.extend(parse_replacement_rules(raw_rules))
+            except ValueError as e:
+                raise TranscriptionError(f"Invalid replacement rule: {e}") from e
+    return rules
 
 
 def _trailing_repetition_cut_index(text: str) -> int | None:
@@ -1163,6 +1238,7 @@ def _transcribe_single_core(
     eff_lang = chat_prefs["language"] or cfg["language"] or "auto"
     eff_prompt = chat_prefs["prompt"] or cfg["prompt"] or ""
     eff_model = cfg["stt_model"] or "whisper-1"
+    eff_rules = _load_effective_replacement_rules(cfg, chat_prefs)
 
     disk_path = resolve_audio_disk_path(ctx.output_root, archive_path, ctx.allowed_media_roots)
     if disk_path is None:
@@ -1170,7 +1246,7 @@ def _transcribe_single_core(
 
     dedup = (
         None
-        if overwrite
+        if (overwrite or chat_prefs["replacements"])
         else find_dedup_transcription(cache_conn, archive_path, eff_model, eff_lang)
     )
     words: list[dict[str, Any]] = []
@@ -1181,11 +1257,21 @@ def _transcribe_single_core(
         cleaned_text = dedup["cleaned_text"]
         clean_words_json = dedup["clean_words_json"]
         cleanup_model = dedup["cleanup_model"]
-        if raw_words_json and not cleaned_text:
+        if raw_words_json:
             try:
                 words = json.loads(raw_words_json)
             except json.JSONDecodeError:
                 words = []
+        if raw_text and eff_rules:
+            replaced = apply_replacement_rules(raw_text, eff_rules)
+            if replaced != raw_text:
+                raw_text = replaced
+                if timing_kind in ("word", "segment") and words:
+                    words = align_cleaned_words(words, raw_text)
+                    raw_words_json = json.dumps(words, ensure_ascii=False, separators=(",", ":"))
+                cleaned_text = None
+                clean_words_json = None
+                cleanup_model = None
     else:
         raw_text, words, timing_kind = call_stt_api(
             disk_path,
@@ -1196,6 +1282,12 @@ def _transcribe_single_core(
             eff_prompt,
             cfg["timeout"],
         )
+        if raw_text and eff_rules:
+            replaced = apply_replacement_rules(raw_text, eff_rules)
+            if replaced != raw_text:
+                raw_text = replaced
+                if timing_kind in ("word", "segment") and words:
+                    words = align_cleaned_words(words, raw_text)
         raw_words_json = json.dumps(words, ensure_ascii=False, separators=(",", ":"))
         cleaned_text = None
         clean_words_json = None
@@ -1218,6 +1310,8 @@ def _transcribe_single_core(
                 cfg["timeout"],
                 raw_words=words,
             )
+            if cleaned_text and eff_rules:
+                cleaned_text = apply_replacement_rules(cleaned_text, eff_rules)
             aligned = align_cleaned_words(words, cleaned_text)
             clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
             cleanup_model = cfg["llm_model"]
@@ -1330,6 +1424,9 @@ def _cleanup_single_core(
         except json.JSONDecodeError:
             raw_words = []
 
+    chat_prefs = get_chat_vt_prefs(cache_conn, chat_id, chat_type)
+    eff_rules = _load_effective_replacement_rules(cfg, chat_prefs)
+
     cleaned_text = call_llm_cleanup(
         raw_text,
         cfg["llm_url"],
@@ -1338,6 +1435,8 @@ def _cleanup_single_core(
         cfg["timeout"],
         raw_words=raw_words,
     )
+    if cleaned_text and eff_rules:
+        cleaned_text = apply_replacement_rules(cleaned_text, eff_rules)
     aligned = align_cleaned_words(raw_words, cleaned_text)
     clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
 

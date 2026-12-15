@@ -871,6 +871,8 @@
       if (langEl) langEl.value = data.language || '';
       const promptEl = document.getElementById('vt-chat-prompt');
       if (promptEl) promptEl.value = data.prompt || '';
+      const replEl = document.getElementById('vt-chat-replacements');
+      if (replEl) replEl.value = data.replacements || '';
     } catch (_) {}
   }
 
@@ -1145,6 +1147,7 @@
     const autoTranscribe = Boolean(document.getElementById('vt-chat-auto-transcribe')?.checked);
     const language = document.getElementById('vt-chat-language')?.value || '';
     const prompt = document.getElementById('vt-chat-prompt')?.value || '';
+    const replacements = document.getElementById('vt-chat-replacements')?.value || '';
     const statusEl = document.getElementById('vt-chat-prefs-status');
     try {
       const res = await fetch(API + '/transcribe/chat-prefs', {
@@ -1156,7 +1159,8 @@
           auto_cleanup: autoCleanup,
           auto_transcribe: autoTranscribe,
           language,
-          prompt
+          prompt,
+          replacements
         })
       });
       if (res.ok && statusEl) {
@@ -1252,6 +1256,7 @@
     ['vt-stt-model', 'vt_stt_model'],
     ['vt-language', 'vt_language'],
     ['vt-prompt', 'vt_prompt'],
+    ['vt-replacements', 'vt_replacements'],
     ['vt-timeout', 'vt_timeout'],
     ['vt-llm-url', 'vt_llm_url'],
     ['vt-llm-api-key', 'vt_llm_api_key'],

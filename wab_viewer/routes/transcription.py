@@ -18,6 +18,7 @@ from ..transcriber import (
     cleanup_single_message,
     get_chat_vt_prefs,
     get_vt_config,
+    parse_replacement_rules,
     resolve_audio_disk_path,
     run_chat_cleanup_batch,
     run_chat_transcription_batch,
@@ -627,6 +628,7 @@ def api_transcribe_chat_prefs_get():
             "auto_transcribe": prefs["auto_transcribe"],
             "language": prefs["language"] or "",
             "prompt": prefs["prompt"] or "",
+            "replacements": prefs["replacements"] or "",
             "summary": {
                 "total": len(all_items),
                 "archived": archived_count,
@@ -680,22 +682,32 @@ def api_transcribe_chat_prefs_post():
     prompt = (
         ((data.get("prompt") or "").strip() or None) if "prompt" in data else existing["prompt"]
     )
+    if "replacements" in data:
+        replacements = (data.get("replacements") or "").strip() or None
+        if replacements is not None:
+            try:
+                parse_replacement_rules(replacements)
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
+    else:
+        replacements = existing["replacements"]
 
     with ctx.cache_write_lock:
         cache = ctx.get_cache()
         cache.execute(
             """
             INSERT INTO chat_transcription_prefs (
-                chat_id, chat_type, auto_cleanup, auto_transcribe, language, prompt
+                chat_id, chat_type, auto_cleanup, auto_transcribe, language, prompt, replacements
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(chat_id, chat_type) DO UPDATE SET
                 auto_cleanup = excluded.auto_cleanup,
                 auto_transcribe = excluded.auto_transcribe,
                 language = excluded.language,
-                prompt = excluded.prompt
+                prompt = excluded.prompt,
+                replacements = excluded.replacements
             """,
-            (chat_id, chat_type, auto_cleanup, auto_transcribe, language, prompt),
+            (chat_id, chat_type, auto_cleanup, auto_transcribe, language, prompt, replacements),
         )
         cache.commit()
 
