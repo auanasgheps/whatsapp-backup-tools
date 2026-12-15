@@ -73,6 +73,7 @@ CSS_MODULE_ORDER = [
     "23_contacts.css",
     "24_stats_pie.css",
     "25_voice_transcription.css",
+    "26_voice_transcription_schedule.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

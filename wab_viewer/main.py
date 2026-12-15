@@ -260,6 +260,10 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.register_blueprint(stats_routes.bp)
     app.register_blueprint(transcription_routes.bp)
 
+    from .transcription_scheduler import start_transcription_scheduler
+
+    start_transcription_scheduler(ctx)
+
     return app
 
 

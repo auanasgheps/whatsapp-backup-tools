@@ -669,6 +669,8 @@
   let _vtPollTimer = null;
   let _vtBannerHideTimer = null;
   let _vtBatchRunning = false;
+  let _vtBatchPaused = false;
+  let _vtLastState = null;
 
   async function resumeVtProgressPollIfRunning() {
     try {
@@ -676,10 +678,55 @@
       if (!res.ok) return;
       const st = await res.json();
       _vtBatchRunning = Boolean(st.running);
+      _vtBatchPaused = Boolean(st.paused);
+      _vtLastState = st;
       if (st.running) {
         _startVtProgressPoll();
       }
     } catch (_) {}
+  }
+
+  function _syncDrawerLiveProgress(st) {
+    const liveCard = document.getElementById('vt-drawer-live-progress');
+    if (!liveCard) return;
+    const isThisChat = Boolean(
+      st && st.running && currentChat
+      && String(st.chat_id) === String(currentChat.id)
+      && st.chat_type === currentChat.type
+    );
+    if (!isThisChat) {
+      liveCard.style.display = 'none';
+      return;
+    }
+    liveCard.style.display = 'flex';
+    liveCard.classList.toggle('is-paused', Boolean(st.paused));
+    const total = Math.max(0, Number(st.total) || 0);
+    const processed = Math.max(0, Number(st.processed) || 0);
+    const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+    const liveText = document.getElementById('vt-drawer-live-text');
+    const livePct = document.getElementById('vt-drawer-live-pct');
+    const liveFill = document.getElementById('vt-drawer-live-fill');
+    const liveTrack = document.getElementById('vt-drawer-live-track');
+    const drawerPauseBtn = document.getElementById('vt-drawer-pause-btn');
+    const drawerCancelBtn = document.getElementById('vt-drawer-cancel-btn');
+
+    if (liveText) {
+      const key = st.paused
+        ? 'vt.batch_paused'
+        : (st.mode === 'cleanup' ? 'vt.cleanup_progress' : 'vt.batch_progress');
+      liveText.textContent = t(key, { done: processed, total });
+    }
+    if (livePct) livePct.textContent = `${pct}%`;
+    if (liveFill) liveFill.style.width = `${pct}%`;
+    if (liveTrack) liveTrack.setAttribute('aria-valuenow', String(pct));
+    if (drawerPauseBtn) {
+      drawerPauseBtn.disabled = Boolean(st.cancel_requested);
+      drawerPauseBtn.textContent = st.paused ? t('vt.resume') : t('vt.pause');
+    }
+    if (drawerCancelBtn) {
+      drawerCancelBtn.disabled = Boolean(st.cancel_requested);
+      drawerCancelBtn.textContent = st.cancel_requested ? '…' : t('common.cancel');
+    }
   }
 
   function closeChatTranscriptionDrawer() {
@@ -724,23 +771,64 @@
       const data = await res.json();
       if (!res.ok) return;
       let anyBatchRunning = _vtBatchRunning;
+      let progData = _vtLastState;
       if (progRes && progRes.ok) {
-        const progData = await progRes.json().catch(() => null);
-        if (progData) {
-          anyBatchRunning = Boolean(progData.running);
+        const parsed = await progRes.json().catch(() => null);
+        if (parsed) {
+          progData = parsed;
+          anyBatchRunning = Boolean(parsed.running);
           _vtBatchRunning = anyBatchRunning;
+          _vtBatchPaused = Boolean(parsed.paused);
+          _vtLastState = parsed;
         }
       }
       const doneCount = data.summary?.done ?? 0;
+      const pendCount = data.summary?.pending ?? 0;
+      const missingCount = data.summary?.missing ?? 0;
+      const failedCount = data.summary?.failed ?? 0;
+      const archivedCount = data.summary?.archived ?? (doneCount + pendCount);
+
       document.getElementById('vt-sum-done').textContent = String(doneCount);
-      document.getElementById('vt-sum-pending').textContent = String(data.summary?.pending ?? 0);
-      document.getElementById('vt-sum-missing').textContent = String(data.summary?.missing ?? 0);
+      document.getElementById('vt-sum-pending').textContent = String(pendCount);
+      document.getElementById('vt-sum-missing').textContent = String(missingCount);
+
+      const covBox = document.getElementById('vt-drawer-coverage');
+      const covText = document.getElementById('vt-drawer-coverage-text');
+      const covPct = document.getElementById('vt-drawer-coverage-pct');
+      const covFill = document.getElementById('vt-drawer-coverage-fill');
+      const covTrack = document.getElementById('vt-drawer-coverage-track');
+      if (covBox) {
+        if (archivedCount > 0) {
+          const pct = Math.min(100, Math.round((doneCount / archivedCount) * 100));
+          covBox.style.display = 'flex';
+          if (covText) {
+            covText.textContent = t('vt.archived_coverage', { done: doneCount, archived: archivedCount });
+          }
+          if (covPct) covPct.textContent = `${pct}%`;
+          if (covFill) covFill.style.width = `${pct}%`;
+          if (covTrack) covTrack.setAttribute('aria-valuenow', String(pct));
+        } else {
+          covBox.style.display = 'none';
+        }
+      }
+
+      _syncDrawerLiveProgress(progData);
 
       const batchBtn = document.getElementById('vt-batch-transcribe-btn');
-      const pend = data.summary?.pending ?? 0;
       if (batchBtn) {
-        batchBtn.textContent = t('vt.transcribe_pending_count', { count: pend });
-        batchBtn.disabled = anyBatchRunning || !isVtConfigured() || pend === 0;
+        batchBtn.textContent = t('vt.transcribe_pending_count', { count: pendCount });
+        batchBtn.disabled = anyBatchRunning || !isVtConfigured() || pendCount === 0;
+      }
+
+      const retryFailedBtn = document.getElementById('vt-retry-failed-chat-btn');
+      if (retryFailedBtn) {
+        if (failedCount > 0) {
+          retryFailedBtn.style.display = 'block';
+          retryFailedBtn.textContent = t('vt.retry_failed_count', { count: failedCount });
+          retryFailedBtn.disabled = anyBatchRunning || !isVtConfigured();
+        } else {
+          retryFailedBtn.style.display = 'none';
+        }
       }
 
       const cleanBatchBtn = document.getElementById('vt-batch-cleanup-btn');
@@ -758,7 +846,23 @@
 
       const clearChatBtn = document.getElementById('vt-clear-chat-btn');
       if (clearChatBtn) {
-        clearChatBtn.disabled = doneCount === 0;
+        clearChatBtn.disabled = doneCount === 0 || anyBatchRunning;
+      }
+
+      const autoTranscribeEl = document.getElementById('vt-chat-auto-transcribe');
+      if (autoTranscribeEl) autoTranscribeEl.checked = Boolean(data.auto_transcribe);
+
+      const schedNote = document.getElementById('vt-drawer-schedule-note');
+      if (schedNote) {
+        if (data.schedule && data.schedule.enabled) {
+          schedNote.style.display = 'block';
+          schedNote.textContent = t('vt.drawer_schedule_window', {
+            start: data.schedule.start,
+            end: data.schedule.end
+          });
+        } else {
+          schedNote.style.display = 'none';
+        }
       }
 
       if (autoCleanupEl) autoCleanupEl.checked = Boolean(data.auto_cleanup);
@@ -812,44 +916,77 @@
     }
     const banner = document.getElementById('vt-progress-banner');
     const textEl = document.getElementById('vt-progress-text');
-    const spinnerEl = banner ? banner.querySelector('.vt-spinner') : null;
+    const pctEl = document.getElementById('vt-progress-pct');
+    const spinnerEl = document.getElementById('vt-progress-spinner');
+    const pauseEl = document.getElementById('vt-progress-pause-btn');
     const cancelEl = document.getElementById('vt-progress-cancel-btn');
+    const trackEl = document.getElementById('vt-progress-bar-track');
+    const fillEl = document.getElementById('vt-progress-bar-fill');
 
     async function poll() {
       try {
         const res = await fetch(API + '/transcribe/progress');
         const st = await res.json();
         _vtBatchRunning = Boolean(st.running);
+        _vtBatchPaused = Boolean(st.paused);
+        _vtLastState = st;
         if (st.recent_results && st.recent_results.length) {
           _hydrateVisibleBatchResults(st.recent_results);
         }
+        _syncDrawerLiveProgress(st);
         if (st.running) {
           if (_vtBannerHideTimer) {
             clearTimeout(_vtBannerHideTimer);
             _vtBannerHideTimer = null;
           }
-          if (banner) banner.style.display = 'flex';
-          if (spinnerEl) spinnerEl.style.display = 'inline-block';
+          const total = Math.max(0, Number(st.total) || 0);
+          const processed = Math.max(0, Number(st.processed) || 0);
+          const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0;
+
+          if (banner) {
+            banner.style.display = 'flex';
+            banner.classList.toggle('is-paused', Boolean(st.paused));
+          }
+          if (spinnerEl) spinnerEl.style.display = st.paused ? 'none' : 'inline-block';
+          if (pauseEl) {
+            pauseEl.style.display = 'inline-block';
+            pauseEl.disabled = Boolean(st.cancel_requested);
+            pauseEl.textContent = st.paused ? t('vt.resume') : t('vt.pause');
+          }
           if (cancelEl) {
             cancelEl.style.display = 'inline-block';
             if (!st.cancel_requested) {
               cancelEl.disabled = false;
-              cancelEl.textContent = t('vt.cancel');
+              cancelEl.textContent = t('common.cancel');
             }
           }
+          if (pctEl) pctEl.textContent = `${pct}%`;
+          if (fillEl) fillEl.style.width = `${pct}%`;
+          if (trackEl) {
+            trackEl.style.display = 'block';
+            trackEl.setAttribute('aria-valuenow', String(pct));
+          }
           if (textEl) {
+            const chatPrefix = st.chat_name ? `${st.chat_name} · ` : '';
+            const failPart = st.failed > 0 ? ` · ${t('vt.failed_count', { count: st.failed })}` : '';
             const skipPart = st.skipped_missing > 0
               ? ` (${t('vt.skipped_count', { count: st.skipped_missing })})`
               : '';
-            const labelKey = st.mode === 'cleanup' ? 'vt.cleanup_progress' : 'vt.batch_progress';
-            textEl.textContent = t(labelKey, { done: st.processed, total: st.total }) + skipPart;
+            const labelKey = st.paused
+              ? 'vt.batch_paused'
+              : (st.mode === 'cleanup' ? 'vt.cleanup_progress' : 'vt.batch_progress');
+            textEl.textContent = chatPrefix + t(labelKey, { done: processed, total }) + failPart + skipPart;
           }
           _vtPollTimer = setTimeout(poll, 1200);
         } else {
+          if (banner) banner.classList.remove('is-paused');
           if (spinnerEl) spinnerEl.style.display = 'none';
+          if (pauseEl) pauseEl.style.display = 'none';
           if (cancelEl) cancelEl.style.display = 'none';
+          if (pctEl) pctEl.textContent = '';
           if (st.aborted_reason && textEl && banner) {
             banner.style.display = 'flex';
+            if (trackEl) trackEl.style.display = 'none';
             textEl.textContent = st.aborted_reason;
             _vtBannerHideTimer = setTimeout(() => {
               banner.style.display = 'none';
@@ -862,12 +999,58 @@
           if (drawer && drawer.classList.contains('open')) {
             openChatTranscriptionDrawer();
           }
+          const settingsModal = document.getElementById('settings-modal');
+          if (settingsModal && settingsModal.classList.contains('open')) {
+            loadVtTasksAndSchedule();
+          }
         }
       } catch (_) {
         _vtPollTimer = setTimeout(poll, 2000);
       }
     }
     poll();
+  }
+
+  async function _toggleVtPause() {
+    const endpoint = _vtBatchPaused ? '/transcribe/resume' : '/transcribe/pause';
+    const pauseEl = document.getElementById('vt-progress-pause-btn');
+    const drawerPauseEl = document.getElementById('vt-drawer-pause-btn');
+    if (pauseEl) pauseEl.disabled = true;
+    if (drawerPauseEl) drawerPauseEl.disabled = true;
+    try {
+      const res = await fetch(API + endpoint, { method: 'POST' });
+      if (res.ok) {
+        _vtBatchPaused = !_vtBatchPaused;
+        _startVtProgressPoll();
+      }
+    } catch (_) {
+    } finally {
+      if (pauseEl) pauseEl.disabled = false;
+      if (drawerPauseEl) drawerPauseEl.disabled = false;
+    }
+  }
+
+  function _cancelVtBatch() {
+    const cancelEl = document.getElementById('vt-progress-cancel-btn');
+    const drawerCancelEl = document.getElementById('vt-drawer-cancel-btn');
+    if (cancelEl) {
+      cancelEl.disabled = true;
+      cancelEl.textContent = '…';
+    }
+    if (drawerCancelEl) {
+      drawerCancelEl.disabled = true;
+      drawerCancelEl.textContent = '…';
+    }
+    fetch(API + '/transcribe/cancel', { method: 'POST' }).catch(() => {
+      if (cancelEl) {
+        cancelEl.disabled = false;
+        cancelEl.textContent = t('common.cancel');
+      }
+      if (drawerCancelEl) {
+        drawerCancelEl.disabled = false;
+        drawerCancelEl.textContent = t('common.cancel');
+      }
+    });
   }
 
   // ---- Wire DOM Listeners ------------------------------------------------
@@ -884,51 +1067,69 @@
   if (vtDrawerOpenSettings) {
     vtDrawerOpenSettings.addEventListener('click', openSettingsAtVt);
   }
+  const vtPauseBtn = document.getElementById('vt-progress-pause-btn');
+  if (vtPauseBtn) {
+    vtPauseBtn.addEventListener('click', _toggleVtPause);
+  }
+  const vtDrawerPauseBtn = document.getElementById('vt-drawer-pause-btn');
+  if (vtDrawerPauseBtn) {
+    vtDrawerPauseBtn.addEventListener('click', _toggleVtPause);
+  }
   const vtCancelBtn = document.getElementById('vt-progress-cancel-btn');
   if (vtCancelBtn) {
-    vtCancelBtn.addEventListener('click', () => {
-      vtCancelBtn.disabled = true;
-      vtCancelBtn.textContent = '…';
-      fetch(API + '/transcribe/cancel', { method: 'POST' }).catch(() => {
-        vtCancelBtn.disabled = false;
-        vtCancelBtn.textContent = t('vt.cancel');
+    vtCancelBtn.addEventListener('click', _cancelVtBatch);
+  }
+  const vtDrawerCancelBtn = document.getElementById('vt-drawer-cancel-btn');
+  if (vtDrawerCancelBtn) {
+    vtDrawerCancelBtn.addEventListener('click', _cancelVtBatch);
+  }
+  async function _startChatBatch(onlyFailed, triggerBtn) {
+    if (!currentChat) return;
+    const statusEl = document.getElementById('vt-chat-prefs-status');
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.classList.add('is-loading');
+    }
+    try {
+      const res = await fetch(API + '/transcribe/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: currentChat.id,
+          chat_type: currentChat.type,
+          overwrite: false,
+          only_failed: Boolean(onlyFailed)
+        })
       });
-    });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (statusEl) {
+          statusEl.classList.add('is-error');
+          statusEl.textContent = data.error || 'Batch transcription failed';
+        }
+        if (triggerBtn) triggerBtn.disabled = false;
+        return;
+      }
+      if (data.total > 0) {
+        _vtBatchRunning = true;
+        _vtBatchPaused = false;
+        _startVtProgressPoll();
+      } else {
+        openChatTranscriptionDrawer();
+      }
+    } catch (_) {
+      if (triggerBtn) triggerBtn.disabled = false;
+    } finally {
+      if (triggerBtn) triggerBtn.classList.remove('is-loading');
+    }
   }
   const vtBatchBtn = document.getElementById('vt-batch-transcribe-btn');
   if (vtBatchBtn) {
-    vtBatchBtn.addEventListener('click', async () => {
-      if (!currentChat) return;
-      const statusEl = document.getElementById('vt-chat-prefs-status');
-      vtBatchBtn.disabled = true;
-      vtBatchBtn.classList.add('is-loading');
-      try {
-        const res = await fetch(API + '/transcribe/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type, overwrite: false })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (statusEl) {
-            statusEl.classList.add('is-error');
-            statusEl.textContent = data.error || 'Batch transcription failed';
-          }
-          vtBatchBtn.disabled = false;
-          return;
-        }
-        if (data.total > 0) {
-          _vtBatchRunning = true;
-          _startVtProgressPoll();
-        } else {
-          openChatTranscriptionDrawer();
-        }
-      } catch (_) {
-        vtBatchBtn.disabled = false;
-      } finally {
-        vtBatchBtn.classList.remove('is-loading');
-      }
-    });
+    vtBatchBtn.addEventListener('click', () => _startChatBatch(false, vtBatchBtn));
+  }
+  const vtRetryFailedChatBtn = document.getElementById('vt-retry-failed-chat-btn');
+  if (vtRetryFailedChatBtn) {
+    vtRetryFailedChatBtn.addEventListener('click', () => _startChatBatch(true, vtRetryFailedChatBtn));
   }
   const vtBatchCleanBtn = document.getElementById('vt-batch-cleanup-btn');
   if (vtBatchCleanBtn) {
@@ -965,42 +1166,52 @@
       }
     });
   }
+  async function _saveChatVtPrefs() {
+    if (!currentChat) return;
+    const autoCleanup = Boolean(document.getElementById('vt-chat-auto-cleanup')?.checked);
+    const autoTranscribe = Boolean(document.getElementById('vt-chat-auto-transcribe')?.checked);
+    const language = document.getElementById('vt-chat-language')?.value || '';
+    const prompt = document.getElementById('vt-chat-prompt')?.value || '';
+    const statusEl = document.getElementById('vt-chat-prefs-status');
+    try {
+      const res = await fetch(API + '/transcribe/chat-prefs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: currentChat.id,
+          chat_type: currentChat.type,
+          auto_cleanup: autoCleanup,
+          auto_transcribe: autoTranscribe,
+          language,
+          prompt
+        })
+      });
+      if (res.ok && statusEl) {
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = t('vt.saved');
+        setTimeout(() => { statusEl.textContent = ''; }, 1800);
+        if (autoTranscribe) {
+          setTimeout(() => { resumeVtProgressPollIfRunning(); }, 600);
+        }
+      } else if (!res.ok && statusEl) {
+        const d = await res.json().catch(() => ({}));
+        statusEl.classList.add('is-error');
+        statusEl.textContent = d.error || 'Save failed';
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.classList.add('is-error');
+        statusEl.textContent = err?.message || 'Save failed';
+      }
+    }
+  }
   const vtChatSaveBtn = document.getElementById('vt-chat-prefs-save');
   if (vtChatSaveBtn) {
-    vtChatSaveBtn.addEventListener('click', async () => {
-      if (!currentChat) return;
-      const autoCleanup = Boolean(document.getElementById('vt-chat-auto-cleanup')?.checked);
-      const language = document.getElementById('vt-chat-language')?.value || '';
-      const prompt = document.getElementById('vt-chat-prompt')?.value || '';
-      const statusEl = document.getElementById('vt-chat-prefs-status');
-      try {
-        const res = await fetch(API + '/transcribe/chat-prefs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: currentChat.id,
-            chat_type: currentChat.type,
-            auto_cleanup: autoCleanup,
-            language,
-            prompt
-          })
-        });
-        if (res.ok && statusEl) {
-          statusEl.classList.remove('is-error');
-          statusEl.textContent = t('vt.saved');
-          setTimeout(() => { statusEl.textContent = ''; }, 1800);
-        } else if (!res.ok && statusEl) {
-          const d = await res.json().catch(() => ({}));
-          statusEl.classList.add('is-error');
-          statusEl.textContent = d.error || 'Save failed';
-        }
-      } catch (err) {
-        if (statusEl) {
-          statusEl.classList.add('is-error');
-          statusEl.textContent = err?.message || 'Save failed';
-        }
-      }
-    });
+    vtChatSaveBtn.addEventListener('click', _saveChatVtPrefs);
+  }
+  const vtAutoTranscribeCb = document.getElementById('vt-chat-auto-transcribe');
+  if (vtAutoTranscribeCb) {
+    vtAutoTranscribeCb.addEventListener('change', _saveChatVtPrefs);
   }
 
   function _clearRenderedTranscriptions() {
@@ -1071,7 +1282,9 @@
     ['vt-timeout', 'vt_timeout'],
     ['vt-llm-url', 'vt_llm_url'],
     ['vt-llm-api-key', 'vt_llm_api_key'],
-    ['vt-llm-model', 'vt_llm_model']
+    ['vt-llm-model', 'vt_llm_model'],
+    ['vt-schedule-start', 'vt_schedule_start'],
+    ['vt-schedule-end', 'vt_schedule_end']
   ];
   _vtInputBindings.forEach(([elId, prefKey]) => {
     const el = document.getElementById(elId);
@@ -1100,6 +1313,9 @@
         } else {
           prefs[prefKey] = val;
           refreshVoiceTranscribeButtons();
+          if (prefKey === 'vt_schedule_start' || prefKey === 'vt_schedule_end') {
+            loadVtTasksAndSchedule();
+          }
         }
       } catch (_) {
         el.value = prevVal;
@@ -1144,3 +1360,271 @@
   }
   _bindTestConnection('vt-test-stt-btn', 'vt-test-stt-status', 'stt', 'vt-stt-url', 'vt-stt-api-key', 'vt-stt-model');
   _bindTestConnection('vt-test-llm-btn', 'vt-test-llm-status', 'llm', 'vt-llm-url', 'vt-llm-api-key', 'vt-llm-model');
+
+  // ---- Schedule Day Pills & Task Log UI ----------------------------------
+
+  function syncVtScheduleDaysUI() {
+    const container = document.getElementById('vt-schedule-days');
+    if (!container) return;
+    const raw = (prefs.vt_schedule_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim()).filter(Boolean);
+    const activeSet = new Set(raw);
+    container.querySelectorAll('.vt-day-pill').forEach(btn => {
+      const isOn = activeSet.has(btn.dataset.day);
+      btn.classList.toggle('active', isOn);
+      btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+    });
+  }
+
+  const vtSchedDaysEl = document.getElementById('vt-schedule-days');
+  if (vtSchedDaysEl) {
+    vtSchedDaysEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('.vt-day-pill');
+      if (!btn) return;
+      const day = btn.dataset.day;
+      const cur = new Set((prefs.vt_schedule_days || '0,1,2,3,4,5,6').split(',').map(s => s.trim()).filter(Boolean));
+      if (cur.has(day)) {
+        if (cur.size <= 1) return; // keep at least one day selected
+        cur.delete(day);
+      } else {
+        cur.add(day);
+      }
+      const nextVal = Array.from(cur).sort().join(',');
+      prefs.vt_schedule_days = nextVal;
+      syncVtScheduleDaysUI();
+      try {
+        await fetch(API + '/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'vt_schedule_days', value: nextVal })
+        });
+        loadVtTasksAndSchedule();
+      } catch (_) {}
+    });
+  }
+
+  function _formatTaskTimestamp(epochSec) {
+    if (!epochSec) return '';
+    try {
+      const d = new Date(epochSec * 1000);
+      return d.toLocaleString(undefined, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+      });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function _formatTaskDuration(startSec, endSec) {
+    if (!startSec || !endSec || endSec < startSec) return '';
+    const diff = endSec - startSec;
+    if (diff < 60) return `${diff}s`;
+    const mins = Math.floor(diff / 60);
+    const rem = diff % 60;
+    return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  }
+
+  async function loadVtTasksAndSchedule() {
+    const listEl = document.getElementById('vt-tasks-list');
+    const badgeEl = document.getElementById('vt-schedule-status-badge');
+    const flaggedEl = document.getElementById('vt-schedule-flagged-count');
+    const runNowBtn = document.getElementById('vt-run-scheduled-btn');
+    const retryAllBtn = document.getElementById('vt-tasks-retry-all-btn');
+    try {
+      const res = await fetch(API + '/transcribe/tasks?limit=50');
+      if (!res.ok) return;
+      const data = await res.json();
+      const sched = data.scheduler || {};
+      const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+
+      if (badgeEl) {
+        badgeEl.className = 'vt-status-pill';
+        if (!sched.enabled) {
+          badgeEl.textContent = t('vt.schedule_disabled');
+        } else if (sched.in_window) {
+          badgeEl.classList.add('is-active');
+          badgeEl.textContent = t('vt.schedule_in_window');
+        } else {
+          badgeEl.textContent = t('vt.schedule_outside_window', {
+            start: sched.start || '02:00',
+            end: sched.end || '06:00'
+          });
+        }
+      }
+      if (flaggedEl) {
+        flaggedEl.textContent = t('vt.flagged_chats_count', { count: sched.flagged_chats || 0 });
+      }
+      if (runNowBtn) {
+        runNowBtn.disabled = Boolean(sched.running) || !isVtConfigured() || !(sched.flagged_chats > 0);
+      }
+
+      const hasFailedTasks = Boolean(data.has_failed_chats);
+      if (retryAllBtn) {
+        retryAllBtn.style.display = hasFailedTasks ? 'inline-block' : 'none';
+        retryAllBtn.disabled = Boolean(sched.running) || !isVtConfigured();
+      }
+
+      if (!listEl) return;
+      listEl.innerHTML = '';
+      if (!tasks.length) {
+        const emptyDiv = document.createElement('div');
+        emptyDiv.id = 'vt-tasks-empty';
+        emptyDiv.className = 'vt-tasks-empty';
+        emptyDiv.textContent = t('vt.task_log_empty');
+        listEl.appendChild(emptyDiv);
+        return;
+      }
+
+      tasks.forEach(tk => {
+        const row = document.createElement('div');
+        row.className = 'vt-task-item';
+
+        const main = document.createElement('div');
+        main.className = 'vt-task-main';
+
+        const hdr = document.createElement('div');
+        hdr.className = 'vt-task-header';
+
+        const chatSpan = document.createElement('span');
+        chatSpan.className = 'vt-task-chat';
+        chatSpan.textContent = tk.chat_name || tk.chat_id;
+        chatSpan.title = tk.chat_name || tk.chat_id;
+        hdr.appendChild(chatSpan);
+
+        const trigSpan = document.createElement('span');
+        trigSpan.className = 'vt-task-trigger';
+        trigSpan.textContent = t('vt.trigger_' + tk.trigger);
+        hdr.appendChild(trigSpan);
+
+        const statusSpan = document.createElement('span');
+        statusSpan.className = 'vt-status-pill is-' + tk.status;
+        statusSpan.textContent = t('vt.status_' + tk.status);
+        hdr.appendChild(statusSpan);
+
+        main.appendChild(hdr);
+
+        const meta = document.createElement('div');
+        meta.className = 'vt-task-meta';
+        const countsText = `${tk.completed} / ${tk.total}`
+          + (tk.failed > 0 ? ` · ${t('vt.failed_count', { count: tk.failed })}` : '');
+        const countsSpan = document.createElement('span');
+        countsSpan.textContent = countsText;
+        meta.appendChild(countsSpan);
+
+        const tsText = _formatTaskTimestamp(tk.started_at);
+        if (tsText) {
+          const tsSpan = document.createElement('span');
+          tsSpan.textContent = tsText;
+          meta.appendChild(tsSpan);
+        }
+        const durText = _formatTaskDuration(tk.started_at, tk.finished_at);
+        if (durText) {
+          const durSpan = document.createElement('span');
+          durSpan.textContent = durText;
+          meta.appendChild(durSpan);
+        }
+        main.appendChild(meta);
+
+        if (tk.error_msg) {
+          const errDiv = document.createElement('div');
+          errDiv.className = 'vt-task-err';
+          errDiv.textContent = tk.error_msg;
+          main.appendChild(errDiv);
+        }
+
+        row.appendChild(main);
+
+        if (tk.can_retry) {
+          const actions = document.createElement('div');
+          actions.className = 'vt-task-actions';
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'pref-btn vt-task-retry-btn';
+          retryBtn.textContent = t('vt.retry');
+          retryBtn.disabled = Boolean(sched.running) || !isVtConfigured();
+          retryBtn.addEventListener('click', async () => {
+            retryBtn.disabled = true;
+            retryBtn.classList.add('is-loading');
+            try {
+              const r = await fetch(API + `/transcribe/tasks/${tk.id}/retry`, { method: 'POST' });
+              const d = await r.json().catch(() => ({}));
+              if (r.ok && d.total > 0) {
+                _vtBatchRunning = true;
+                _vtBatchPaused = false;
+                _startVtProgressPoll();
+              }
+              loadVtTasksAndSchedule();
+            } catch (_) {
+              retryBtn.disabled = false;
+            } finally {
+              retryBtn.classList.remove('is-loading');
+            }
+          });
+          actions.appendChild(retryBtn);
+          row.appendChild(actions);
+        }
+
+        listEl.appendChild(row);
+      });
+    } catch (_) {}
+  }
+
+  const vtRunSchedBtn = document.getElementById('vt-run-scheduled-btn');
+  if (vtRunSchedBtn) {
+    vtRunSchedBtn.addEventListener('click', async () => {
+      vtRunSchedBtn.disabled = true;
+      vtRunSchedBtn.classList.add('is-loading');
+      try {
+        const res = await fetch(API + '/transcribe/run-scheduled', { method: 'POST' });
+        if (res.ok) {
+          setTimeout(() => {
+            resumeVtProgressPollIfRunning();
+            loadVtTasksAndSchedule();
+          }, 400);
+        }
+      } catch (_) {
+      } finally {
+        vtRunSchedBtn.classList.remove('is-loading');
+        vtRunSchedBtn.disabled = false;
+      }
+    });
+  }
+
+  const vtRetryAllBtn = document.getElementById('vt-tasks-retry-all-btn');
+  if (vtRetryAllBtn) {
+    vtRetryAllBtn.addEventListener('click', async () => {
+      vtRetryAllBtn.disabled = true;
+      vtRetryAllBtn.classList.add('is-loading');
+      try {
+        const res = await fetch(API + '/transcribe/tasks/retry-failed', { method: 'POST' });
+        if (res.ok) {
+          setTimeout(() => {
+            resumeVtProgressPollIfRunning();
+            loadVtTasksAndSchedule();
+          }, 400);
+        }
+      } catch (_) {
+      } finally {
+        vtRetryAllBtn.classList.remove('is-loading');
+        vtRetryAllBtn.disabled = false;
+      }
+    });
+  }
+
+  const vtTasksRefreshBtn = document.getElementById('vt-tasks-refresh-btn');
+  if (vtTasksRefreshBtn) {
+    vtTasksRefreshBtn.addEventListener('click', loadVtTasksAndSchedule);
+  }
+
+  const vtTasksClearBtn = document.getElementById('vt-tasks-clear-btn');
+  if (vtTasksClearBtn) {
+    vtTasksClearBtn.addEventListener('click', async () => {
+      vtTasksClearBtn.disabled = true;
+      try {
+        await fetch(API + '/transcribe/tasks', { method: 'DELETE' });
+        loadVtTasksAndSchedule();
+      } catch (_) {
+      } finally {
+        vtTasksClearBtn.disabled = false;
+      }
+    });
+  }

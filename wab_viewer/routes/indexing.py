@@ -173,6 +173,28 @@ def api_preferences_post():
                 value = str(t_val)
             except ValueError:
                 return jsonify({"error": "vt_timeout must be an integer"}), 400
+        elif key in ("vt_schedule_start", "vt_schedule_end") and value:
+            parts = value.split(":")
+            if len(parts) != 2 or not all(p.isdigit() for p in parts):
+                return jsonify({"error": f"{key} must be in HH:MM format"}), 400
+            hh, mm = int(parts[0]), int(parts[1])
+            if not (0 <= hh <= 23 and 0 <= mm <= 59):
+                return jsonify({"error": f"{key} must be a valid 24-hour time (00:00-23:59)"}), 400
+            value = f"{hh:02d}:{mm:02d}"
+        elif key == "vt_schedule_days":
+            if value:
+                raw_days = [p.strip() for p in value.split(",") if p.strip()]
+                parsed_days: list[int] = []
+                for p in raw_days:
+                    if not p.isdigit() or not (0 <= int(p) <= 6):
+                        return jsonify(
+                            {"error": "vt_schedule_days must be comma-separated digits 0-6"}
+                        ), 400
+                    d_int = int(p)
+                    if d_int not in parsed_days:
+                        parsed_days.append(d_int)
+                parsed_days.sort()
+                value = ",".join(str(d) for d in parsed_days)
         elif key in SECRET_PREF_KEYS and value == MASKED_SECRET_PLACEHOLDER:
             return jsonify({"ok": True})
     else:
@@ -185,6 +207,15 @@ def api_preferences_post():
             (key, value),
         )
         cache.commit()
+    if key in (
+        "vt_enabled",
+        "vt_stt_url",
+        "vt_schedule_enabled",
+        "vt_schedule_start",
+        "vt_schedule_end",
+        "vt_schedule_days",
+    ):
+        ctx.vt_scheduler_wakeup.set()
     return jsonify({"ok": True})
 
 

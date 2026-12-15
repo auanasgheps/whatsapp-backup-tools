@@ -104,13 +104,33 @@ CREATE INDEX IF NOT EXISTS idx_vt_chat ON voice_transcriptions(chat_id, chat_typ
 CREATE INDEX IF NOT EXISTS idx_vt_path ON voice_transcriptions(archive_path);
 
 CREATE TABLE IF NOT EXISTS chat_transcription_prefs (
-    chat_id      TEXT NOT NULL,
-    chat_type    TEXT NOT NULL,
-    auto_cleanup INTEGER NOT NULL DEFAULT 0,
-    language     TEXT,
-    prompt       TEXT,
+    chat_id         TEXT NOT NULL,
+    chat_type       TEXT NOT NULL,
+    auto_cleanup    INTEGER NOT NULL DEFAULT 0,
+    auto_transcribe INTEGER NOT NULL DEFAULT 0,
+    language        TEXT,
+    prompt          TEXT,
     PRIMARY KEY (chat_id, chat_type)
 );
+
+CREATE TABLE IF NOT EXISTS transcription_tasks (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    trigger             TEXT NOT NULL,
+    mode                TEXT NOT NULL DEFAULT 'transcribe',
+    chat_id             TEXT NOT NULL,
+    chat_type           TEXT NOT NULL,
+    chat_name           TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL,
+    total               INTEGER NOT NULL DEFAULT 0,
+    completed           INTEGER NOT NULL DEFAULT 0,
+    failed              INTEGER NOT NULL DEFAULT 0,
+    skipped_missing     INTEGER NOT NULL DEFAULT 0,
+    error_msg           TEXT,
+    failed_msg_ids_json TEXT,
+    started_at          INTEGER NOT NULL,
+    finished_at         INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_vt_tasks_started ON transcription_tasks(started_at DESC);
 """
 
 
@@ -141,6 +161,7 @@ VALID_PREF_VALUES = {
         "zh",
     },
     "vt_cleanup_enabled": {"0", "1"},
+    "vt_schedule_enabled": {"0", "1"},
 }
 
 FREEFORM_PREF_KEYS = frozenset(
@@ -153,6 +174,9 @@ FREEFORM_PREF_KEYS = frozenset(
         "vt_llm_url",
         "vt_llm_api_key",
         "vt_llm_model",
+        "vt_schedule_start",
+        "vt_schedule_end",
+        "vt_schedule_days",
     }
 )
 
@@ -465,6 +489,14 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA cache_size = -8000")
         conn.executescript(CACHE_SCHEMA)
         conn.execute("SELECT 1 FROM message_index_fts LIMIT 0")
+        pref_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(chat_transcription_prefs)").fetchall()
+        }
+        if "auto_transcribe" not in pref_cols:
+            conn.execute(
+                "ALTER TABLE chat_transcription_prefs "
+                "ADD COLUMN auto_transcribe INTEGER NOT NULL DEFAULT 0"
+            )
         if conn.execute("PRAGMA user_version").fetchone()[0] < 3:
             conn.execute("PRAGMA user_version = 3")
         conn.row_factory = sqlite3.Row
