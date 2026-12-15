@@ -150,6 +150,8 @@
     if (!currentChat) return;
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     const grid = document.getElementById('media-gallery-grid');
     const switcher = document.getElementById('media-view-switcher');
 

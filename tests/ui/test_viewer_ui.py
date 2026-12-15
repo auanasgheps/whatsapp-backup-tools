@@ -6934,10 +6934,10 @@ def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
 def test_export_modal_and_static_html_file_rendering(
     browser: CDPSession, tmp_path: Path, monkeypatch
 ) -> None:
-    """Verify Export modal interaction in live viewer and offline file:// static HTML rendering."""
+    """Verify Export flyout drawer interaction in live viewer and offline file:// static HTML rendering."""
     open_group_chat_in_browser(browser, 25.0)
 
-    modal_res = browser.evaluate(
+    drawer_res = browser.evaluate(
         """
         (async () => {
             const menuBtn = document.getElementById('chat-menu-btn');
@@ -6947,8 +6947,17 @@ def test_export_modal_and_static_html_file_rendering(
             exportBtn.click();
             await new Promise(r => setTimeout(r, 150));
 
-            const modal = document.getElementById('export-modal');
-            const isOpen = Boolean(modal && modal.classList.contains('open'));
+            const drawer = document.getElementById('chat-export-drawer');
+            const isOpen = Boolean(drawer && drawer.classList.contains('open'));
+            const isFlyout = Boolean(drawer && drawer.classList.contains('chat-drawer'));
+
+            const vtDrawer = document.getElementById('chat-transcription-drawer');
+            const vtTitleSize = vtDrawer ? parseFloat(getComputedStyle(vtDrawer.querySelector('.chat-drawer-title')).fontSize) : 0;
+            const exportTitleSize = drawer ? parseFloat(getComputedStyle(drawer.querySelector('.chat-drawer-title')).fontSize) : 0;
+            const exportWidth = drawer ? drawer.getBoundingClientRect().width : 0;
+            const radioEl = drawer ? drawer.querySelector('input[name="export-span"]') : null;
+            const radioHeight = radioEl ? radioEl.getBoundingClientRect().height : 0;
+
             const htmlRadio = document.querySelector('input[name="export-format"][value="html"]');
             htmlRadio.checked = true;
             htmlRadio.dispatchEvent(new Event('change'));
@@ -6958,16 +6967,39 @@ def test_export_modal_and_static_html_file_rendering(
             mediaCb.checked = true;
             mediaCb.dispatchEvent(new Event('change'));
             const videosVisible = getComputedStyle(document.getElementById('export-include-videos-wrap')).display !== 'none';
+            const cbHeight = mediaCb.getBoundingClientRect().height;
 
-            document.getElementById('export-modal-close').click();
-            const isClosed = !modal.classList.contains('open');
-            return { isOpen, htmlOptsVisible, videosVisible, isClosed };
+            const customRadio = document.querySelector('input[name="export-span"][value="custom"]');
+            customRadio.checked = true;
+            customRadio.dispatchEvent(new Event('change'));
+            const dateInputHeight = document.getElementById('export-date-from').getBoundingClientRect().height;
+
+            document.getElementById('export-drawer-close').click();
+            const isClosed = !drawer.classList.contains('open');
+            return {
+                isOpen,
+                isFlyout,
+                titleSizeMatches: exportTitleSize === vtTitleSize && exportTitleSize <= 15,
+                widthMatchesDrawer: exportWidth >= 340 && exportWidth <= 420,
+                radioHeightOk: radioHeight <= 18,
+                cbHeightOk: cbHeight <= 18,
+                dateInputHeightOk: dateInputHeight <= 36,
+                htmlOptsVisible,
+                videosVisible,
+                isClosed,
+            };
         })()
         """,
         10.0,
     )
-    assert modal_res == {
+    assert drawer_res == {
         "isOpen": True,
+        "isFlyout": True,
+        "titleSizeMatches": True,
+        "widthMatchesDrawer": True,
+        "radioHeightOk": True,
+        "cbHeightOk": True,
+        "dateInputHeightOk": True,
         "htmlOptsVisible": True,
         "videosVisible": True,
         "isClosed": True,

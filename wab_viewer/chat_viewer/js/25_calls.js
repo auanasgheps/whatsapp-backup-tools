@@ -300,6 +300,8 @@
 
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeMediaGallery();
 
     const callInspector = document.getElementById('pane-call-inspector');

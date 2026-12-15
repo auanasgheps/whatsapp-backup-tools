@@ -332,6 +332,7 @@
       ['msg-details-popup', 'visible', hideMsgDetails],
       ['map-chooser-modal', 'open', closeMapChooser],
       ['chat-menu-dropdown', 'open', closeChatMenu],
+      ['chat-export-drawer', 'open', () => { if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer(); }],
       ['chat-transcription-drawer', 'open', () => { if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer(); }],
       ['chat-starred-drawer', 'open', closeChatStarred],
       ['chat-info-panel', 'open', closeChatInfo],
@@ -413,6 +414,7 @@
     closeChatInfo();
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();
 
@@ -563,6 +565,7 @@
     closeChatInfo();
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();
     if (typeof closeContactsPane === 'function') closeContactsPane();
