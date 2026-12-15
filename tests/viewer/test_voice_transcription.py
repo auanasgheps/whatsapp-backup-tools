@@ -276,6 +276,8 @@ def test_llm_cleanup_chunked_and_length_ratio_guard(monkeypatch):
 
     def fake_urlopen(req, timeout=300):
         body = json.loads(req.data.decode("utf-8"))
+        assert body["temperature"] == 0.1
+        assert body["top_p"] == 0.8
         user_msg = body["messages"][1]["content"]
         calls.append(user_msg)
         return _FakeResp(user_msg)

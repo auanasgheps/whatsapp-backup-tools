@@ -41,16 +41,16 @@ flowchart LR
 ```
 
 1. **Stage 1 — Speech-to-Text (STT)** *(Required)*:
-   - Sends the voice note audio file to your local Whisper or Parakeet server (`/v1/audio/transcriptions`, or `/inference` for `whisper.cpp` with default flags).
-   - Requests `verbose_json` with **word-level timestamps** and **Voice Activity Detection (`vad_filter=true`)** to reduce silence hallucinations.
+   - Sends the voice note audio file to your local Whisper or Parakeet server.
+   - Requests `verbose_json` with **word-level timestamps** and **Voice Activity Detection** to reduce silence hallucinations.
    - Word timestamps power the interactive "karaoke" highlighting during playback and let you click any word to jump directly to that timestamp.
 2. **Stage 2 — Cleanup / De-Mumbling** *(Optional)*:
-   - Sends the raw transcript to a local chat-completion LLM (`/v1/chat/completions`, e.g., **Ollama** or **LM Studio**) at low temperature (`0.1`).
+   - Sends the raw transcript to a local chat-completion LLM at low temperature (`0.1`).
    - Removes filler words (*"um"*, *"uh"*), stutters, and false starts while preserving the original language, tone, names, and slang.
    - Long transcripts (over 1,200 words) are automatically split at sentence or pause boundaries, and a built-in length-ratio guard (`40%–150%` of original length) rejects truncated or hallucinated outputs.
    - **Original is always kept**: You can toggle between **Original** and **Cleaned** text on any voice note at any time.
 
-> **Note:** **Ollama** only serves text/chat LLM endpoints (`/v1/chat/completions`) and does **not** natively run Whisper audio transcription (`/v1/audio/transcriptions`). Use **Speaches** or **`whisper.cpp`** for Stage 1 transcription, and **Ollama** (or **LM Studio**) for Stage 2 de-mumbling.
+> **Note:** **Ollama** only serves text/chat LLM endpoints  and does **not** natively run Whisper audio transcription . Use **Speaches** or **`whisper.cpp`** for Stage 1 transcription, and **Ollama** (or **LM Studio**) for Stage 2 de-mumbling.
 
 ---
 
@@ -72,17 +72,17 @@ Please note that not all recommendations have been tested. Feedback is welcome!
 
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
-| **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen2.5:7b` or `llama3.1:8b` | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
-| **Mid-Range (AMD, Intel Arc & Intel iGPU)** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` *(recommended — fastest & best accuracy)* or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama** (`OLLAMA_VULKAN=1`, `OLLAMA_IGPU_ENABLE=1`)<br>`qwen2.5:3b` / `gemma-3-4b-it` (4–6 GB VRAM) or `qwen2.5:7b` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. Pre-built GPU images via Vulkan, Intel oneAPI, or ROCm—no compiling required. |
-| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`qwen2.5:7b` or `llama3.1:8b` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
-| **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`qwen2.5:1.5b` or `llama3.2:3b` (or skip Stage 2) | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
+| **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen3:8b` *(non-thinking / `Qwen3-4B-Instruct`)* or `eurollm:9b` *(European languages)* | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
+| **Mid-Range (AMD, Intel Arc & Intel iGPU)** *(Docker)* | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` *(recommended — fastest & best accuracy)* or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama** <br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. |
+| **Apple Silicon** *(macOS — Native Metal)* | **`whisper.cpp` (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew (Docker on macOS cannot pass through Metal GPUs). |
+| **CPU-only / Mini-PC / NAS** *(Docker)* | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`EuroLLM-1.7B-Instruct` *(European languages, ~1.8 GB RAM)* or `Qwen3-4B-Instruct` *(~3.5 GB RAM)*, or skip Stage 2 | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
 | **Old Hardware / No Docker** *(Minimal footprint)* | **`whisper.cpp` (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | Single native C++ binary with quantized models and minimal RAM overhead. |
 
 ---
 
 ## Quick Setup Examples
 
-Please note that the following are only quick guides. For the complete setup, please check out the documentation of the solution you have choosen. 
+Please note that the following are only quick guides. For the complete setup, please check out the documentation of the solution you have chosen.
 
 ### Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)
 
@@ -125,7 +125,8 @@ docker run -d --name localai -p 8080:8080 \
 1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a Stage 1 STT model:
    - **`parakeet-cpp-tdt-0.6b-v3-silero-vad`** *(Recommended)*: Best overall speed and accuracy on mid-range GPUs and integrated graphics (tested on Intel 8th-gen i3 iGPU).
    - **`ggml-large-v3-turbo-q8_0`**: Strong Whisper alternative if you need broader language coverage or prefer Whisper's output style (use `whisper-small` / `whisper-base` for very constrained VRAM).
-   - *(Optional Stage 2)* If you also want LocalAI to run de-mumbling cleanup in the same container, install a lightweight quantized GGUF chat model from the gallery (e.g., `qwen2.5:3b` or `gemma-3-4b-it` for 4–6 GB VRAM, or `qwen2.5:7b` for 8 GB+ VRAM).
+   - *(Optional Stage 2)* If you also want LocalAI to run de-mumbling cleanup in the same container, install a lightweight quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct` or `gemma-3-4b-it` for 4–6 GB VRAM, `EuroLLM-1.7B-Instruct` for ~1.8 GB RAM on European-language CPU setups, or `EuroLLM-9B-Instruct` / `Qwen3-8B` for 8 GB+ VRAM).
+     - **Memory tip:** Because `wab-viewer` chunks long transcripts at 1,200 words (~1,800 tokens), cap `context_size: 4096` in your LocalAI model YAML (`parameters.context_size: 4096`) to avoid allocating gigabytes of unused KV-cache in shared system RAM. (Avoid `2048` or smaller, which can overflow a 1,200-word chunk + output.)
 2. In `wab-viewer` **Settings → Voice Transcription**:
    - **STT Server URL**: `http://localhost:8080`
    - **STT Model**: Enter the installed model name (e.g., `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0`), or leave blank if aliased to `whisper-1`.
@@ -164,17 +165,19 @@ whisper-server \
 
 1. Install Ollama and pull a compact instruction-following model:
    ```bash
-   # Lightweight / CPU-friendly (~1–2 GB RAM)
-   ollama pull qwen2.5:1.5b
+   # Lightweight / European-language CPU-friendly (~1.8 GB RAM)
+   ollama pull hf.co/utter-project/EuroLLM-1.7B-Instruct-GGUF:Q4_K_M
 
-   # Or higher quality if you have 4+ GB VRAM/RAM to spare
-   ollama pull llama3.2:3b
+   # Balanced general / multilingual (~3.5–3.7 GB RAM)
+   ollama pull gemma3:4b
+   # Or Qwen3-4B-Instruct (prefer non-thinking Instruct variants to avoid reasoning latency)
    ```
+   *(Tip: Set `OLLAMA_CONTEXT_LENGTH=4096` on the Ollama server so it doesn't allocate excessive KV-cache RAM for long contexts.)*
 2. Verify Ollama is running (by default it listens on `http://localhost:11434`).
 3. In `wab-viewer` **Settings → Voice Transcription → Stage 2 — Cleanup / De-mumbling**:
    - Turn **Enable cleanup / de-mumbling** **On**.
    - **LLM Server URL**: `http://localhost:11434`
-   - **Cleanup Model**: `qwen2.5:1.5b` (or `llama3.2:3b`)
+   - **Cleanup Model**: `gemma3:4b` (or your pulled model name)
    - Click **Test Cleanup LLM** to verify connectivity.
 
 *(Prefer **LM Studio**? Start its local server on `http://localhost:1234` and enter that URL with your loaded model's name.)*
