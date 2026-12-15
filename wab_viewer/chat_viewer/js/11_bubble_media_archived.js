@@ -116,7 +116,7 @@ function renderMedia(msg) {
       _applyMediaOrientationBox(wrap, ratio);
       const vid = document.createElement('video');
       vid.controls = true;
-      vid.preload = 'metadata';
+      vid.preload = (typeof STATIC_EXPORT !== 'undefined' && STATIC_EXPORT) ? 'none' : 'metadata';
       vid.src = src.includes('#') ? src : `${src}#t=0.001`;
       const thumbUrl = msg.has_thumbnail && msg.msg_id
         ? API + '/thumbnail/' + encodeURIComponent(msg.msg_id)

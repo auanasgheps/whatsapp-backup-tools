@@ -246,6 +246,9 @@ class ViewerContext:
         self.vt_pause_event.set()
         self.vt_scheduler_stop = threading.Event()
         self.vt_scheduler_wakeup = threading.Event()
+        from .export.jobs import ExportJobManager
+
+        self.export_jobs = ExportJobManager()
         self.vt_state: dict = {
             "running": False,
             "paused": False,

@@ -206,6 +206,20 @@ function getSharedAudioContext() {
 
     wrap.appendChild(mainRow);
     wrap.appendChild(subRow);
+    if (
+      typeof STATIC_EXPORT !== 'undefined' &&
+      STATIC_EXPORT &&
+      msg.transcription &&
+      msg.transcription.status === 'done'
+    ) {
+      const vtText = (msg.transcription.cleaned_text || msg.transcription.raw_text || '').trim();
+      if (vtText) {
+        const vtEl = document.createElement('div');
+        vtEl.className = 'vt-static-caption';
+        vtEl.textContent = vtText;
+        wrap.appendChild(vtEl);
+      }
+    }
     wrap._vtAudio = audio;
     wrap._vtMsg = msg;
 

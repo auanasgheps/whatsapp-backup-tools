@@ -113,7 +113,8 @@
     "group_conversation": "Gruppenchat",
     "business_badge": "Business",
     "business_badge_title": "WhatsApp Business-Konto",
-    "chat_statistics": "Chat-Statistiken"
+    "chat_statistics": "Chat-Statistiken",
+    "export_chat": "Chat exportieren"
   },
   "pinned": {
     "label": "Fixiert",
@@ -822,5 +823,31 @@
     "status_partial": "Teilweise",
     "status_failed": "Fehlgeschlagen",
     "status_cancelled": "Abgebrochen"
+  },
+  "export": {
+    "title": "Chat exportieren",
+    "format_label": "Format",
+    "format_md": "Markdown (.md)",
+    "format_md_desc": "Klartext zum Lesen & für LLM-Analysen. Ohne Medien, Systemereignisse oder Reaktionen.",
+    "format_html": "Statisches HTML (.html / .zip)",
+    "format_html_desc": "Vollständiger Offline-Chat-Viewer mit optionalem Medienarchiv.",
+    "timespan_label": "Zeitraum",
+    "span_all": "Gesamter Chatverlauf",
+    "span_custom": "Benutzerdefinierter Zeitraum",
+    "date_from": "Von",
+    "date_to": "Bis",
+    "include_media": "Mediendateien einschließen (erstellt .zip-Archiv)",
+    "include_videos": "Videos einschließen",
+    "estimating": "Exportgröße wird berechnet…",
+    "estimate_failed": "Exportgröße konnte nicht geschätzt werden.",
+    "estimate_md": "{messages} Nachrichten · ~{words} Wörter (Markdown)",
+    "estimate_html_no_media": "{messages} Nachrichten · Einzelne .html-Datei (ohne Medien)",
+    "estimate_html_media": "{messages} Nachrichten · {files} Mediendateien ({size})",
+    "preparing": "Export wird vorbereitet…",
+    "progress_messages": "{count} Nachrichten exportiert…",
+    "progress_items": "{current} / {total} Elemente werden gepackt…",
+    "start_btn": "Exportieren",
+    "cancel_export": "Export abbrechen",
+    "failed": "Export fehlgeschlagen. Bitte erneut versuchen."
   }
 }

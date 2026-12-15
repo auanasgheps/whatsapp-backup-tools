@@ -291,6 +291,12 @@
   }
 
   async function jumpToMessage(msg, highlightType) {
+    if (typeof STATIC_EXPORT !== 'undefined' && STATIC_EXPORT) {
+      if (typeof jumpToMsg === 'function' && msg && msg.msg_id !== undefined) {
+        jumpToMsg(msg.msg_id);
+      }
+      return null;
+    }
     const inWin = rowForMsgId(msg.msg_id);
     if (inWin) {
       const gen = ++_loadGen;

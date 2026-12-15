@@ -3076,6 +3076,8 @@ def test_android_starred_message_click_preserves_tab_and_loads_context(
         except Exception:
             time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -3280,6 +3282,8 @@ def test_call_ui_refinements_and_in_chat_bubbles_e2e(tmp_path: Path, screenshot_
                     break
         except Exception:
             time.sleep(0.1)
+
+    from .cdp_driver import find_free_port
 
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_calls"
@@ -3552,6 +3556,8 @@ def test_review_fix_ui_contracts(tmp_path: Path) -> None:
         except Exception:
             time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_fixes"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -3814,6 +3820,8 @@ def test_long_message_collapse_and_toggle(tmp_path: Path, screenshot_dir: Path) 
                     break
         except Exception:
             time.sleep(0.1)
+
+    from .cdp_driver import find_free_port
 
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_collapse"
@@ -6559,6 +6567,8 @@ def test_search_opens_archived_chats_and_restores_panes(tmp_path: Path) -> None:
                 break
         time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_archived_search"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -6864,6 +6874,8 @@ def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
                 break
         time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_vt_search"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -6917,3 +6929,134 @@ def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
         assert res["secondVisible"] is True
     finally:
         session.close()
+
+
+def test_export_modal_and_static_html_file_rendering(
+    browser: CDPSession, tmp_path: Path, monkeypatch
+) -> None:
+    """Verify Export modal interaction in live viewer and offline file:// static HTML rendering."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    modal_res = browser.evaluate(
+        """
+        (async () => {
+            const menuBtn = document.getElementById('chat-menu-btn');
+            if (menuBtn) menuBtn.click();
+            const exportBtn = document.getElementById('chat-export-btn');
+            if (!exportBtn) return { error: 'missing export btn' };
+            exportBtn.click();
+            await new Promise(r => setTimeout(r, 150));
+
+            const modal = document.getElementById('export-modal');
+            const isOpen = Boolean(modal && modal.classList.contains('open'));
+            const htmlRadio = document.querySelector('input[name="export-format"][value="html"]');
+            htmlRadio.checked = true;
+            htmlRadio.dispatchEvent(new Event('change'));
+            const htmlOptsVisible = getComputedStyle(document.getElementById('export-html-options')).display !== 'none';
+
+            const mediaCb = document.getElementById('export-include-media');
+            mediaCb.checked = true;
+            mediaCb.dispatchEvent(new Event('change'));
+            const videosVisible = getComputedStyle(document.getElementById('export-include-videos-wrap')).display !== 'none';
+
+            document.getElementById('export-modal-close').click();
+            const isClosed = !modal.classList.contains('open');
+            return { isOpen, htmlOptsVisible, videosVisible, isClosed };
+        })()
+        """,
+        10.0,
+    )
+    assert modal_res == {
+        "isOpen": True,
+        "htmlOptsVisible": True,
+        "videosVisible": True,
+        "isClosed": True,
+    }
+
+    # Generate a standalone static HTML export and open it directly via file://
+    from tests.viewer.conftest import _make_android_app
+    from wab_viewer.context import get_app_viewer_context
+    from wab_viewer.export import html_exporter
+    from wab_viewer.export.fetcher import ExportOptions
+
+    def _seed(wa_conn, archive_conn, root):
+        wa_conn.execute("INSERT INTO jid (_id, user) VALUES (40, '5550140')")
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+            "VALUES (6, 40, NULL, 0, 1700000050000, 605)"
+        )
+        for i in range(1, 6):
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+                "VALUES (?, 6, ?, 40, ?, ?, 0)",
+                (600 + i, i % 2, 1700000000000 + i * 10000, f"Offline msg {i}"),
+            )
+        wa_conn.commit()
+
+    app_dir = tmp_path / "static_app"
+    app_dir.mkdir()
+    app = _make_android_app(app_dir, _seed)
+    ctx = get_app_viewer_context(app)
+    monkeypatch.setattr(html_exporter, "EXPORT_PAGE_SIZE", 2)
+    out_html = tmp_path / "static_export.html"
+    html_exporter.export_chat_html(
+        ctx,
+        ExportOptions(
+            chat_id="6",
+            chat_type="contact",
+            export_format="html",
+            include_media=False,
+            include_videos=False,
+            start_ms=None,
+            end_ms=None,
+        ),
+        out_html,
+    )
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_static_export"
+    static_session = launch_browser_session(out_html.as_uri(), profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(40):
+            if static_session.evaluate(
+                "document.querySelectorAll('#message-scroll .msg-row').length > 0", 3.0
+            ):
+                break
+            time.sleep(0.1)
+
+        static_res = static_session.evaluate(
+            """
+            (async () => {
+                const page1Count = document.querySelectorAll('#message-scroll .msg-row').length;
+                const pageInfo1 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
+                const nextBtn = [...document.querySelectorAll('#export-pagination-top .export-page-btn')]
+                    .find(b => b.textContent.includes('Next'));
+                if (nextBtn) nextBtn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const pageInfo2 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
+
+                document.getElementById('export-theme-btn').click();
+                const theme = document.documentElement.getAttribute('data-theme');
+
+                const searchInp = document.getElementById('export-search-input');
+                searchInp.value = 'Offline msg 5';
+                searchInp.dispatchEvent(new Event('input'));
+                await new Promise(r => setTimeout(r, 250));
+                const searchCount = document.getElementById('export-search-count')?.textContent || '';
+                const exportErr = window.__EXPORT_ERROR || null;
+                const msgLen = (window.EXPORT_MESSAGES || []).length;
+                return { page1Count, pageInfo1, pageInfo2, theme, searchCount, exportErr, msgLen };
+            })()
+            """,
+            10.0,
+        )
+        assert static_res["exportErr"] is None, static_res["exportErr"]
+        assert static_res["page1Count"] == 2, static_res
+        assert static_res["pageInfo1"] == "Page 1 of 3"
+        assert static_res["pageInfo2"] == "Page 2 of 3"
+        assert static_res["theme"] == "dark"
+        assert static_res["searchCount"] == "1 / 1"
+    finally:
+        static_session.close()

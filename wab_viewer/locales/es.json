@@ -113,7 +113,8 @@
     "group_conversation": "Chat grupal",
     "business_badge": "Empresa",
     "business_badge_title": "Cuenta de WhatsApp Business",
-    "chat_statistics": "Estadísticas del chat"
+    "chat_statistics": "Estadísticas del chat",
+    "export_chat": "Exportar chat"
   },
   "pinned": {
     "label": "Fijado",
@@ -822,5 +823,31 @@
     "status_partial": "Parcial",
     "status_failed": "Fallido",
     "status_cancelled": "Cancelado"
+  },
+  "export": {
+    "title": "Exportar chat",
+    "format_label": "Formato",
+    "format_md": "Markdown (.md)",
+    "format_md_desc": "Texto limpio para lectura y análisis con LLM. Sin multimedia, eventos del sistema ni reacciones.",
+    "format_html": "HTML estático (.html / .zip)",
+    "format_html_desc": "Visor de chat sin conexión completo con archivo multimedia opcional.",
+    "timespan_label": "Intervalo de tiempo",
+    "span_all": "Toda la conversación",
+    "span_custom": "Rango de fechas personalizado",
+    "date_from": "Desde",
+    "date_to": "Hasta",
+    "include_media": "Incluir archivos multimedia (crea archivo .zip)",
+    "include_videos": "Incluir videos",
+    "estimating": "Calculando tamaño de exportación…",
+    "estimate_failed": "No se pudo estimar el tamaño de exportación.",
+    "estimate_md": "{messages} mensajes · ~{words} palabras (Markdown)",
+    "estimate_html_no_media": "{messages} mensajes · Archivo .html único (sin multimedia)",
+    "estimate_html_media": "{messages} mensajes · {files} archivos multimedia ({size})",
+    "preparing": "Preparando exportación…",
+    "progress_messages": "{count} mensajes exportados…",
+    "progress_items": "Empaquetando {current} / {total} elementos…",
+    "start_btn": "Exportar",
+    "cancel_export": "Cancelar exportación",
+    "failed": "Error en la exportación. Inténtalo de nuevo."
   }
 }

@@ -113,7 +113,8 @@
     "group_conversation": "Group conversation",
     "business_badge": "Business",
     "business_badge_title": "WhatsApp Business account",
-    "chat_statistics": "Chat statistics"
+    "chat_statistics": "Chat statistics",
+    "export_chat": "Export chat"
   },
   "pinned": {
     "label": "Pinned",
@@ -822,5 +823,31 @@
     "status_partial": "Partial",
     "status_failed": "Failed",
     "status_cancelled": "Cancelled"
+  },
+  "export": {
+    "title": "Export Chat",
+    "format_label": "Format",
+    "format_md": "Markdown (.md)",
+    "format_md_desc": "Clean text for reading & LLM analysis. No media, system events, or reactions.",
+    "format_html": "Static HTML (.html / .zip)",
+    "format_html_desc": "Full offline chat viewer with optional media archive.",
+    "timespan_label": "Time Span",
+    "span_all": "All conversation",
+    "span_custom": "Custom date range",
+    "date_from": "From",
+    "date_to": "To",
+    "include_media": "Include media files (creates .zip archive)",
+    "include_videos": "Include videos",
+    "estimating": "Calculating export size…",
+    "estimate_failed": "Could not estimate export size.",
+    "estimate_md": "{messages} messages · ~{words} words (Markdown)",
+    "estimate_html_no_media": "{messages} messages · Single .html file (no media)",
+    "estimate_html_media": "{messages} messages · {files} media files ({size})",
+    "preparing": "Preparing export…",
+    "progress_messages": "Exported {count} messages…",
+    "progress_items": "Packaging {current} / {total} items…",
+    "start_btn": "Export",
+    "cancel_export": "Cancel export",
+    "failed": "Export failed. Please try again."
   }
 }
