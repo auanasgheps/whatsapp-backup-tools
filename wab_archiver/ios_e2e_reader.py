@@ -57,6 +57,7 @@ _BACKUP_PLIST_E_MAP: dict[str, str] = {
 _ZERO_SALT_32 = b"\x00" * 32
 _TAR_BLOCK_SIZE = 512
 _TRAILER_VERSION_V1 = 1
+_STANDALONE_KEY_TYPE_REGULAR = 0x01
 _STANDALONE_KEY_TYPE_E2E = 0x03
 _STANDALONE_COMPRESSED_FLAG = 0x80
 _PBZE_MAGIC = b"pbze"
@@ -303,6 +304,15 @@ def decrypt_standalone_file(
     flags = data[0]
     identity = data[1]
     key_type = flags & 0x7F
+    if key_type == _STANDALONE_KEY_TYPE_REGULAR:
+        raise E2EBackupError(
+            f"Regular (non-E2E) WhatsApp iCloud backup detected in '{src_path.name}' "
+            f"(key type {key_type:#x}, flags={flags:#x}). Its encryption key is held by "
+            "WhatsApp's servers rather than derived from a 64-digit E2E key, so it cannot be "
+            "decrypted offline. Enable End-to-End Encrypted Backup in WhatsApp "
+            "(Settings > Chats > Chat Backup > End-to-end Encrypted Backup) and create a new "
+            "backup, or use a local Finder/iTunes backup with --ios-backup."
+        )
     if key_type != _STANDALONE_KEY_TYPE_E2E:
         raise E2EBackupError(
             f"Unsupported key type {key_type:#x} (flags={flags:#x}) in '{src_path.name}'; "
