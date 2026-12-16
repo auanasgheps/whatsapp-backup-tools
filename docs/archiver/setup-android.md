@@ -257,4 +257,5 @@ Now that you have your Android backup, media folder, and contacts ready:
 1. 📖 Review the **[Command Reference](command-reference.md)** or **[Configuration Guide](configuration.md)** to configure your run.
 2. 🧪 Run your command with `--dry-run` to preview the archive before copying files.
 3. 🌐 Once archived, launch the **[WhatsApp Backup Viewer](../viewer/index.md)** to browse your chats.
+4. 🖼️ *(Optional)* Want profile pictures, unsaved push names (`~Name`), About bios, and Business profiles without root? Extract them offline from a local WhatsApp Web browser session and import into `wab-viewer` — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
 

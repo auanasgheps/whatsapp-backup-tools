@@ -1,0 +1,164 @@
+[← Back to Main Readme](../../README.md) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
+
+# WhatsApp Web Data Import (Avatars, Bios & Business Profiles)
+
+`wab-viewer` can enrich your offline archive with **contact and group profile pictures**, **unsaved contact push names (`~Name`)**, **"About" bios**, and **verified WhatsApp Business profiles** extracted locally from a Chromium-based desktop browser where you have used **WhatsApp Web**—without rooting your phone.
+
+> **100% Local & Offline** — `tools/wa_web_export.py` reads only the local IndexedDB storage and HTTP disk cache already saved on your computer by your browser. No network requests are made, no browser automation or WhatsApp Web login tokens are used, and no message content leaves your machine.
+
+---
+
+## Table of Contents
+
+- [Why Use This?](#why-use-this)
+- [How It Works](#how-it-works)
+- [Requirements & Supported Browsers](#requirements--supported-browsers)
+- [Step 1: Export Data from WhatsApp Web](#step-1-export-data-from-whatsapp-web)
+- [Step 2: Import into `wab-viewer`](#step-2-import-into-wab-viewer)
+- [What Gets Enriched & Name Precedence](#what-gets-enriched--name-precedence)
+- [Updating or Clearing Imported Data](#updating-or-clearing-imported-data)
+- [Privacy & Security](#privacy--security)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Why Use This?
+
+Local mobile WhatsApp backups do not contain everything you see in WhatsApp on your phone:
+
+- **Profile Pictures (Android & iOS)**: Neither Android backups nor iOS backups include contact or group avatar image files.
+- **Android Push Names, Bios & Business Profiles**: On non-rooted Android devices, WhatsApp excludes `wa.db` from local backups, so unsaved contacts show only phone numbers and contact "About" bios and Business details are missing.
+- **iOS E2E iCloud Backups Without Contacts**: If you archived an iOS E2E iCloud backup without a local device backup for contacts, WhatsApp Web enrichment can restore push names, bios, and avatars for cached contacts.
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    A["Local Chromium Profile<br/>(IndexedDB + Disk Cache)"] --> B["tools/wa_web_export.py<br/>(Browser Closed)"]
+    B --> C["Portable .zip Bundle<br/>(manifest.json + avatars/)"]
+    C --> D["wab-viewer Settings<br/>Search & Database"]
+    D --> E["Enriched Viewer UI<br/>Avatars, Bios, Push Names, Business"]
+```
+
+1. **Extract (`tools/wa_web_export.py`)**: Scans local Chromium profiles for WhatsApp Web's `model-storage` IndexedDB (`contact`, `verified-business`, `profile-pic-thumb`) and matches cached `/v/t61...` avatar images from the browser's HTTP disk cache (Blockfile and SimpleCache).
+2. **Bundle**: Packages normalized contact, group, LID-mapping, business, and avatar files into a portable `.zip` archive (`wa_web_<browser>_<profile>_<timestamp>.zip`).
+3. **Import (`wab-viewer`)**: Validates the bundle and stores metadata in `.wa_viewer.db` and content-addressed avatars in `Whatsapp Databases/.avatars/`.
+
+---
+
+## Requirements & Supported Browsers
+
+- **Python 3.9+** to run `tools/wa_web_export.py` (uses only the Python standard library—zero third-party dependencies).
+- **An existing WhatsApp Web session**: You must have signed in to [web.whatsapp.com](https://web.whatsapp.com/) in a supported Chromium-based desktop browser at least once so your local profile contains synced contact metadata and cached avatars.
+- **Supported Browsers** (Windows, macOS, and Linux, including Flatpak and Snap packages):
+  - **Google Chrome** / **Chrome Beta**
+  - **Microsoft Edge**
+  - **Chromium**
+  - **Brave**
+  - **Vivaldi**
+  - **Opera** / **Opera GX**
+  - **Arc**
+  - **Yandex**
+  - **Cốc Cốc** (`CocCoc`)
+  - **DuckDuckGo**
+
+> ⚠️ **Firefox and Safari are not supported.** Close the target browser completely before running the exporter so no profile lock is held.
+
+---
+
+## Step 1: Export Data from WhatsApp Web
+
+1. **Close your browser completely** (on Windows and macOS, check the system tray / menu bar to ensure background browser processes are not still running).
+2. Run the exporter from the repository root (or copy `tools/wa_web_export.py` to the machine where your browser is installed):
+
+```bash
+python tools/wa_web_export.py
+```
+
+If multiple Chromium profiles contain WhatsApp Web data, the script lists them and prompts you to choose one, then writes `wa_web_<browser>_<profile>_<timestamp>.zip` in your current working directory.
+
+### Useful CLI Options
+
+| Flag | Description |
+| :--- | :--- |
+| `--list-profiles` | List all discovered WhatsApp Web browser profiles and their lock status, then exit. |
+| `--browser <NAME>` | Filter discovered profiles by browser name (e.g., `Chrome`, `Microsoft Edge`, `Brave`). |
+| `--profile <NAME>` | Filter discovered profiles by profile folder or display name (e.g., `Default`). |
+| `-o`, `--output <PATH>` | Custom destination `.zip` path (default: `./wa_web_<browser>_<profile>_<timestamp>.zip`). |
+| `-y`, `--yes` | Skip interactive confirmation when exactly one matching profile is found. |
+| `-v`, `--verbose` | Print additional progress and extraction statistics. |
+
+**Example (non-interactive export from Edge's default profile):**
+
+```bash
+python tools/wa_web_export.py --browser "Microsoft Edge" --profile "Default" -y -o ./wa_web_bundle.zip
+```
+
+> 💡 **Portable across machines:** You can run `tools/wa_web_export.py` on your desktop/laptop and upload the resulting `.zip` to `wab-viewer` running on another machine, NAS, or Docker container.
+
+---
+
+## Step 2: Import into `wab-viewer`
+
+1. Start `wab-viewer` and open it in your browser.
+2. Click the **Settings** (gear) icon and open **Search & Database**.
+3. Scroll to **WhatsApp Web Data Import**.
+4. Drag and drop your `.zip` bundle into the dropzone, or click **Choose .zip file…** to select it from disk (maximum upload size: 256 MiB).
+
+Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and avatars, along with the source browser, profile, and OS.
+
+> ⚠️ **Low Overlap Warning:** If fewer than half of the imported entries match contacts or groups in your archive, `wab-viewer` displays a warning so you can verify that you exported the WhatsApp Web profile belonging to the same WhatsApp account.
+
+---
+
+## What Gets Enriched & Name Precedence
+
+| Data Type | Where It Appears in `wab-viewer` | Precedence Rules |
+| :--- | :--- | :--- |
+| **Profile Pictures (Avatars)** | Chat list, chat header, Chat Info drawer, Contacts tab, Call History, Starred sidebar, and Communities | Displayed for contacts and groups with a cached avatar in the bundle. |
+| **Push Names (`~Name`)** | Chat list, chat header, mentions, and Contacts tab | **Never overwrites** saved address book names or manual renames/locks made in `wab-viewer`. Only fills in fallback phone-number / `@lid` / `Unknown` entries. |
+| **About / Bio Text** | Chat Info drawer and Contacts tab | Fills in missing bios (and supplements iOS backups when absent). |
+| **Verified Business Profiles** | Chat list, chat header, and Chat Info drawer (**Business** badge & details) | Enriches verified business names and metadata where missing or unsaved. |
+
+---
+
+## Updating or Clearing Imported Data
+
+- **Updating**: To refresh avatars or newly added contacts, run `tools/wa_web_export.py` again and upload the new `.zip` bundle in **Settings → Search & Database**.
+- **Clearing**: Click **Clear imported data** in **Settings → Search & Database → WhatsApp Web Data Import** to remove all imported WhatsApp Web metadata and cached avatars from `.wa_viewer.db` and `Whatsapp Databases/.avatars/`. Your archived chats, messages, and saved/renamed contacts are not modified.
+
+---
+
+## Privacy & Security
+
+- **Offline-only extraction**: `tools/wa_web_export.py` parses local LevelDB SSTables/WAL logs and browser disk cache files read-only; it never connects to the internet or modifies your browser profile.
+- **No chat messages or credentials**: Only contact metadata (`contact`, `verified-business`, `profile-pic-thumb`) and cached avatar images are extracted.
+- **Upload validation**: `wab-viewer` enforces Zip Slip path checks, decompressed size caps, and strict JPEG/PNG/WebP magic-byte verification on all avatar files.
+
+---
+
+## Troubleshooting
+
+**Browser profile is locked**
+- Close every window of the target browser before running `tools/wa_web_export.py`.
+- On Windows, check the system tray (or Task Manager) for background browser processes (e.g., Chrome/Edge "Continue running background apps when closed").
+
+**No WhatsApp Web profiles found**
+- Confirm you have logged into [web.whatsapp.com](https://web.whatsapp.com/) in one of the [supported Chromium browsers](#requirements--supported-browsers) and waited for the initial chat/contact sync to finish.
+- Run `python tools/wa_web_export.py --list-profiles -v` to see which browser directories were scanned.
+
+**Some contacts or groups are still missing avatars**
+- WhatsApp Web only stores avatar images in your browser's disk cache for contacts and groups whose profile pictures have been loaded while browsing WhatsApp Web. Scrolling through your chats or opening contact info in WhatsApp Web before closing the browser and re-exporting can populate additional cached avatars.
+
+**Low overlap warning after importing**
+- Verify that the browser profile you exported is signed into the **same WhatsApp account** as the backup opened in `wab-viewer`.
+
+---
+
+## Navigation
+
+- **Previous**: [Viewer Guide (`wab-viewer`)](index.md)
+- **Related**: [Voice Transcription & De-Mumbling](voice-transcription.md) • [Archiver Guide](../archiver/index.md)
+- **Home**: [Main Project Readme](../../README.md)
