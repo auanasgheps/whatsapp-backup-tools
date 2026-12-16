@@ -90,6 +90,8 @@ Not every hardware/model combination below has been tested directly; feedback is
 | **Apple Silicon** *(macOS — Native Metal)* | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew. |
 | **Low-End / CPU-only / Old Hardware** | **`parakeet.cpp` (`parakeet-server`)**<br>`tdt-0.6b-v3-q8_0.gguf` *(recommended)*<br>*or* **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | `tdt-0.6b-v3-q8_0.gguf` is exceptionally fast and accurate even on CPU-only systems (tested on a 4-CPU VM with no GPU: 35s audio transcribed in ~10–15s). |
 
+> **Parakeet vs. Whisper:** `parakeet-tdt-0.6b-v3` (`f16` uses ~1.2–1.5 GB VRAM on dedicated GPUs) is faster than Whisper Large and excels on **25 European languages** (`en`, `de`, `fr`, `it`, `es`, `pt`, `nl`, `pl`, `ru`, `uk`, etc.). For **Arabic (`ar`), Turkish (`tr`), Chinese (`zh`), Japanese (`ja`), Korean (`ko`)**, or Whisper-style **Vocabulary Hint** biasing, use **`whisper-large-v3-turbo`** (`Systran/faster-whisper-large-v3-turbo` or `ggml-large-v3-turbo-q8_0.bin`).
+
 ---
 
 ## Quick Setup Examples
