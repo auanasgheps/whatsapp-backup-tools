@@ -33,7 +33,7 @@ from typing import Any
 LEVELDB_FOOTER_MAGIC = b"\x57\xfb\x80\x8b\x24\x75\x47\xdb"
 IDB_ORIGIN_PREFIX = "https_web.whatsapp.com_0.indexeddb.leveldb"
 TARGET_DB_NAME = "model-storage"
-TARGET_STORE_NAMES = ("contact", "verified-business", "profile-pic-thumb")
+TARGET_STORE_NAMES = ("contact", "verified-business-name", "profile-pic-thumb")
 SKIP_PROFILE_DIRS = frozenset({"System Profile", "Guest Profile", "Snapshot"})
 MILLISECONDS_THRESHOLD = 10_000_000_000
 
@@ -852,7 +852,8 @@ class V8Deserializer:
                     if self._pos + 13 > len(self._data):
                         raise ValueError("Truncated Blink TrailerOffsetTag header")
                     t_offset, _ = struct.unpack(">QI", self._data[self._pos + 1 : self._pos + 13])
-                    self._trailer_offset = t_offset
+                    # Offset 0 means Blink wrote no trailer (zero offset and size).
+                    self._trailer_offset = t_offset if t_offset > 0 else None
                     self._pos += 13
 
     def _read_tag(self) -> int:
@@ -1133,6 +1134,12 @@ def _find_model_storage_stores(records: dict[bytes, bytes]) -> tuple[int, dict[s
                 if store_name in TARGET_STORE_NAMES:
                     stores[store_name] = target_store_id
 
+    missing = [name for name in TARGET_STORE_NAMES if name not in stores]
+    if "contact" in missing:
+        raise LevelDBParseError(
+            f"'model-storage' database (id {model_db_id}) has no 'contact' object store; "
+            f"found stores: {sorted(stores)}"
+        )
     return model_db_id, stores
 
 
@@ -1141,18 +1148,28 @@ def _extract_store_objects(
 ) -> list[dict[str, Any]]:
     """Extract and deserialize all dictionary objects in one IndexedDB ObjectStore."""
     items: list[dict[str, Any]] = []
+    seen = 0
+    first_error: str | None = None
     for key, val in records.items():
         decoded = _try_decode_idb_key_prefix(key)
         if decoded is None:
             continue
         db_id, k_store_id, idx_id, _ = decoded
         if db_id == model_db_id and k_store_id == store_id and idx_id == 1:
+            seen += 1
             try:
                 parsed = parse_idb_record_value(val)
-            except (ValueError, LevelDBParseError):
+            except (ValueError, LevelDBParseError) as exc:
+                if first_error is None:
+                    first_error = f"{exc} (value head: {val[:24].hex()})"
                 continue
             if isinstance(parsed, dict):
                 items.append(parsed)
+    if seen > 0 and not items:
+        raise LevelDBParseError(
+            f"Store {store_id} holds {seen} record(s) but none deserialized into objects; "
+            f"first error: {first_error}"
+        )
     return items
 
 
@@ -1597,8 +1614,8 @@ def _collect_normalized_entries(
                 _merge_entry(entries, phone_key, fields)
             _merge_entry(entries, primary, fields)
 
-    if "verified-business" in stores:
-        for obj in _extract_store_objects(records, model_db_id, stores["verified-business"]):
+    if "verified-business-name" in stores:
+        for obj in _extract_store_objects(records, model_db_id, stores["verified-business-name"]):
             primary = canonicalize_jid(obj.get("id"))
             if primary is None:
                 continue

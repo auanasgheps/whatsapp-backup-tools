@@ -16,6 +16,8 @@ from .db_cache import _ensure_jid_map_resolved, _find_ios_db, get_cache_db_path
 if TYPE_CHECKING:
     from flask import Flask
 
+    from .web_enrichment import WebEnrichmentIndex
+
 
 def get_version() -> str:
     """Return installed `whatsapp-backup-tools` version string, falling back to `pyproject.toml`."""
@@ -241,6 +243,11 @@ class ViewerContext:
         self.stats_inflight_lock = threading.Lock()
         self.stats_inflight: dict[tuple[str, str], dict] = {}
         self.contacts_generation: int = 0
+        self.web_index_cache: tuple[str | None, WebEnrichmentIndex] | None = None
+        self.web_contact_ident_cache: (
+            tuple[int, dict[str, tuple[str | None, str | None]]] | None
+        ) = None
+        self.web_group_jid_cache: tuple[int, dict[str, str]] | None = None
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
         self.vt_lock = threading.Lock()
         self.vt_pause_event = threading.Event()

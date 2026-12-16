@@ -677,3 +677,32 @@ def test_preserved_only_messages_and_lid_chat_ident_enrichment(tmp_path: Path) -
             ).get_json()
         assert len(msgs) == 1
         assert msgs[0]["sender"] == "~Alice"
+
+
+def test_enrichment_index_is_cached_until_new_import() -> None:
+    """The enrichment index loads once per web_import_at version, not once per request."""
+    from types import SimpleNamespace
+    from typing import Any, cast
+
+    from wab_viewer import web_enrichment
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO sync_meta VALUES ('web_import_at', '1')")
+    ctx: Any = cast(Any, SimpleNamespace(get_cache=lambda: conn, web_index_cache=None))
+
+    with patch.object(
+        web_enrichment,
+        "load_enrichment_index",
+        wraps=web_enrichment.load_enrichment_index,
+    ) as loader:
+        first = web_enrichment.get_enrichment_index(ctx)
+        second = web_enrichment.get_enrichment_index(ctx)
+        assert first is second
+        assert loader.call_count == 1
+
+        conn.execute("UPDATE sync_meta SET value = '2' WHERE key = 'web_import_at'")
+        third = web_enrichment.get_enrichment_index(ctx)
+        assert third is not first
+        assert loader.call_count == 2
