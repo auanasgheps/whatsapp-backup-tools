@@ -65,7 +65,7 @@
       }
 
       let addedCount = mergePage(msgs);
-      if (addedCount === 0 && msgs.length >= 50 && params.has('inclusive') && !params.has('cursor_id')) {
+      if (addedCount === 0 && msgs.length >= 50 && params.has('inclusive')) {
         // More than one page shares the boundary timestamp; fall back to strict < / >.
         params.delete('inclusive');
         res = await fetch(API + '/messages?' + params);
@@ -87,9 +87,6 @@
         else noMoreNewer = true;
         return;
       }
-      if (direction === 'older' && msgs.length < 50 && !params.has('before')) {
-        noMoreOlder = true;
-      }
 
       suppressScroll = true;
       try {
@@ -108,5 +105,23 @@
       if (gen === _loadGen) {
         loading = false;
       }
+    }
+  }
+
+  /**
+   * Fetch older messages when an incomplete initial cache leaves the viewport unscrollable.
+   */
+  async function fillInitialViewport(scroll, gen) {
+    let attempts = 0;
+    while (
+      gen === _loadGen &&
+      !noMoreOlder &&
+      msgList.length > 0 &&
+      msgList.length < 50 &&
+      scroll.scrollHeight <= scroll.clientHeight &&
+      attempts < 3
+    ) {
+      attempts++;
+      await loadMessages('older');
     }
   }

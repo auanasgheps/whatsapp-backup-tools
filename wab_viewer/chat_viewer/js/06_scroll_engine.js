@@ -40,6 +40,7 @@
       noMoreOlder = false;
       noMoreNewer = true;
       await loadMessages('older');
+      await fillInitialViewport(scroll, gen);
       if (gen !== _loadGen) return;
       suppressScroll = true;
       scroll.scrollTop = scroll.scrollHeight;
