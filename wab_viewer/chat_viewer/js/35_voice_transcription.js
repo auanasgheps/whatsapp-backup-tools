@@ -14,12 +14,12 @@
   }
 
   function openSettingsAtVt() {
+    if (typeof openSettingsModal === 'function') {
+      openSettingsModal('voice-ai', 'settings-vt-stt-card');
+      return;
+    }
     const btn = document.getElementById('settings-btn');
     if (btn) btn.click();
-    setTimeout(() => {
-      const sec = document.getElementById('settings-vt-section');
-      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
   }
 
   function refreshVoiceTranscribeButtons() {
@@ -1439,6 +1439,18 @@
       if (retryAllBtn) {
         retryAllBtn.style.display = hasFailedTasks ? 'inline-block' : 'none';
         retryAllBtn.disabled = Boolean(sched.running) || !isVtConfigured();
+      }
+      const railTasksBadge = document.getElementById('settings-rail-tasks-badge');
+      if (railTasksBadge) {
+        railTasksBadge.textContent = String(tasks.length);
+        railTasksBadge.classList.toggle('is-hidden', tasks.length === 0);
+      }
+      const subSched = document.getElementById('settings-sub-vt-schedule');
+      if (subSched) {
+        const winText = sched.enabled
+          ? `${sched.start || '02:00'}–${sched.end || '06:00'}`
+          : t('vt.off');
+        subSched.textContent = tasks.length > 0 ? `${winText} · ${tasks.length}` : winText;
       }
 
       if (!listEl) return;

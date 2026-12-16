@@ -67,6 +67,9 @@ const outputRoot = window.OUTPUT_ROOT;
     await ensureLocaleLoaded(resolvedLang);
     applyPrefs();
     applyDOMTranslations();
+    if (typeof syncSettingsUI === 'function') {
+      syncSettingsUI();
+    }
   }
 
   function applyPrefs() {
@@ -124,6 +127,9 @@ const outputRoot = window.OUTPUT_ROOT;
     });
     if (typeof syncVtScheduleDaysUI === 'function') {
       syncVtScheduleDaysUI();
+    }
+    if (typeof syncSettingsUI === 'function') {
+      syncSettingsUI();
     }
     if (typeof refreshVoiceTranscribeButtons === 'function') {
       refreshVoiceTranscribeButtons();
