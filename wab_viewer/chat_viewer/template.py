@@ -927,6 +927,16 @@ HTML_TEMPLATE = (
                   </select>
                 </div>
                 <div class="settings-field">
+                  <label class="settings-label" for="vt-convert-wav" data-i18n="vt.convert_wav">Convert Audio to WAV</label>
+                  <select id="vt-convert-wav" class="vt-select">
+                    <option value="auto" data-i18n="vt.convert_wav_auto">Auto (convert if server rejects format)</option>
+                    <option value="always" data-i18n="vt.convert_wav_always">Always (pre-convert non-WAV)</option>
+                    <option value="off" data-i18n="vt.convert_wav_off">Off</option>
+                  </select>
+                  <div class="settings-hint" data-i18n="vt.convert_wav_hint">Transcode .opus/.m4a voice notes to 16 kHz mono WAV via ffmpeg (required for parakeet.cpp and basic whisper.cpp servers)</div>
+                  <div id="vt-ffmpeg-hint" class="settings-hint vt-inline-status is-error" style="display:none;" data-i18n="vt.ffmpeg_missing_hint">ffmpeg was not found on PATH — install ffmpeg for automatic WAV conversion.</div>
+                </div>
+                <div class="settings-field">
                   <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Read Timeout (seconds)</label>
                   <input id="vt-timeout" type="number" min="5" max="3600" class="vt-input" value="300">
                 </div>

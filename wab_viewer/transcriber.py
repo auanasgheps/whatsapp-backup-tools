@@ -7,7 +7,12 @@ import http.client
 import json
 import mimetypes
 import re
+import shutil
 import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 import traceback
 import urllib.error
@@ -132,6 +137,7 @@ def get_vt_config(cache_conn: sqlite3.Connection) -> dict[str, Any]:
         "language": (raw.get("vt_language") or "auto").strip() or "auto",
         "prompt": (raw.get("vt_prompt") or "").strip(),
         "replacements": (raw.get("vt_replacements") or "").strip(),
+        "convert_wav": (raw.get("vt_convert_wav") or "auto").strip() or "auto",
         "timeout": timeout,
         "cleanup_enabled": raw.get("vt_cleanup_enabled") == "1",
         "llm_url": (raw.get("vt_llm_url") or "").strip(),
@@ -799,16 +805,16 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
                 matched_flags[j1 + offset] = True
         elif tag in ("replace", "insert") and j2 > j1:
             if i1 > 0:
-                span_start = raw_words[i1 - 1]["e"]
-            elif i1 < len(raw_words):
-                span_start = raw_words[i1]["s"]
+                span_start = expanded_raw[i1 - 1]["e"]
+            elif i1 < len(expanded_raw):
+                span_start = expanded_raw[i1]["s"]
             else:
                 span_start = 0.0
 
-            if i2 < len(raw_words):
-                span_end = raw_words[i2]["s"]
+            if i2 < len(expanded_raw):
+                span_end = expanded_raw[i2]["s"]
             elif i2 > 0:
-                span_end = raw_words[i2 - 1]["e"]
+                span_end = expanded_raw[i2 - 1]["e"]
             else:
                 span_end = span_start
 
@@ -832,37 +838,86 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
     return aligned
 
 
-def call_stt_api(
-    audio_path: Path,
-    stt_url: str,
+_WAV_ONLY_ENDPOINTS: set[str] = set()
+_WAV_ONLY_LOCK = threading.Lock()
+
+
+def _is_wav_only_endpoint(endpoint: str) -> bool:
+    with _WAV_ONLY_LOCK:
+        return endpoint in _WAV_ONLY_ENDPOINTS
+
+
+def _mark_wav_only_endpoint(endpoint: str) -> None:
+    with _WAV_ONLY_LOCK:
+        _WAV_ONLY_ENDPOINTS.add(endpoint)
+
+
+def convert_audio_to_wav(audio_path: Path, timeout: int) -> bytes:
+    """Transcode a non-WAV audio file to 16 kHz mono 16-bit PCM WAV via ffmpeg."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise TranscriptionError(
+            "ffmpeg was not found on PATH; install ffmpeg to convert non-WAV audio for this STT server"
+        )
+    conv_timeout = max(15, min(timeout, 120))
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "timeout": conv_timeout,
+    }
+    if sys.platform == "win32":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    with tempfile.TemporaryDirectory(prefix="wab_vt_") as tmp_dir:
+        wav_path = Path(tmp_dir) / f"{audio_path.stem}.wav"
+        cmd = [
+            ffmpeg_bin,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            str(audio_path),
+            "-vn",
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-c:a",
+            "pcm_s16le",
+            str(wav_path),
+        ]
+        try:
+            proc = subprocess.run(cmd, **kwargs)
+        except subprocess.TimeoutExpired as e:
+            raise TranscriptionError(
+                f"ffmpeg timed out converting {audio_path.name} to WAV after {conv_timeout}s"
+            ) from e
+        except OSError as e:
+            raise TranscriptionError(f"Failed to run ffmpeg for {audio_path.name}: {e}") from e
+        if proc.returncode != 0:
+            err_detail = (proc.stderr or "").strip()[:300]
+            raise TranscriptionError(
+                f"ffmpeg failed converting {audio_path.name} to WAV (exit {proc.returncode})"
+                + (f": {err_detail}" if err_detail else "")
+            )
+        if not wav_path.is_file() or wav_path.stat().st_size <= 44:
+            raise TranscriptionError(f"ffmpeg produced an empty WAV file for {audio_path.name}")
+        return wav_path.read_bytes()
+
+
+def _post_stt_multipart(
+    endpoint: str,
     api_key: str,
     model: str,
     language: str,
     prompt: str,
     timeout: int,
-) -> tuple[str, list[dict[str, Any]], str]:
-    """Send audio file to OpenAI-compatible /v1/audio/transcriptions endpoint."""
-    err = validate_endpoint_url(stt_url)
-    if err:
-        raise TranscriptionError(err)
-    endpoint = resolve_stt_endpoint(stt_url)
-    if not audio_path.is_file():
-        raise TranscriptionError(f"Audio file not found: {audio_path}")
-
-    try:
-        file_bytes = audio_path.read_bytes()
-    except OSError as e:
-        raise TranscriptionError(f"Could not read audio file {audio_path.name}: {e}") from e
-    if not file_bytes:
-        raise TranscriptionError("Audio file is empty (0 bytes)")
-
-    ext = audio_path.suffix.lower()
-    ctype = _AUDIO_MIME_TYPES.get(ext)
-    if not ctype:
-        ctype, _ = mimetypes.guess_type(str(audio_path))
-    if not ctype:
-        ctype = "application/octet-stream"
-
+    upload_name: str,
+    file_bytes: bytes,
+    ctype: str,
+) -> str:
+    """POST multipart audio payload to /v1/audio/transcriptions and return response text."""
     fields: list[tuple[str, str]] = [
         ("model", model.strip() or "whisper-1"),
         ("response_format", "verbose_json"),
@@ -875,7 +930,7 @@ def call_stt_api(
     if prompt:
         fields.append(("prompt", prompt))
 
-    body, content_type = _build_multipart_body(fields, "file", audio_path.name, file_bytes, ctype)
+    body, content_type = _build_multipart_body(fields, "file", upload_name, file_bytes, ctype)
     headers = {
         "Content-Type": content_type,
         "Content-Length": str(len(body)),
@@ -885,29 +940,118 @@ def call_stt_api(
         headers["Authorization"] = f"Bearer {api_key}"
 
     req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
-    try:
-        with _open_no_redirect(req, timeout) as resp:
-            resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        detail = ""
+    with _open_no_redirect(req, timeout) as resp:
+        return resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
+
+
+def call_stt_api(
+    audio_path: Path,
+    stt_url: str,
+    api_key: str,
+    model: str,
+    language: str,
+    prompt: str,
+    timeout: int,
+    *,
+    convert_wav: str = "auto",
+) -> tuple[str, list[dict[str, Any]], str]:
+    """Send audio file to OpenAI-compatible /v1/audio/transcriptions endpoint."""
+    err = validate_endpoint_url(stt_url)
+    if err:
+        raise TranscriptionError(err)
+    endpoint = resolve_stt_endpoint(stt_url)
+    if not audio_path.is_file():
+        raise TranscriptionError(f"Audio file not found: {audio_path}")
+
+    ext = audio_path.suffix.lower()
+    mode = convert_wav if convert_wav in ("off", "auto", "always") else "auto"
+    should_preconvert = ext != ".wav" and (
+        mode == "always" or (mode == "auto" and _is_wav_only_endpoint(endpoint))
+    )
+
+    if should_preconvert:
+        file_bytes = convert_audio_to_wav(audio_path, timeout)
+        upload_name = f"{audio_path.stem}.wav"
+        ctype = "audio/wav"
+        converted = True
+    else:
         try:
-            detail = e.read(65536).decode("utf-8", errors="replace")[:300]
-        except Exception:
-            pass
-        if e.code in (400, 415):
-            opus_hint = (
-                " For .opus/.ogg voice notes, use Speaches or whisper.cpp built with WHISPER_FFMPEG=ON."
-                if ext in (".opus", ".ogg", ".oga")
-                else ""
-            )
+            file_bytes = audio_path.read_bytes()
+        except OSError as e:
+            raise TranscriptionError(f"Could not read audio file {audio_path.name}: {e}") from e
+        if not file_bytes:
+            raise TranscriptionError("Audio file is empty (0 bytes)")
+        upload_name = audio_path.name
+        ctype = _AUDIO_MIME_TYPES.get(ext)
+        if not ctype:
+            ctype, _ = mimetypes.guess_type(str(audio_path))
+        if not ctype:
+            ctype = "application/octet-stream"
+        converted = False
+
+    try:
+        resp_body = _post_stt_multipart(
+            endpoint, api_key, model, language, prompt, timeout, upload_name, file_bytes, ctype
+        )
+    except urllib.error.HTTPError as e:
+        if (
+            e.code in (400, 415)
+            and mode == "auto"
+            and not converted
+            and ext != ".wav"
+            and shutil.which("ffmpeg")
+        ):
+            wav_bytes = convert_audio_to_wav(audio_path, timeout)
+            try:
+                resp_body = _post_stt_multipart(
+                    endpoint,
+                    api_key,
+                    model,
+                    language,
+                    prompt,
+                    timeout,
+                    f"{audio_path.stem}.wav",
+                    wav_bytes,
+                    "audio/wav",
+                )
+            except urllib.error.HTTPError as retry_err:
+                e = retry_err
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                OSError,
+                TimeoutError,
+            ) as retry_conn_err:
+                raise TranscriptionError(
+                    _format_connection_error(endpoint, retry_conn_err), is_connection_error=True
+                ) from retry_conn_err
+            else:
+                _mark_wav_only_endpoint(endpoint)
+                e = None
+        if e is not None:
+            detail = ""
+            try:
+                detail = e.read(65536).decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            if e.code in (400, 415):
+                opus_hint = ""
+                if ext in (".opus", ".ogg", ".oga"):
+                    if shutil.which("ffmpeg"):
+                        opus_hint = " For .opus/.ogg voice notes, use Speaches or whisper.cpp built with WHISPER_FFMPEG=ON."
+                    else:
+                        opus_hint = (
+                            " Install ffmpeg on PATH for automatic WAV conversion, or use Speaches"
+                            " or whisper.cpp built with WHISPER_FFMPEG=ON."
+                        )
+                raise TranscriptionError(
+                    f"STT server rejected {audio_path.suffix} audio (HTTP {e.code}): {detail}.{opus_hint}"
+                ) from e
+            is_conn = e.code >= 500 or e.code in (401, 403, 404)
             raise TranscriptionError(
-                f"STT server rejected {audio_path.suffix} audio (HTTP {e.code}): {detail}.{opus_hint}"
+                f"STT server returned HTTP {e.code}: {detail}",
+                is_connection_error=is_conn,
             ) from e
-        is_conn = e.code >= 500 or e.code in (401, 403, 404)
-        raise TranscriptionError(
-            f"STT server returned HTTP {e.code}: {detail}",
-            is_connection_error=is_conn,
-        ) from e
     except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as e:
         raise TranscriptionError(
             _format_connection_error(endpoint, e), is_connection_error=True
@@ -1282,6 +1426,7 @@ def _transcribe_single_core(
             eff_lang,
             eff_prompt,
             cfg["timeout"],
+            convert_wav=cfg["convert_wav"],
         )
         if raw_text and eff_rules:
             replaced = apply_replacement_rules(raw_text, eff_rules)

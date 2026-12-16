@@ -860,7 +860,13 @@
     "status_completed": "Completado",
     "status_partial": "Parcial",
     "status_failed": "Fallido",
-    "status_cancelled": "Cancelado"
+    "status_cancelled": "Cancelado",
+    "convert_wav": "Convertir audio a WAV",
+    "convert_wav_hint": "Transcodificar notas de voz (.opus/.m4a) a WAV mono de 16 kHz con ffmpeg (necesario para parakeet.cpp y servidores whisper.cpp básicos)",
+    "convert_wav_auto": "Automático (convertir si el servidor rechaza el formato)",
+    "convert_wav_always": "Siempre (preconvertir si no es WAV)",
+    "convert_wav_off": "Desactivado",
+    "ffmpeg_missing_hint": "No se encontró ffmpeg en el PATH — instala ffmpeg para la conversión automática a WAV."
   },
   "export": {
     "title": "Exportar chat",

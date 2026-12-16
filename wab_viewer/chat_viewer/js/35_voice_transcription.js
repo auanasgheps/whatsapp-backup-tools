@@ -1257,6 +1257,7 @@
     ['vt-language', 'vt_language'],
     ['vt-prompt', 'vt_prompt'],
     ['vt-replacements', 'vt_replacements'],
+    ['vt-convert-wav', 'vt_convert_wav'],
     ['vt-timeout', 'vt_timeout'],
     ['vt-llm-url', 'vt_llm_url'],
     ['vt-llm-api-key', 'vt_llm_api_key'],
@@ -1433,6 +1434,11 @@
       }
       if (runNowBtn) {
         runNowBtn.disabled = Boolean(sched.running) || !isVtConfigured() || !(sched.flagged_chats > 0);
+      }
+      const ffmpegHintEl = document.getElementById('vt-ffmpeg-hint');
+      if (ffmpegHintEl && typeof data.ffmpeg_available === 'boolean') {
+        const showHint = !data.ffmpeg_available && (prefs.vt_convert_wav || 'auto') !== 'off';
+        ffmpegHintEl.style.display = showHint ? 'block' : 'none';
       }
 
       const hasFailedTasks = Boolean(data.has_failed_chats);
