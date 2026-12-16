@@ -31,6 +31,7 @@ from ..queries.starred_pinned import (
     _query_preserved_pinned,
     _query_preserved_starred,
 )
+from ..web_enrichment import enrich_calls_list, enrich_starred_pinned
 
 bp = Blueprint("collections", __name__)
 
@@ -80,6 +81,7 @@ def api_calls():
             merged.append(c)
 
     if search_q:
+        enrich_calls_list(ctx, merged)
         merged = [
             c
             for c in merged
@@ -91,6 +93,8 @@ def api_calls():
     merged.sort(key=lambda x: x.get("timestamp_ms") or (x["timestamp"] * 1000), reverse=True)
     has_more = len(merged) > offset + limit
     paged = merged[offset : offset + limit]
+    if not search_q:
+        enrich_calls_list(ctx, paged)
     return jsonify(
         {
             "calls": paged,
@@ -139,6 +143,7 @@ def api_starred():
             merged.append(m)
 
     if search_q:
+        enrich_starred_pinned(ctx, merged)
         merged = [
             m
             for m in merged
@@ -153,6 +158,8 @@ def api_starred():
     has_more = len(merged) > offset + limit
     paged = merged[offset : offset + limit]
     _hydrate_mentions(paged, ctx.source_type, conn, ctx.get_preserved())
+    if not search_q:
+        enrich_starred_pinned(ctx, paged)
     for item in paged:
         item.pop("_raw_metadata", None)
     return jsonify(
@@ -212,6 +219,7 @@ def api_chat_starred(chat_id: str):
     has_more = total_count > offset + limit
     paged = merged[offset : offset + limit]
     _hydrate_mentions(paged, ctx.source_type, conn, pres)
+    enrich_starred_pinned(ctx, paged)
     for item in paged:
         item.pop("_raw_metadata", None)
     return jsonify(
@@ -262,6 +270,7 @@ def api_chat_pinned(chat_id: str):
             merged.append(p)
 
     _hydrate_mentions(merged, ctx.source_type, conn, ctx.get_preserved())
+    enrich_starred_pinned(ctx, merged)
     for item in merged:
         item.pop("_raw_metadata", None)
     first_pin = merged[0] if merged else None

@@ -249,6 +249,7 @@
     if (typeof loadVtTasksAndSchedule === 'function') {
       loadVtTasksAndSchedule();
     }
+    loadWebImportStatus();
     try {
       const r = await fetch(API + '/index/progress');
       const d = await r.json();
@@ -492,5 +493,221 @@
         optBtn.disabled = false;
         optBtn.textContent = orig;
       }
+    });
+  }
+
+  // ---- WhatsApp Web Data Import --------------------------------------------
+
+  function _setWebImportFeedback(msg, isError) {
+    const el = document.getElementById('web-import-feedback');
+    if (!el) return;
+    if (!msg) {
+      el.textContent = '';
+      el.style.display = 'none';
+      el.classList.remove('is-error');
+      return;
+    }
+    el.textContent = msg;
+    el.classList.toggle('is-error', Boolean(isError));
+    el.style.display = 'block';
+  }
+
+  function _renderWebImportStatus(data) {
+    const summaryEl = document.getElementById('web-import-summary');
+    const warnEl = document.getElementById('web-import-warning');
+    const clearBtn = document.getElementById('web-import-clear-btn');
+    const activeLang = (typeof getActiveLang === 'function') ? getActiveLang() : undefined;
+
+    if (!data || !data.has_data) {
+      if (summaryEl) summaryEl.textContent = t('settings.web_import_none');
+      if (warnEl) {
+        warnEl.textContent = '';
+        warnEl.style.display = 'none';
+      }
+      if (clearBtn) clearBtn.style.display = 'none';
+      return;
+    }
+
+    const dateStr = data.imported_at
+      ? new Date(data.imported_at).toLocaleString(activeLang, { dateStyle: 'medium', timeStyle: 'short' })
+      : '—';
+    const baseText = t('settings.web_import_status', {
+      contacts: Number(data.contacts_count || 0).toLocaleString(activeLang),
+      groups: Number(data.groups_count || 0).toLocaleString(activeLang),
+      avatars: Number(data.avatars_count || 0).toLocaleString(activeLang),
+      date: dateStr,
+    });
+    const srcMeta = data.source_meta || {};
+    const srcText = srcMeta.browser
+      ? ' · ' + t('settings.web_import_status_source', {
+          browser: srcMeta.browser,
+          profile: srcMeta.profile || 'Default',
+          os: srcMeta.os || '',
+        })
+      : '';
+    if (summaryEl) summaryEl.textContent = baseText + srcText;
+
+    if (warnEl) {
+      if (data.low_overlap_warning) {
+        const matched = Number(data.matched_chats || 0);
+        const total = matched + Number(data.unmatched_entries || 0);
+        const pct = Math.round(Number(data.overlap_ratio || 0) * 100);
+        warnEl.textContent = t('settings.web_import_low_overlap', { matched, total, pct });
+        warnEl.style.display = 'block';
+      } else {
+        warnEl.textContent = '';
+        warnEl.style.display = 'none';
+      }
+    }
+    if (clearBtn) clearBtn.style.display = 'inline-flex';
+  }
+
+  async function loadWebImportStatus() {
+    try {
+      const res = await fetch(API + '/web-import/status');
+      if (!res.ok) return;
+      const data = await res.json();
+      _renderWebImportStatus(data);
+    } catch (_) {}
+  }
+
+  async function _refreshViewerAfterWebImport() {
+    try {
+      const res = await fetch(API + '/chats');
+      if (res.ok) {
+        allChats = await res.json();
+        if (currentChat) {
+          const updated = allChats.find(
+            c => String(c.id) === String(currentChat.id) && c.type === currentChat.type
+          );
+          if (updated) {
+            currentChat = updated;
+            const titleEl = document.getElementById('chat-title');
+            if (titleEl) titleEl.textContent = updated.display_name || updated.id;
+            const hdrAv = document.getElementById('chat-header-avatar');
+            const isAnnHdr = updated.type === 'group' && Number(updated.group_type) === 2;
+            if (hdrAv && typeof applyAvatarMedia === 'function') {
+              hdrAv.style.backgroundColor = getAvatarColor(updated.phone_number || updated.id || updated.display_name);
+              hdrAv.textContent = getInitials(updated.display_name);
+              applyAvatarMedia(hdrAv, {
+                chatType: updated.type,
+                chatId: updated.id,
+                phone: updated.phone_number,
+                avatarV: updated.avatar_v,
+                hasAvatar: Boolean(updated.has_avatar) && !isAnnHdr,
+              });
+            }
+          }
+        }
+        if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
+          if (typeof renderChatList === 'function') renderChatList();
+        } else if (currentNavTab === 'archived' && typeof renderArchivedList === 'function') {
+          renderArchivedList(document.getElementById('search-input')?.value || '');
+        } else if (currentNavTab === 'calls' && typeof loadCallsList === 'function') {
+          loadCallsList(true);
+        } else if (currentNavTab === 'starred' && typeof loadStarredList === 'function') {
+          loadStarredList(true);
+        }
+      }
+    } catch (_) {}
+
+    const infoPanel = document.getElementById('chat-info-panel');
+    if (infoPanel && infoPanel.classList.contains('open') && typeof openChatInfo === 'function') {
+      openChatInfo();
+    }
+    if (typeof _invalidateContactsCacheAndRefresh === 'function') {
+      _invalidateContactsCacheAndRefresh();
+    }
+  }
+
+  async function _uploadWebImportFile(file) {
+    if (!file || !file.name.toLowerCase().endsWith('.zip')) {
+      _setWebImportFeedback(t('settings.web_import_invalid_ext'), true);
+      return;
+    }
+    const pickBtn = document.getElementById('web-import-pick-btn');
+    const clearBtn = document.getElementById('web-import-clear-btn');
+    if (pickBtn) pickBtn.disabled = true;
+    if (clearBtn) clearBtn.disabled = true;
+    _setWebImportFeedback(t('settings.web_import_uploading'), false);
+
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch(API + '/web-import/upload', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error) {
+        _setWebImportFeedback(
+          t('settings.web_import_failed', { error: data.error || `HTTP ${res.status}` }),
+          true
+        );
+        return;
+      }
+      await _refreshViewerAfterWebImport();
+      _renderWebImportStatus(data);
+      _setWebImportFeedback(
+        t('settings.web_import_done', {
+          contacts: Number(data.contacts_count || 0),
+          groups: Number(data.groups_count || 0),
+          avatars: Number(data.avatars_count || 0),
+        }),
+        false
+      );
+    } catch (err) {
+      _setWebImportFeedback(
+        t('settings.web_import_failed', { error: err?.message || 'Network error' }),
+        true
+      );
+    } finally {
+      if (pickBtn) pickBtn.disabled = false;
+      if (clearBtn) clearBtn.disabled = false;
+    }
+  }
+
+  const webPickBtn = document.getElementById('web-import-pick-btn');
+  const webFileInput = document.getElementById('web-import-file-input');
+  const webDropzone = document.getElementById('web-import-dropzone');
+  const webClearBtn = document.getElementById('web-import-clear-btn');
+
+  if (webPickBtn && webFileInput) {
+    webPickBtn.addEventListener('click', () => {
+      webFileInput.value = '';
+      webFileInput.click();
+    });
+    webFileInput.addEventListener('change', () => {
+      const file = webFileInput.files && webFileInput.files[0];
+      if (file) _uploadWebImportFile(file);
+    });
+  }
+
+  if (webDropzone) {
+    webDropzone.addEventListener('dragover', e => {
+      e.preventDefault();
+      webDropzone.classList.add('is-dragover');
+    });
+    webDropzone.addEventListener('dragleave', () => {
+      webDropzone.classList.remove('is-dragover');
+    });
+    webDropzone.addEventListener('drop', e => {
+      e.preventDefault();
+      webDropzone.classList.remove('is-dragover');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) _uploadWebImportFile(file);
+    });
+  }
+
+  if (webClearBtn) {
+    webClearBtn.addEventListener('click', async () => {
+      if (!confirm(t('settings.web_import_clear_confirm'))) return;
+      webClearBtn.disabled = true;
+      try {
+        const res = await fetch(API + '/web-import', { method: 'DELETE' });
+        if (res.ok) {
+          await _refreshViewerAfterWebImport();
+          _renderWebImportStatus({ has_data: false });
+          _setWebImportFeedback(t('settings.web_import_cleared'), false);
+        }
+      } catch (_) {}
+      webClearBtn.disabled = false;
     });
   }

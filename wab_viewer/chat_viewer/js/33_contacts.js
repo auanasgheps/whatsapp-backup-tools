@@ -143,7 +143,7 @@
     const rowCls = isSubRow ? 'contacts-row is-subrow' : 'contacts-row';
     const avatarHtml = isSubRow
       ? ''
-      : `<div class="contacts-avatar">${esc(initials)}</div>`;
+      : `<div class="contacts-avatar"${c.has_avatar ? ` data-has-avatar="1" data-avatar-phone="${esc(c.number)}" data-avatar-v="${esc(c.avatar_v || '')}"` : ''}>${esc(initials)}</div>`;
     const nameLineHtml = isSubRow
       ? ''
       : `<div class="contacts-name-line">
@@ -203,11 +203,13 @@
          </div>`
       : `<button type="button" class="contacts-btn" data-edit-group="${esc(group.key)}">${esc(t('contacts.rename_all'))}</button>`;
 
+    const avMember = items.find(x => x.has_avatar);
+
     return `
       <div class="contacts-card">
         <div class="contacts-row is-group-header">
           <div class="contacts-row-left">
-            <div class="contacts-avatar is-group">${esc(initials)}</div>
+            <div class="contacts-avatar is-group"${avMember ? ` data-has-avatar="1" data-avatar-phone="${esc(avMember.number)}" data-avatar-v="${esc(avMember.avatar_v || '')}"` : ''}>${esc(initials)}</div>
             <div class="contacts-meta">
               <div class="contacts-name-line">
                 <span class="contacts-name">${esc(name)}</span>
@@ -340,7 +342,28 @@
     if (listEl) _bindContactsListEvents(listEl);
   }
 
+  function _mountContactsAvatars(container) {
+    container.querySelectorAll('.contacts-avatar[data-has-avatar="1"]').forEach(el => {
+      applyAvatarMedia(el, {
+        chatType: 'contact',
+        chatId: '',
+        phone: el.dataset.avatarPhone || '',
+        avatarV: el.dataset.avatarV || '',
+        hasAvatar: true,
+      });
+    });
+  }
+
+  function _invalidateContactsCacheAndRefresh() {
+    _contactsData = [];
+    const pane = document.getElementById('pane-contacts');
+    if (pane && pane.style.display === 'flex') {
+      openContactsPane();
+    }
+  }
+
   function _bindContactsListEvents(body) {
+    _mountContactsAvatars(body);
 
     function _openContactChat(el) {
       const cid = el.getAttribute('data-open-chat');

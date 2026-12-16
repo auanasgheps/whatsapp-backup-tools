@@ -49,6 +49,7 @@ from ..queries.sql_builder import (
     _ios_chat_filter,
     _resolve_android_chat_filter,
 )
+from ..web_enrichment import enrich_message_senders
 
 bp = Blueprint("messages", __name__)
 
@@ -323,6 +324,7 @@ def api_messages():
                         rows, live_calls, pres_calls, True, limit
                     )
                     _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
+                    enrich_message_senders(ctx, rows)
                     return jsonify(_normalize_message_rows(rows))
 
     conn = ctx.get_wa()
@@ -522,6 +524,7 @@ def api_messages():
     )
     rows = _merge_chat_calls_with_messages(rows, live_calls, pres_calls, descending, limit)
     _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
+    enrich_message_senders(ctx, rows)
     return jsonify(_normalize_message_rows(rows))
 
 
@@ -837,6 +840,7 @@ def api_messages_at():
     )
     combined = list(reversed(final_before)) + final_after
     _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
+    enrich_message_senders(ctx, combined)
     return jsonify(_strip_none_reactions(_normalize_message_rows(combined)))
 
 

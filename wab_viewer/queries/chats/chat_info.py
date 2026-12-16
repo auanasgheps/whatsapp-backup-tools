@@ -9,6 +9,7 @@ from typing import Any
 
 from ...db_cache import _find_ios_call_history_db
 from ...protobuf import _extract_ios_group_description, _parse_ios_chat_session_meta
+from ...web_enrichment import enrich_chat_info
 from ..calls import (
     _resolve_android_call_targets,
     _resolve_ios_call_schema,
@@ -771,4 +772,4 @@ def get_chat_info(ctx: Any, chat_id: str, chat_type: str) -> dict[str, Any]:
         result["community"] = (
             get_chat_community_info(conn, ctx, chat_id) if conn is not None else None
         )
-    return result
+    return enrich_chat_info(ctx, chat_id, chat_type, result)

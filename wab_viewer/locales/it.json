@@ -308,7 +308,8 @@
     "role_creator_admin": "Creatore e admin",
     "role_admin": "Admin del gruppo",
     "search_members_placeholder": "Cerca membri…",
-    "no_matching_members": "Nessun membro corrispondente"
+    "no_matching_members": "Nessun membro corrispondente",
+    "pushname": "Nome profilo"
   },
   "starred": {
     "title": "Messaggi importanti",
@@ -455,7 +456,22 @@
     "status_enabled": "Attivo",
     "status_disabled": "Disattivo",
     "sub_storage": "Indice di ricerca e manutenzione",
-    "sub_about": "Versione, repository e scorciatoie"
+    "sub_about": "Versione, repository e scorciatoie",
+    "web_import_title": "Importazione dati WhatsApp Web",
+    "web_import_hint": "Carica un pacchetto .zip esportato da WhatsApp Web per arricchire info, nomi profilo, account business e avatar memorizzati",
+    "web_import_drop_hint": "Trascina qui un file .zip esportato da WhatsApp Web oppure sceglilo dal disco",
+    "web_import_choose_btn": "Scegli file .zip…",
+    "web_import_uploading": "Importazione pacchetto WhatsApp Web in corso…",
+    "web_import_done": "Importati {contacts} contatti, {groups} gruppi e {avatars} avatar.",
+    "web_import_status": "Pacchetto attivo: {contacts} contatti · {groups} gruppi · {avatars} avatar · Aggiornato {date}",
+    "web_import_status_source": "Origine: {browser} ({profile}, {os})",
+    "web_import_none": "Nessun dato WhatsApp Web ancora importato.",
+    "web_import_low_overlap": "Avviso di bassa corrispondenza: solo {matched} su {total} voci importate corrispondono a questo archivio ({pct}%). Verifica di aver esportato l'account WhatsApp corretto.",
+    "web_import_clear": "Cancella dati importati",
+    "web_import_clear_confirm": "Rimuovere tutti i metadati WhatsApp Web importati e gli avatar nella cache? Le chat e i contatti archiviati non verranno modificati.",
+    "web_import_cleared": "Dati WhatsApp Web importati cancellati.",
+    "web_import_invalid_ext": "Seleziona un file .zip valido esportato con wa_web_export.",
+    "web_import_failed": "Importazione non riuscita: {error}"
   },
   "maps": {
     "title": "Apri in Mappe",

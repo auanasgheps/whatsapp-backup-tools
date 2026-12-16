@@ -308,7 +308,8 @@
     "role_creator_admin": "Créateur et admin",
     "role_admin": "Admin du groupe",
     "search_members_placeholder": "Rechercher des membres…",
-    "no_matching_members": "Aucun membre correspondant"
+    "no_matching_members": "Aucun membre correspondant",
+    "pushname": "Nom du profil"
   },
   "starred": {
     "title": "Messages importants",
@@ -455,7 +456,22 @@
     "status_enabled": "Activé",
     "status_disabled": "Désactivé",
     "sub_storage": "Index de recherche & maintenance",
-    "sub_about": "Version, dépôt & raccourcis"
+    "sub_about": "Version, dépôt & raccourcis",
+    "web_import_title": "Importation de données WhatsApp Web",
+    "web_import_hint": "Chargez une archive .zip exportée depuis WhatsApp Web pour enrichir les actus, noms de profil, comptes pro et avatars en cache",
+    "web_import_drop_hint": "Déposez un fichier .zip exporté depuis WhatsApp Web ici ou sélectionnez-le sur le disque",
+    "web_import_choose_btn": "Choisir un fichier .zip…",
+    "web_import_uploading": "Importation du pack WhatsApp Web…",
+    "web_import_done": "{contacts} contacts, {groups} groupes et {avatars} avatars importés.",
+    "web_import_status": "Pack actif : {contacts} contacts · {groups} groupes · {avatars} avatars · Mis à jour le {date}",
+    "web_import_status_source": "Source : {browser} ({profile}, {os})",
+    "web_import_none": "Aucune donnée WhatsApp Web importée pour le moment.",
+    "web_import_low_overlap": "Avertissement de faible correspondance : seulement {matched} des {total} entrées importées correspondent à cette archive ({pct}%). Vérifiez le compte WhatsApp exporté.",
+    "web_import_clear": "Effacer les données importées",
+    "web_import_clear_confirm": "Supprimer toutes les métadonnées WhatsApp Web importées et les avatars en cache ? Vos discussions et contacts archivés ne seront pas modifiés.",
+    "web_import_cleared": "Données WhatsApp Web importées effacées.",
+    "web_import_invalid_ext": "Veuillez sélectionner un fichier .zip valide exporté par wa_web_export.",
+    "web_import_failed": "Échec de l'importation : {error}"
   },
   "maps": {
     "title": "Ouvrir dans Cartes",

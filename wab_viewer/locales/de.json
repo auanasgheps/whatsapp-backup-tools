@@ -308,7 +308,8 @@
     "role_creator_admin": "Ersteller & Admin",
     "role_admin": "Gruppenadmin",
     "search_members_placeholder": "Mitglieder suchen…",
-    "no_matching_members": "Keine passenden Mitglieder"
+    "no_matching_members": "Keine passenden Mitglieder",
+    "pushname": "Profilname"
   },
   "starred": {
     "title": "Mit Stern markierte",
@@ -455,7 +456,22 @@
     "status_enabled": "Aktiviert",
     "status_disabled": "Deaktiviert",
     "sub_storage": "Suchindex & Datenbankwartung",
-    "sub_about": "Version, Repository & Tastenkürzel"
+    "sub_about": "Version, Repository & Tastenkürzel",
+    "web_import_title": "WhatsApp-Web-Datenimport",
+    "web_import_hint": "Lade ein aus WhatsApp Web exportiertes .zip-Paket, um Infos, Profilnamen, Unternehmensdaten und Profilbilder zu ergänzen",
+    "web_import_drop_hint": "WhatsApp-Web-Export (.zip) hier ablegen oder Datei auswählen",
+    "web_import_choose_btn": ".zip-Datei wählen…",
+    "web_import_uploading": "WhatsApp-Web-Paket wird importiert…",
+    "web_import_done": "{contacts} Kontakte, {groups} Gruppen und {avatars} Profilbilder importiert.",
+    "web_import_status": "Aktives Paket: {contacts} Kontakte · {groups} Gruppen · {avatars} Profilbilder · Aktualisiert {date}",
+    "web_import_status_source": "Quelle: {browser} ({profile}, {os})",
+    "web_import_none": "Noch keine WhatsApp-Web-Daten importiert.",
+    "web_import_low_overlap": "Warnung zur geringen Überschneidung: Nur {matched} von {total} importierten Einträgen passen zu diesem Archiv ({pct}%). Prüfe, ob das richtige WhatsApp-Konto exportiert wurde.",
+    "web_import_clear": "Importierte Daten löschen",
+    "web_import_clear_confirm": "Alle importierten WhatsApp-Web-Metadaten und zwischengespeicherten Profilbilder entfernen? Archivierte Chats und Kontakte bleiben unverändert.",
+    "web_import_cleared": "Importierte WhatsApp-Web-Daten gelöscht.",
+    "web_import_invalid_ext": "Bitte wähle eine gültige .zip-Datei von wa_web_export aus.",
+    "web_import_failed": "Import fehlgeschlagen: {error}"
   },
   "maps": {
     "title": "In Karten öffnen",

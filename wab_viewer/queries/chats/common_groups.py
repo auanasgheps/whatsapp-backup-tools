@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from ...db_cache import _ensure_jid_map_resolved
+from ...web_enrichment import enrich_common_groups
 from ..calls import _resolve_ios_chat_jids
 
 
@@ -150,5 +151,5 @@ def get_common_groups(ctx: Any, chat_id: str) -> list[dict[str, Any]]:
     if conn is None:
         return []
     if ctx.source_type == "android":
-        return _query_android_common_groups(conn, ctx, chat_id)
-    return _query_ios_common_groups(conn, chat_id)
+        return enrich_common_groups(ctx, _query_android_common_groups(conn, ctx, chat_id))
+    return enrich_common_groups(ctx, _query_ios_common_groups(conn, chat_id))

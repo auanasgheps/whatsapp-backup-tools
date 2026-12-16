@@ -30,6 +30,12 @@
     avatar.style.backgroundColor = getAvatarColor(comm.id || comm.display_name);
     avatar.textContent = getInitials(comm.display_name);
     avatar.setAttribute('aria-hidden', 'true');
+    applyAvatarMedia(avatar, {
+      chatType: 'group',
+      chatId: comm.id,
+      avatarV: comm.avatar_v,
+      hasAvatar: Boolean(comm.has_avatar),
+    });
     avatarWrap.appendChild(avatar);
     btn.appendChild(avatarWrap);
 
@@ -72,6 +78,12 @@
     avatar.className = 'chat-item-avatar';
     avatar.textContent = getInitials(chat.display_name);
     avatar.setAttribute('aria-hidden', 'true');
+    applyAvatarMedia(avatar, {
+      chatType: 'group',
+      chatId: chat.id,
+      avatarV: chat.avatar_v,
+      hasAvatar: Boolean(chat.has_avatar),
+    });
     avatarWrap.appendChild(avatar);
     el.appendChild(avatarWrap);
 
