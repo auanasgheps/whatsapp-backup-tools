@@ -429,7 +429,7 @@ def test_leveldb_manifest_sstable_wal_precedence_and_normalization(tmp_path: Pat
         [
             (db_meta_key, 1, 1, _encode_idb_int(5)),
             (store_key_contact, 2, 1, "contact".encode("utf-16-be")),
-            (store_key_biz, 3, 1, "verified-business".encode("utf-16-be")),
+            (store_key_biz, 3, 1, "verified-business-name".encode("utf-16-be")),
             (store_key_thumb, 4, 1, "profile-pic-thumb".encode("utf-16-be")),
             (k_alice, 10, 1, v_alice_old),
             (k_deleted, 11, 1, v_deleted),
@@ -868,3 +868,10 @@ def test_simplecache_reverse_eof_and_full_bundle_deduplication(tmp_path: Path) -
         assert manifest["groups"][0]["avatar_file"] in avatar_names
         contacts = {c["entity_id"]: c for c in manifest["contacts"]}
         assert contacts["15550101"]["avatar_file"] == contacts["15550103"]["avatar_file"]
+
+
+def test_parse_v8_ssv_ignores_zero_trailer_offset() -> None:
+    """Blink envelope with a zero trailer offset (no trailer) must still deserialize."""
+    v8_body = b"\xff\x10" + b"o" + b'"\x02id' + b'"\x03abc' + b"{" + b"\x01"
+    blink_header = b"\xff\x15\xfe" + b"\x00" * 12
+    assert exporter.parse_v8_ssv(blink_header + v8_body) == {"id": "abc"}

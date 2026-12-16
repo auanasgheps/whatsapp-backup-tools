@@ -42,7 +42,7 @@ flowchart LR
     D --> E["Enriched Viewer UI<br/>Avatars, Bios, Push Names, Business"]
 ```
 
-1. **Extract (`tools/wa_web_export.py`)**: Scans local Chromium profiles for WhatsApp Web's `model-storage` IndexedDB (`contact`, `verified-business`, `profile-pic-thumb`) and matches cached `/v/t61...` avatar images from the browser's HTTP disk cache (Blockfile and SimpleCache).
+1. **Extract (`tools/wa_web_export.py`)**: Scans local Chromium profiles for WhatsApp Web's `model-storage` IndexedDB (`contact`, `verified-business-name`, `profile-pic-thumb`) and matches cached `/v/t61...` avatar images from the browser's HTTP disk cache (Blockfile and SimpleCache).
 2. **Bundle**: Packages normalized contact, group, LID-mapping, business, and avatar files into a portable `.zip` archive (`wa_web_<browser>_<profile>_<timestamp>.zip`).
 3. **Import (`wab-viewer`)**: Validates the bundle and stores metadata in `.wa_viewer.db` and content-addressed avatars in `Whatsapp Databases/.avatars/`.
 
@@ -134,7 +134,7 @@ Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and
 ## Privacy & Security
 
 - **Offline-only extraction**: `tools/wa_web_export.py` parses local LevelDB SSTables/WAL logs and browser disk cache files read-only; it never connects to the internet or modifies your browser profile.
-- **No chat messages or credentials**: Only contact metadata (`contact`, `verified-business`, `profile-pic-thumb`) and cached avatar images are extracted.
+- **No chat messages or credentials**: Only contact metadata (`contact`, `verified-business-name`, `profile-pic-thumb`) and cached avatar images are extracted.
 - **Upload validation**: `wab-viewer` enforces Zip Slip path checks, decompressed size caps, and strict JPEG/PNG/WebP magic-byte verification on all avatar files.
 
 ---

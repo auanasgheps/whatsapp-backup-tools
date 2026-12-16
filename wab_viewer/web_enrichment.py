@@ -405,6 +405,41 @@ def _load_contact_chat_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | No
     return mapping
 
 
+def get_enrichment_index(ctx: ViewerContext) -> WebEnrichmentIndex:
+    """Return the enrichment index, reloading only when a new web import changed it."""
+    cache_conn = ctx.get_cache()
+    row = cache_conn.execute("SELECT value FROM sync_meta WHERE key = 'web_import_at'").fetchone()
+    version = str(row["value"]) if row else None
+    cached = ctx.web_index_cache
+    if cached is not None and cached[0] == version:
+        return cached[1]
+    index = load_enrichment_index(cache_conn)
+    ctx.web_index_cache = (version, index)
+    return index
+
+
+def _cached_contact_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | None, str | None]]:
+    """Return the chat identity map, rebuilt only when the contacts generation changes."""
+    generation = ctx.contacts_generation
+    cached = ctx.web_contact_ident_cache
+    if cached is not None and cached[0] == generation:
+        return cached[1]
+    mapping = _load_contact_chat_ident_map(ctx)
+    ctx.web_contact_ident_cache = (generation, mapping)
+    return mapping
+
+
+def _cached_group_jid_map(ctx: ViewerContext) -> dict[str, str]:
+    """Return the group row to JID map, rebuilt only when the contacts generation changes."""
+    generation = ctx.contacts_generation
+    cached = ctx.web_group_jid_cache
+    if cached is not None and cached[0] == generation:
+        return cached[1]
+    mapping = _load_group_row_to_jid_map(ctx)
+    ctx.web_group_jid_cache = (generation, mapping)
+    return mapping
+
+
 def verified_avatar_path(avatars_dir: Path, filename: str | None) -> Path | None:
     """Validate and return an existing avatar file path inside .avatars/, or None."""
     if not filename or not isinstance(filename, str):
@@ -430,7 +465,7 @@ def resolve_avatar_file(
     explicit_phone: str | None,
 ) -> Path | None:
     """Resolve safe local avatar file path for /api/avatar endpoints."""
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     if not index.has_data:
         return None
     avatars_dir = get_avatars_dir(ctx.output_root)
@@ -439,11 +474,11 @@ def resolve_avatar_file(
     if chat_type == "group":
         gjid = normalize_group_jid(chat_id)
         if gjid is None:
-            g_map = _load_group_row_to_jid_map(ctx)
+            g_map = _cached_group_jid_map(ctx)
             gjid = g_map.get(str(chat_id))
         entry = index.resolve_group(gjid)
     elif chat_type == "contact":
-        ident_map = _load_contact_chat_ident_map(ctx)
+        ident_map = _cached_contact_ident_map(ctx)
         pn, lid = ident_map.get(str(chat_id), (None, None))
         entry = index.resolve_contact(lid or str(chat_id), explicit_phone or pn)
 
@@ -456,7 +491,7 @@ def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[di
     """Enrich /api/chats items with fallback display names, business info, and avatar tokens."""
     if not chats:
         return chats
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     if not index.has_data:
         for chat in chats:
             chat["has_avatar"] = False
@@ -464,8 +499,8 @@ def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[di
         return chats
 
     avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx)
-    contact_idents = _load_contact_chat_ident_map(ctx)
+    group_jids = _cached_group_jid_map(ctx)
+    contact_idents = _cached_contact_ident_map(ctx)
 
     for chat in chats:
         ctype = str(chat.get("type") or "")
@@ -511,7 +546,7 @@ def enrich_chat_info(
     ctx: ViewerContext, chat_id: str, chat_type: str, info: dict[str, Any]
 ) -> dict[str, Any]:
     """Enrich /api/chat-info with imported about, business info, pushname, and avatar status."""
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     info.setdefault("pushname", None)
     if not index.has_data:
         info["has_avatar"] = False
@@ -520,10 +555,10 @@ def enrich_chat_info(
 
     avatars_dir = get_avatars_dir(ctx.output_root)
     if chat_type == "group":
-        gjid = normalize_group_jid(chat_id) or _load_group_row_to_jid_map(ctx).get(str(chat_id))
+        gjid = normalize_group_jid(chat_id) or _cached_group_jid_map(ctx).get(str(chat_id))
         entry = index.resolve_group(gjid)
     else:
-        mapped_pn, mapped_lid = _load_contact_chat_ident_map(ctx).get(str(chat_id), (None, None))
+        mapped_pn, mapped_lid = _cached_contact_ident_map(ctx).get(str(chat_id), (None, None))
         entry = index.resolve_contact(
             info.get("jid") or mapped_lid or chat_id,
             info.get("number") or mapped_pn,
@@ -560,7 +595,7 @@ def enrich_chat_info(
 
     comm = info.get("community")
     if isinstance(comm, dict):
-        group_jids = _load_group_row_to_jid_map(ctx)
+        group_jids = _cached_group_jid_map(ctx)
         for node in [comm, *(comm.get("siblings") or [])]:
             if not isinstance(node, dict):
                 continue
@@ -585,9 +620,9 @@ def enrich_calls_list(ctx: ViewerContext, calls: list[dict[str, Any]]) -> list[d
     """Enrich /api/calls rows and call participants with fallback names and avatar status."""
     if not calls:
         return calls
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx) if index.has_data else {}
+    group_jids = _cached_group_jid_map(ctx) if index.has_data else {}
 
     for call in calls:
         if not index.has_data:
@@ -632,10 +667,10 @@ def enrich_starred_pinned(ctx: ViewerContext, items: list[dict[str, Any]]) -> li
     """Enrich starred/pinned message rows with fallback chat_name, sender_name, and avatar status."""
     if not items:
         return items
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx) if index.has_data else {}
-    contact_idents = _load_contact_chat_ident_map(ctx) if index.has_data else {}
+    group_jids = _cached_group_jid_map(ctx) if index.has_data else {}
+    contact_idents = _cached_contact_ident_map(ctx) if index.has_data else {}
 
     for item in items:
         if not index.has_data:
@@ -677,7 +712,7 @@ def enrich_group_members(ctx: ViewerContext, members: list[dict[str, Any]]) -> l
     """Enrich unsaved group member rows with verified business name or ~pushname."""
     if not members:
         return members
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     if not index.has_data:
         return members
     for member in members:
@@ -694,9 +729,9 @@ def enrich_common_groups(ctx: ViewerContext, groups: list[dict[str, Any]]) -> li
     """Attach avatar status to common group items returned by /api/chat-info/common-groups."""
     if not groups:
         return groups
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx) if index.has_data else {}
+    group_jids = _cached_group_jid_map(ctx) if index.has_data else {}
     for grp in groups:
         if not index.has_data:
             grp["has_avatar"] = False
@@ -721,9 +756,9 @@ def enrich_contacts_list(
     groups: list[dict[str, Any]],
 ) -> None:
     """Enrich Contacts Management contacts and groups with push_name and avatar metadata."""
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx) if index.has_data else {}
+    group_jids = _cached_group_jid_map(ctx) if index.has_data else {}
 
     for contact in contacts:
         if not index.has_data:
@@ -772,7 +807,7 @@ def enrich_message_senders(ctx: ViewerContext, rows: list[dict[str, Any]]) -> li
     """Replace fallback phone-string senders and fallback @mention names on message rows in-place."""
     if not rows:
         return rows
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     if not index.has_data:
         return rows
 
@@ -800,7 +835,7 @@ def enrich_message_senders(ctx: ViewerContext, rows: list[dict[str, Any]]) -> li
 
 def build_avatar_index_payload(ctx: ViewerContext) -> dict[str, Any]:
     """Return compact avatar index lookup for active chats and phone numbers."""
-    index = load_enrichment_index(ctx.get_cache())
+    index = get_enrichment_index(ctx)
     if not index.has_data:
         return {"version": "0", "entities": {}, "phones": {}}
 
@@ -813,7 +848,7 @@ def build_avatar_index_payload(ctx: ViewerContext) -> dict[str, Any]:
         if tok and verified_avatar_path(avatars_dir, entry.get("avatar_filename")) is not None:
             phones[digits] = tok
 
-    for cid, (pn, lid) in _load_contact_chat_ident_map(ctx).items():
+    for cid, (pn, lid) in _cached_contact_ident_map(ctx).items():
         entry = index.resolve_contact(lid or cid, pn)
         tok = avatar_version_token(entry.get("avatar_filename")) if entry else None
         if (
@@ -823,7 +858,7 @@ def build_avatar_index_payload(ctx: ViewerContext) -> dict[str, Any]:
         ):
             entities[f"contact:{cid}"] = tok
 
-    for cid, gjid in _load_group_row_to_jid_map(ctx).items():
+    for cid, gjid in _cached_group_jid_map(ctx).items():
         entry = index.resolve_group(gjid)
         tok = avatar_version_token(entry.get("avatar_filename")) if entry else None
         if (
