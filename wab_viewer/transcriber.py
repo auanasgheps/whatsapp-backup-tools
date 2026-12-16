@@ -18,6 +18,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -840,6 +841,8 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
 
 _WAV_ONLY_ENDPOINTS: set[str] = set()
 _WAV_ONLY_LOCK = threading.Lock()
+_NON_STREAMING_ENDPOINTS: set[str] = set()
+_NON_STREAMING_LOCK = threading.Lock()
 
 
 def _is_wav_only_endpoint(endpoint: str) -> bool:
@@ -850,6 +853,16 @@ def _is_wav_only_endpoint(endpoint: str) -> bool:
 def _mark_wav_only_endpoint(endpoint: str) -> None:
     with _WAV_ONLY_LOCK:
         _WAV_ONLY_ENDPOINTS.add(endpoint)
+
+
+def _is_non_streaming_endpoint(endpoint: str) -> bool:
+    with _NON_STREAMING_LOCK:
+        return endpoint in _NON_STREAMING_ENDPOINTS
+
+
+def _mark_non_streaming_endpoint(endpoint: str) -> None:
+    with _NON_STREAMING_LOCK:
+        _NON_STREAMING_ENDPOINTS.add(endpoint)
 
 
 def convert_audio_to_wav(audio_path: Path, timeout: int) -> bytes:
@@ -906,6 +919,198 @@ def convert_audio_to_wav(audio_path: Path, timeout: int) -> bytes:
         return wav_path.read_bytes()
 
 
+def _safe_float(val: Any, default: float) -> float:
+    """Parse val as a finite float, returning default on invalid or non-finite values."""
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    if num != num or num in (float("inf"), float("-inf")):
+        return default
+    return num
+
+
+def _iter_sse_events(resp: Any) -> Iterator[tuple[str, str]]:
+    """Yield (event_name, data_str) pairs from an HTTP text/event-stream response."""
+    total_bytes = 0
+    event_name = ""
+    data_lines: list[str] = []
+
+    def _read_lines() -> Iterator[bytes]:
+        if hasattr(resp, "readline"):
+            while True:
+                line = resp.readline(65536)
+                if not line:
+                    break
+                if b"\n" in line[:-1]:
+                    yield from line.splitlines(keepends=True)
+                else:
+                    yield line
+            return
+        raw_all = resp.read(_MAX_HTTP_RESPONSE_BYTES + 1)
+        if raw_all:
+            yield from raw_all.splitlines(keepends=True)
+
+    for raw_line in _read_lines():
+        total_bytes += len(raw_line)
+        if total_bytes > _MAX_HTTP_RESPONSE_BYTES:
+            raise TranscriptionError("STT streaming response exceeded 16 MiB limit")
+        line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if not line:
+            if data_lines:
+                yield event_name, "\n".join(data_lines)
+                event_name = ""
+                data_lines = []
+            continue
+        if line.startswith(":"):
+            continue
+        field, sep, value = line.partition(":")
+        if sep and value.startswith(" "):
+            value = value[1:]
+        if field == "event":
+            event_name = value.strip()
+        elif field == "data":
+            data_lines.append(value)
+
+    if data_lines:
+        yield event_name, "\n".join(data_lines)
+
+
+def _format_sse_error(err_obj: Any, fallback: str) -> str:
+    """Extract a readable error message from an SSE error payload."""
+    if isinstance(err_obj, dict):
+        msg = err_obj.get("message") or err_obj.get("detail") or err_obj.get("error")
+        if msg:
+            return str(msg)
+    elif err_obj:
+        return str(err_obj)
+    return fallback
+
+
+def _consume_stt_sse_stream(
+    resp: Any,
+    on_text_chunk: Callable[[str], None] | None,
+) -> dict[str, Any]:
+    """Consume an OpenAI/Speaches STT SSE stream and return an assembled payload dict."""
+    delta_parts: list[str] = []
+    chunk_texts: list[str] = []
+    chunk_segments: list[dict[str, Any]] = []
+    chunk_words: list[dict[str, Any]] = []
+    last_seg_end = -1.0
+    last_snapshot_text = ""
+    final_payload: dict[str, Any] | None = None
+    last_emitted = ""
+
+    def _emit_if_changed(text: str) -> None:
+        nonlocal last_emitted
+        cleaned = text.strip()
+        if cleaned and cleaned != last_emitted:
+            last_emitted = cleaned
+            if on_text_chunk is not None:
+                on_text_chunk(cleaned)
+
+    def _current_chunk_text() -> str:
+        if chunk_texts == [last_snapshot_text] and last_snapshot_text:
+            return last_snapshot_text
+        return " ".join(p.strip() for p in chunk_texts if p.strip())
+
+    for event_name, raw_data in _iter_sse_events(resp):
+        stripped = raw_data.strip()
+        if not stripped or stripped == "[DONE]":
+            continue
+        try:
+            payload = json.loads(stripped)
+        except json.JSONDecodeError as e:
+            if event_name == "error":
+                raise TranscriptionError(f"STT streaming error: {stripped[:300]}") from e
+            continue
+
+        if not isinstance(payload, dict):
+            continue
+        if event_name == "error" or "error" in payload:
+            msg = _format_sse_error(payload.get("error"), stripped[:300])
+            raise TranscriptionError(f"STT server streaming error: {msg}")
+
+        ev_type = str(payload.get("type") or event_name or "").strip()
+        if ev_type == "transcript.text.delta" or (
+            isinstance(payload.get("delta"), str) and ev_type != "transcript.text.done"
+        ):
+            delta_parts.append(str(payload.get("delta") or ""))
+            _emit_if_changed("".join(delta_parts))
+            continue
+
+        if ev_type == "transcript.text.done":
+            final_payload = payload
+            done_text = str(payload.get("text") or "").strip()
+            if done_text:
+                _emit_if_changed(done_text)
+            continue
+
+        segs = payload.get("segments")
+        words = payload.get("words")
+        chunk_text = str(payload.get("text") or "")
+
+        if isinstance(segs, list) and segs:
+            dict_segs = [s for s in segs if isinstance(s, dict)]
+            if dict_segs:
+                first_s = _safe_float(dict_segs[0].get("start"), 0.0)
+                last_e = _safe_float(dict_segs[-1].get("end"), first_s)
+                is_cumulative = (
+                    last_seg_end >= 0.0
+                    and first_s < max(0.0, last_seg_end - 0.15)
+                    and len(dict_segs) >= len(chunk_segments)
+                )
+                if is_cumulative:
+                    chunk_segments = dict_segs
+                    chunk_words = (
+                        [w for w in words if isinstance(w, dict)] if isinstance(words, list) else []
+                    )
+                    last_snapshot_text = chunk_text
+                    chunk_texts = [chunk_text] if chunk_text else []
+                    last_seg_end = max(
+                        (_safe_float(s.get("end"), 0.0) for s in dict_segs),
+                        default=last_seg_end,
+                    )
+                else:
+                    chunk_segments.extend(dict_segs)
+                    if isinstance(words, list):
+                        chunk_words.extend(w for w in words if isinstance(w, dict))
+                    last_seg_end = max(last_seg_end, last_e)
+                    seg_piece = chunk_text or " ".join(
+                        str(s.get("text") or "").strip() for s in dict_segs
+                    )
+                    if seg_piece.strip():
+                        chunk_texts.append(seg_piece.strip())
+                _emit_if_changed(_current_chunk_text())
+                continue
+
+        if chunk_text:
+            if (
+                last_snapshot_text
+                and chunk_text.startswith(last_snapshot_text)
+                and len(chunk_text) >= len(last_snapshot_text)
+            ):
+                last_snapshot_text = chunk_text
+                chunk_texts = [chunk_text]
+            else:
+                chunk_texts.append(chunk_text)
+            _emit_if_changed(_current_chunk_text())
+
+    if final_payload is not None:
+        return final_payload
+    if delta_parts:
+        return {
+            "text": "".join(delta_parts).strip(),
+            "segments": chunk_segments,
+            "words": chunk_words,
+        }
+    return {
+        "text": _current_chunk_text().strip(),
+        "segments": chunk_segments,
+        "words": chunk_words,
+    }
+
+
 def _post_stt_multipart(
     endpoint: str,
     api_key: str,
@@ -916,8 +1121,11 @@ def _post_stt_multipart(
     upload_name: str,
     file_bytes: bytes,
     ctype: str,
-) -> str:
-    """POST multipart audio payload to /v1/audio/transcriptions and return response text."""
+    *,
+    stream: bool = False,
+    on_text_chunk: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """POST multipart audio payload to /v1/audio/transcriptions and return parsed payload dict."""
     fields: list[tuple[str, str]] = [
         ("model", model.strip() or "whisper-1"),
         ("response_format", "verbose_json"),
@@ -925,6 +1133,8 @@ def _post_stt_multipart(
         ("timestamp_granularities[]", "segment"),
         ("vad_filter", "true"),
     ]
+    if stream:
+        fields.append(("stream", "true"))
     if language and language != "auto":
         fields.append(("language", language))
     if prompt:
@@ -934,14 +1144,26 @@ def _post_stt_multipart(
     headers = {
         "Content-Type": content_type,
         "Content-Length": str(len(body)),
-        "Accept": "application/json",
+        "Accept": "text/event-stream, application/json" if stream else "application/json",
     }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
     req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
     with _open_no_redirect(req, timeout) as resp:
-        return resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
+        resp_headers = getattr(resp, "headers", None)
+        ctype_hdr = str(resp_headers.get("Content-Type") or "").lower() if resp_headers else ""
+        if stream and "text/event-stream" in ctype_hdr:
+            return _consume_stt_sse_stream(resp, on_text_chunk)
+        resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
+
+    try:
+        payload = json.loads(resp_body)
+    except json.JSONDecodeError as e:
+        raise TranscriptionError(f"Invalid JSON from STT server: {e}") from e
+    if not isinstance(payload, dict):
+        raise TranscriptionError("Unexpected non-object JSON response from STT server")
+    return payload
 
 
 def call_stt_api(
@@ -954,6 +1176,8 @@ def call_stt_api(
     timeout: int,
     *,
     convert_wav: str = "auto",
+    stream: bool = False,
+    on_text_chunk: Callable[[str], None] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Send audio file to OpenAI-compatible /v1/audio/transcriptions endpoint."""
     err = validate_endpoint_url(stt_url)
@@ -989,33 +1213,134 @@ def call_stt_api(
             ctype = "application/octet-stream"
         converted = False
 
+    use_stream = bool(stream) and not _is_non_streaming_endpoint(endpoint)
+
+    def _read_http_err_detail(err_exc: urllib.error.HTTPError) -> str:
+        try:
+            return err_exc.read(65536).decode("utf-8", errors="replace")[:300]
+        except Exception:
+            return ""
+
+    payload: dict[str, Any] = {}
     try:
-        resp_body = _post_stt_multipart(
-            endpoint, api_key, model, language, prompt, timeout, upload_name, file_bytes, ctype
+        payload = _post_stt_multipart(
+            endpoint,
+            api_key,
+            model,
+            language,
+            prompt,
+            timeout,
+            upload_name,
+            file_bytes,
+            ctype,
+            stream=use_stream,
+            on_text_chunk=on_text_chunk,
         )
     except urllib.error.HTTPError as e:
-        if (
+        detail = _read_http_err_detail(e)
+        can_wav_retry = (
             e.code in (400, 415)
             and mode == "auto"
             and not converted
             and ext != ".wav"
-            and shutil.which("ffmpeg")
+            and bool(shutil.which("ffmpeg"))
+        )
+        # If the server explicitly rejected `stream`, retry without stream before transcoding.
+        if (
+            use_stream
+            and e.code in (400, 422)
+            and ("stream" in detail.lower() or not can_wav_retry)
         ):
-            wav_bytes = convert_audio_to_wav(audio_path, timeout)
             try:
-                resp_body = _post_stt_multipart(
+                payload = _post_stt_multipart(
                     endpoint,
                     api_key,
                     model,
                     language,
                     prompt,
                     timeout,
-                    f"{audio_path.stem}.wav",
-                    wav_bytes,
-                    "audio/wav",
+                    upload_name,
+                    file_bytes,
+                    ctype,
+                    stream=False,
+                    on_text_chunk=None,
                 )
             except urllib.error.HTTPError as retry_err:
                 e = retry_err
+                detail = _read_http_err_detail(retry_err)
+                can_wav_retry = (
+                    e.code in (400, 415)
+                    and mode == "auto"
+                    and not converted
+                    and ext != ".wav"
+                    and bool(shutil.which("ffmpeg"))
+                )
+            except (
+                urllib.error.URLError,
+                http.client.HTTPException,
+                OSError,
+                TimeoutError,
+            ) as retry_conn_err:
+                raise TranscriptionError(
+                    _format_connection_error(endpoint, retry_conn_err), is_connection_error=True
+                ) from retry_conn_err
+            else:
+                _mark_non_streaming_endpoint(endpoint)
+                e = None
+                can_wav_retry = False
+
+        if e is not None and can_wav_retry:
+            wav_bytes = convert_audio_to_wav(audio_path, timeout)
+            wav_name = f"{audio_path.stem}.wav"
+            try:
+                payload = _post_stt_multipart(
+                    endpoint,
+                    api_key,
+                    model,
+                    language,
+                    prompt,
+                    timeout,
+                    wav_name,
+                    wav_bytes,
+                    "audio/wav",
+                    stream=use_stream,
+                    on_text_chunk=on_text_chunk,
+                )
+            except urllib.error.HTTPError as retry_err:
+                e = retry_err
+                detail = _read_http_err_detail(retry_err)
+                if use_stream and retry_err.code in (400, 422):
+                    try:
+                        payload = _post_stt_multipart(
+                            endpoint,
+                            api_key,
+                            model,
+                            language,
+                            prompt,
+                            timeout,
+                            wav_name,
+                            wav_bytes,
+                            "audio/wav",
+                            stream=False,
+                            on_text_chunk=None,
+                        )
+                    except urllib.error.HTTPError as retry2_err:
+                        e = retry2_err
+                        detail = _read_http_err_detail(retry2_err)
+                    except (
+                        urllib.error.URLError,
+                        http.client.HTTPException,
+                        OSError,
+                        TimeoutError,
+                    ) as retry2_conn_err:
+                        raise TranscriptionError(
+                            _format_connection_error(endpoint, retry2_conn_err),
+                            is_connection_error=True,
+                        ) from retry2_conn_err
+                    else:
+                        _mark_non_streaming_endpoint(endpoint)
+                        _mark_wav_only_endpoint(endpoint)
+                        e = None
             except (
                 urllib.error.URLError,
                 http.client.HTTPException,
@@ -1029,11 +1354,6 @@ def call_stt_api(
                 _mark_wav_only_endpoint(endpoint)
                 e = None
         if e is not None:
-            detail = ""
-            try:
-                detail = e.read(65536).decode("utf-8", errors="replace")[:300]
-            except Exception:
-                pass
             if e.code in (400, 415):
                 opus_hint = ""
                 if ext in (".opus", ".ogg", ".oga"):
@@ -1056,11 +1376,6 @@ def call_stt_api(
         raise TranscriptionError(
             _format_connection_error(endpoint, e), is_connection_error=True
         ) from e
-
-    try:
-        payload = json.loads(resp_body)
-    except json.JSONDecodeError as e:
-        raise TranscriptionError(f"Invalid JSON from STT server: {e}") from e
 
     raw_text, words, timing_kind = parse_stt_response(payload)
     if raw_text:
@@ -1364,6 +1679,9 @@ def _transcribe_single_core(
     archive_path: str,
     timestamp_ms: int,
     overwrite: bool = False,
+    stream: bool = False,
+    on_stage1_text: Callable[[str], None] | None = None,
+    on_stage2_start: Callable[[], None] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Transcribe a single message and return (row_dict, needs_fts_rebuild)."""
     cfg = get_vt_config(cache_conn)
@@ -1418,6 +1736,10 @@ def _transcribe_single_core(
                 clean_words_json = None
                 cleanup_model = None
     else:
+        stt_kwargs: dict[str, Any] = {"convert_wav": cfg["convert_wav"]}
+        if stream:
+            stt_kwargs["stream"] = True
+            stt_kwargs["on_text_chunk"] = on_stage1_text
         raw_text, words, timing_kind = call_stt_api(
             disk_path,
             cfg["stt_url"],
@@ -1426,7 +1748,7 @@ def _transcribe_single_core(
             eff_lang,
             eff_prompt,
             cfg["timeout"],
-            convert_wav=cfg["convert_wav"],
+            **stt_kwargs,
         )
         if raw_text and eff_rules:
             replaced = apply_replacement_rules(raw_text, eff_rules)
@@ -1447,6 +1769,8 @@ def _transcribe_single_core(
         and cfg["llm_url"]
         and cfg["llm_model"]
     ):
+        if on_stage2_start is not None:
+            on_stage2_start()
         try:
             cleaned_text = call_llm_cleanup(
                 raw_text,
@@ -1520,6 +1844,9 @@ def transcribe_single_message(
     archive_path: str,
     timestamp_ms: int,
     overwrite: bool = False,
+    stream: bool = False,
+    on_stage1_text: Callable[[str], None] | None = None,
+    on_stage2_start: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Transcribe a single message (Stage 1 STT + optional per-chat auto-cleanup)."""
     row, needs_rebuild = _transcribe_single_core(
@@ -1531,6 +1858,9 @@ def transcribe_single_message(
         archive_path=archive_path,
         timestamp_ms=timestamp_ms,
         overwrite=overwrite,
+        stream=stream,
+        on_stage1_text=on_stage1_text,
+        on_stage2_start=on_stage2_start,
     )
     if needs_rebuild:
         rebuild_indexed_fts(ctx, (chat_id, chat_type))
@@ -1759,16 +2089,61 @@ def run_chat_transcription_batch(
                 continue
 
             try:
-                result, item_needs_rebuild = _transcribe_single_core(
-                    ctx,
-                    cache_conn,
-                    msg_id=msg_id,
-                    chat_id=chat_id,
-                    chat_type=chat_type,
-                    archive_path=archive_path,
-                    timestamp_ms=ts_ms,
-                    overwrite=overwrite,
-                )
+                stream_item = ctx.is_vt_msg_displayed(chat_id, chat_type, msg_id)
+
+                def _on_batch_stage1_text(
+                    text: str,
+                    _mid: int = msg_id,
+                    _cid: str = chat_id,
+                    _ctype: str = chat_type,
+                ) -> None:
+                    with ctx.vt_lock:
+                        ctx.vt_state["active_stream"] = {
+                            "msg_id": _mid,
+                            "chat_id": _cid,
+                            "chat_type": _ctype,
+                            "text": text,
+                            "stage": "transcribing",
+                        }
+
+                def _on_batch_stage2_start(
+                    _mid: int = msg_id,
+                    _cid: str = chat_id,
+                    _ctype: str = chat_type,
+                ) -> None:
+                    with ctx.vt_lock:
+                        cur_stream = ctx.vt_state.get("active_stream")
+                        cur_text = (
+                            str(cur_stream.get("text") or "")
+                            if isinstance(cur_stream, dict)
+                            and int(cur_stream.get("msg_id") or 0) == _mid
+                            else ""
+                        )
+                        ctx.vt_state["active_stream"] = {
+                            "msg_id": _mid,
+                            "chat_id": _cid,
+                            "chat_type": _ctype,
+                            "text": cur_text,
+                            "stage": "cleaning_up",
+                        }
+
+                try:
+                    result, item_needs_rebuild = _transcribe_single_core(
+                        ctx,
+                        cache_conn,
+                        msg_id=msg_id,
+                        chat_id=chat_id,
+                        chat_type=chat_type,
+                        archive_path=archive_path,
+                        timestamp_ms=ts_ms,
+                        overwrite=overwrite,
+                        stream=stream_item,
+                        on_stage1_text=_on_batch_stage1_text if stream_item else None,
+                        on_stage2_start=_on_batch_stage2_start if stream_item else None,
+                    )
+                finally:
+                    with ctx.vt_lock:
+                        ctx.vt_state["active_stream"] = None
                 if item_needs_rebuild:
                     needs_fts_rebuild = True
                 consecutive_conn_errors = 0
@@ -1905,6 +2280,7 @@ def run_chat_transcription_batch(
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False
+            ctx.vt_state["active_stream"] = None
             ctx.vt_pause_event.set()
 
 
@@ -2038,4 +2414,5 @@ def run_chat_cleanup_batch(
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False
+            ctx.vt_state["active_stream"] = None
             ctx.vt_pause_event.set()

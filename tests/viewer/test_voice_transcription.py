@@ -1671,3 +1671,336 @@ def test_vt_convert_wav_pref_and_ffmpeg_status(tmp_path: Path):
     tasks_res = client.get("/api/transcribe/tasks")
     assert tasks_res.status_code == 200
     assert isinstance(tasks_res.get_json()["ffmpeg_available"], bool)
+
+
+class _FakeSseResponse:
+    """Minimal line-oriented SSE mock response compatible with urllib.request."""
+
+    def __init__(self, lines: list[bytes], content_type: str = "text/event-stream; charset=utf-8"):
+        import io
+
+        self._buf = io.BytesIO(b"".join(lines))
+        self.headers = {"Content-Type": content_type}
+
+    def readline(self, limit: int = -1) -> bytes:
+        return self._buf.readline(limit)
+
+    def read(self, limit: int = -1) -> bytes:
+        return self._buf.read(limit)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def test_call_stt_api_streams_openai_and_speaches_sse(tmp_path: Path, monkeypatch):
+    audio = tmp_path / "vn.wav"
+    audio.write_bytes(b"RIFF" + b"\x00" * 44)
+
+    # 1. OpenAI transcript.text.delta / transcript.text.done
+    openai_sse = [
+        b"event: transcript.text.delta\n",
+        b'data: {"type":"transcript.text.delta","delta":"Hello"}\n',
+        b"\n",
+        b"event: transcript.text.delta\n",
+        b'data: {"type":"transcript.text.delta","delta":" world"}\n',
+        b"\n",
+        b"event: transcript.text.done\n",
+        b'data: {"type":"transcript.text.done","text":"Hello world!"}\n',
+        b"\n",
+        b"data: [DONE]\n\n",
+    ]
+    seen_req_bodies: list[bytes] = []
+
+    def _openai_urlopen(req, timeout=30):
+        seen_req_bodies.append(req.data or b"")
+        return _FakeSseResponse(openai_sse)
+
+    monkeypatch.setattr("urllib.request.urlopen", _openai_urlopen)
+    chunks: list[str] = []
+    text, words, kind = call_stt_api(
+        audio,
+        "http://127.0.0.1:8090",
+        "",
+        "gpt-4o-transcribe",
+        "en",
+        "",
+        30,
+        stream=True,
+        on_text_chunk=chunks.append,
+    )
+    assert chunks == ["Hello", "Hello world", "Hello world!"]
+    assert text == "Hello world!"
+    assert words == []
+    assert kind == "none"
+    assert b'name="stream"\r\n\r\ntrue' in seen_req_bodies[0]
+
+    # 2. Speaches incremental segment SSE with word timestamps
+    speaches_sse = [
+        b'data: {"text":"First part.","segments":[{"start":0.0,"end":1.0,"text":"First part.","words":[{"word":"First","start":0.0,"end":0.4},{"word":"part.","start":0.5,"end":1.0}]}]}\n\n',
+        b'data: {"text":"Second part.","segments":[{"start":1.1,"end":2.0,"text":"Second part.","words":[{"word":"Second","start":1.1,"end":1.5},{"word":"part.","start":1.6,"end":2.0}]}]}\n\n',
+    ]
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda req, timeout=30: _FakeSseResponse(speaches_sse)
+    )
+    chunks2: list[str] = []
+    text2, words2, kind2 = call_stt_api(
+        audio,
+        "http://127.0.0.1:8091",
+        "",
+        "whisper-1",
+        "en",
+        "",
+        30,
+        stream=True,
+        on_text_chunk=chunks2.append,
+    )
+    assert chunks2 == ["First part.", "First part. Second part."]
+    assert text2 == "First part. Second part."
+    assert kind2 == "word"
+    assert [w["w"] for w in words2] == ["First", "part.", "Second", "part."]
+
+    # 3. Cumulative snapshot SSE
+    cumulative_sse = [
+        b'data: {"text":"One","segments":[{"start":0.0,"end":0.5,"text":"One"}]}\n\n',
+        b'data: {"text":"One two","segments":[{"start":0.0,"end":0.5,"text":"One"},{"start":0.6,"end":1.1,"text":"two"}]}\n\n',
+    ]
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda req, timeout=30: _FakeSseResponse(cumulative_sse)
+    )
+    chunks3: list[str] = []
+    text3, words3, kind3 = call_stt_api(
+        audio,
+        "http://127.0.0.1:8092",
+        "",
+        "whisper-1",
+        "en",
+        "",
+        30,
+        stream=True,
+        on_text_chunk=chunks3.append,
+    )
+    assert chunks3 == ["One", "One two"]
+    assert text3 == "One two"
+    assert kind3 == "segment"
+    assert len(words3) == 2
+
+
+def test_call_stt_api_stream_fallback_on_json_and_400_rejection(tmp_path: Path, monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    from wab_viewer import transcriber
+
+    audio = tmp_path / "vn.wav"
+    audio.write_bytes(b"RIFF" + b"\x00" * 44)
+
+    with transcriber._NON_STREAMING_LOCK:
+        transcriber._NON_STREAMING_ENDPOINTS.clear()
+
+    # 1. Server ignores stream=true and returns application/json
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout=30: _FakeSseResponse(
+            [b'{"text":"Plain json reply","words":[{"word":"Plain","start":0.0,"end":0.3}]}'],
+            content_type="application/json",
+        ),
+    )
+    text, words, kind = call_stt_api(
+        audio, "http://127.0.0.1:8093", "", "whisper-1", "en", "", 30, stream=True
+    )
+    assert text == "Plain json reply"
+    assert kind == "word"
+    assert len(words) == 1
+
+    # 2. Server rejects stream=true with HTTP 400 -> retries without stream and caches endpoint
+    seen_bodies: list[bytes] = []
+
+    def _reject_stream(req, timeout=30):
+        body = req.data or b""
+        seen_bodies.append(body)
+        if b'name="stream"' in body:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                400,
+                "Bad Request",
+                email.message.Message(),
+                io.BytesIO(b"Unsupported parameter: stream"),
+            )
+        return _FakeSseResponse(
+            [b'{"text":"Fallback ok"}'],
+            content_type="application/json",
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _reject_stream)
+    try:
+        t1, _, _ = call_stt_api(
+            audio, "http://127.0.0.1:8094", "", "whisper-1", "en", "", 30, stream=True
+        )
+        assert t1 == "Fallback ok"
+        assert len(seen_bodies) == 2
+        assert b'name="stream"' in seen_bodies[0]
+        assert b'name="stream"' not in seen_bodies[1]
+
+        seen_bodies.clear()
+        t2, _, _ = call_stt_api(
+            audio, "http://127.0.0.1:8094", "", "whisper-1", "en", "", 30, stream=True
+        )
+        assert t2 == "Fallback ok"
+        assert len(seen_bodies) == 1
+        assert b'name="stream"' not in seen_bodies[0]
+    finally:
+        with transcriber._NON_STREAMING_LOCK:
+            transcriber._NON_STREAMING_ENDPOINTS.clear()
+
+    # 3. SSE error event raises TranscriptionError
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda req, timeout=30: _FakeSseResponse(
+            [b"event: error\n", b'data: {"error":{"message":"Audio decode failed"}}\n\n']
+        ),
+    )
+    with pytest.raises(TranscriptionError, match="Audio decode failed"):
+        call_stt_api(audio, "http://127.0.0.1:8095", "", "whisper-1", "en", "", 30, stream=True)
+
+
+def test_route_transcribe_message_sse_stream_and_validation(tmp_path: Path, monkeypatch):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+
+    # Disabled upfront -> 400 JSON before streaming
+    res_disabled = client.post(
+        "/api/transcribe/message",
+        json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact", "stream": True},
+    )
+    assert res_disabled.status_code == 400
+    assert res_disabled.is_json
+
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
+    client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
+    client.post(
+        "/api/transcribe/chat-prefs",
+        json={"chat_id": "123456789", "chat_type": "contact", "auto_cleanup": True},
+    )
+
+    sse_lines = [
+        b'data: {"type":"transcript.text.delta","delta":"um hello"}\n\n',
+        b'data: {"type":"transcript.text.delta","delta":" Alice"}\n\n',
+        b'data: {"type":"transcript.text.done","text":"um hello Alice"}\n\n',
+    ]
+
+    class _CleanupResp:
+        def read(self, n=-1):
+            return json.dumps({"choices": [{"message": {"content": "Hello Alice"}}]}).encode(
+                "utf-8"
+            )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def _fake_urlopen(req, timeout=30):
+        if req.full_url.endswith("/v1/audio/transcriptions"):
+            return _FakeSseResponse(sse_lines)
+        return _CleanupResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+    res = client.post(
+        "/api/transcribe/message",
+        json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact", "stream": True},
+    )
+    assert res.status_code == 200
+    assert "text/event-stream" in res.content_type
+    raw_sse = res.get_data(as_text=True)
+    assert "event: delta" in raw_sse
+    assert '"um hello"' in raw_sse
+    assert '"um hello Alice"' in raw_sse
+    assert "event: status" in raw_sse
+    assert '"cleaning_up"' in raw_sse
+    assert "event: done" in raw_sse
+    assert '"Hello Alice"' in raw_sse
+
+    # Verify DB persistence after SSE stream finished
+    msgs = client.get("/api/messages?chat_id=123456789&chat_type=contact").get_json()
+    vn = next(m for m in msgs if m["msg_id"] == 100)
+    assert vn["transcription"]["raw_text"] == "um hello Alice"
+    assert vn["transcription"]["cleaned_text"] == "Hello Alice"
+
+
+def test_batch_streaming_only_when_message_is_displayed(tmp_path: Path, monkeypatch):
+    import threading
+    import time
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+
+    # Mark ONLY msg 100 as currently displayed (msg 101 is not displayed)
+    init_prog = client.get(
+        "/api/transcribe/progress?chat_id=123456789&chat_type=contact&visible_ids=100"
+    )
+    assert init_prog.status_code == 200
+
+    first_streaming = threading.Event()
+    release_first = threading.Event()
+    recorded_calls: list[tuple[str, bool]] = []
+
+    def _fake_stt(audio_path, *args, **kwargs):
+        is_stream = bool(kwargs.get("stream", False))
+        cb = kwargs.get("on_text_chunk")
+        recorded_calls.append((audio_path.name, is_stream))
+        if audio_path.name == "PTT-001.opus":
+            if cb is not None:
+                cb("Partial live text")
+            first_streaming.set()
+            release_first.wait(timeout=5.0)
+            return "Partial live text complete", [], "none"
+        return "Offscreen note", [{"w": "Offscreen", "s": 0.0, "e": 0.4}], "word"
+
+    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+
+    res = client.post(
+        "/api/transcribe/chat",
+        json={"chat_id": "123456789", "chat_type": "contact"},
+    )
+    assert res.status_code == 200
+    assert first_streaming.wait(timeout=5.0)
+
+    # Progress poll WITHOUT visible_ids or for a different message hides active_stream
+    prog_no_vis = client.get("/api/transcribe/progress").get_json()
+    assert prog_no_vis["active_stream"] is None
+    prog_other = client.get(
+        "/api/transcribe/progress?chat_id=123456789&chat_type=contact&visible_ids=101"
+    ).get_json()
+    assert prog_other["active_stream"] is None
+
+    # Progress poll WITH msg 100 displayed surfaces active_stream
+    prog_vis = client.get(
+        "/api/transcribe/progress?chat_id=123456789&chat_type=contact&visible_ids=100"
+    ).get_json()
+    assert prog_vis["active_stream"] == {
+        "msg_id": 100,
+        "chat_id": "123456789",
+        "chat_type": "contact",
+        "text": "Partial live text",
+        "stage": "transcribing",
+    }
+
+    release_first.set()
+    for _ in range(40):
+        prog = client.get("/api/transcribe/progress").get_json()
+        if not prog["running"]:
+            break
+        time.sleep(0.05)
+
+    assert recorded_calls == [("PTT-001.opus", True), ("PTT-002.opus", False)]
