@@ -13,7 +13,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from ..context import get_viewer_context
 from ..db_cache import MASKED_SECRET_PLACEHOLDER, VALID_PREF_VALUES
-from ..fts import rebuild_indexed_fts
+from ..fts import delete_transcription_fts_entry, resolve_old_transcription_fts_text
 from ..queries.sql_builder import _ios_chat_filter, _resolve_android_chat_filter
 from ..transcriber import (
     TranscriptionError,
@@ -312,30 +312,25 @@ def _delete_transcriptions_where(
     ctx,
     where_sql: str,
     params: tuple[Any, ...],
-    priority_chat: tuple[str, str] | None = None,
 ) -> int:
-    """Delete matching voice_transcriptions rows and immediately rebuild FTS5 if needed."""
-    needs_rebuild = False
+    """Delete matching voice_transcriptions rows and purge their FTS5 entries directly."""
     with ctx.cache_write_lock:
         cache = ctx.get_cache()
-        indexed_row = cache.execute(
-            f"SELECT 1 FROM voice_transcriptions WHERE {where_sql} AND fts_indexed = 1 LIMIT 1",
+        indexed_rows = cache.execute(
+            f"SELECT msg_id, fts_text, raw_text, cleaned_text "
+            f"FROM voice_transcriptions WHERE {where_sql} AND fts_indexed = 1",
             params,
-        ).fetchone()
-        if indexed_row is not None:
-            needs_rebuild = True
-            cache.execute(
-                "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
+        ).fetchall()
+        for r in indexed_rows:
+            delete_transcription_fts_entry(
+                cache, int(r["msg_id"]), resolve_old_transcription_fts_text(r)
             )
         cur = cache.execute(
             f"DELETE FROM voice_transcriptions WHERE {where_sql}",
             params,
         )
         cache.commit()
-        deleted = cur.rowcount
-    if needs_rebuild:
-        rebuild_indexed_fts(ctx, priority_chat)
-    return deleted
+        return cur.rowcount
 
 
 @bp.route("/api/transcribe/message", methods=["DELETE"])
@@ -367,7 +362,6 @@ def api_transcribe_delete():
         ctx,
         "msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
-        (chat_id, chat_type),
     )
     return jsonify({"ok": True})
 
@@ -397,7 +391,6 @@ def api_transcribe_chat_clear():
         ctx,
         "chat_id = ? AND chat_type = ?",
         (chat_id, chat_type),
-        (chat_id, chat_type),
     )
     return jsonify({"ok": True, "deleted": deleted})
 
@@ -410,7 +403,7 @@ def api_transcribe_clear_all():
             return jsonify(
                 {"error": "Cannot clear all transcriptions while a batch job is running"}
             ), 409
-    deleted = _delete_transcriptions_where(ctx, "1 = 1", (), None)
+    deleted = _delete_transcriptions_where(ctx, "1 = 1", ())
     return jsonify({"ok": True, "deleted": deleted})
 
 
