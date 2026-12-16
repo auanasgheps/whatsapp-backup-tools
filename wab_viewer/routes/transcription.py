@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import queue
 import shutil
 import threading
 from typing import Any
 from urllib.parse import urlparse
 
-from flask import Blueprint, Response, jsonify, request
+from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from ..context import get_viewer_context
 from ..db_cache import MASKED_SECRET_PLACEHOLDER, VALID_PREF_VALUES
@@ -176,6 +177,7 @@ def api_transcribe_message():
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
     overwrite = bool(data.get("overwrite", False))
+    stream = bool(data.get("stream", False))
 
     msg_info = _lookup_single_audio_msg(ctx, msg_id, chat_id, chat_type)
     if msg_info is None:
@@ -186,21 +188,90 @@ def api_transcribe_message():
         return jsonify({"error": "Audio file is not archived on disk"}), 400
 
     cache = ctx.get_cache()
-    try:
-        row = transcribe_single_message(
-            ctx,
-            cache,
-            msg_id=msg_id,
-            chat_id=chat_id,
-            chat_type=chat_type,
-            archive_path=msg_info["archive_path"],
-            timestamp_ms=msg_info["timestamp_ms"],
-            overwrite=overwrite,
-        )
-    except TranscriptionError as e:
-        return jsonify({"error": str(e)}), 400
+    if not stream:
+        try:
+            row = transcribe_single_message(
+                ctx,
+                cache,
+                msg_id=msg_id,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                archive_path=msg_info["archive_path"],
+                timestamp_ms=msg_info["timestamp_ms"],
+                overwrite=overwrite,
+            )
+        except TranscriptionError as e:
+            return jsonify({"error": str(e)}), 400
 
-    return jsonify({"ok": True, "transcription": _format_vt_payload(row)})
+        return jsonify({"ok": True, "transcription": _format_vt_payload(row)})
+
+    cfg = get_vt_config(cache)
+    if not cfg["enabled"]:
+        return jsonify({"error": "Voice transcription is disabled in Settings"}), 400
+    if not cfg["stt_url"]:
+        return jsonify({"error": "STT Server URL is not configured in Settings"}), 400
+    if (
+        resolve_audio_disk_path(ctx.output_root, msg_info["archive_path"], ctx.allowed_media_roots)
+        is None
+    ):
+        return jsonify({"error": "Audio file is missing on disk"}), 400
+
+    event_q: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+    def _stream_worker() -> None:
+        worker_cache = open_worker_cache_conn(ctx)
+        try:
+            row = transcribe_single_message(
+                ctx,
+                worker_cache,
+                msg_id=msg_id,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                archive_path=msg_info["archive_path"],
+                timestamp_ms=msg_info["timestamp_ms"],
+                overwrite=overwrite,
+                stream=True,
+                on_stage1_text=lambda text: event_q.put(("delta", text)),
+                on_stage2_start=lambda: event_q.put(("status", "cleaning_up")),
+            )
+        except TranscriptionError as e:
+            event_q.put(("error", str(e)))
+        except Exception as e:
+            event_q.put(("error", f"Unexpected transcription error: {e}"))
+        else:
+            event_q.put(("done", row))
+        finally:
+            worker_cache.close()
+
+    threading.Thread(target=_stream_worker, daemon=True).start()
+
+    def _generate():
+        while True:
+            try:
+                kind, payload = event_q.get(timeout=15.0)
+            except queue.Empty:
+                yield ": keepalive\n\n"
+                continue
+            if kind == "delta":
+                yield f"event: delta\ndata: {json.dumps({'text': payload})}\n\n"
+            elif kind == "status":
+                yield f"event: status\ndata: {json.dumps({'stage': payload})}\n\n"
+            elif kind == "done":
+                yield (
+                    "event: done\ndata: "
+                    + json.dumps({"ok": True, "transcription": _format_vt_payload(payload)})
+                    + "\n\n"
+                )
+                break
+            elif kind == "error":
+                yield f"event: error\ndata: {json.dumps({'ok': False, 'error': payload})}\n\n"
+                break
+
+    return Response(
+        stream_with_context(_generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @bp.route("/api/transcribe/cleanup", methods=["POST"])
@@ -497,10 +568,36 @@ def api_transcribe_chat_cleanup():
 @bp.route("/api/transcribe/progress")
 def api_transcribe_progress():
     ctx = get_viewer_context()
+    vis_chat_id = (request.args.get("chat_id") or "").strip()
+    vis_chat_type = (request.args.get("chat_type") or "").strip()
+    raw_vis_ids = (request.args.get("visible_ids") or "").strip()
+    vis_ids: list[int] = []
+    if vis_chat_id and vis_chat_type and raw_vis_ids:
+        for tok in raw_vis_ids.split(",")[:200]:
+            tok = tok.strip()
+            if not tok:
+                continue
+            try:
+                vis_ids.append(int(tok))
+            except ValueError:
+                continue
+        ctx.mark_visible_vt_messages(vis_chat_id, vis_chat_type, vis_ids, ttl_sec=4.0)
+    vis_id_set = set(vis_ids)
+
     with ctx.vt_lock:
         state = dict(ctx.vt_state)
         raw_recent = list(ctx.vt_state.get("recent_results") or [])
         ctx.vt_state["recent_results"] = []
+        active_stream = state.get("active_stream")
+        if (
+            not isinstance(active_stream, dict)
+            or not vis_chat_id
+            or not vis_chat_type
+            or str(active_stream.get("chat_id") or "") != vis_chat_id
+            or str(active_stream.get("chat_type") or "") != vis_chat_type
+            or int(active_stream.get("msg_id") or 0) not in vis_id_set
+        ):
+            state["active_stream"] = None
     state["recent_results"] = [_format_vt_payload(r) for r in raw_recent if r]
     return jsonify(state)
 

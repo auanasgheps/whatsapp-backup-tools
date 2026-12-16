@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -269,7 +270,35 @@ class ViewerContext:
             "cancel_requested": False,
             "aborted_reason": None,
             "recent_results": [],
+            "active_stream": None,
         }
+        self.vt_visible_hints: dict[tuple[str, str], tuple[set[int], float]] = {}
+
+    def mark_visible_vt_messages(
+        self, chat_id: str, chat_type: str, msg_ids: list[int], ttl_sec: float
+    ) -> None:
+        """Record message IDs currently displayed in the viewer with a short TTL."""
+        key = (str(chat_id), str(chat_type))
+        expires_at = time.monotonic() + ttl_sec
+        with self.vt_lock:
+            if msg_ids:
+                self.vt_visible_hints[key] = (set(msg_ids), expires_at)
+            else:
+                self.vt_visible_hints.pop(key, None)
+
+    def is_vt_msg_displayed(self, chat_id: str, chat_type: str, msg_id: int) -> bool:
+        """Return True if msg_id was recently reported as displayed in the active viewport."""
+        key = (str(chat_id), str(chat_type))
+        now = time.monotonic()
+        with self.vt_lock:
+            entry = self.vt_visible_hints.get(key)
+            if entry is None:
+                return False
+            ids, expires_at = entry
+            if now > expires_at:
+                self.vt_visible_hints.pop(key, None)
+                return False
+            return int(msg_id) in ids
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""
