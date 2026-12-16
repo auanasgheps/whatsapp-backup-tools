@@ -398,7 +398,7 @@ def _load_contact_chat_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | No
                     continue
                 cjid = str(r["chat_jid"] or "").strip().lower()
                 lid_jid = cjid if cjid.endswith("@lid") else None
-                pn = canonical_digits(cjid if not lid_jid else cid)
+                pn = None if lid_jid else canonical_digits(cjid or cid)
                 mapping[cid] = (pn or None, lid_jid)
         except sqlite3.OperationalError:
             pass
@@ -436,9 +436,7 @@ def resolve_avatar_file(
     avatars_dir = get_avatars_dir(ctx.output_root)
 
     entry: dict[str, Any] | None = None
-    if explicit_phone:
-        entry = index.resolve_contact(explicit_phone, None)
-    elif chat_type == "group":
+    if chat_type == "group":
         gjid = normalize_group_jid(chat_id)
         if gjid is None:
             g_map = _load_group_row_to_jid_map(ctx)
@@ -447,7 +445,7 @@ def resolve_avatar_file(
     elif chat_type == "contact":
         ident_map = _load_contact_chat_ident_map(ctx)
         pn, lid = ident_map.get(str(chat_id), (None, None))
-        entry = index.resolve_contact(lid or str(chat_id), pn)
+        entry = index.resolve_contact(lid or str(chat_id), explicit_phone or pn)
 
     if not entry:
         return None
@@ -715,41 +713,6 @@ def enrich_common_groups(ctx: ViewerContext, groups: list[dict[str, Any]]) -> li
             grp["has_avatar"] = False
             grp["avatar_v"] = None
     return groups
-
-
-def enrich_communities_payload(ctx: ViewerContext, payload: dict[str, Any]) -> dict[str, Any]:
-    """Attach has_avatar / avatar_v tokens to community headers and subgroups."""
-    index = load_enrichment_index(ctx.get_cache())
-    avatars_dir = get_avatars_dir(ctx.output_root)
-    group_jids = _load_group_row_to_jid_map(ctx) if index.has_data else {}
-
-    def _decorate_group(node: dict[str, Any] | None) -> None:
-        if not isinstance(node, dict):
-            return
-        if not index.has_data:
-            node["has_avatar"] = False
-            node["avatar_v"] = None
-            return
-        gjid = (
-            normalize_group_jid(node.get("raw_jid"))
-            or normalize_group_jid(node.get("id"))
-            or group_jids.get(str(node.get("id") or ""))
-        )
-        entry = index.resolve_group(gjid)
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            node["has_avatar"] = True
-            node["avatar_v"] = avatar_version_token(av_file)
-        else:
-            node["has_avatar"] = False
-            node["avatar_v"] = None
-
-    for comm in payload.get("communities", []):
-        _decorate_group(comm)
-        _decorate_group(comm.get("announcement_group"))
-        for sub in comm.get("subgroups", []):
-            _decorate_group(sub)
-    return payload
 
 
 def enrich_contacts_list(

@@ -597,12 +597,17 @@
                 hasAvatar: Boolean(updated.has_avatar) && !isAnnHdr,
               });
             }
+            if (updated.type === 'group' && typeof selectChat === 'function') {
+              selectChat(updated, null);
+            }
           }
         }
         if (typeof currentNavTab === 'undefined' || currentNavTab === 'chats') {
           if (typeof renderChatList === 'function') renderChatList();
         } else if (currentNavTab === 'archived' && typeof renderArchivedList === 'function') {
           renderArchivedList(document.getElementById('search-input')?.value || '');
+        } else if (currentNavTab === 'communities' && typeof renderCommunitiesList === 'function') {
+          renderCommunitiesList();
         } else if (currentNavTab === 'calls' && typeof loadCallsList === 'function') {
           loadCallsList(true);
         } else if (currentNavTab === 'starred' && typeof loadStarredList === 'function') {

@@ -212,7 +212,7 @@
     avatar.textContent = getInitials(callerName);
     applyAvatarMedia(avatar, {
       chatType: call.is_group ? 'group' : 'contact',
-      chatId: call.is_group ? call.chat_id : '',
+      chatId: call.chat_id || '',
       phone: call.caller_phone,
       avatarV: call.avatar_v,
       hasAvatar: Boolean(call.has_avatar),
@@ -322,7 +322,7 @@
       avatarEl.style.backgroundColor = getAvatarColor(call.caller_phone || call.caller_name || 'Call');
       applyAvatarMedia(avatarEl, {
         chatType: call.is_group ? 'group' : 'contact',
-        chatId: call.is_group ? call.chat_id : '',
+        chatId: call.chat_id || '',
         phone: call.caller_phone,
         avatarV: call.avatar_v,
         hasAvatar: Boolean(call.has_avatar),
