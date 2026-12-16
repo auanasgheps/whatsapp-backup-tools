@@ -542,3 +542,138 @@ def test_ios_zpk_avatar_and_metadata_resolution(tmp_path: Path) -> None:
         av = client.get("/api/avatar/contact/42")
         assert av.status_code == 200
         assert av.data == jpeg_ios
+
+
+def test_avatar_with_phone_param_resolves_lid_and_overlap_normalizes(tmp_path: Path) -> None:
+    """?phone= does not mask @lid-keyed avatars, and overlap normalizes phones/omitted types."""
+    wa_conn = make_android_db(tmp_path / "msgstore.db")
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550101', '15550101@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '999000111', '999000111@lid')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden) VALUES (1, 1, 1700000001000, 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden) VALUES (2, 2, 1700000002000, 0)"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+    make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+
+    png_lid = b"\x89PNG\r\n\x1a\nLID_AVATAR_BYTES"
+    bundle = _build_bundle_bytes(
+        {
+            "schema_version": 1,
+            "contacts": [
+                {
+                    "entity_id": "+1-555-0101",
+                    "pushname": "Alice",
+                },
+                {
+                    "entity_type": "lid",
+                    "entity_id": "999000111@lid",
+                    "pushname": "LidOnly",
+                    "avatar_file": "avatars/lid.png",
+                },
+            ],
+            "groups": [],
+            "lid_mappings": [],
+        },
+        {"avatars/lid.png": png_lid},
+    )
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        resp = client.post(
+            "/api/web-import/upload",
+            data={"file": (io.BytesIO(bundle), "lid_overlap.zip")},
+            content_type="multipart/form-data",
+        )
+        assert resp.status_code == 200
+        payload = resp.get_json()
+        assert payload["matched_chats"] == 2
+        assert payload["unmatched_entries"] == 0
+        assert payload["overlap_ratio"] == 1.0
+
+        # Passing ?phone= alongside a @lid chat_id must still resolve the @lid avatar.
+        av = client.get("/api/avatar/contact/999000111?phone=15550199")
+        assert av.status_code == 200
+        assert av.data == png_lid
+
+
+def test_preserved_only_messages_and_lid_chat_ident_enrichment(tmp_path: Path) -> None:
+    """Preserved-only /api/messages enriches unsaved senders and preserves @lid non-phone semantics."""
+    from wab_archiver.preservation import open_preservation_db
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.web_enrichment import _load_contact_chat_ident_map
+
+    make_android_db(tmp_path / "msgstore.db").close()
+    make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+    pres_conn = open_preservation_db(str(tmp_path))
+    pres_conn.execute(
+        "INSERT INTO preserved_chats (chat_id, chat_type, chat_jid, newest_ts, msg_count) "
+        "VALUES ('999000222', 'contact', '999000222@lid', 1700000005000, 1)"
+    )
+    pres_conn.execute(
+        "INSERT INTO preserved_chats (chat_id, chat_type, chat_jid, subject, newest_ts, msg_count) "
+        "VALUES ('120363000000000099@g.us', 'group', '120363000000000099@g.us', 'Preserved Group', 1700000005000, 1)"
+    )
+    pres_conn.execute(
+        """
+        INSERT INTO preserved_messages (
+            stanza_id, msg_id, chat_id, chat_type, chat_jid, from_me, sender, sender_phone,
+            timestamp_ms, media_type, text_body, preserved_at, preservation_reason, source_platform
+        )
+        VALUES (
+            'STZ_PRES_1', 1, '120363000000000099@g.us', 'group', '120363000000000099@g.us',
+            0, '15550101', '15550101', 1700000005000, 'text', 'Hello from preserved',
+            '2026-12-16T15:00:00Z', 'deleted', 'android'
+        )
+        """
+    )
+    pres_conn.commit()
+    pres_conn.close()
+
+    bundle = _build_bundle_bytes(
+        {
+            "schema_version": 1,
+            "contacts": [
+                {
+                    "entity_type": "contact",
+                    "entity_id": "15550101",
+                    "pushname": "Alice",
+                }
+            ],
+            "groups": [],
+            "lid_mappings": [],
+        },
+        {},
+    )
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    with app.app_context():
+        ctx = get_viewer_context()
+        ident_map = _load_contact_chat_ident_map(ctx)
+        assert ident_map["999000222"] == (None, "999000222@lid")
+
+    with app.test_client() as client:
+        assert (
+            client.post(
+                "/api/web-import/upload",
+                data={"file": (io.BytesIO(bundle), "pres.zip")},
+                content_type="multipart/form-data",
+            ).status_code
+            == 200
+        )
+
+        with patch("wab_viewer.context.ViewerContext.get_wa", return_value=None):
+            msgs = client.get(
+                "/api/messages?chat_id=120363000000000099@g.us&chat_type=group"
+            ).get_json()
+        assert len(msgs) == 1
+        assert msgs[0]["sender"] == "~Alice"

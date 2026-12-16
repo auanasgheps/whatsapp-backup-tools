@@ -31,7 +31,7 @@ from ..queries.starred_pinned import (
     _query_preserved_pinned,
     _query_preserved_starred,
 )
-from ..web_enrichment import enrich_calls_list, enrich_starred_pinned
+from ..web_enrichment import enrich_calls_list, enrich_message_senders, enrich_starred_pinned
 
 bp = Blueprint("collections", __name__)
 
@@ -451,5 +451,6 @@ def api_search():
     if has_all_mention:
         results = [r for r in results if _GROUP_ALL_BODY_RE.search(r.get("text_body") or "")]
     results.sort(key=lambda r: (r.get("timestamp_ms", 0), r.get("msg_id", 0)))
+    enrich_message_senders(ctx, results)
     indexed_count = ctx.get_cache().execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0]
     return jsonify({"results": results, "indexed_count": indexed_count})

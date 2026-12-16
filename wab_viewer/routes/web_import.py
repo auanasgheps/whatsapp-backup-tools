@@ -205,12 +205,21 @@ def _compute_account_overlap(
     unmatched = 0
 
     for item in contacts:
-        etype = item.get("entity_type")
-        eid = str(item.get("entity_id") or "").strip().lower()
-        if etype == "contact" and eid in archive_phones:
-            matched += 1
-        elif etype == "lid" and eid in archive_lids:
-            matched += 1
+        etype = str(item.get("entity_type") or "contact").strip().lower()
+        raw_id = str(item.get("entity_id") or "").strip()
+        if etype == "contact":
+            eid = canonical_digits(raw_id)
+            if eid and eid in archive_phones:
+                matched += 1
+            else:
+                unmatched += 1
+        elif etype == "lid":
+            low = raw_id.lower()
+            lid_norm = low if low.endswith("@lid") else f"{low}@lid"
+            if low and lid_norm in archive_lids:
+                matched += 1
+            else:
+                unmatched += 1
         else:
             unmatched += 1
 

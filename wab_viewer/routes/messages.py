@@ -356,6 +356,7 @@ def api_messages():
         )
         merged = _merge_chat_calls_with_messages(pres_rows, [], pres_calls, descending, limit)
         _hydrate_transcriptions(merged, ctx.get_cache(), chat_id, chat_type)
+        enrich_message_senders(ctx, merged)
         return jsonify(_normalize_message_rows(merged))
 
     assert ctx.source_type is not None
