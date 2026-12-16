@@ -89,6 +89,10 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
             reactions  TEXT NOT NULL,
             PRIMARY KEY (chat_id, msg_id)
         );
+        CREATE TABLE IF NOT EXISTS archiver_meta (
+            key    TEXT PRIMARY KEY,
+            value  TEXT NOT NULL
+        );
     """)
     # Migrate existing DBs: add size column if absent (safe no-op on new DBs)
     existing = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
@@ -285,6 +289,44 @@ def get_all_metadata_copies_with_origin(
     return conn.execute(
         "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
         "WHERE is_hardlink = 0 AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
+_OPUS_BACKFILL_KEY = "opus_metadata_backfill_done"
+
+
+def is_opus_backfill_done(conn: sqlite3.Connection) -> bool:
+    """Return True when legacy .opus/.ogg voice notes have already been queued for backfill."""
+    row = conn.execute(
+        "SELECT value FROM archiver_meta WHERE key = ?",
+        (_OPUS_BACKFILL_KEY,),
+    ).fetchone()
+    return row is not None and row[0] == "1"
+
+
+def mark_opus_backfill_done(cursor: sqlite3.Cursor) -> None:
+    """Record that legacy .opus/.ogg voice notes have been evaluated by update-metadata."""
+    cursor.execute(
+        "INSERT INTO archiver_meta (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = '1'",
+        (_OPUS_BACKFILL_KEY,),
+    )
+
+
+def get_legacy_opus_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """
+    Return (archive_path, timestamp_ms, original_path) for previously skipped
+    (exif_stamped = 2) .opus/.ogg voice notes, excluding Android shared audio.
+    """
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 2 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "AND (LOWER(archive_path) LIKE '%.opus' OR LOWER(archive_path) LIKE '%.ogg') "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp audio/%' "
         "ORDER BY rowid ASC"
     ).fetchall()
 

@@ -459,9 +459,10 @@ class TestUpdateMetadataCliSubcommand:
 
     def test_update_metadata_opus_voice_notes_and_shared_audio_guard(self, tmp_path: Path) -> None:
         """
-        Verify update-metadata stamps Android/iOS .opus voice notes, skips Android
-        Media/WhatsApp Audio/ shared .opus files, and backfills previously skipped
-        (exif_stamped=2) voice notes when run with --force.
+        Verify update-metadata stamps Android/iOS .opus voice notes, automatically
+        backfills legacy skipped (exif_stamped=2) voice notes once without --force,
+        skips Android Media/WhatsApp Audio/ shared .opus files, and requires --force
+        for files marked skipped after the backfill.
         """
         out = tmp_path / "OpusArchive"
         out.mkdir()
@@ -539,7 +540,23 @@ class TestUpdateMetadataCliSubcommand:
 
         logger = logging.getLogger("test_opus_cli")
 
-        # Pass 1: normal update-metadata
+        # Dry-run: must leave all files untouched and not mark backfill done
+        wa.run_update_metadata_mode(
+            argparse.Namespace(
+                command="update-metadata",
+                output=str(out),
+                timezone="UTC",
+                force=False,
+                dry_run=True,
+            ),
+            logger,
+        )
+        assert p_legacy_skipped.read_bytes() == raw_opus
+        conn = arc.open_archive_db(str(out))
+        assert not arc.is_opus_backfill_done(conn)
+        conn.close()
+
+        # Pass 1: normal update-metadata stamps pending AND backfills legacy skipped voice notes
         wa.run_update_metadata_mode(
             argparse.Namespace(
                 command="update-metadata",
@@ -553,24 +570,52 @@ class TestUpdateMetadataCliSubcommand:
 
         assert b"DATE=2024-05-10T11:20:00+00:00" in p_android_ptt.read_bytes()
         assert b"DATE=2024-05-10T11:20:00+00:00" in p_ios_ptt.read_bytes()
+        assert b"DATE=2024-05-10T11:20:00+00:00" in p_legacy_skipped.read_bytes()
         assert p_android_aud.read_bytes() == raw_opus  # Shared audio untouched
-        assert (
-            p_legacy_skipped.read_bytes() == raw_opus
-        )  # Previously skipped untouched until --force
 
         conn = arc.open_archive_db(str(out))
         statuses = dict(
             conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
         )
-        conn.close()
+        assert arc.is_opus_backfill_done(conn)
         assert statuses == {
             "PTT-android.opus": 1,
             "AUD-shared.opus": 2,
             "ios-voice.opus": 1,
-            "PTT-legacy.opus": 2,
+            "PTT-legacy.opus": 1,
         }
 
-        # Pass 2: update-metadata --force backfills PTT-legacy.opus while keeping AUD-shared untouched
+        # Add a voice note marked skipped (2) AFTER backfill is already done
+        p_post_skipped = out / "PTT-post-skipped.opus"
+        p_post_skipped.write_bytes(raw_opus)
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Voice Notes/202405/PTT-post-skipped.opus",
+            b"h5",
+            "PTT-post-skipped.opus",
+            len(raw_opus),
+            0,
+            ts_ms,
+        )
+        arc.mark_metadata_stamped(cur, "PTT-post-skipped.opus", 2)
+        conn.commit()
+        conn.close()
+
+        # Pass 2: normal update-metadata does not re-evaluate post-backfill skipped files
+        wa.run_update_metadata_mode(
+            argparse.Namespace(
+                command="update-metadata",
+                output=str(out),
+                timezone="UTC",
+                force=False,
+                dry_run=False,
+            ),
+            logger,
+        )
+        assert p_post_skipped.read_bytes() == raw_opus
+
+        # Pass 3: update-metadata --force backfills PTT-post-skipped.opus while keeping AUD-shared untouched
         # and preserving exif_stamped=1 on already-stamped voice notes
         wa.run_update_metadata_mode(
             argparse.Namespace(
@@ -583,7 +628,7 @@ class TestUpdateMetadataCliSubcommand:
             logger,
         )
 
-        assert b"DATE=2024-05-10T11:20:00+00:00" in p_legacy_skipped.read_bytes()
+        assert b"DATE=2024-05-10T11:20:00+00:00" in p_post_skipped.read_bytes()
         assert p_android_aud.read_bytes() == raw_opus
 
         conn = arc.open_archive_db(str(out))
@@ -596,4 +641,5 @@ class TestUpdateMetadataCliSubcommand:
             "AUD-shared.opus": 2,
             "ios-voice.opus": 1,
             "PTT-legacy.opus": 1,
+            "PTT-post-skipped.opus": 1,
         }

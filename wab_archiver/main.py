@@ -1717,13 +1717,22 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
     try:
         archive_db.check_db_health(conn, logger)
 
-        if getattr(args, "force", False):
+        is_force = bool(getattr(args, "force", False))
+        needs_opus_backfill = not archive_db.is_opus_backfill_done(conn)
+        if is_force:
             pending = archive_db.get_all_metadata_copies_with_origin(conn)
         else:
             pending = archive_db.get_pending_metadata_copies_with_origin(conn)
+            if needs_opus_backfill:
+                legacy_opus = archive_db.get_legacy_opus_metadata_copies_with_origin(conn)
+                if legacy_opus:
+                    pending = list(pending) + legacy_opus
 
         total_files = len(pending)
         if total_files == 0:
+            if not args.dry_run and needs_opus_backfill:
+                archive_db.mark_opus_backfill_done(conn.cursor())
+                conn.commit()
             logger.info("All media files are already up-to-date. Nothing to update.")
             return
 
@@ -1853,6 +1862,8 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                 )
         finally:
             if not args.dry_run:
+                if needs_opus_backfill:
+                    archive_db.mark_opus_backfill_done(cursor)
                 conn.commit()
             progress.finish(
                 {
