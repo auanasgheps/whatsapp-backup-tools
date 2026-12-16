@@ -24,9 +24,10 @@ from pathlib import Path
 from shared.schema_validator import validate_viewer_schema
 
 try:
-    from flask import Flask
+    from flask import Flask, Request
 except ImportError:
     Flask = None
+    Request = None
 
 try:
     import waitress
@@ -146,9 +147,25 @@ class BasePathMiddleware:
 
 
 def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
-    if Flask is None:
+    if Flask is None or Request is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
+
+    class WebViewerRequest(Request):
+        """Flask Request allowing larger streamed ZIP imports on /api/web-import/upload."""
+
+        @property
+        def max_content_length(self) -> int | None:
+            if self.path == "/api/web-import/upload":
+                return 256 * 1024 * 1024
+            return super().max_content_length
+
+        @max_content_length.setter
+        def max_content_length(self, value: int | None) -> None:
+            if Request is not None and Request.max_content_length.fset is not None:
+                Request.max_content_length.fset(self, value)
+
     app = Flask(__name__)
+    app.request_class = WebViewerRequest
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MiB upload cap
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
@@ -251,6 +268,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import messages as messages_routes
     from .routes import stats as stats_routes
     from .routes import transcription as transcription_routes
+    from .routes import web_import as web_import_routes
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
@@ -261,6 +279,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.register_blueprint(messages_routes.bp)
     app.register_blueprint(stats_routes.bp)
     app.register_blueprint(transcription_routes.bp)
+    app.register_blueprint(web_import_routes.bp)
 
     from .transcription_scheduler import start_transcription_scheduler
 

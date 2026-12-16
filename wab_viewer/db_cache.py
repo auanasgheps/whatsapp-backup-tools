@@ -133,6 +133,30 @@ CREATE TABLE IF NOT EXISTS transcription_tasks (
     finished_at         INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_vt_tasks_started ON transcription_tasks(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS web_enrichment (
+    entity_type       TEXT NOT NULL,
+    entity_id         TEXT NOT NULL,
+    pushname          TEXT,
+    about             TEXT,
+    about_ts          INTEGER,
+    is_business       INTEGER NOT NULL DEFAULT 0,
+    verified_name     TEXT,
+    business_level    TEXT,
+    is_smb            INTEGER NOT NULL DEFAULT 0,
+    is_api            INTEGER NOT NULL DEFAULT 0,
+    avatar_filename   TEXT,
+    source_updated_at INTEGER NOT NULL DEFAULT 0,
+    imported_at       INTEGER NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS web_lid_mappings (
+    lid          TEXT PRIMARY KEY,
+    phone_digits TEXT NOT NULL,
+    imported_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_web_lid_phone ON web_lid_mappings(phone_digits);
 """
 
 
@@ -506,6 +530,15 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
         vt_cols = {r[1] for r in conn.execute("PRAGMA table_info(voice_transcriptions)").fetchall()}
         if "fts_text" not in vt_cols:
             conn.execute("ALTER TABLE voice_transcriptions ADD COLUMN fts_text TEXT")
+        we_cols = {r[1] for r in conn.execute("PRAGMA table_info(web_enrichment)").fetchall()}
+        if "business_level" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN business_level TEXT")
+        if "is_smb" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN is_smb INTEGER NOT NULL DEFAULT 0")
+        if "is_api" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN is_api INTEGER NOT NULL DEFAULT 0")
+        if "avatar_filename" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN avatar_filename TEXT")
         if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
             conn.execute("PRAGMA user_version = 5")
         conn.row_factory = sqlite3.Row

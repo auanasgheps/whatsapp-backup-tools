@@ -308,7 +308,8 @@
     "role_creator_admin": "Creator & Admin",
     "role_admin": "Group Admin",
     "search_members_placeholder": "Search members…",
-    "no_matching_members": "No matching members"
+    "no_matching_members": "No matching members",
+    "pushname": "Push name"
   },
   "starred": {
     "title": "Starred Messages",
@@ -455,7 +456,22 @@
     "status_enabled": "Enabled",
     "status_disabled": "Disabled",
     "sub_storage": "FTS index & database maintenance",
-    "sub_about": "Version, repository & shortcuts"
+    "sub_about": "Version, repository & shortcuts",
+    "web_import_title": "WhatsApp Web Data Import",
+    "web_import_hint": "Load a .zip bundle exported from WhatsApp Web to enrich bios, push names, business info, and cached avatars",
+    "web_import_drop_hint": "Drop a WhatsApp Web export .zip file here or choose one from disk",
+    "web_import_choose_btn": "Choose .zip file…",
+    "web_import_uploading": "Importing WhatsApp Web bundle…",
+    "web_import_done": "Imported {contacts} contacts, {groups} groups, and {avatars} avatars.",
+    "web_import_status": "Active bundle: {contacts} contacts · {groups} groups · {avatars} avatars · Updated {date}",
+    "web_import_status_source": "Source: {browser} ({profile}, {os})",
+    "web_import_none": "No WhatsApp Web data imported yet.",
+    "web_import_low_overlap": "Low overlap warning: only {matched} of {total} imported entries matched this archive ({pct}%). Verify you exported the matching WhatsApp account.",
+    "web_import_clear": "Clear imported data",
+    "web_import_clear_confirm": "Remove all imported WhatsApp Web metadata and cached avatars? Your archived chats and contacts will not be modified.",
+    "web_import_cleared": "Imported WhatsApp Web data cleared.",
+    "web_import_invalid_ext": "Please select a valid .zip file exported by wa_web_export.",
+    "web_import_failed": "Import failed: {error}"
   },
   "maps": {
     "title": "Open in Maps",

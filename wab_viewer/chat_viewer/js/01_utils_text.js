@@ -50,6 +50,42 @@
     return '?';
   }
 
+  function buildAvatarUrl(chatType, chatId, phone, avatarV) {
+    if (!chatId && !phone) return '';
+    const path = chatType === 'group'
+      ? `${API}/avatar/group/${encodeURIComponent(String(chatId))}`
+      : (chatId
+          ? `${API}/avatar/contact/${encodeURIComponent(String(chatId))}`
+          : `${API}/avatar/phone/${encodeURIComponent(String(phone))}`);
+    const params = new URLSearchParams();
+    if (avatarV) params.set('v', String(avatarV));
+    if (phone && chatId) params.set('phone', String(phone));
+    const qs = params.toString();
+    return qs ? `${path}?${qs}` : path;
+  }
+
+  function applyAvatarMedia(el, opts) {
+    if (!el) return;
+    const prev = el.querySelector(':scope > img.wa-avatar-img');
+    if (prev) prev.remove();
+    if (!opts || !opts.hasAvatar) return;
+    const url = buildAvatarUrl(
+      opts.chatType || 'contact',
+      opts.chatId || '',
+      opts.phone || '',
+      opts.avatarV || ''
+    );
+    if (!url) return;
+    const img = document.createElement('img');
+    img.className = 'wa-avatar-img';
+    img.src = url;
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.loading = 'lazy';
+    img.addEventListener('error', () => { img.remove(); }, { once: true });
+    el.appendChild(img);
+  }
+
   const _TWO_DIGIT_CC = new Set([
     '20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44',
     '45', '46', '47', '48', '49', '51', '52', '53', '54', '55', '56', '57', '58',

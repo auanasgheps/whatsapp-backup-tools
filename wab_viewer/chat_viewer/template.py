@@ -847,6 +847,23 @@ HTML_TEMPLATE = (
 
           <!-- TAB: Search & Database -->
           <section class="settings-tab-page is-hidden" data-settings-page="storage">
+            <div class="settings-group" id="settings-web-import-group" data-settings-item="storage" data-search-keywords="whatsapp web browser import bio pushname business avatar profile picture zip">
+              <div class="settings-group-title" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
+              <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
+              <div class="settings-hint" data-i18n="settings.web_import_hint">Load a .zip bundle exported from WhatsApp Web to enrich bios, push names, business info, and cached avatars</div>
+              <div id="web-import-dropzone" class="web-import-dropzone">
+                <span class="web-import-drop-hint" data-i18n="settings.web_import_drop_hint">Drop a WhatsApp Web export .zip file here or choose one from disk</span>
+                <input id="web-import-file-input" type="file" accept=".zip,application/zip" style="display:none;" />
+                <button id="web-import-pick-btn" type="button" class="pref-btn" data-i18n="settings.web_import_choose_btn">Choose .zip file…</button>
+              </div>
+              <div id="web-import-warning" class="web-import-warning" style="display:none;" role="status"></div>
+              <div id="web-import-feedback" class="web-import-feedback" style="display:none;" role="status"></div>
+              <div class="web-import-status-row">
+                <div id="web-import-summary" class="index-progress-label" data-i18n="settings.web_import_none">No WhatsApp Web data imported yet.</div>
+                <button id="web-import-clear-btn" type="button" class="pref-btn pref-btn-danger" style="display:none;" data-i18n="settings.web_import_clear">Clear imported data</button>
+              </div>
+            </div>
+
             <div class="settings-group" data-settings-item="storage" data-search-keywords="full-text search index fts chats clear">
               <div class="settings-group-title" data-i18n="settings.search_index">Full-text search index</div>
               <div class="settings-label sr-only" data-i18n="settings.search_index">Full-text search index</div>

@@ -17,6 +17,7 @@ from ..contacts_io import (
     parse_contact_file,
 )
 from ..context import ViewerContext, get_viewer_context
+from ..web_enrichment import enrich_contacts_list
 
 bp = Blueprint("contacts", __name__)
 
@@ -489,6 +490,7 @@ def api_contacts_list():
     """Return unified contact list, summary counts, and sweeper presence."""
     ctx = get_viewer_context()
     items = _build_unified_contacts(ctx)
+    enrich_contacts_list(ctx, items, [])
     unsaved_1on1 = sum(1 for c in items if not c["display_name"] and c["has_1on1_chat"])
     locked = sum(1 for c in items if c["is_user_locked"])
     saved = sum(1 for c in items if bool(c["display_name"]))

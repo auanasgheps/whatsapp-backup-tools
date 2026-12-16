@@ -12,6 +12,7 @@ from ...hydration import _hydrate_android_service_participants, _hydrate_mention
 from ...preserved import _merge_preserved_chats
 from ...protobuf import _extract_ios_group_description, _parse_ios_chat_session_meta
 from ...system_events import ALLOWED_GROUP_SYSTEM_ACTIONS
+from ...web_enrichment import enrich_chat_list
 from ..communities import enrich_chats_with_communities
 from ..sql_builder import _SUPPORTED_ANDROID_SYSTEM_ACTIONS, _clean_user_sql
 from .list_formatting import apply_last_message_preview
@@ -804,7 +805,7 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
             _hydrate_chat_preview_mentions(result, ctx.source_type, None, pres)
             for c in result:
                 c["has_preservation"] = True
-        return enrich_chats_with_communities(result, None, ctx)
+        return enrich_chat_list(ctx, enrich_chats_with_communities(result, None, ctx))
 
     ios_contacts_map: dict[str, tuple[str | None, str | None]] = {}
     ios_biz_map: dict[str, str | None] = {}
@@ -918,4 +919,4 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
     for c in result:
         c["has_preservation"] = has_preservation
     _hydrate_chat_preview_mentions(result, ctx.source_type, conn, pres)
-    return enrich_chats_with_communities(result, conn, ctx)
+    return enrich_chat_list(ctx, enrich_chats_with_communities(result, conn, ctx))

@@ -168,6 +168,13 @@
     } else {
       avatar.style.backgroundColor = getAvatarColor(avatarKey);
       avatar.textContent = getInitials(chat.display_name);
+      applyAvatarMedia(avatar, {
+        chatType: chat.type,
+        chatId: chat.id,
+        phone: chat.phone_number,
+        avatarV: chat.avatar_v,
+        hasAvatar: Boolean(chat.has_avatar),
+      });
     }
     avatar.setAttribute('aria-hidden', 'true');
     avatarWrap.appendChild(avatar);
@@ -606,6 +613,14 @@
       const avatarKey = chat.phone_number || chat.id || chat.display_name;
       avatarEl.style.backgroundColor = getAvatarColor(avatarKey);
       avatarEl.textContent = getInitials(chat.display_name);
+      const isAnnHeader = chat.type === 'group' && Number(chat.group_type) === 2;
+      applyAvatarMedia(avatarEl, {
+        chatType: chat.type,
+        chatId: chat.id,
+        phone: chat.phone_number,
+        avatarV: chat.avatar_v,
+        hasAvatar: Boolean(chat.has_avatar) && !isAnnHeader,
+      });
     }
 
     const commBadge = document.getElementById('chat-header-community-badge');

@@ -69,6 +69,7 @@
     const ql = q.toLowerCase();
     const chatMatches = allChats.filter(c => {
       if (c.display_name && c.display_name.toLowerCase().includes(ql)) return true;
+      if (c.business_name && c.business_name.toLowerCase().includes(ql)) return true;
       if (c.id && c.id.toLowerCase().includes(ql)) return true;
       if (c.phone_number && c.phone_number.toLowerCase().includes(ql)) return true;
       if (c.description && c.description.toLowerCase().includes(ql)) return true;

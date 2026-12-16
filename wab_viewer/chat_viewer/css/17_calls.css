@@ -45,6 +45,8 @@
   flex-shrink: 0;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
   text-transform: uppercase;
+  position: relative;
+  overflow: hidden;
 }
 .call-inspect-caller-info {
   flex: 1;
@@ -201,6 +203,8 @@
   flex-shrink: 0;
   text-transform: uppercase;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  position: relative;
+  overflow: hidden;
 }
 .call-item-body {
   min-width: 0;

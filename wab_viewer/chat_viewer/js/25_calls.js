@@ -210,6 +210,13 @@
     const avatarKey = call.caller_phone || call.caller_name || 'Call';
     avatar.style.backgroundColor = getAvatarColor(avatarKey);
     avatar.textContent = getInitials(callerName);
+    applyAvatarMedia(avatar, {
+      chatType: call.is_group ? 'group' : 'contact',
+      chatId: call.is_group ? call.chat_id : '',
+      phone: call.caller_phone,
+      avatarV: call.avatar_v,
+      hasAvatar: Boolean(call.has_avatar),
+    });
     el.appendChild(avatar);
 
     const body = document.createElement('div');
@@ -313,6 +320,13 @@
     if (avatarEl) {
       avatarEl.textContent = getInitials(call.caller_name || 'Call');
       avatarEl.style.backgroundColor = getAvatarColor(call.caller_phone || call.caller_name || 'Call');
+      applyAvatarMedia(avatarEl, {
+        chatType: call.is_group ? 'group' : 'contact',
+        chatId: call.is_group ? call.chat_id : '',
+        phone: call.caller_phone,
+        avatarV: call.avatar_v,
+        hasAvatar: Boolean(call.has_avatar),
+      });
     }
 
     const nameEl = document.getElementById('call-inspect-name');

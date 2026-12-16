@@ -95,6 +95,14 @@
       const avatarKey = currentChat.phone_number || currentChat.id || currentChat.display_name;
       avatar.style.backgroundColor = getAvatarColor(avatarKey);
       avatar.textContent = getInitials(currentChat.display_name);
+      const isAnn = currentChat.type === 'group' && Number(currentChat.group_type) === 2;
+      applyAvatarMedia(avatar, {
+        chatType: currentChat.type,
+        chatId: currentChat.id,
+        phone: currentChat.phone_number,
+        avatarV: currentChat.avatar_v,
+        hasAvatar: Boolean(currentChat.has_avatar) && !isAnn,
+      });
     }
     if (title) {
       title.textContent = currentChat.display_name || '';
@@ -151,6 +159,17 @@
     if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
 
     details.innerHTML = '';
+
+    if (avatar) {
+      const isAnnLoaded = currentChat.type === 'group' && Number(currentChat.group_type) === 2;
+      applyAvatarMedia(avatar, {
+        chatType: currentChat.type,
+        chatId: currentChat.id,
+        phone: info.number || currentChat.phone_number,
+        avatarV: info.avatar_v || currentChat.avatar_v,
+        hasAvatar: Boolean(info.has_avatar) && !isAnnLoaded,
+      });
+    }
 
     if (currentChat.type === 'group' && info.members && info.members.length) {
       const partLabel = tp('chat.participants', info.members.length);
@@ -253,6 +272,12 @@
     }
     overviewCard.appendChild(_infoRow(t('chat_info.disappearing_messages'), ephemVal).row);
 
+    if (currentChat.type === 'contact' && info.pushname) {
+      overviewCard.appendChild(
+        _infoRow(t('chat_info.pushname'), '~' + info.pushname).row
+      );
+    }
+
     if (currentChat.type === 'contact' && info.is_business) {
       overviewCard.appendChild(
         _infoRow(t('chat_info.business_account'), info.business_name || t('chat.business_badge')).row
@@ -338,6 +363,12 @@
               av.style.backgroundColor = getAvatarColor(sib.id || sib.name);
             }
             av.textContent = getInitials(sib.name);
+            applyAvatarMedia(av, {
+              chatType: 'group',
+              chatId: sib.id,
+              avatarV: sib.avatar_v,
+              hasAvatar: Boolean(sib.has_avatar),
+            });
           }
 
           const metaWrap = document.createElement('span');
@@ -454,6 +485,12 @@
           av.className = 'chat-info-common-avatar';
           av.style.backgroundColor = getAvatarColor(g.id || g.display_name);
           av.textContent = getInitials(g.display_name);
+          applyAvatarMedia(av, {
+            chatType: 'group',
+            chatId: g.id,
+            avatarV: g.avatar_v,
+            hasAvatar: Boolean(g.has_avatar),
+          });
 
           const metaWrap = document.createElement('span');
           metaWrap.className = 'chat-info-common-meta';

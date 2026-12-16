@@ -197,6 +197,8 @@
       border: 2px solid rgba(0, 168, 132, 0.3);
       letter-spacing: 0.5px;
       text-transform: uppercase;
+      position: relative;
+      overflow: hidden;
     }
     .chat-info-name {
       font-size: 16px;
@@ -428,6 +430,8 @@
       color: #ffffff;
       flex-shrink: 0;
       text-transform: uppercase;
+      position: relative;
+      overflow: hidden;
     }
     .chat-info-common-meta {
       display: flex;

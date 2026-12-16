@@ -96,6 +96,13 @@
     avatar.style.backgroundColor = getAvatarColor(avatarKey);
     avatar.textContent = getInitials(chatName);
     avatar.setAttribute('aria-hidden', 'true');
+    applyAvatarMedia(avatar, {
+      chatType: m.chat_type || 'contact',
+      chatId: m.chat_id,
+      phone: m.chat_phone,
+      avatarV: m.avatar_v,
+      hasAvatar: Boolean(m.has_avatar),
+    });
     el.appendChild(avatar);
 
     const body = document.createElement('div');

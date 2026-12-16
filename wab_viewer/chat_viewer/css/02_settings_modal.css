@@ -431,3 +431,53 @@
     @media (max-width: 640px) and (prefers-reduced-motion: reduce) {
       .settings-content { transition: none; }
     }
+
+    /* WhatsApp Web Bundle Import Card */
+    .web-import-dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .web-import-dropzone.is-dragover {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    }
+    .web-import-drop-hint {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      flex: 1 1 200px;
+    }
+    .web-import-warning {
+      margin-top: 10px;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--preserved-border);
+      background: color-mix(in srgb, var(--preserved-border) 14%, transparent);
+      color: var(--preserved-text);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .web-import-feedback {
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+    .web-import-feedback.is-error {
+      color: var(--danger);
+    }
+    .web-import-status-row {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }

@@ -7569,3 +7569,242 @@ def test_incomplete_recent_messages_allows_upward_pagination_and_fills_viewport(
         assert res["chat2Overflow"] is True, res
     finally:
         session.close()
+
+
+def test_web_import_settings_avatars_and_clear(tmp_path: Path, screenshot_dir: Path) -> None:
+    """Verify Settings ZIP import, live avatar rendering across surfaces, dark/light themes, and clear."""
+    import base64
+    import io
+    import threading
+    import urllib.request
+    import zipfile
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100401', '15550100401@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '15550100402', '15550100402@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden, display_message_row_id) VALUES (1, 1, 1700000002000, 0, 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden, display_message_row_id) VALUES (2, 2, 1700000001000, 0, 2)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (1, 1, 0, 1, 1700000002000, 'Hey from avatar contact', 0, 'k1')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (2, 2, 0, 2, 1700000001000, 'Hey from no-avatar contact', 0, 'k2')"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(arch_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100401', 'Saved Elena (15550100401)', 'Saved Elena')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    # Valid 1x1 PNG so Chromium img.complete && naturalWidth > 0 succeeds.
+    png_1x1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    manifest = {
+        "schema_version": 1,
+        "source_meta": {"os": "windows", "browser": "Chrome", "profile": "Default"},
+        "contacts": [
+            {
+                "entity_type": "contact",
+                "entity_id": "15550100401",
+                "pushname": "ElenaPush",
+                "about": "Always offline-first ✨",
+                "about_ts": 1700000500000,
+                "is_business": 1,
+                "verified_name": "Elena Studio",
+                "avatar_file": "avatars/elena.png",
+            },
+            {
+                "entity_type": "contact",
+                "entity_id": "15550100402",
+                "pushname": "Lucas",
+                "avatar_file": None,
+            },
+        ],
+        "groups": [],
+        "lid_mappings": [],
+    }
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        zf.writestr("avatars/elena.png", png_1x1)
+    zip_b64 = base64.b64encode(zip_buf.getvalue()).decode("ascii")
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        res = session.evaluate(
+            f"""
+            (async () => {{
+                for (let i = 0; i < 60; i++) {{
+                    if (document.querySelectorAll('.chat-item').length >= 2) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }}
+
+                // 1. Open Settings -> Search & Database tab and upload ZIP via UI API.
+                document.getElementById('settings-btn')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.settings-rail-item[data-settings-tab="storage"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+
+                const binStr = atob("{zip_b64}");
+                const bytes = new Uint8Array(binStr.length);
+                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                const file = new File([bytes], "wa_export.zip", {{ type: "application/zip" }});
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                const inp = document.getElementById("web-import-file-input");
+                Object.defineProperty(inp, "files", {{ value: dt.files, configurable: true }});
+                inp.dispatchEvent(new Event("change", {{ bubbles: true }}));
+
+                for (let i = 0; i < 60; i++) {{
+                    const clr = document.getElementById("web-import-clear-btn");
+                    if (clr && clr.style.display !== "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+                await new Promise(r => setTimeout(r, 150));
+
+                const summaryText = document.getElementById("web-import-summary")?.textContent || "";
+                const clearVisible = document.getElementById("web-import-clear-btn")?.style.display !== "none";
+
+                // Close settings modal
+                document.getElementById("settings-close")?.click();
+                await new Promise(r => setTimeout(r, 200));
+
+                // 2. Verify sidebar avatars & fallback name for Lucas (~Lucas, no <img>).
+                const elenaRow = document.querySelector('.chat-item[data-id="15550100401"]');
+                const lucasRow = document.querySelector('.chat-item[data-id="15550100402"]');
+                const elenaImg = elenaRow?.querySelector('img.wa-avatar-img');
+                const lucasImg = lucasRow?.querySelector('img.wa-avatar-img');
+                if (elenaImg && !elenaImg.complete) {{
+                    await new Promise(r => {{
+                        elenaImg.addEventListener("load", r, {{ once: true }});
+                        setTimeout(r, 1500);
+                    }});
+                }}
+
+                // 3. Click Elena chat -> check header avatar + open Chat Info for bio & pushname.
+                elenaRow?.click();
+                for (let i = 0; i < 40; i++) {{
+                    const loading = document.getElementById("chat-loading");
+                    if (loading && loading.style.display === "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+                await new Promise(r => setTimeout(r, 150));
+
+                const hdrImg = document.querySelector('#chat-header-avatar img.wa-avatar-img');
+                document.getElementById('chat-header-info')?.click();
+                for (let i = 0; i < 40; i++) {{
+                    const details = document.getElementById("chat-info-details");
+                    if (details && details.textContent.includes("Always offline-first")) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+
+                const infoText = document.getElementById("chat-info-details")?.textContent || "";
+                const infoImg = document.querySelector('#chat-info-avatar img.wa-avatar-img');
+
+                return {{
+                    summaryText,
+                    clearVisible,
+                    elenaName: elenaRow?.querySelector('.chat-name')?.textContent || '',
+                    lucasName: lucasRow?.querySelector('.chat-name')?.textContent || '',
+                    elenaImgOk: Boolean(elenaImg && elenaImg.complete && elenaImg.naturalWidth > 0),
+                    lucasHasImg: Boolean(lucasImg),
+                    hdrImgOk: Boolean(hdrImg && hdrImg.complete),
+                    infoImgOk: Boolean(infoImg && infoImg.complete),
+                    hasBio: infoText.includes("Always offline-first"),
+                    hasPush: infoText.includes("~ElenaPush"),
+                }};
+            }})()
+            """,
+            20.0,
+        )
+        assert isinstance(res, dict), res
+        assert res["clearVisible"] is True, res
+        assert res["elenaName"] == "Saved Elena", res
+        assert res["lucasName"] == "~Lucas", res
+        assert res["elenaImgOk"] is True, res
+        assert res["lucasHasImg"] is False, res
+        assert res["hdrImgOk"] is True, res
+        assert res["infoImgOk"] is True, res
+        assert res["hasBio"] is True, res
+        assert res["hasPush"] is True, res
+
+        session.capture_screenshot(screenshot_dir / "web_import_avatars_dark.png", 5.0)
+
+        # Switch to light theme & capture screenshot + verify Clear removes avatars cleanly.
+        cleared = session.evaluate(
+            """
+            (async () => {
+                document.getElementById('settings-btn')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.pref-btn[data-pref="theme"][data-value="light"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.settings-rail-item[data-settings-tab="storage"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                window.confirm = () => true;
+                document.getElementById("web-import-clear-btn")?.click();
+                for (let i = 0; i < 60; i++) {
+                    const clr = document.getElementById("web-import-clear-btn");
+                    if (clr && clr.style.display === "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                await new Promise(r => setTimeout(r, 150));
+                const elenaImgAfter = document.querySelector('.chat-item[data-id="15550100401"] img.wa-avatar-img');
+                const hdrImgAfter = document.querySelector('#chat-header-avatar img.wa-avatar-img');
+                return {
+                    theme: document.documentElement.dataset.theme,
+                    summary: document.getElementById("web-import-summary")?.textContent || "",
+                    elenaHasImgAfter: Boolean(elenaImgAfter),
+                    hdrHasImgAfter: Boolean(hdrImgAfter),
+                };
+            })()
+            """,
+            15.0,
+        )
+        assert cleared["theme"] == "light"
+        assert cleared["elenaHasImgAfter"] is False
+        assert cleared["hdrHasImgAfter"] is False
+        session.capture_screenshot(screenshot_dir / "web_import_cleared_light.png", 5.0)
+    finally:
+        session.close()
