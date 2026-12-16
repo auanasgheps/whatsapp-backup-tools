@@ -860,7 +860,13 @@
     "status_completed": "Completed",
     "status_partial": "Partial",
     "status_failed": "Failed",
-    "status_cancelled": "Cancelled"
+    "status_cancelled": "Cancelled",
+    "convert_wav": "Convert Audio to WAV",
+    "convert_wav_hint": "Transcode .opus/.m4a voice notes to 16 kHz mono WAV via ffmpeg (required for parakeet.cpp and basic whisper.cpp servers)",
+    "convert_wav_auto": "Auto (convert if server rejects format)",
+    "convert_wav_always": "Always (pre-convert non-WAV)",
+    "convert_wav_off": "Off",
+    "ffmpeg_missing_hint": "ffmpeg was not found on PATH — install ffmpeg for automatic WAV conversion."
   },
   "export": {
     "title": "Export Chat",

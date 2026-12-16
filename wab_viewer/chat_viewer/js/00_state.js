@@ -25,6 +25,7 @@ const outputRoot = window.OUTPUT_ROOT;
     vt_language: 'auto',
     vt_prompt: '',
     vt_replacements: '',
+    vt_convert_wav: 'auto',
     vt_timeout: '300',
     vt_cleanup_enabled: '0',
     vt_llm_url: '',
@@ -53,6 +54,7 @@ const outputRoot = window.OUTPUT_ROOT;
       vt_language: 'auto',
       vt_prompt: '',
       vt_replacements: '',
+      vt_convert_wav: 'auto',
       vt_timeout: '300',
       vt_cleanup_enabled: '0',
       vt_llm_url: '',
@@ -106,6 +108,7 @@ const outputRoot = window.OUTPUT_ROOT;
       'vt-language': 'vt_language',
       'vt-prompt': 'vt_prompt',
       'vt-replacements': 'vt_replacements',
+      'vt-convert-wav': 'vt_convert_wav',
       'vt-timeout': 'vt_timeout',
       'vt-llm-url': 'vt_llm_url',
       'vt-llm-api-key': 'vt_llm_api_key',
@@ -115,6 +118,7 @@ const outputRoot = window.OUTPUT_ROOT;
     };
     const vtFieldDefaults = {
       vt_language: 'auto',
+      vt_convert_wav: 'auto',
       vt_timeout: '300',
       vt_schedule_start: '02:00',
       vt_schedule_end: '06:00'

@@ -179,6 +179,15 @@ whisper-server \
 
 ---
 
+### Stage 1: `parakeet.cpp` (`parakeet-server` — Native Desktop Alternative)
+
+If you want to run NVIDIA Parakeet natively on desktop without Docker:
+1. Build or download **`parakeet-server`** from `parakeet.cpp` and start it on e.g. `http://127.0.0.1:8080`.
+2. Install **`ffmpeg`** on your system `PATH` (e.g. `scoop install ffmpeg` or `winget install Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS).
+3. Because `parakeet-server` only accepts WAV uploads, `wab-viewer` includes **Convert Audio to WAV** (set to **Auto** by default, or **Always** to skip the initial probe) in **Settings → Voice Transcription**, which automatically transcodes `.opus`/`.m4a` voice notes to 16 kHz mono WAV via `ffmpeg` before uploading.
+
+---
+
 ### Stage 2: Ollama (Optional De-Mumbling LLM)
 
 [Ollama](https://ollama.com/) makes running a lightweight local LLM for Stage 2 cleanup straightforward:

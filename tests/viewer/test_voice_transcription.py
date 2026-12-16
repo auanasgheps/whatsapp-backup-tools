@@ -230,6 +230,14 @@ def test_align_cleaned_words_preserves_and_bounds():
     assert aligned[5]["s"] == 1.9 and aligned[5]["e"] == 2.4
 
 
+def test_align_cleaned_words_trailing_insert_on_segment_entries():
+    # One multi-word segment expands to 4 tokens; a trailing cleaned word must not index past raw_words.
+    segs = [{"w": "hello big world today", "s": 0.0, "e": 4.0}]
+    aligned = align_cleaned_words(segs, "hello big world today friend")
+    assert [w["w"] for w in aligned] == ["hello", "big", "world", "today", "friend"]
+    assert aligned[-1]["s"] == aligned[-1]["e"] == 4.0
+
+
 def test_hallucination_repetition_guard():
     assert is_hallucinated_repetition("yeah yeah") is False
     assert is_hallucinated_repetition("Okay, sounds good, I will call you later today.") is False
@@ -1483,3 +1491,183 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
             timestamp_ms=1700000100000,
         )
         assert cleaned_row["cleaned_text"] == "John uses Kubernetes cluster"
+
+
+def test_convert_audio_to_wav_missing_ffmpeg(tmp_path: Path, monkeypatch):
+    from wab_viewer.transcriber import convert_audio_to_wav
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: None)
+    with pytest.raises(TranscriptionError, match="ffmpeg was not found"):
+        convert_audio_to_wav(opus, 30)
+
+
+def test_convert_audio_to_wav_ffmpeg_failure(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from wab_viewer.transcriber import convert_audio_to_wav
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
+
+    def _fake_run(*_args, **_kwargs):
+        return SimpleNamespace(returncode=1, stderr="Invalid data found")
+
+    monkeypatch.setattr("wab_viewer.transcriber.subprocess.run", _fake_run)
+    with pytest.raises(TranscriptionError, match="Invalid data found"):
+        convert_audio_to_wav(opus, 30)
+
+
+def test_convert_audio_to_wav_success(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+
+    from wab_viewer.transcriber import convert_audio_to_wav
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
+    fake_wav = b"RIFF" + (b"\x00" * 40) + b"\x01\x02\x03\x04"
+
+    def _fake_run(cmd, **_kwargs):
+        Path(cmd[-1]).write_bytes(fake_wav)
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr("wab_viewer.transcriber.subprocess.run", _fake_run)
+    assert convert_audio_to_wav(opus, 30) == fake_wav
+
+
+def test_call_stt_api_auto_converts_on_400_and_caches_endpoint(tmp_path: Path, monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    from wab_viewer import transcriber
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    fake_wav = b"RIFF" + (b"\x00" * 40) + b"\x01\x02\x03\x04"
+
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
+    monkeypatch.setattr("wab_viewer.transcriber.convert_audio_to_wav", lambda _p, _t: fake_wav)
+    with transcriber._WAV_ONLY_LOCK:
+        transcriber._WAV_ONLY_ENDPOINTS.clear()
+
+    uploaded_bodies: list[bytes] = []
+
+    class _FakeResp:
+        def __init__(self, text: str) -> None:
+            self._data = text.encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _n: int = -1) -> bytes:
+            return self._data
+
+    def _fake_urlopen(req, timeout=30):
+        uploaded_bodies.append(req.data)
+        if b'filename="PTT-001.opus"' in req.data:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                400,
+                "Bad Request",
+                email.message.Message(),
+                io.BytesIO(b"Only WAV supported"),
+            )
+        return _FakeResp('{"text":"hello","words":[{"word":"hello","start":0.0,"end":0.4}]}')
+
+    monkeypatch.setattr("urllib.request.urlopen", _fake_urlopen)
+
+    text, _words, _kind = call_stt_api(
+        opus, "http://127.0.0.1:8080", "", "parakeet", "en", "", 30, convert_wav="auto"
+    )
+    assert text == "hello"
+    assert len(uploaded_bodies) == 2
+    assert b'filename="PTT-001.opus"' in uploaded_bodies[0]
+    assert b'filename="PTT-001.wav"' in uploaded_bodies[1]
+    assert b"Content-Type: audio/wav" in uploaded_bodies[1]
+
+    # Second call to the same endpoint should pre-convert directly without a failed .opus attempt
+    uploaded_bodies.clear()
+    text2, _w2, _k2 = call_stt_api(
+        opus, "http://127.0.0.1:8080", "", "parakeet", "en", "", 30, convert_wav="auto"
+    )
+    assert text2 == "hello"
+    assert len(uploaded_bodies) == 1
+    assert b'filename="PTT-001.wav"' in uploaded_bodies[0]
+
+    with transcriber._WAV_ONLY_LOCK:
+        transcriber._WAV_ONLY_ENDPOINTS.clear()
+
+
+def test_call_stt_api_auto_does_not_cache_when_retry_fails(tmp_path: Path, monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    from wab_viewer import transcriber
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    fake_wav = b"RIFF" + (b"\x00" * 40) + b"\x01\x02\x03\x04"
+
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
+    monkeypatch.setattr("wab_viewer.transcriber.convert_audio_to_wav", lambda _p, _t: fake_wav)
+    with transcriber._WAV_ONLY_LOCK:
+        transcriber._WAV_ONLY_ENDPOINTS.clear()
+
+    def _always_400(req, timeout=30):
+        raise urllib.error.HTTPError(
+            req.full_url, 400, "Bad Request", email.message.Message(), io.BytesIO(b"Invalid model")
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _always_400)
+    with pytest.raises(TranscriptionError, match="Invalid model"):
+        call_stt_api(
+            opus, "http://127.0.0.1:8081", "", "bad-model", "en", "", 30, convert_wav="auto"
+        )
+    with transcriber._WAV_ONLY_LOCK:
+        assert (
+            "http://127.0.0.1:8081/v1/audio/transcriptions" not in transcriber._WAV_ONLY_ENDPOINTS
+        )
+
+
+def test_call_stt_api_off_mode_skips_ffmpeg(tmp_path: Path, monkeypatch):
+    import email.message
+    import io
+    import urllib.error
+
+    opus = tmp_path / "PTT-001.opus"
+    opus.write_bytes(b"OggS\x00\x02")
+    monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
+
+    def _always_415(req, timeout=30):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            415,
+            "Unsupported Media Type",
+            email.message.Message(),
+            io.BytesIO(b"WAV only"),
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", _always_415)
+    with pytest.raises(TranscriptionError, match="HTTP 415"):
+        call_stt_api(opus, "http://127.0.0.1:8082", "", "parakeet", "en", "", 30, convert_wav="off")
+
+
+def test_vt_convert_wav_pref_and_ffmpeg_status(tmp_path: Path):
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    for val in ("auto", "always", "off"):
+        res = client.post("/api/preferences", json={"key": "vt_convert_wav", "value": val})
+        assert res.status_code == 200
+    bad = client.post("/api/preferences", json={"key": "vt_convert_wav", "value": "invalid"})
+    assert bad.status_code == 400
+    tasks_res = client.get("/api/transcribe/tasks")
+    assert tasks_res.status_code == 200
+    assert isinstance(tasks_res.get_json()["ffmpeg_available"], bool)

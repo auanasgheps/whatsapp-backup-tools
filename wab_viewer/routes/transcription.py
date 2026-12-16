@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from typing import Any
 from urllib.parse import urlparse
@@ -744,6 +745,7 @@ def api_transcribe_tasks_list():
         {
             "tasks": tasks,
             "has_failed_chats": len(active_failed) > 0,
+            "ffmpeg_available": bool(shutil.which("ffmpeg")),
             "scheduler": {
                 "enabled": cfg["schedule_enabled"],
                 "start": cfg["schedule_start"],
