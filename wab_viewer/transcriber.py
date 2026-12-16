@@ -25,7 +25,11 @@ from urllib.parse import urlparse
 
 from .context import _discover_allowed_media_roots
 from .db_cache import validate_endpoint_url
-from .fts import rebuild_indexed_fts
+from .fts import (
+    delete_transcription_fts_entry,
+    effective_transcription_text,
+    resolve_old_transcription_fts_text,
+)
 from .transcription_scheduler import (
     finalize_task_entry,
     is_within_schedule_window,
@@ -1528,25 +1532,39 @@ def sync_transcription_fts(
     timestamp_ms: int,
     effective_text: str,
     was_fts_indexed: int,
-) -> int:
-    """Index a new transcription into FTS5 or flag fts_needs_rebuild on update."""
+    old_fts_text: str | None = None,
+) -> tuple[int, str | None]:
+    """Update a single transcription's FTS5 entry directly without rebuilding the index."""
+    new_text = effective_text.strip()
     if was_fts_indexed:
-        cache_conn.execute(
-            "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
-        )
-        return 1
-    if not effective_text.strip():
-        return 0
+        old_text = (old_fts_text or "").strip()
+        if new_text and old_text == new_text:
+            exists = cache_conn.execute(
+                "SELECT 1 FROM message_index_fts WHERE rowid = ?",
+                (msg_id,),
+            ).fetchone()
+            if exists is not None:
+                return 1, new_text
+        delete_transcription_fts_entry(cache_conn, msg_id, old_text)
+
+    if not new_text:
+        return 0, None
+    existing_fts = cache_conn.execute(
+        "SELECT 1 FROM message_index_fts WHERE rowid = ?",
+        (msg_id,),
+    ).fetchone()
+    if existing_fts is not None:
+        return 0, None
     cache_conn.execute(
         "INSERT OR IGNORE INTO message_index (rowid, chat_id, chat_type, timestamp_ms) "
         "VALUES (?, ?, ?, ?)",
         (msg_id, chat_id, chat_type, timestamp_ms),
     )
     cache_conn.execute(
-        "INSERT OR IGNORE INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
-        (msg_id, effective_text),
+        "INSERT INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
+        (msg_id, new_text),
     )
-    return 1
+    return 1, new_text
 
 
 def resolve_audio_disk_path(
@@ -1617,6 +1635,7 @@ def save_transcription_row(
     status: str,
     error_msg: str | None,
     fts_indexed: int,
+    fts_text: str | None,
 ) -> None:
     """Persist a voice_transcriptions row inside the caller's transaction."""
     now = int(time.time())
@@ -1630,8 +1649,8 @@ def save_transcription_row(
         INSERT INTO voice_transcriptions (
             msg_id, chat_id, chat_type, archive_path, raw_text, cleaned_text,
             raw_words_json, clean_words_json, timing_kind, language, stt_model,
-            cleanup_model, status, error_msg, fts_indexed, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            cleanup_model, status, error_msg, fts_indexed, fts_text, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(msg_id, chat_id, chat_type) DO UPDATE SET
             archive_path = excluded.archive_path,
             raw_text = excluded.raw_text,
@@ -1645,6 +1664,7 @@ def save_transcription_row(
             status = excluded.status,
             error_msg = excluded.error_msg,
             fts_indexed = excluded.fts_indexed,
+            fts_text = excluded.fts_text,
             updated_at = excluded.updated_at
         """,
         (
@@ -1663,6 +1683,7 @@ def save_transcription_row(
             status,
             error_msg,
             fts_indexed,
+            fts_text,
             created_at,
             now,
         ),
@@ -1682,8 +1703,8 @@ def _transcribe_single_core(
     stream: bool = False,
     on_stage1_text: Callable[[str], None] | None = None,
     on_stage2_start: Callable[[], None] | None = None,
-) -> tuple[dict[str, Any], bool]:
-    """Transcribe a single message and return (row_dict, needs_fts_rebuild)."""
+) -> dict[str, Any]:
+    """Transcribe a single message and return the persisted row dict."""
     cfg = get_vt_config(cache_conn)
     if not cfg["enabled"]:
         raise TranscriptionError("Voice transcription is disabled in Settings")
@@ -1695,7 +1716,7 @@ def _transcribe_single_core(
         (msg_id, chat_id, chat_type),
     ).fetchone()
     if existing and existing["status"] == "done" and not overwrite:
-        return dict(existing), False
+        return dict(existing)
 
     chat_prefs = get_chat_vt_prefs(cache_conn, chat_id, chat_type)
     eff_lang = chat_prefs["language"] or cfg["language"] or "auto"
@@ -1790,15 +1811,16 @@ def _transcribe_single_core(
             clean_words_json = None
             cleanup_model = None
 
-    effective_text = cleaned_text if cleaned_text else raw_text
+    effective_text = effective_transcription_text(raw_text, cleaned_text)
     with ctx.cache_write_lock:
         cur_row = cache_conn.execute(
-            "SELECT fts_indexed FROM voice_transcriptions "
+            "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
             "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
             (msg_id, chat_id, chat_type),
         ).fetchone()
         was_fts = int(cur_row["fts_indexed"]) if cur_row else 0
-        new_fts = sync_transcription_fts(
+        old_fts_text = resolve_old_transcription_fts_text(cur_row)
+        new_fts, new_fts_text = sync_transcription_fts(
             cache_conn,
             msg_id,
             chat_id,
@@ -1806,6 +1828,7 @@ def _transcribe_single_core(
             timestamp_ms,
             effective_text,
             was_fts,
+            old_fts_text,
         )
         save_transcription_row(
             cache_conn,
@@ -1824,6 +1847,7 @@ def _transcribe_single_core(
             status="done",
             error_msg=None,
             fts_indexed=new_fts,
+            fts_text=new_fts_text,
         )
         cache_conn.commit()
 
@@ -1831,7 +1855,7 @@ def _transcribe_single_core(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
     ).fetchone()
-    return (dict(row) if row else {}), bool(was_fts)
+    return dict(row) if row else {}
 
 
 def transcribe_single_message(
@@ -1849,7 +1873,7 @@ def transcribe_single_message(
     on_stage2_start: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Transcribe a single message (Stage 1 STT + optional per-chat auto-cleanup)."""
-    row, needs_rebuild = _transcribe_single_core(
+    return _transcribe_single_core(
         ctx,
         cache_conn,
         msg_id=msg_id,
@@ -1862,9 +1886,6 @@ def transcribe_single_message(
         on_stage1_text=on_stage1_text,
         on_stage2_start=on_stage2_start,
     )
-    if needs_rebuild:
-        rebuild_indexed_fts(ctx, (chat_id, chat_type))
-    return row
 
 
 def _cleanup_single_core(
@@ -1875,8 +1896,8 @@ def _cleanup_single_core(
     chat_id: str,
     chat_type: str,
     timestamp_ms: int,
-) -> tuple[dict[str, Any], bool]:
-    """Run Stage 2 LLM cleanup on a single message and return (row_dict, needs_fts_rebuild)."""
+) -> dict[str, Any]:
+    """Run Stage 2 LLM cleanup on a single message and return the persisted row dict."""
     cfg = get_vt_config(cache_conn)
     if not cfg["cleanup_enabled"]:
         raise TranscriptionError("Transcript cleanup is disabled in Settings")
@@ -1918,12 +1939,13 @@ def _cleanup_single_core(
 
     with ctx.cache_write_lock:
         cur_row = cache_conn.execute(
-            "SELECT fts_indexed FROM voice_transcriptions "
+            "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
             "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
             (msg_id, chat_id, chat_type),
         ).fetchone()
         was_fts = int(cur_row["fts_indexed"]) if cur_row else 0
-        new_fts = sync_transcription_fts(
+        old_fts_text = resolve_old_transcription_fts_text(cur_row)
+        new_fts, new_fts_text = sync_transcription_fts(
             cache_conn,
             msg_id,
             chat_id,
@@ -1931,12 +1953,13 @@ def _cleanup_single_core(
             timestamp_ms,
             cleaned_text,
             was_fts,
+            old_fts_text,
         )
         cache_conn.execute(
             """
             UPDATE voice_transcriptions
             SET cleaned_text = ?, clean_words_json = ?, cleanup_model = ?,
-                fts_indexed = ?, updated_at = ?
+                fts_indexed = ?, fts_text = ?, updated_at = ?
             WHERE msg_id = ? AND chat_id = ? AND chat_type = ?
             """,
             (
@@ -1944,6 +1967,7 @@ def _cleanup_single_core(
                 clean_words_json,
                 cfg["llm_model"],
                 new_fts,
+                new_fts_text,
                 int(time.time()),
                 msg_id,
                 chat_id,
@@ -1956,7 +1980,7 @@ def _cleanup_single_core(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
         (msg_id, chat_id, chat_type),
     ).fetchone()
-    return (dict(row) if row else {}), bool(was_fts)
+    return dict(row) if row else {}
 
 
 def cleanup_single_message(
@@ -1969,7 +1993,7 @@ def cleanup_single_message(
     timestamp_ms: int,
 ) -> dict[str, Any]:
     """Run Stage 2 LLM cleanup on an existing voice transcription."""
-    row, needs_rebuild = _cleanup_single_core(
+    return _cleanup_single_core(
         ctx,
         cache_conn,
         msg_id=msg_id,
@@ -1977,9 +2001,6 @@ def cleanup_single_message(
         chat_type=chat_type,
         timestamp_ms=timestamp_ms,
     )
-    if needs_rebuild:
-        rebuild_indexed_fts(ctx, (chat_id, chat_type))
-    return row
 
 
 def _wait_if_paused(
@@ -2041,7 +2062,6 @@ def run_chat_transcription_batch(
     cache_conn.execute("PRAGMA synchronous = NORMAL")
 
     consecutive_conn_errors = 0
-    needs_fts_rebuild = False
     failed_msg_ids: list[int] = []
     window_closed = False
     cancelled = False
@@ -2128,7 +2148,7 @@ def run_chat_transcription_batch(
                         }
 
                 try:
-                    result, item_needs_rebuild = _transcribe_single_core(
+                    result = _transcribe_single_core(
                         ctx,
                         cache_conn,
                         msg_id=msg_id,
@@ -2144,8 +2164,6 @@ def run_chat_transcription_batch(
                 finally:
                     with ctx.vt_lock:
                         ctx.vt_state["active_stream"] = None
-                if item_needs_rebuild:
-                    needs_fts_rebuild = True
                 consecutive_conn_errors = 0
                 with ctx.vt_lock:
                     ctx.vt_state["completed"] += 1
@@ -2185,12 +2203,14 @@ def run_chat_transcription_batch(
                 }
                 with ctx.cache_write_lock:
                     cur_row = cache_conn.execute(
-                        "SELECT fts_indexed FROM voice_transcriptions "
+                        "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
                         "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
                         (msg_id, chat_id, chat_type),
                     ).fetchone()
                     if cur_row and cur_row["fts_indexed"]:
-                        needs_fts_rebuild = True
+                        delete_transcription_fts_entry(
+                            cache_conn, msg_id, resolve_old_transcription_fts_text(cur_row)
+                        )
                     save_transcription_row(
                         cache_conn,
                         msg_id=msg_id,
@@ -2208,6 +2228,7 @@ def run_chat_transcription_batch(
                         status="error",
                         error_msg=str(e),
                         fts_indexed=0,
+                        fts_text=None,
                     )
                     cache_conn.commit()
                 if e.is_connection_error:
@@ -2275,8 +2296,6 @@ def run_chat_transcription_batch(
                 failed_msg_ids=failed_msg_ids,
             )
         cache_conn.close()
-        if needs_fts_rebuild:
-            rebuild_indexed_fts(ctx, (chat_id, chat_type))
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False
@@ -2299,7 +2318,6 @@ def run_chat_cleanup_batch(
     cache_conn.execute("PRAGMA synchronous = NORMAL")
 
     consecutive_conn_errors = 0
-    needs_fts_rebuild = False
     failed_msg_ids: list[int] = []
     cancelled = False
     circuit_tripped = False
@@ -2315,7 +2333,7 @@ def run_chat_cleanup_batch(
             msg_id = int(item["msg_id"])
             ts_ms = int(item.get("timestamp_ms") or 0)
             try:
-                result, item_needs_rebuild = _cleanup_single_core(
+                result = _cleanup_single_core(
                     ctx,
                     cache_conn,
                     msg_id=msg_id,
@@ -2323,8 +2341,6 @@ def run_chat_cleanup_batch(
                     chat_type=chat_type,
                     timestamp_ms=ts_ms,
                 )
-                if item_needs_rebuild:
-                    needs_fts_rebuild = True
                 consecutive_conn_errors = 0
                 with ctx.vt_lock:
                     ctx.vt_state["completed"] += 1
@@ -2409,8 +2425,6 @@ def run_chat_cleanup_batch(
                 failed_msg_ids=failed_msg_ids,
             )
         cache_conn.close()
-        if needs_fts_rebuild:
-            rebuild_indexed_fts(ctx, (chat_id, chat_type))
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False

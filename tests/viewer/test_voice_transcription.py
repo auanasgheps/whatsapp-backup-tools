@@ -346,9 +346,9 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
     app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
     client = app.test_client()
 
-    # Check user_version == 4
+    # Check user_version == 5
     cache_conn = viewer_db_cache._open_cache_db(tmp_path)
-    assert cache_conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert cache_conn.execute("PRAGMA user_version").fetchone()[0] == 5
     cache_conn.close()
 
     # Configure preferences including secret masking
@@ -1102,12 +1102,16 @@ def test_schema_v3_migration_adds_auto_transcribe_and_tasks_table(tmp_path: Path
 
     migrated = viewer_db_cache._open_cache_db(tmp_path)
     try:
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 5
         cols = {
             r[1] for r in migrated.execute("PRAGMA table_info(chat_transcription_prefs)").fetchall()
         }
         assert "auto_transcribe" in cols
         assert "replacements" in cols
+        vt_cols = {
+            r[1] for r in migrated.execute("PRAGMA table_info(voice_transcriptions)").fetchall()
+        }
+        assert "fts_text" in vt_cols
         has_tasks = migrated.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='transcription_tasks'"
         ).fetchone()
@@ -2004,3 +2008,144 @@ def test_batch_streaming_only_when_message_is_displayed(tmp_path: Path, monkeypa
         time.sleep(0.05)
 
     assert recorded_calls == [("PTT-001.opus", True), ("PTT-002.opus", False)]
+
+
+def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path, monkeypatch):
+    """Deleting or updating a single transcription mutates only its FTS5 row without rebuilding."""
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
+    client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
+
+    with patch(
+        "wab_viewer.transcriber.call_stt_api",
+        return_value=("uniquealpha transcript", [], "none"),
+    ):
+        res = client.post(
+            "/api/transcribe/message",
+            json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res.status_code == 200
+
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        _build_fts_chat(cache, "android", str(tmp_path / "msgstore.db"), "123456789", "contact")
+        # Seed additional indexed chats and unrelated FTS entries that must remain untouched.
+        for idx in range(1, 15):
+            cid = f"999000{idx}"
+            rowid = 9000 + idx
+            cache.execute(
+                "INSERT INTO indexed_chats (chat_id, chat_type) VALUES (?, 'contact')",
+                (cid,),
+            )
+            cache.execute(
+                "INSERT INTO message_index (rowid, chat_id, chat_type, timestamp_ms) "
+                "VALUES (?, ?, 'contact', 1700000000000)",
+                (rowid, cid),
+            )
+            cache.execute(
+                "INSERT INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
+                (rowid, f"untouchedchat{idx}"),
+            )
+        cache.commit()
+
+        # Guard: full FTS rebuild/clear must NEVER be invoked.
+        monkeypatch.setattr(
+            "wab_viewer.fts.rebuild_indexed_fts",
+            lambda *a, **kw: pytest.fail("rebuild_indexed_fts should not be called"),
+        )
+        monkeypatch.setattr(
+            "wab_viewer.fts._clear_fts_index",
+            lambda *a, **kw: pytest.fail("_clear_fts_index should not be called"),
+        )
+
+        # Stage 2 cleanup updates only msg 100 in FTS5
+        with patch(
+            "wab_viewer.transcriber.call_llm_cleanup",
+            return_value="uniquebeta cleaned",
+        ):
+            res_clean = client.post(
+                "/api/transcribe/cleanup",
+                json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+            )
+            assert res_clean.status_code == 200
+
+        assert (
+            cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'uniquealpha'"
+            ).fetchall()
+            == []
+        )
+        assert [
+            r[0]
+            for r in cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'uniquebeta'"
+            ).fetchall()
+        ] == [100]
+
+        # Delete removes only msg 100 from FTS5, keeps all 15 indexed_chats and integrity intact
+        res_del = client.delete(
+            "/api/transcribe/message",
+            json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res_del.status_code == 200
+        assert (
+            cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'uniquebeta'"
+            ).fetchall()
+            == []
+        )
+        assert cache.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0] == 15
+        for idx in range(1, 15):
+            assert [
+                r[0]
+                for r in cache.execute(
+                    f"SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'untouchedchat{idx}'"
+                ).fetchall()
+            ] == [9000 + idx]
+        # FTS5 integrity-check must succeed cleanly (no negative/orphaned docsize entries)
+        cache.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('integrity-check')")
+    finally:
+        cache.close()
+
+
+def test_legacy_v4_transcription_delete_without_fts_text(tmp_path: Path):
+    """Migrated v4 rows with fts_indexed=1 and fts_text=NULL still purge cleanly from FTS5."""
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        cache.execute(
+            "INSERT INTO message_index (rowid, chat_id, chat_type, timestamp_ms) "
+            "VALUES (100, '123456789', 'contact', 1700000100000)"
+        )
+        cache.execute(
+            "INSERT INTO message_index_fts (rowid, text_body) VALUES (100, 'legacyphrase')"
+        )
+        cache.execute(
+            """
+            INSERT INTO voice_transcriptions (
+                msg_id, chat_id, chat_type, archive_path, raw_text,
+                status, fts_indexed, fts_text, created_at, updated_at
+            ) VALUES (100, '123456789', 'contact', 'Media/a.opus', 'legacyphrase', 'done', 1, NULL, 100, 100)
+            """
+        )
+        cache.commit()
+
+        res = client.delete(
+            "/api/transcribe/message",
+            json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+        )
+        assert res.status_code == 200
+        assert (
+            cache.execute(
+                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'legacyphrase'"
+            ).fetchall()
+            == []
+        )
+        cache.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('integrity-check')")
+    finally:
+        cache.close()

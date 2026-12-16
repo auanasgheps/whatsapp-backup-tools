@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS voice_transcriptions (
     status           TEXT NOT NULL DEFAULT 'done',
     error_msg        TEXT,
     fts_indexed      INTEGER NOT NULL DEFAULT 0,
+    fts_text         TEXT,
     created_at       INTEGER NOT NULL,
     updated_at       INTEGER NOT NULL,
     PRIMARY KEY (msg_id, chat_id, chat_type)
@@ -502,8 +503,11 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
             )
         if "replacements" not in pref_cols:
             conn.execute("ALTER TABLE chat_transcription_prefs ADD COLUMN replacements TEXT")
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
-            conn.execute("PRAGMA user_version = 4")
+        vt_cols = {r[1] for r in conn.execute("PRAGMA table_info(voice_transcriptions)").fetchall()}
+        if "fts_text" not in vt_cols:
+            conn.execute("ALTER TABLE voice_transcriptions ADD COLUMN fts_text TEXT")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
+            conn.execute("PRAGMA user_version = 5")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(

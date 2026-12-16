@@ -128,6 +128,44 @@ def _stream_fts_rows(
             on_progress(len(idx_batch))
 
 
+def effective_transcription_text(raw_text: str | None, cleaned_text: str | None) -> str:
+    """Return the normalized transcript text indexed into FTS5."""
+    clean = (cleaned_text or "").strip()
+    if clean:
+        return clean
+    return (raw_text or "").strip()
+
+
+def resolve_old_transcription_fts_text(row: sqlite3.Row | None) -> str | None:
+    """Return the previously indexed FTS5 text for a voice_transcriptions row."""
+    if row is None:
+        return None
+    if row["fts_text"] is not None:
+        return str(row["fts_text"]).strip()
+    return effective_transcription_text(row["raw_text"], row["cleaned_text"])
+
+
+def delete_transcription_fts_entry(
+    cache_conn: sqlite3.Connection,
+    msg_id: int,
+    old_text: str | None,
+) -> None:
+    """Remove a single transcription's text from contentless FTS5 without rebuilding."""
+    text = (old_text or "").strip()
+    if not text:
+        return
+    exists = cache_conn.execute(
+        "SELECT 1 FROM message_index_fts WHERE rowid = ?",
+        (msg_id,),
+    ).fetchone()
+    if exists is None:
+        return
+    cache_conn.execute(
+        "INSERT INTO message_index_fts(message_index_fts, rowid, text_body) VALUES('delete', ?, ?)",
+        (msg_id, text),
+    )
+
+
 def _clear_fts_index(cache_conn: sqlite3.Connection):
     cache_conn.execute("DELETE FROM message_index")
     cache_conn.execute("DROP TABLE IF EXISTS message_index_fts")
@@ -139,7 +177,7 @@ def _clear_fts_index(cache_conn: sqlite3.Connection):
     )
     cache_conn.execute("DELETE FROM indexed_chats")
     try:
-        cache_conn.execute("UPDATE voice_transcriptions SET fts_indexed = 0")
+        cache_conn.execute("UPDATE voice_transcriptions SET fts_indexed = 0, fts_text = NULL")
     except sqlite3.OperationalError:
         pass
     cache_conn.execute("DELETE FROM sync_meta WHERE key = 'fts_needs_rebuild'")
@@ -261,6 +299,10 @@ def _fts_voice_transcriptions_chat(
 ) -> None:
     """Re-index saved voice_transcriptions for a chat into message_index_fts."""
     try:
+        # Acquire write lock before reading so concurrent transcript deletes/updates
+        # cannot commit between SELECT and INSERT into contentless FTS5.
+        if not cache_conn.in_transaction:
+            cache_conn.execute("BEGIN IMMEDIATE")
         rows = cache_conn.execute(
             """
             SELECT msg_id,
@@ -277,17 +319,24 @@ def _fts_voice_transcriptions_chat(
         if not eff_text:
             continue
         mid = int(r["msg_id"])
+        existing_fts = cache_conn.execute(
+            "SELECT 1 FROM message_index_fts WHERE rowid = ?",
+            (mid,),
+        ).fetchone()
+        if existing_fts is not None:
+            continue
         cache_conn.execute(
             "INSERT OR IGNORE INTO message_index (rowid, chat_id, chat_type, timestamp_ms) VALUES (?, ?, ?, 0)",
             (mid, chat_id, chat_type),
         )
         cache_conn.execute(
-            "INSERT OR IGNORE INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
+            "INSERT INTO message_index_fts (rowid, text_body) VALUES (?, ?)",
             (mid, eff_text),
         )
         cache_conn.execute(
-            "UPDATE voice_transcriptions SET fts_indexed = 1 WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
-            (mid, chat_id, chat_type),
+            "UPDATE voice_transcriptions SET fts_indexed = 1, fts_text = ? "
+            "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
+            (eff_text, mid, chat_id, chat_type),
         )
 
 
@@ -514,6 +563,7 @@ def bg_index_all(ctx: ViewerContext) -> None:
             ctx.bulk_index_state["indexed_msgs"] = 0
 
         cache_bulk = sqlite3.connect(str(get_cache_db_path(ctx.output_root)))
+        cache_bulk.execute("PRAGMA busy_timeout = 5000")
         cache_bulk.execute("PRAGMA journal_mode = WAL")
         cache_bulk.execute("PRAGMA synchronous = NORMAL")
         cache_bulk.row_factory = sqlite3.Row
