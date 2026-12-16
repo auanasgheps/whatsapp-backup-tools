@@ -61,7 +61,7 @@
 
   function _setWrapControlsDisabled(wrap, disabled) {
     if (!wrap) return;
-    wrap.querySelectorAll('.vt-action-btn, .voice-vt-btn').forEach(el => {
+    wrap.querySelectorAll('.vt-action-btn, .vt-seg-btn, .vt-cleanup-pill, .voice-vt-btn').forEach(el => {
       if (!disabled && el.classList.contains('voice-vt-btn') && _isMessageTranscribed(wrap._vtMsg)) {
         el.disabled = true;
         return;
@@ -274,10 +274,11 @@
       && prevTranscription.status === 'done'
       && (prevTranscription.raw_text || prevTranscription.cleaned_text || '').trim()
     );
-    const showCaptionLoading = !(triggerBtn && triggerBtn.classList.contains('vt-action-btn'));
+    const showCaptionLoading = !hasValidExisting;
     const canStream = _isVoiceMsgDisplayed(reqChatId, reqChatType, msg.msg_id);
 
     _ensureStreamScrollSync();
+    msg._vtBusyStage = 'transcribing';
     msg._vtStreamState = {
       active: true,
       text: '',
@@ -286,13 +287,13 @@
     };
 
     _setWrapControlsDisabled(wrap, true);
-    if (triggerBtn) {
+    if (triggerBtn && triggerBtn.classList.contains('voice-vt-btn')) {
       triggerBtn.classList.add('is-loading');
-      if (triggerBtn.classList.contains('voice-vt-btn')) {
-        triggerBtn.innerHTML = VT_SPIN_SVG;
-      }
+      triggerBtn.innerHTML = VT_SPIN_SVG;
     }
-    if (showCaptionLoading && typeof wrap._vtSetLoading === 'function') {
+    if (hasValidExisting && typeof wrap._vtRender === 'function') {
+      wrap._vtRender();
+    } else if (showCaptionLoading && typeof wrap._vtSetLoading === 'function') {
       wrap._vtSetLoading('vt.transcribing');
     }
 
@@ -367,19 +368,18 @@
       }
     } finally {
       delete msg._vtStreamState;
+      delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg);
-      if (liveWrap && typeof liveWrap._vtSetLoading === 'function') {
+      if (liveWrap && typeof liveWrap._vtRender === 'function') {
+        liveWrap._vtRender();
+      } else if (liveWrap && typeof liveWrap._vtSetLoading === 'function') {
         liveWrap._vtSetLoading(null);
       }
       _setWrapControlsDisabled(liveWrap, false);
-      if (triggerBtn) {
+      if (triggerBtn && triggerBtn.classList.contains('voice-vt-btn')) {
         triggerBtn.classList.remove('is-loading');
-        if (triggerBtn.classList.contains('voice-vt-btn')) {
-          triggerBtn.innerHTML = VT_CAPTIONS_SVG;
-          triggerBtn.disabled = _isMessageTranscribed(msg);
-        } else {
-          triggerBtn.disabled = false;
-        }
+        triggerBtn.innerHTML = VT_CAPTIONS_SVG;
+        triggerBtn.disabled = _isMessageTranscribed(msg);
       }
     }
   }
@@ -388,11 +388,11 @@
     if (!currentChat) return;
     const reqChatId = currentChat.id;
     const reqChatType = currentChat.type;
+    msg._vtBusyStage = 'cleaning_up';
     _setWrapControlsDisabled(wrap, true);
-    if (triggerBtn) {
-      triggerBtn.classList.add('is-loading');
-    }
-    if (typeof wrap._vtSetLoading === 'function') {
+    if (typeof wrap._vtRender === 'function') {
+      wrap._vtRender();
+    } else if (typeof wrap._vtSetLoading === 'function') {
       wrap._vtSetLoading('vt.cleaning_up');
     }
     try {
@@ -407,6 +407,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
+      delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg);
       if (!res.ok || !data.ok) {
         msg._vtInlineError = data.error || 'Cleanup failed';
@@ -421,21 +422,16 @@
         liveWrap._vtRender(true);
       }
     } catch (err) {
+      delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg);
       msg._vtInlineError = err?.message || 'Cleanup failed';
       if (liveWrap && typeof liveWrap._vtRender === 'function') {
         liveWrap._vtRender();
       }
     } finally {
+      delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg);
-      if (liveWrap && typeof liveWrap._vtSetLoading === 'function') {
-        liveWrap._vtSetLoading(null);
-      }
       _setWrapControlsDisabled(liveWrap, false);
-      if (triggerBtn) {
-        triggerBtn.disabled = false;
-        triggerBtn.classList.remove('is-loading');
-      }
     }
   }
 
@@ -580,6 +576,22 @@
       syncAtTime(sec);
     };
 
+    function _buildStatusBar(labelKey, extraClass) {
+      const statusDiv = document.createElement('div');
+      statusDiv.className = extraClass ? `vt-status-bar ${extraClass}` : 'vt-status-bar';
+      statusDiv.setAttribute('role', 'status');
+      statusDiv.setAttribute('aria-live', 'polite');
+      const spin = document.createElement('span');
+      spin.className = 'vt-progress-spinner';
+      spin.setAttribute('aria-hidden', 'true');
+      const lbl = document.createElement('span');
+      lbl.className = 'vt-status-label';
+      lbl.textContent = t(labelKey);
+      statusDiv.appendChild(spin);
+      statusDiv.appendChild(lbl);
+      return statusDiv;
+    }
+
     function renderCaption(preferCleaned) {
       if (typeof preferCleaned === 'boolean') {
         showCleaned = preferCleaned;
@@ -590,25 +602,43 @@
       }
       _syncVoiceTranscribeBtnState(wrap, msg);
       const vt = msg.transcription;
+      const busyStage = msg._vtBusyStage || null;
+      const isBusy = Boolean(busyStage);
       captionEl.innerHTML = '';
       activeWords = [];
       wordSpans = [];
       lastActiveIdx = -1;
 
       if (!vt) {
-        captionEl.style.display = 'none';
+        if (isBusy) {
+          captionEl.style.display = 'block';
+          captionEl.appendChild(_buildStatusBar(
+            busyStage === 'cleaning_up' ? 'vt.cleaning_up' : 'vt.transcribing'
+          ));
+        } else {
+          captionEl.style.display = 'none';
+        }
         return;
       }
       captionEl.style.display = 'block';
 
       if (vt.status === 'error') {
         const errDiv = document.createElement('div');
-        errDiv.className = 'vt-caption-error';
+        errDiv.className = 'vt-caption-error' + (isBusy ? ' is-busy' : '');
         errDiv.textContent = vt.error_msg || t('vt.error_generic');
         captionEl.appendChild(errDiv);
 
+        if (isBusy) {
+          captionEl.appendChild(_buildStatusBar(
+            busyStage === 'cleaning_up' ? 'vt.cleaning_up' : 'vt.transcribing'
+          ));
+          return;
+        }
+
         const errActions = document.createElement('div');
         errActions.className = 'vt-actions';
+        const errLeft = document.createElement('div');
+        errLeft.className = 'vt-actions-left';
         if (isVtConfigured()) {
           const retryBtn = document.createElement('button');
           retryBtn.type = 'button';
@@ -618,8 +648,9 @@
             e.stopPropagation();
             transcribeSingleVoiceMsg(wrap, msg, true, retryBtn);
           });
-          errActions.appendChild(retryBtn);
+          errLeft.appendChild(retryBtn);
         }
+        errActions.appendChild(errLeft);
         const delErrBtn = document.createElement('button');
         delErrBtn.type = 'button';
         delErrBtn.className = 'vt-action-btn is-danger';
@@ -642,12 +673,70 @@
 
       if (!text.trim()) {
         const emptyDiv = document.createElement('div');
-        emptyDiv.className = 'vt-caption-empty';
+        emptyDiv.className = 'vt-caption-empty' + (isBusy ? ' is-busy' : '');
         emptyDiv.textContent = t('vt.no_speech');
         captionEl.appendChild(emptyDiv);
       } else {
+        const header = document.createElement('div');
+        header.className = 'vt-caption-header';
+
+        if (hasCleaned) {
+          const seg = document.createElement('div');
+          seg.className = 'vt-seg-control';
+          seg.setAttribute('role', 'tablist');
+          seg.setAttribute('aria-label', t('vt.version_aria'));
+
+          const cleanSegBtn = document.createElement('button');
+          cleanSegBtn.type = 'button';
+          cleanSegBtn.className = 'vt-seg-btn' + (usingCleaned ? ' is-active' : '');
+          cleanSegBtn.setAttribute('role', 'tab');
+          cleanSegBtn.setAttribute('aria-selected', usingCleaned ? 'true' : 'false');
+          cleanSegBtn.disabled = isBusy;
+          cleanSegBtn.textContent = '✨ ' + t('vt.show_cleaned');
+          cleanSegBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!usingCleaned) renderCaption(true);
+          });
+
+          const origSegBtn = document.createElement('button');
+          origSegBtn.type = 'button';
+          origSegBtn.className = 'vt-seg-btn' + (!usingCleaned ? ' is-active is-raw' : '');
+          origSegBtn.setAttribute('role', 'tab');
+          origSegBtn.setAttribute('aria-selected', !usingCleaned ? 'true' : 'false');
+          origSegBtn.disabled = isBusy;
+          origSegBtn.textContent = t('vt.show_original');
+          origSegBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (usingCleaned) renderCaption(false);
+          });
+
+          seg.appendChild(cleanSegBtn);
+          seg.appendChild(origSegBtn);
+          header.appendChild(seg);
+        } else {
+          const origBadge = document.createElement('span');
+          origBadge.className = 'vt-version-badge';
+          origBadge.textContent = t('vt.show_original');
+          header.appendChild(origBadge);
+
+          if (isVtCleanupConfigured() && !isBusy) {
+            const cleanBtn = document.createElement('button');
+            cleanBtn.type = 'button';
+            cleanBtn.className = 'vt-cleanup-pill';
+            cleanBtn.textContent = '✨ ' + t('vt.clean_up');
+            cleanBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              cleanupSingleVoiceMsg(wrap, msg, cleanBtn);
+            });
+            header.appendChild(cleanBtn);
+          }
+        }
+        captionEl.appendChild(header);
+
         const textBox = document.createElement('div');
-        textBox.className = 'vt-caption-text';
+        textBox.className = 'vt-caption-text '
+          + (usingCleaned ? 'is-cleaned' : 'is-raw')
+          + (isBusy ? ' is-busy' : '');
         const isLong = text.length > 240;
         if (isLong && !isExpanded) {
           textBox.classList.add('is-collapsed');
@@ -665,7 +754,7 @@
             span.title = `${Number(wObj.s || 0).toFixed(1)}s`;
             span.addEventListener('click', (e) => {
               e.stopPropagation();
-              if (!wrap._vtAudio || wrap.classList.contains('is-unavailable')) return;
+              if (msg._vtBusyStage || !wrap._vtAudio || wrap.classList.contains('is-unavailable')) return;
               const startSec = Math.max(0, Number(wObj.s) || 0);
               wrap._vtAudio.currentTime = startSec;
               if (typeof wrap._vtUpdateProgress === 'function') {
@@ -688,6 +777,7 @@
           const expBtn = document.createElement('button');
           expBtn.type = 'button';
           expBtn.className = 'vt-expand-btn';
+          expBtn.disabled = isBusy;
           expBtn.textContent = isExpanded ? t('vt.collapse') : t('vt.show_more');
           expBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -707,32 +797,17 @@
         captionEl.appendChild(inlineErr);
       }
 
+      if (isBusy) {
+        captionEl.appendChild(_buildStatusBar(
+          busyStage === 'cleaning_up' ? 'vt.cleaning_up' : 'vt.transcribing'
+        ));
+        return;
+      }
+
       const actions = document.createElement('div');
       actions.className = 'vt-actions';
-
-      if (isVtCleanupConfigured() && !hasCleaned && text.trim()) {
-        const cleanBtn = document.createElement('button');
-        cleanBtn.type = 'button';
-        cleanBtn.className = 'vt-action-btn';
-        cleanBtn.textContent = '✨ ' + t('vt.clean_up');
-        cleanBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          cleanupSingleVoiceMsg(wrap, msg, cleanBtn);
-        });
-        actions.appendChild(cleanBtn);
-      }
-
-      if (hasCleaned) {
-        const toggleBtn = document.createElement('button');
-        toggleBtn.type = 'button';
-        toggleBtn.className = 'vt-action-btn';
-        toggleBtn.textContent = usingCleaned ? t('vt.show_original') : t('vt.show_cleaned');
-        toggleBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          renderCaption(!usingCleaned);
-        });
-        actions.appendChild(toggleBtn);
-      }
+      const leftActions = document.createElement('div');
+      leftActions.className = 'vt-actions-left';
 
       if (text.trim()) {
         const copyBtn = document.createElement('button');
@@ -749,7 +824,7 @@
             }).catch(() => {});
           }
         });
-        actions.appendChild(copyBtn);
+        leftActions.appendChild(copyBtn);
       }
 
       if (isVtConfigured()) {
@@ -761,8 +836,10 @@
           e.stopPropagation();
           transcribeSingleVoiceMsg(wrap, msg, true, reBtn);
         });
-        actions.appendChild(reBtn);
+        leftActions.appendChild(reBtn);
       }
+
+      actions.appendChild(leftActions);
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -778,7 +855,7 @@
     }
 
     wrap._vtSetLoading = (labelKey) => {
-      const existing = captionEl.querySelector('.vt-caption-loading');
+      const existing = captionEl.querySelector('.vt-status-bar');
       if (existing) existing.remove();
       if (!labelKey) {
         if (!msg.transcription) {
@@ -787,25 +864,21 @@
         return;
       }
       captionEl.style.display = 'block';
-      const loadDiv = document.createElement('div');
-      loadDiv.className = 'vt-caption-loading';
-      loadDiv.setAttribute('role', 'status');
-      loadDiv.setAttribute('aria-live', 'polite');
-      const spin = document.createElement('span');
-      spin.className = 'vt-progress-spinner';
-      spin.setAttribute('aria-hidden', 'true');
-      const lbl = document.createElement('span');
-      lbl.textContent = t(labelKey);
-      loadDiv.appendChild(spin);
-      loadDiv.appendChild(lbl);
-      captionEl.appendChild(loadDiv);
+      if (!msg.transcription) {
+        captionEl.innerHTML = '';
+      }
+      captionEl.appendChild(_buildStatusBar(labelKey));
     };
 
     wrap._vtRenderStreaming = (text, stage) => {
       const safeText = String(text || '');
       const labelKey = stage === 'cleaning_up' ? 'vt.cleaning_up' : 'vt.transcribing';
       if (!safeText) {
-        wrap._vtSetLoading(labelKey);
+        if (msg.transcription) {
+          renderCaption();
+        } else {
+          wrap._vtSetLoading(labelKey);
+        }
         return;
       }
       wasStreamed = true;
@@ -823,26 +896,17 @@
         streamBox.className = 'vt-caption-streaming';
 
         textEl = document.createElement('div');
-        textEl.className = 'vt-caption-text vt-caption-streaming-text';
+        textEl.className = 'vt-caption-text is-raw vt-caption-streaming-text';
         streamBox.appendChild(textEl);
 
-        const statusRow = document.createElement('div');
-        statusRow.className = 'vt-caption-loading vt-stream-status';
-        statusRow.setAttribute('role', 'status');
-        statusRow.setAttribute('aria-live', 'polite');
-        const spin = document.createElement('span');
-        spin.className = 'vt-progress-spinner';
-        spin.setAttribute('aria-hidden', 'true');
-        lbl = document.createElement('span');
-        lbl.className = 'vt-stream-status-label';
-        statusRow.appendChild(spin);
-        statusRow.appendChild(lbl);
+        const statusRow = _buildStatusBar(labelKey, 'vt-stream-status');
+        lbl = statusRow.querySelector('.vt-status-label');
         streamBox.appendChild(statusRow);
 
         captionEl.appendChild(streamBox);
       } else {
         textEl = streamBox.querySelector('.vt-caption-streaming-text');
-        lbl = streamBox.querySelector('.vt-stream-status-label');
+        lbl = streamBox.querySelector('.vt-status-label');
       }
       if (textEl && textEl.textContent !== safeText) {
         textEl.textContent = safeText;
@@ -868,12 +932,14 @@
     if (msg._vtStreamState && msg._vtStreamState.active) {
       if (msg._vtStreamState.text) {
         wrap._vtRenderStreaming(msg._vtStreamState.text, msg._vtStreamState.stage);
+      } else if (msg.transcription) {
+        renderCaption(true);
       } else if (msg._vtStreamState.showLoading) {
         wrap._vtSetLoading(
           msg._vtStreamState.stage === 'cleaning_up' ? 'vt.cleaning_up' : 'vt.transcribing'
         );
       }
-    } else if (msg.transcription) {
+    } else if (msg.transcription || msg._vtBusyStage) {
       renderCaption(true);
     }
   }

@@ -6781,6 +6781,160 @@ def test_voice_transcription_ui_controls(browser: CDPSession, screenshot_dir: Pa
     assert res["sumDoneValid"] is True
 
 
+def test_voice_transcription_bubble_segmented_and_status(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Verify segmented Cleaned/Original header, state indicator, and single unified status bar."""
+    opened = browser.evaluate(
+        """
+        (async () => {
+            for (let i = 0; i < 60; i++) {
+                const item = [...document.querySelectorAll('.chat-item')].find(
+                    el => el.querySelector('.chat-name')?.textContent.includes('Dr. Marcus Vance')
+                );
+                if (item) {
+                    item.click();
+                    for (let j = 0; j < 80; j++) {
+                        await new Promise(r => setTimeout(r, 50));
+                        const loading = document.getElementById('chat-loading');
+                        if (loading && loading.style.display === 'none') {
+                            await new Promise(r => setTimeout(r, 150));
+                            return true;
+                        }
+                    }
+                    return true;
+                }
+                await new Promise(r => setTimeout(r, 100));
+            }
+            return false;
+        })()
+        """,
+        15.0,
+    )
+    assert opened is True
+
+    res = browser.evaluate(
+        """
+        (() => {
+            const wrap = document.querySelector('#message-scroll .msg-media.audio.voice-player');
+            if (!wrap || typeof wrap._vtRender !== 'function') {
+                return { error: 'missing voice-player or _vtRender' };
+            }
+            const msg = wrap._vtMsg;
+            const origVt = msg.transcription;
+            const origBusy = msg._vtBusyStage;
+
+            try {
+                // 1. Raw-only state
+                msg.transcription = {
+                    status: 'done',
+                    raw_text: 'Um hello Alice test transcript.',
+                    cleaned_text: null,
+                    timing_kind: 'none',
+                    raw_words: [],
+                    clean_words: [],
+                };
+                delete msg._vtBusyStage;
+                wrap._vtRender(true);
+                const rawBadge = wrap.querySelector('.vt-version-badge')?.textContent?.trim() || '';
+                const rawHasIsRaw = wrap.querySelector('.vt-caption-text')?.classList.contains('is-raw') || false;
+
+                // 2. Busy state while cleaning up (must show exactly 1 status bar and 0 action rows)
+                msg._vtBusyStage = 'cleaning_up';
+                wrap._vtRender();
+                const statusCount = wrap.querySelectorAll('.vt-status-bar').length;
+                const actionsDuringBusy = wrap.querySelectorAll('.vt-actions').length;
+                const textDimmed = wrap.querySelector('.vt-caption-text')?.classList.contains('is-busy') || false;
+
+                // 3. Cleaned + Original ready
+                delete msg._vtBusyStage;
+                msg.transcription = {
+                    status: 'done',
+                    raw_text: 'Um hello Alice test transcript.',
+                    cleaned_text: 'Hello Alice, test transcript.',
+                    timing_kind: 'none',
+                    raw_words: [],
+                    clean_words: [],
+                };
+                wrap._vtRender(true);
+                const segBtns = Array.from(wrap.querySelectorAll('.vt-seg-btn'));
+                const cleanedActive = segBtns[0]?.classList.contains('is-active')
+                    && segBtns[0]?.getAttribute('aria-selected') === 'true';
+                const segRect = wrap.querySelector('.vt-seg-control')?.getBoundingClientRect();
+                const wrapRect = wrap.getBoundingClientRect();
+                const segIsCompact = Boolean(segRect && wrapRect && segRect.width < wrapRect.width - 20);
+                const cleanedBody = wrap.querySelector('.vt-caption-text')?.textContent?.trim() || '';
+                const cleanedBorder = wrap.querySelector('.vt-caption-text')?.classList.contains('is-cleaned') || false;
+                const actionLabels = Array.from(wrap.querySelectorAll('.vt-actions .vt-action-btn')).map(b => b.textContent.trim());
+
+                // 4. Switch to Original via segmented pill click
+                segBtns[1].click();
+                const segBtnsAfter = Array.from(wrap.querySelectorAll('.vt-seg-btn'));
+                const origActive = segBtnsAfter[1]?.classList.contains('is-active')
+                    && segBtnsAfter[1]?.getAttribute('aria-selected') === 'true';
+                const origBody = wrap.querySelector('.vt-caption-text')?.textContent?.trim() || '';
+
+                // Switch back to Cleaned for screenshot inspection
+                segBtnsAfter[0].click();
+                wrap.scrollIntoView({ behavior: 'instant', block: 'center' });
+
+                return {
+                    ok: true,
+                    rawBadge,
+                    rawHasIsRaw,
+                    statusCount,
+                    actionsDuringBusy,
+                    textDimmed,
+                    segCount: segBtns.length,
+                    cleanedActive,
+                    segIsCompact,
+                    cleanedBody,
+                    cleanedBorder,
+                    actionLabels,
+                    origActive,
+                    origBody,
+                };
+            } finally {
+                // Keep cleaned state until screenshot is captured below; cleanup happens after
+            }
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(res, dict) and res.get("ok") is True, res
+    assert res["rawBadge"] == "Original"
+    assert res["rawHasIsRaw"] is True
+    assert res["statusCount"] == 1
+    assert res["actionsDuringBusy"] == 0
+    assert res["textDimmed"] is True
+    assert res["segCount"] == 2
+    assert res["cleanedActive"] is True
+    assert res["segIsCompact"] is True
+    assert res["cleanedBody"] == "Hello Alice, test transcript."
+    assert res["cleanedBorder"] is True
+    assert "Original" not in res["actionLabels"] and "Cleaned" not in res["actionLabels"]
+    assert "Copy" in res["actionLabels"] and "Delete" in res["actionLabels"]
+    assert res["origActive"] is True
+    assert res["origBody"] == "Um hello Alice test transcript."
+
+    browser.capture_screenshot(screenshot_dir / "voice_transcription_bubble.png", 5.0)
+
+    # Restore message state cleanly
+    browser.evaluate(
+        """
+        (() => {
+            const wrap = document.querySelector('#message-scroll .msg-media.audio.voice-player');
+            if (wrap && wrap._vtMsg) {
+                delete wrap._vtMsg._vtBusyStage;
+                delete wrap._vtMsg.transcription;
+                if (typeof wrap._vtRender === 'function') wrap._vtRender();
+            }
+        })()
+        """,
+        5.0,
+    )
+
+
 def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
     """Global search trims long multi-line voice transcriptions to one compact line around the match."""
     import sqlite3
