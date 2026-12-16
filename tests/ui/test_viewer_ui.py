@@ -7106,3 +7106,148 @@ def test_export_modal_and_static_html_file_rendering(
         assert static_res["searchCount"] == "1 / 1"
     finally:
         static_session.close()
+
+
+def test_settings_master_detail_navigation_and_search(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Verify master-detail settings rail layout, tab switching, cross-tab search, and mobile push nav."""
+    browser.ws.send_json(
+        {
+            "id": 9101,
+            "method": "Emulation.setDeviceMetricsOverride",
+            "params": {"width": 1200, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+        }
+    )
+    time.sleep(0.2)
+
+    try:
+        desktop = browser.evaluate(
+            """
+            (async () => {
+                const btn = document.getElementById('settings-btn');
+                if (btn) btn.click();
+                for (let i = 0; i < 40; i++) {
+                    if (document.getElementById('settings-modal')?.classList.contains('open')) break;
+                    await new Promise(r => setTimeout(r, 40));
+                }
+
+                const rail = document.getElementById('settings-rail');
+                const content = document.querySelector('#settings-panel .settings-content');
+                const firstTab = document.querySelector('.settings-rail-item[data-settings-tab="appearance"]');
+                const railRect = rail.getBoundingClientRect();
+                const contentRect = content.getBoundingClientRect();
+                const firstRect = firstTab.getBoundingClientRect();
+
+                // Switch to Voice & AI tab
+                const voiceTab = document.querySelector('.settings-rail-item[data-settings-tab="voice-ai"]');
+                voiceTab.click();
+                await new Promise(r => setTimeout(r, 40));
+                const appHidden = document.querySelector('[data-settings-page="appearance"]').classList.contains('is-hidden');
+                const voiceVisible = !document.querySelector('[data-settings-page="voice-ai"]').classList.contains('is-hidden');
+                const pageTitle = document.getElementById('settings-page-title').textContent.trim();
+
+                // Search for ffmpeg across tabs
+                const searchInput = document.getElementById('settings-search-input');
+                searchInput.value = 'ffmpeg';
+                searchInput.dispatchEvent(new Event('input'));
+                await new Promise(r => setTimeout(r, 40));
+                const resultsEl = document.getElementById('settings-search-results');
+                const hitCount = resultsEl.querySelectorAll('.settings-rail-item').length;
+                const firstHit = resultsEl.querySelector('.settings-rail-item');
+                if (firstHit) firstHit.click();
+                await new Promise(r => setTimeout(r, 40));
+
+                // Clear search and switch back to Appearance for screenshot
+                document.getElementById('settings-search-clear').click();
+                firstTab.click();
+                await new Promise(r => setTimeout(r, 40));
+
+                return {
+                    sideBySide: contentRect.left >= railRect.right - 2,
+                    menuStartsNearTop: (firstRect.top - railRect.top) < 110,
+                    appHidden,
+                    voiceVisible,
+                    pageTitle,
+                    hitCount,
+                };
+            })()
+            """,
+            8.0,
+        )
+        assert desktop["sideBySide"] is True, desktop
+        assert desktop["menuStartsNearTop"] is True, desktop
+        assert desktop["appHidden"] is True, desktop
+        assert desktop["voiceVisible"] is True, desktop
+        assert desktop["pageTitle"] == "Voice & AI", desktop
+        assert desktop["hitCount"] >= 1, desktop
+
+        browser.capture_screenshot(screenshot_dir / "settings_master_detail_desktop.png", 5.0)
+        browser.evaluate("document.getElementById('settings-close').click()", 3.0)
+
+        # Mobile viewport two-level push navigation
+        browser.ws.send_json(
+            {
+                "id": 9102,
+                "method": "Emulation.setDeviceMetricsOverride",
+                "params": {"width": 375, "height": 667, "deviceScaleFactor": 1, "mobile": True},
+            }
+        )
+        time.sleep(0.2)
+
+        mobile_list = browser.evaluate(
+            """
+            (async () => {
+                document.getElementById('settings-btn').click();
+                await new Promise(r => setTimeout(r, 100));
+                const panel = document.getElementById('settings-panel');
+                const sub = document.getElementById('settings-sub-appearance');
+                return {
+                    detailClosedInitially: !panel.classList.contains('mobile-detail-open'),
+                    subtitleVisible: getComputedStyle(sub).display !== 'none' && sub.textContent.length > 0,
+                };
+            })()
+            """,
+            5.0,
+        )
+        assert mobile_list["detailClosedInitially"] is True, mobile_list
+        assert mobile_list["subtitleVisible"] is True, mobile_list
+        browser.capture_screenshot(screenshot_dir / "settings_mobile_list.png", 5.0)
+
+        mobile_detail = browser.evaluate(
+            """
+            (async () => {
+                document.querySelector('.settings-rail-item[data-settings-tab="language"]').click();
+                await new Promise(r => setTimeout(r, 260));
+                const panel = document.getElementById('settings-panel');
+                const backBtn = document.getElementById('settings-mobile-back');
+                const title = document.getElementById('settings-page-title').textContent.trim();
+                const openBeforeBack = panel.classList.contains('mobile-detail-open');
+                const backVisible = getComputedStyle(backBtn).display !== 'none';
+                return { openBeforeBack, backVisible, title };
+            })()
+            """,
+            5.0,
+        )
+        assert mobile_detail["openBeforeBack"] is True, mobile_detail
+        assert mobile_detail["backVisible"] is True, mobile_detail
+        assert mobile_detail["title"] == "Language & Format", mobile_detail
+        browser.capture_screenshot(screenshot_dir / "settings_mobile_detail.png", 5.0)
+
+        back_ok = browser.evaluate(
+            """
+            (() => {
+                document.getElementById('settings-mobile-back').click();
+                const closed = !document.getElementById('settings-panel').classList.contains('mobile-detail-open');
+                document.getElementById('settings-close').click();
+                return closed;
+            })()
+            """,
+            5.0,
+        )
+        assert back_ok is True
+    finally:
+        browser.ws.send_json(
+            {"id": 9103, "method": "Emulation.clearDeviceMetricsOverride", "params": {}}
+        )
+        time.sleep(0.1)
