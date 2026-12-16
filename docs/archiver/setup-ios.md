@@ -169,6 +169,8 @@ ios_backup = "/path/to/Backup/<UDID>"
 2. **Decryption & Decompression**: Derives keys via WhatsApp's HKDF-SHA256 scheme, verifies archive trailer HMACs, decrypts AES-CBC payloads, and decompresses `pbze`/LZFSE streams into a temporary staging folder on the `--output` volume.
 3. **Database Promotion & Contact Bridging**: Runs integrity checks on decrypted SQLite databases, links extracted iPhone Contacts (from `--ios-backup` if provided) with WhatsApp account identifiers, and safely moves databases into `<output>/Whatsapp Databases/`.
 
+> 💡 **Optional — Enrich Profile Pictures (and Missing Contact Metadata):** iOS backups do not include contact or group profile pictures (and E2E iCloud backups without a local device backup lack saved Contacts). After archiving, you can enrich avatars, push names, and bios offline from a local WhatsApp Web browser session — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
+
 ---
 
 ## Troubleshooting

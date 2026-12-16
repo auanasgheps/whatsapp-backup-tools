@@ -113,6 +113,7 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 #### 📊 Statistics & Contact Management
 - **Global & Per-Chat Statistics**: Interactive activity charts, 7×24 heatmaps, media share donut breakdown, conversation streaks, top group members, and deduplication savings.
 - **Contact Management & Import**: Rename contacts, group multi-number identities (with automatic media folder renaming), and import `.vcf` or `.csv` address books with lock persistence across future archive runs.
+- **WhatsApp Web Data Import**: Enrich your archive offline with contact & group avatars, unsaved contact push names (`~Name`), About bios, and verified Business profiles extracted from a local Chromium WhatsApp Web browser session (no root required). See the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 
 #### 🎙️ Media, Voice Waveforms & Video Notes
 - **Voice Message Waveforms**: Authentic sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x` to `2x`), and duration badges.
@@ -309,6 +310,8 @@ wab-viewer "/path/to/my-archive"
 
 Open your browser at `http://127.0.0.1:5000` to browse, search, and relive your chats. See the [Viewer Guide](docs/viewer/index.md) for all features.
 
+> 💡 **Optional — Restore Profile Pictures, Bios & Push Names:** Local mobile backups omit contact avatars (and Android backups omit push names, bios, and Business profiles without root). You can enrich them offline from a local WhatsApp Web browser session—see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
+
 ---
 
 ### Step 4: Reclaim Phone Storage (Android only)
@@ -362,8 +365,8 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 ### Viewer
 
-- **Profile pictures are not displayed**: Local WhatsApp backups do not store contact avatars.
-- **About/Bio text, full Business profiles and unsaved contact push names on Android require root**: Contact "About" / bio text, Friendly push names, and full WhatsApp Business profile details reside in private application storage (`wa.db`), which is excluded/stripped from local backups. Unsaved numbers display their international phone number, and Android contact bios are omitted.
+- **Profile pictures are not included in mobile backups**: Local WhatsApp backups do not store contact avatars, **but you can import them offline from a local WhatsApp Web browser session** via `tools/wa_web_export.py` (see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md)).
+- **About/Bio text, full Business profiles and unsaved contact push names on Android require root (or WhatsApp Web Import)**: Contact "About" / bio text, friendly push names, and full WhatsApp Business profile details reside in private application storage (`wa.db`), which is excluded from local Android backups. Without enrichment, unsaved numbers display their international phone number and Android contact bios are omitted; importing a local WhatsApp Web bundle restores these fields offline without root (see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md)).
 - **Recent Android link previews and media thumbnails may be missing until the next full backup**: To save space and mobile data, WhatsApp's daily incremental backups only save message text and details, leaving out image previews. Once WhatsApp completes its next full base backup on your phone (typically every 5 to 7 days, or when manually triggering a backup in WhatsApp settings), those missing previews will appear after updating your archive. Because this tool runs 100% locally and offline, it never connects to WhatsApp servers to download missing previews.
 - See [viewer known limitations](docs/viewer/index.md#known-limitations) for full technical details on receipts and incremental preview caches.
 
