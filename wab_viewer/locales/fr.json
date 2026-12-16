@@ -798,6 +798,7 @@
     "clean_up": "Nettoyer",
     "show_original": "Original",
     "show_cleaned": "Nettoyé",
+    "version_aria": "Version de la transcription",
     "copy": "Copier",
     "copied": "Copié",
     "retranscribe": "Retranscrire",

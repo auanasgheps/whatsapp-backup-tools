@@ -161,6 +161,126 @@
     .vt-caption-text {
       word-wrap: break-word;
       overflow-wrap: break-word;
+      transition: opacity 0.15s ease, border-color 0.15s ease;
+    }
+    .vt-caption-text.is-cleaned,
+    .vt-caption-text.is-raw {
+      padding-left: 8px;
+      border-left: 2px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+    }
+    .vt-caption-text.is-cleaned {
+      border-left-color: var(--accent);
+    }
+    .msg-row.sent .vt-caption-text.is-cleaned {
+      border-left-color: var(--bubble-action-sent);
+    }
+    .vt-caption-text.is-busy,
+    .vt-caption-error.is-busy,
+    .vt-caption-empty.is-busy {
+      opacity: 0.52;
+      pointer-events: none;
+    }
+    .vt-caption-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .vt-seg-control {
+      display: inline-flex;
+      align-items: center;
+      width: auto;
+      max-width: fit-content;
+      padding: 2px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+      border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+      gap: 2px;
+    }
+    .msg-row.sent .vt-seg-control {
+      background: color-mix(in srgb, var(--text) 9%, transparent);
+      border-color: color-mix(in srgb, var(--text) 18%, transparent);
+    }
+    .vt-seg-btn,
+    .vt-cleanup-pill {
+      margin: 0;
+      width: auto;
+      min-height: 0;
+      flex: 0 0 auto;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      line-height: 1.35;
+      transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .msg-row.sent .vt-seg-btn,
+    .msg-row.sent .vt-cleanup-pill {
+      color: var(--bubble-meta);
+    }
+    .vt-seg-btn:hover:not(.is-active):not(:disabled) {
+      color: var(--text);
+    }
+    .vt-seg-btn.is-active,
+    .vt-cleanup-pill {
+      background: color-mix(in srgb, var(--accent) 16%, transparent);
+      color: var(--accent);
+      font-weight: 600;
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .vt-cleanup-pill:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--accent) 24%, transparent);
+    }
+    .msg-row.sent .vt-seg-btn.is-active,
+    .msg-row.sent .vt-cleanup-pill {
+      background: color-mix(in srgb, var(--bubble-action-sent) 18%, transparent);
+      color: var(--bubble-action-sent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bubble-action-sent) 45%, transparent);
+    }
+    .msg-row.sent .vt-cleanup-pill:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--bubble-action-sent) 26%, transparent);
+    }
+    .vt-seg-btn.is-active.is-raw {
+      background: var(--surface2);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px var(--border);
+    }
+    .msg-row.sent .vt-seg-btn.is-active.is-raw {
+      background: color-mix(in srgb, var(--text) 16%, transparent);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 24%, transparent);
+    }
+    .vt-seg-btn:focus-visible,
+    .vt-cleanup-pill:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .vt-seg-btn:disabled,
+    .vt-cleanup-pill:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .vt-version-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+      color: var(--text-muted);
+    }
+    .msg-row.sent .vt-version-badge {
+      background: color-mix(in srgb, var(--text) 10%, transparent);
+      color: var(--bubble-meta);
     }
     .vt-caption-text.is-collapsed {
       display: -webkit-box;
@@ -177,16 +297,23 @@
     .vt-caption-error {
       color: var(--call-missed);
     }
-    .vt-caption-loading {
+    .vt-status-bar {
       display: flex;
       align-items: center;
       gap: 8px;
-      font-size: 12.5px;
+      margin-top: 8px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--text) 6%, transparent);
+      font-size: 12px;
       color: var(--text-muted);
-      margin-top: 4px;
     }
-    .vt-caption-loading:first-child {
+    .vt-status-bar:first-child {
       margin-top: 0;
+    }
+    .msg-row.sent .vt-status-bar {
+      background: color-mix(in srgb, var(--text) 10%, transparent);
+      color: var(--text);
     }
     .vt-caption-streaming {
       display: flex;
@@ -195,8 +322,6 @@
     }
     .vt-stream-status {
       margin-top: 0;
-      font-size: 12px;
-      color: var(--text-muted);
     }
     .vt-word {
       cursor: pointer;
@@ -234,10 +359,18 @@
     .vt-actions {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       flex-wrap: wrap;
       gap: 6px;
-      margin-top: 6px;
-      padding-top: 4px;
+      margin-top: 8px;
+      padding-top: 6px;
+      border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+    }
+    .vt-actions-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
     }
     .vt-action-btn {
       margin: 0;
@@ -253,13 +386,17 @@
       transition: color 0.15s, border-color 0.15s, background-color 0.15s;
     }
     .msg-row.sent .vt-action-btn {
-      background: rgba(255, 255, 255, 0.1);
-      border-color: rgba(255, 255, 255, 0.18);
+      background: color-mix(in srgb, var(--text) 10%, transparent);
+      border-color: color-mix(in srgb, var(--text) 18%, transparent);
       color: var(--text);
     }
     .vt-action-btn:hover:not(:disabled) {
       color: var(--accent);
       border-color: var(--accent);
+    }
+    .vt-action-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
     }
     .vt-action-btn.is-danger:hover:not(:disabled) {
       color: var(--call-missed);
@@ -298,6 +435,10 @@
       border-top-color: var(--accent);
       animation: vtSpin 0.9s linear infinite;
       flex-shrink: 0;
+    }
+    .msg-row.sent .vt-progress-spinner {
+      border-color: color-mix(in srgb, var(--bubble-action-sent) 28%, transparent);
+      border-top-color: var(--bubble-action-sent);
     }
 
     /* Per-Chat Voice Transcription Drawer */
