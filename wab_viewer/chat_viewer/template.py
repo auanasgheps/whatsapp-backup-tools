@@ -641,9 +641,9 @@ HTML_TEMPLATE = (
         <div id="settings-search-results" class="settings-rail-nav is-hidden"></div>
 
         <nav id="settings-rail-nav" class="settings-rail-nav" role="tablist" aria-orientation="vertical">
-          <div class="settings-rail-section-label" data-i18n="settings.nav_group_viewer">Viewer</div>
+          <div class="settings-rail-section-label" role="presentation" data-i18n="settings.nav_group_viewer">Viewer</div>
 
-          <button type="button" class="settings-rail-item active" role="tab" aria-selected="true" data-settings-tab="appearance">
+          <button id="settings-tab-appearance" type="button" class="settings-rail-item active" role="tab" aria-selected="true" aria-controls="settings-page-appearance" data-settings-tab="appearance">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.group_appearance">Appearance</span>
@@ -652,7 +652,7 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
 
-          <button type="button" class="settings-rail-item" role="tab" aria-selected="false" data-settings-tab="language">
+          <button id="settings-tab-language" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-language" data-settings-tab="language">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.group_regional">Language &amp; Format</span>
@@ -661,7 +661,7 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
 
-          <button type="button" class="settings-rail-item" role="tab" aria-selected="false" data-settings-tab="storage">
+          <button id="settings-tab-storage" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-storage" data-settings-tab="storage">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.group_database">Search &amp; Database</span>
@@ -670,9 +670,9 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
 
-          <div class="settings-rail-section-label" data-i18n="vt.settings_title">Voice Transcription</div>
+          <div class="settings-rail-section-label" role="presentation" data-i18n="vt.settings_title">Voice Transcription</div>
 
-          <button type="button" class="settings-rail-item" role="tab" aria-selected="false" data-settings-tab="voice-ai">
+          <button id="settings-tab-voice-ai" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-voice-ai" data-settings-tab="voice-ai">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.nav_voice_ai">Voice &amp; AI</span>
@@ -682,7 +682,7 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
 
-          <button type="button" class="settings-rail-item" role="tab" aria-selected="false" data-settings-tab="vt-schedule">
+          <button id="settings-tab-vt-schedule" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-vt-schedule" data-settings-tab="vt-schedule">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.nav_schedule_tasks">Schedule &amp; Tasks</span>
@@ -692,9 +692,9 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
 
-          <div class="settings-rail-section-label" data-i18n="settings.nav_group_system">System</div>
+          <div class="settings-rail-section-label" role="presentation" data-i18n="settings.nav_group_system">System</div>
 
-          <button type="button" class="settings-rail-item" role="tab" aria-selected="false" data-settings-tab="about">
+          <button id="settings-tab-about" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-about" data-settings-tab="about">
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.nav_about">About &amp; Shortcuts</span>
@@ -716,7 +716,7 @@ HTML_TEMPLATE = (
         </div>
       </aside>
 
-      <div class="settings-content" role="tabpanel">
+      <div class="settings-content">
         <div class="settings-page-header">
           <div class="settings-page-header-left">
             <button id="settings-mobile-back" type="button" class="settings-mobile-back" title="Back to settings" aria-label="Back to settings" data-i18n-title="settings.back_to_settings" data-i18n-aria="settings.back_to_settings">
@@ -732,7 +732,7 @@ HTML_TEMPLATE = (
 
         <div id="settings-body">
           <!-- TAB: Appearance -->
-          <section class="settings-tab-page" data-settings-page="appearance">
+          <section id="settings-page-appearance" class="settings-tab-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance">
             <div class="settings-group" data-settings-item="appearance" data-search-keywords="preview wallpaper theme bubbles">
               <div class="settings-group-title settings-group-title-row">
                 <span data-i18n="settings.live_preview">Live preview</span>
@@ -812,7 +812,7 @@ HTML_TEMPLATE = (
           </section>
 
           <!-- TAB: Language & Format -->
-          <section class="settings-tab-page is-hidden" data-settings-page="language">
+          <section id="settings-page-language" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-language" data-settings-page="language">
             <div class="settings-group" data-settings-item="language" data-search-keywords="language locale english deutsch french italian spanish auto">
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
@@ -833,7 +833,7 @@ HTML_TEMPLATE = (
             <div class="settings-group" data-settings-item="language" data-search-keywords="date format day month year ddmmyyyy mmddyyyy yyyymmdd">
               <div class="settings-group-title settings-group-title-row">
                 <span data-i18n="settings.date_format">Date format</span>
-                <span id="settings-date-preview" class="vt-status-pill is-active">25/07/2026</span>
+                <span id="settings-date-preview" class="vt-status-pill is-active">Preview: 25/07/2026</span>
               </div>
               <div class="settings-label sr-only" data-i18n="settings.date_format">Date format</div>
               <div class="settings-hint" data-i18n="settings.date_format_hint">Applied to date dividers, date picker, call logs, and exports</div>
@@ -846,7 +846,7 @@ HTML_TEMPLATE = (
           </section>
 
           <!-- TAB: Search & Database -->
-          <section class="settings-tab-page is-hidden" data-settings-page="storage">
+          <section id="settings-page-storage" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-storage" data-settings-page="storage">
             <div class="settings-group" id="settings-web-import-group" data-settings-item="storage" data-search-keywords="whatsapp web browser import bio pushname business avatar profile picture zip">
               <div class="settings-group-title" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
               <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
@@ -893,7 +893,7 @@ HTML_TEMPLATE = (
           </section>
 
           <!-- TAB: Voice & AI -->
-          <section class="settings-tab-page is-hidden" data-settings-page="voice-ai">
+          <section id="settings-page-voice-ai" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-voice-ai" data-settings-page="voice-ai">
             <div class="settings-group" id="settings-vt-section" data-settings-item="voice-ai" data-search-keywords="voice transcription enable stt speaches whisper ollama lm studio">
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
@@ -1018,7 +1018,7 @@ HTML_TEMPLATE = (
           </section>
 
           <!-- TAB: Schedule & Tasks -->
-          <section class="settings-tab-page is-hidden" data-settings-page="vt-schedule">
+          <section id="settings-page-vt-schedule" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-vt-schedule" data-settings-page="vt-schedule">
             <div class="settings-group" id="settings-vt-schedule" data-settings-item="vt-schedule" data-search-keywords="schedule quiet window start end days automatic transcription flagged">
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
@@ -1080,7 +1080,7 @@ HTML_TEMPLATE = (
           </section>
 
           <!-- TAB: About & Shortcuts -->
-          <section class="settings-tab-page is-hidden" data-settings-page="about">
+          <section id="settings-page-about" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-about" data-settings-page="about">
             <div class="settings-group" data-settings-item="about" data-search-keywords="about version repository github whatsapp backup viewer">
               <div class="settings-about-hero">
                 <img src="{{ base_path }}/static/favicon.svg" alt="" width="36" height="36" class="settings-about-logo">

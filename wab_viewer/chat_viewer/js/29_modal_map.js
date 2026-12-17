@@ -185,6 +185,12 @@
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const settingsModal = document.getElementById('settings-modal');
+      const mapModalEl = document.getElementById('map-chooser-modal');
+      if ((settingsModal && settingsModal.classList.contains('open'))
+          || (mapModalEl && mapModalEl.classList.contains('open'))) {
+        return;
+      }
       e.preventDefault();
       if (typeof phoneLayout !== 'undefined' && phoneLayout.matches) closeDetailPane();
       const searchInput = document.getElementById('search-input');
@@ -196,8 +202,14 @@
     }
 
     if (e.key === '/') {
+      const settingsModal = document.getElementById('settings-modal');
+      const mapModalEl = document.getElementById('map-chooser-modal');
+      if ((settingsModal && settingsModal.classList.contains('open'))
+          || (mapModalEl && mapModalEl.classList.contains('open'))) {
+        return;
+      }
       const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-      const isEditable = document.activeElement && (document.activeElement.isContentEditable || tag === 'input' || tag === 'textarea');
+      const isEditable = document.activeElement && (document.activeElement.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select');
       if (!isEditable) {
         e.preventDefault();
         if (typeof phoneLayout !== 'undefined' && phoneLayout.matches) closeDetailPane();
