@@ -982,6 +982,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     from ..context import QuerySet
 
     ios_select = _DEFAULT_IOS_SELECT
+    ios_stat_aggregate_select: str | None = None
     ios_filter = _BASE_IOS_FILTER
     ios_filter_ts = _BASE_IOS_FILTER
     ios_is_link = _DEFAULT_IOS_IS_LINK
@@ -1345,6 +1346,18 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
                                     INSTR(COALESCE(qm.ZFROMJID,'') || '@', '@') - 1)
     LEFT JOIN arch.archive_copies ac
           ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)
+    """
+        ios_stat_aggregate_select = f"""
+    SELECT
+        m.Z_PK                                                       AS msg_id,
+        CAST((m.ZMESSAGEDATE + 978307200) * 1000 AS INTEGER)         AS timestamp_ms,
+        m.ZISFROMME                                                  AS from_me,
+        CASE
+            {ios_service_case}
+            ELSE 'other'
+        END                                                          AS media_type
+    FROM ZWAMESSAGE m
+    LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
     """
 
     ms_join = (
@@ -1985,6 +1998,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         ios_is_document_undownloaded=_IOS_IS_DOCUMENT_UNDOWNLOADED,
         android_media_id_select=android_media_id_select,
         ios_media_id_select=ios_media_id_select,
+        ios_stat_aggregate_select=ios_stat_aggregate_select,
         android_emd_join=emd_join,
         android_archive_copies_join=android_archive_copies_join,
     )

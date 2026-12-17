@@ -150,6 +150,7 @@ def test_android_standard_privacy_message_type_not_business(tmp_path):
     archive_path = tmp_path / ".wa_media_archiver.db"
 
     wa_conn = make_android_db(wa_path)
+    wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
     wa_conn.execute("ALTER TABLE chat ADD COLUMN business_chat_state INTEGER")
     wa_conn.execute(
         "CREATE TABLE message_system_business_state ("
@@ -311,3 +312,191 @@ def test_ios_phase1_chats_and_chat_info(tmp_path):
         assert info["is_business"] is True
         assert info["business_name"] == "Bob Bakery LLC"
         assert info["ephemeral_duration"] == 7776000
+
+
+def test_ios_business_partial_index_and_chat_info_stats(tmp_path):
+    """iOS creates idx_zwamessage_biz_event, caches business events, and computes single-pass stats."""
+    db_dir = tmp_path / "Whatsapp Databases"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    wa_path = db_dir / "ChatStorage.sqlite"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_ios_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZHIDDEN, ZLASTMESSAGEDATE) "
+        "VALUES (1, '15550105@s.whatsapp.net', 'Acme iOS', 0, 700000200.0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZHIDDEN, ZLASTMESSAGEDATE) "
+        "VALUES (2, '15550106@s.whatsapp.net', 'Personal User', 0, 700000300.0)"
+    )
+    wa_conn.executemany(
+        "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZGROUPEVENTTYPE, ZTEXT, ZSTANZAID) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, 1, 0, 700000000.0, 6, 69, '{"verified_biz_name": "Acme iOS"}', "S1"),
+            (2, 1, 1, 700000100.0, 0, 0, "Hello Acme", "S2"),
+            (3, 1, 0, 700000200.0, 0, 0, "Welcome", "S3"),
+            (4, 1, 0, 700000250.0, 6, 18, "", "S4"),
+            (5, 2, 1, 700000300.0, 0, 0, "Hey there", "S5"),
+        ],
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(archive_path)
+    arch_conn.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    ctx = app.extensions["viewer"]
+    conn = ctx.get_wa()
+
+    indexes = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'").fetchall()
+    }
+    assert "idx_zwamessage_biz_event" in indexes
+
+    eqp = conn.execute(
+        "EXPLAIN QUERY PLAN SELECT ZCHATSESSION, ZTEXT FROM ZWAMESSAGE "
+        "WHERE ZMESSAGETYPE IN (6, 10) AND ZGROUPEVENTTYPE IN (38, 61, 69) "
+        "ORDER BY ZMESSAGEDATE DESC"
+    ).fetchall()
+    plan_text = "\n".join(str(r[-1]) for r in eqp)
+    assert "idx_zwamessage_biz_event" in plan_text
+
+    with app.test_client() as client:
+        info_biz = client.get("/api/chat-info?chat_id=1&chat_type=contact").get_json()
+        assert info_biz["is_business"] is True
+        assert info_biz["business_name"] == "Acme iOS"
+        assert info_biz["total"] == 2
+        assert info_biz["sent"] == 1
+        assert info_biz["received"] == 1
+        assert info_biz["first_ts"] == (700000100 + 978307200) * 1000
+        assert info_biz["last_ts"] == (700000200 + 978307200) * 1000
+
+        info_personal = client.get("/api/chat-info?chat_id=2&chat_type=contact").get_json()
+        assert info_personal["is_business"] is False
+        assert info_personal["business_name"] is None
+        assert info_personal["total"] == 1
+        assert info_personal["sent"] == 1
+        assert info_personal["received"] == 0
+
+    assert ctx.ios_business_cache is not None
+    ctx.invalidate_contacts_cache()
+    assert ctx.ios_business_cache is None
+
+
+def test_android_business_cross_join_plan_and_multi_chat_resolution(tmp_path):
+    """Android business lookup drives from message_system_business_state and merges phone+LID chats."""
+    db_dir = tmp_path / "Whatsapp Databases"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    wa_path = db_dir / "msgstore.db"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    wa_conn.execute("ALTER TABLE chat ADD COLUMN business_chat_state INTEGER")
+    wa_conn.execute(
+        "CREATE TABLE message_system_business_state ("
+        "message_row_id INTEGER PRIMARY KEY, privacy_message_type INTEGER, "
+        "business_name TEXT, is_deprecated INTEGER)"
+    )
+    wa_conn.execute(
+        "CREATE TABLE message_system (message_row_id INTEGER PRIMARY KEY, action_type INTEGER)"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, server, raw_string) VALUES (1, '15550107', 's.whatsapp.net', '15550107@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, server, raw_string) VALUES (2, '999000111222', 'lid', '999000111222@lid')"
+    )
+    wa_conn.execute("INSERT INTO jid_map (lid_row_id, jid_row_id) VALUES (2, 1)")
+
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, hidden, sort_timestamp, business_chat_state) VALUES (1, 1, 0, 5000, 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, hidden, sort_timestamp, business_chat_state) VALUES (2, 2, 0, 6000, 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, server, raw_string) VALUES (3, '120363000000077', 'g.us', '120363000000077@g.us')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp) VALUES (3, 3, 'Group', 0, 7000)"
+    )
+    wa_conn.executemany(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (?, ?, 0, ?, 0, ?, ?, '')",
+        [
+            (10, 1, "K10", 3000, 7),
+            (11, 2, "K11", 6000, 7),
+            (12, 2, "K12", 6500, 0),
+        ],
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (10, 2, 'Dual Chat Biz', 0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+        "VALUES (11, 2, NULL, 0)"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(archive_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, display_name, folder) VALUES ('15550107', 'Dual Contact', 'Dual Contact (+15550107)')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    ctx = app.extensions["viewer"]
+    conn = ctx.get_wa()
+
+    biz_eqp = conn.execute(
+        "EXPLAIN QUERY PLAN SELECT m.chat_row_id, b.privacy_message_type, b.business_name, m.timestamp, m._id "
+        "FROM message_system_business_state b CROSS JOIN message m ON m._id = b.message_row_id "
+        "WHERE m.message_type = 7 ORDER BY m.timestamp DESC, m._id DESC"
+    ).fetchall()
+    biz_plan = "\n".join(str(r[-1]) for r in biz_eqp)
+    assert "SCAN b" in biz_plan
+    assert "SCAN m" not in biz_plan
+
+    desc_eqp = conn.execute(
+        "EXPLAIN QUERY PLAN SELECT m.text_data FROM message m "
+        "JOIN message_system ms ON ms.message_row_id = m._id "
+        "WHERE m.chat_row_id = CAST(? AS INTEGER) AND m.message_type = 7 AND ms.action_type = 27 "
+        "ORDER BY m.timestamp DESC, m._id DESC LIMIT 1",
+        ("3",),
+    ).fetchall()
+    desc_plan = "\n".join(str(r[-1]) for r in desc_eqp)
+    assert "idx_message_chat_type_ts" in desc_plan
+
+    with app.test_client() as client:
+        info = client.get("/api/chat-info?chat_id=15550107&chat_type=contact").get_json()
+        assert info["is_business"] is True
+        assert info["business_name"] == "Dual Chat Biz"
+        assert ctx.android_business_cache is not None
+
+        # Reverting on the newer LID chat clears business status and auto-invalidates cache on DB change
+        upd_conn = sqlite3.connect(str(wa_path))
+        upd_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+            "VALUES (13, 2, 0, 'K13', 0, 7000, 7, '')"
+        )
+        upd_conn.execute(
+            "INSERT INTO message_system_business_state (message_row_id, privacy_message_type, business_name, is_deprecated) "
+            "VALUES (13, 1, NULL, 0)"
+        )
+        upd_conn.commit()
+        upd_conn.close()
+
+        info_after = client.get("/api/chat-info?chat_id=15550107&chat_type=contact").get_json()
+        assert info_after["is_business"] is False
+        assert info_after["business_name"] is None
+        ctx.invalidate_contacts_cache()
+        assert ctx.android_business_cache is None
