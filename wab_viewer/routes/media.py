@@ -21,8 +21,6 @@ from flask import (
 
 from ..chat_viewer.template import HTML_TEMPLATE
 from ..context import (
-    _ALLOWED_MEDIA_CONTAINERS,
-    _discover_allowed_media_roots,
     get_version,
     get_viewer_context,
 )
@@ -816,24 +814,10 @@ def api_media_count():
 
 @bp.route("/media/<path:p>")
 def serve_media(p):
+    """Serve an archived media file within allowed roots with HTTP Range support."""
     ctx = get_viewer_context()
-    try:
-        safe = (ctx.output_root / p).resolve()
-        allowed_roots = getattr(ctx, "allowed_media_roots", None)
-        if allowed_roots is None:
-            allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-            ctx.allowed_media_roots = allowed_roots
-
-        if not any(safe.is_relative_to(root) for root in allowed_roots):
-            first_part = Path(p).parts[0] if Path(p).parts else ""
-            if first_part in _ALLOWED_MEDIA_CONTAINERS:
-                allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-                ctx.allowed_media_roots = allowed_roots
-                if not any(safe.is_relative_to(root) for root in allowed_roots):
-                    return "Forbidden", 403
-            else:
-                return "Forbidden", 403
-    except (OSError, ValueError):
+    safe = ctx.resolve_media_path(p)
+    if safe is None:
         return "Forbidden", 403
     if not safe.is_file():
         return "Not found", 404

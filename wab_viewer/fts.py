@@ -429,8 +429,9 @@ def _maybe_start_indexing(
     output_root: Path,
     indexing_state: dict,
     indexing_lock,
-    cache_write_lock: threading.Lock | None = None,
+    cache_write_lock: threading.Lock | None,
 ):
+    """Queue a chat for background FTS5 indexing if not already indexed."""
     key = (chat_id, chat_type)
     already = cache_conn.execute(
         "SELECT 1 FROM indexed_chats WHERE chat_id = ? AND chat_type = ?", key
@@ -488,8 +489,9 @@ def _bg_index_chat(
     chat_type: str,
     state: dict,
     lock: threading.Lock,
-    cache_write_lock: threading.Lock | None = None,
+    cache_write_lock: threading.Lock | None,
 ):
+    """Build FTS5 rows for one queued chat on a dedicated thread-local connection."""
     from contextlib import nullcontext
 
     write_guard = cache_write_lock if cache_write_lock is not None else nullcontext()

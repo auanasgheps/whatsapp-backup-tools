@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..context import _ALLOWED_MEDIA_CONTAINERS, ViewerContext, _discover_allowed_media_roots
+from ..context import ViewerContext
 from ..hydration import (
     _format_service_rows,
     _hydrate_link_preview_rows,
@@ -23,10 +23,15 @@ from ..hydration import (
 from ..preserved import _merge_messages, _query_preserved_messages, _resolve_quoted_msg_ids
 from ..queries.calls import _fetch_chat_calls_for_window, _merge_chat_calls_with_messages
 from ..queries.chats import get_chat_info
-from ..queries.sql_builder import _ios_chat_filter, _resolve_android_chat_filter
+from ..queries.sql_builder import (
+    _APPLE_EPOCH_OFFSET,
+    _ios_chat_filter,
+    _resolve_android_chat_filter,
+    ios_apple_lower_bound,
+    ios_apple_upper_bound,
+)
 from ..web_enrichment import enrich_message_senders
 
-_APPLE_EPOCH_OFFSET = 978307200.0
 _NON_MEDIA_TYPES = frozenset(
     {
         "text",
@@ -55,40 +60,12 @@ class ExportOptions:
     end_ms: int | None
 
 
-def _ios_apple_bound(ms_val: int, inclusive: bool, is_upper: bool) -> tuple[str, float]:
-    """Return (SQLite operator, Apple CoreData timestamp) for a Unix-ms boundary."""
-    if is_upper:
-        adj_ms = ms_val + 1 if inclusive else ms_val
-        return "<", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
-    adj_ms = ms_val if inclusive else ms_val + 1
-    return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
-
-
 def resolve_export_media_path(ctx: ViewerContext, raw_archive_path: str | None) -> Path | None:
     """Resolve an archive_path to an existing file inside allowed media roots."""
     if not raw_archive_path:
         return None
-    rel = str(raw_archive_path).replace("\\", "/").lstrip("/")
-    if not rel:
-        return None
-    try:
-        candidate = (ctx.output_root / rel).resolve()
-    except (OSError, ValueError):
-        return None
-    allowed_roots = getattr(ctx, "allowed_media_roots", None)
-    if allowed_roots is None:
-        allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-        ctx.allowed_media_roots = allowed_roots
-    if not any(candidate.is_relative_to(root) for root in allowed_roots):
-        first_part = Path(rel).parts[0] if Path(rel).parts else ""
-        if first_part in _ALLOWED_MEDIA_CONTAINERS:
-            allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-            ctx.allowed_media_roots = allowed_roots
-            if not any(candidate.is_relative_to(root) for root in allowed_roots):
-                return None
-        else:
-            return None
-    if not candidate.is_file():
+    candidate = ctx.resolve_media_path(str(raw_archive_path))
+    if candidate is None or not candidate.is_file():
         return None
     return candidate
 
@@ -126,7 +103,7 @@ def _build_time_filter_sql(
     params: list[Any] = []
     if start_ms is not None:
         if source_type == "ios":
-            op, bound = _ios_apple_bound(start_ms, True, False)
+            op, bound = ios_apple_lower_bound(start_ms, True)
             clauses.append(f"{ts_col} {op} ?")
             params.append(bound)
         else:
@@ -134,7 +111,7 @@ def _build_time_filter_sql(
             params.append(start_ms)
     if end_ms is not None:
         if source_type == "ios":
-            op, bound = _ios_apple_bound(end_ms, True, True)
+            op, bound = ios_apple_upper_bound(end_ms, True)
             clauses.append(f"{ts_col} {op} ?")
             params.append(bound)
         else:
@@ -143,6 +120,62 @@ def _build_time_filter_sql(
     if not clauses:
         return "", []
     return " AND " + " AND ".join(clauses), params
+
+
+def _accumulate_export_stats(
+    conn: sqlite3.Connection,
+    from_sql: str,
+    where_sql: str,
+    params: list[Any],
+    message_count: int,
+    first_ts_ms: int | None,
+    last_ts_ms: int | None,
+    total_chars: int,
+    seen_media_paths: dict[str, str],
+) -> tuple[int, int | None, int | None, int]:
+    """Query aggregate message/media stats from a source subquery or table and merge totals."""
+    agg = conn.execute(
+        f"""
+        SELECT
+            COUNT(*) AS cnt,
+            MIN(timestamp_ms) AS min_ts,
+            MAX(timestamp_ms) AS max_ts,
+            COALESCE(SUM(LENGTH(COALESCE(text_body, ''))), 0) AS total_chars
+        FROM {from_sql}
+        {where_sql}
+        """,
+        params,
+    ).fetchone()
+    if agg and agg["cnt"]:
+        message_count += int(agg["cnt"])
+        if agg["min_ts"] is not None:
+            cand_min = int(agg["min_ts"])
+            first_ts_ms = cand_min if first_ts_ms is None else min(first_ts_ms, cand_min)
+        if agg["max_ts"] is not None:
+            cand_max = int(agg["max_ts"])
+            last_ts_ms = cand_max if last_ts_ms is None else max(last_ts_ms, cand_max)
+        total_chars += int(agg["total_chars"] or 0)
+
+    media_where = (
+        f"{where_sql} AND archive_path IS NOT NULL AND archive_path != ''"
+        if where_sql
+        else "WHERE archive_path IS NOT NULL AND archive_path != ''"
+    )
+    media_rows = conn.execute(
+        f"""
+        SELECT DISTINCT archive_path, media_type
+        FROM {from_sql}
+        {media_where}
+        """,
+        params,
+    ).fetchall()
+    for mr in media_rows:
+        ap = str(mr["archive_path"])
+        mtype = str(mr["media_type"] or "")
+        if mtype not in _NON_MEDIA_TYPES and ap not in seen_media_paths:
+            seen_media_paths[ap] = mtype
+
+    return message_count, first_ts_ms, last_ts_ms, total_chars
 
 
 def estimate_chat_export(
@@ -178,40 +211,17 @@ def estimate_chat_export(
 
         time_sql, time_params = _build_time_filter_sql(ctx.source_type, ts_col, start_ms, end_ms)
         base_sql = f"{select_sql} WHERE {chat_pred} {time_sql} {extra}"
-        all_params = chat_params + time_params
-
-        agg = wa_conn.execute(
-            f"""
-            SELECT
-                COUNT(*) AS cnt,
-                MIN(timestamp_ms) AS min_ts,
-                MAX(timestamp_ms) AS max_ts,
-                COALESCE(SUM(LENGTH(COALESCE(text_body, ''))), 0) AS total_chars
-            FROM ({base_sql})
-            """,
-            all_params,
-        ).fetchone()
-        if agg:
-            message_count += int(agg["cnt"] or 0)
-            if agg["min_ts"] is not None:
-                first_ts_ms = int(agg["min_ts"])
-            if agg["max_ts"] is not None:
-                last_ts_ms = int(agg["max_ts"])
-            total_chars += int(agg["total_chars"] or 0)
-
-        media_rows = wa_conn.execute(
-            f"""
-            SELECT DISTINCT archive_path, media_type
-            FROM ({base_sql})
-            WHERE archive_path IS NOT NULL AND archive_path != ''
-            """,
-            all_params,
-        ).fetchall()
-        for mr in media_rows:
-            ap = str(mr["archive_path"])
-            mtype = str(mr["media_type"] or "")
-            if mtype not in _NON_MEDIA_TYPES and ap not in seen_media_paths:
-                seen_media_paths[ap] = mtype
+        message_count, first_ts_ms, last_ts_ms, total_chars = _accumulate_export_stats(
+            wa_conn,
+            f"({base_sql})",
+            "",
+            chat_params + time_params,
+            message_count,
+            first_ts_ms,
+            last_ts_ms,
+            total_chars,
+            seen_media_paths,
+        )
 
     if pres_conn is not None:
         has_pres = bool(
@@ -231,42 +241,17 @@ def estimate_chat_export(
             if end_ms is not None:
                 p_clauses.append("timestamp_ms <= ?")
                 p_params.append(end_ms)
-            p_where = " AND ".join(p_clauses)
-            p_agg = pres_conn.execute(
-                f"""
-                SELECT
-                    COUNT(*) AS cnt,
-                    MIN(timestamp_ms) AS min_ts,
-                    MAX(timestamp_ms) AS max_ts,
-                    COALESCE(SUM(LENGTH(COALESCE(text_body, ''))), 0) AS total_chars
-                FROM preserved_messages
-                WHERE {p_where}
-                """,
+            message_count, first_ts_ms, last_ts_ms, total_chars = _accumulate_export_stats(
+                pres_conn,
+                "preserved_messages",
+                "WHERE " + " AND ".join(p_clauses),
                 p_params,
-            ).fetchone()
-            if p_agg and p_agg["cnt"]:
-                message_count += int(p_agg["cnt"])
-                if p_agg["min_ts"] is not None:
-                    p_min = int(p_agg["min_ts"])
-                    first_ts_ms = p_min if first_ts_ms is None else min(first_ts_ms, p_min)
-                if p_agg["max_ts"] is not None:
-                    p_max = int(p_agg["max_ts"])
-                    last_ts_ms = p_max if last_ts_ms is None else max(last_ts_ms, p_max)
-                total_chars += int(p_agg["total_chars"] or 0)
-
-            p_media = pres_conn.execute(
-                f"""
-                SELECT DISTINCT archive_path, media_type
-                FROM preserved_messages
-                WHERE {p_where} AND archive_path IS NOT NULL AND archive_path != ''
-                """,
-                p_params,
-            ).fetchall()
-            for mr in p_media:
-                ap = str(mr["archive_path"])
-                mtype = str(mr["media_type"] or "")
-                if mtype not in _NON_MEDIA_TYPES and ap not in seen_media_paths:
-                    seen_media_paths[ap] = mtype
+                message_count,
+                first_ts_ms,
+                last_ts_ms,
+                total_chars,
+                seen_media_paths,
+            )
 
     media_count = 0
     media_bytes = 0

@@ -12,6 +12,7 @@ AndroidBizRecord = tuple[int, int, bool, str | None, int, int]
 
 
 def _get_fingerprint(ctx: Any) -> str | None:
+    """Return the current ViewerContext source fingerprint if supported."""
     fn = getattr(ctx, "get_source_fingerprint", None)
     if callable(fn):
         return fn()
@@ -19,6 +20,7 @@ def _get_fingerprint(ctx: Any) -> str | None:
 
 
 def _get_cached(ctx: Any, attr: str, fingerprint: str | None) -> Any:
+    """Read a fingerprint-keyed business cache attribute under cache_dict_lock."""
     if fingerprint is None or not hasattr(ctx, attr):
         return None
     lock = getattr(ctx, "cache_dict_lock", None)
@@ -30,6 +32,7 @@ def _get_cached(ctx: Any, attr: str, fingerprint: str | None) -> Any:
 
 
 def _set_cached(ctx: Any, attr: str, fingerprint: str | None, value: Any) -> None:
+    """Store a fingerprint-keyed business cache attribute under cache_dict_lock."""
     if fingerprint is None or not hasattr(ctx, attr):
         return
     lock = getattr(ctx, "cache_dict_lock", None)

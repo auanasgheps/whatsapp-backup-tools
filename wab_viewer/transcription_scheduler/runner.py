@@ -268,6 +268,7 @@ def _scheduler_loop(ctx: ViewerContext, poll_interval: float) -> None:
 
 
 def _save_vt_fingerprint(ctx: ViewerContext, fingerprint: str) -> None:
+    """Persist the latest source DB fingerprint used by the auto-transcription scheduler."""
     conn = open_worker_cache_conn(ctx)
     try:
         with ctx.cache_write_lock:

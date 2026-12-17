@@ -53,25 +53,21 @@ def _read_arch_group_description(conn: sqlite3.Connection, chat_id: str) -> str 
     return None
 
 
-def _fetch_android_chat_stats(
-    conn: sqlite3.Connection, ctx: Any, chat_id: str, chat_type: str
+def _run_chat_stats_query(
+    conn: sqlite3.Connection,
+    stat_select: str,
+    chat_pred: str,
+    extra_filter: str,
+    chat_params: list[Any],
 ) -> tuple[Any, Any, int, int, int]:
-    chat_pred, chat_params = _resolve_android_chat_filter(
-        conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
-    )
-    extra = ctx.queries.android_filter
-    stat_select = (
-        ctx.queries.android_stat_aggregate_select
-        if ctx.queries.android_stat_aggregate_select is not None
-        else ctx.queries.android_stat_select
-    )
+    """Execute the shared message aggregate stats query for Android or iOS."""
     stat_row = conn.execute(
         f"SELECT MIN(CASE WHEN media_type != 'service' THEN timestamp_ms END) AS first_ts,"
         f" MAX(CASE WHEN media_type != 'service' THEN timestamp_ms END) AS last_ts,"
         f" COUNT(CASE WHEN media_type != 'service' THEN 1 END) AS total,"
         f" SUM(CASE WHEN media_type != 'service' AND from_me=1 THEN 1 ELSE 0 END) AS sent,"
         f" SUM(CASE WHEN media_type != 'service' AND from_me=0 THEN 1 ELSE 0 END) AS received"
-        f" FROM ({stat_select} WHERE {chat_pred} {extra})",
+        f" FROM ({stat_select} WHERE {chat_pred} {extra_filter})",
         chat_params,
     ).fetchone()
     if stat_row:
@@ -85,33 +81,34 @@ def _fetch_android_chat_stats(
     return None, None, 0, 0, 0
 
 
+def _fetch_android_chat_stats(
+    conn: sqlite3.Connection, ctx: Any, chat_id: str, chat_type: str
+) -> tuple[Any, Any, int, int, int]:
+    """Fetch aggregate message counts and timestamp bounds for an Android chat."""
+    chat_pred, chat_params = _resolve_android_chat_filter(
+        conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+    )
+    stat_select = (
+        ctx.queries.android_stat_aggregate_select
+        if ctx.queries.android_stat_aggregate_select is not None
+        else ctx.queries.android_stat_select
+    )
+    return _run_chat_stats_query(
+        conn, stat_select, chat_pred, ctx.queries.android_filter, chat_params
+    )
+
+
 def _fetch_ios_chat_stats(
     conn: sqlite3.Connection, ctx: Any, chat_id: str
 ) -> tuple[Any, Any, int, int, int]:
+    """Fetch aggregate message counts and timestamp bounds for an iOS chat."""
     chat_pred, chat_params = _ios_chat_filter(chat_id)
     stat_select = (
         ctx.queries.ios_stat_aggregate_select
         if ctx.queries.ios_stat_aggregate_select is not None
         else ctx.queries.ios_select
     )
-    stat_row = conn.execute(
-        f"SELECT MIN(CASE WHEN media_type != 'service' THEN timestamp_ms END) AS first_ts,"
-        f" MAX(CASE WHEN media_type != 'service' THEN timestamp_ms END) AS last_ts,"
-        f" COUNT(CASE WHEN media_type != 'service' THEN 1 END) AS total,"
-        f" SUM(CASE WHEN media_type != 'service' AND from_me=1 THEN 1 ELSE 0 END) AS sent,"
-        f" SUM(CASE WHEN media_type != 'service' AND from_me=0 THEN 1 ELSE 0 END) AS received"
-        f" FROM ({stat_select} WHERE {chat_pred} {ctx.queries.ios_filter})",
-        chat_params,
-    ).fetchone()
-    if stat_row:
-        return (
-            stat_row["first_ts"],
-            stat_row["last_ts"],
-            stat_row["total"] or 0,
-            stat_row["sent"] or 0,
-            stat_row["received"] or 0,
-        )
-    return None, None, 0, 0, 0
+    return _run_chat_stats_query(conn, stat_select, chat_pred, ctx.queries.ios_filter, chat_params)
 
 
 def _populate_android_contact_metadata(
@@ -120,6 +117,7 @@ def _populate_android_contact_metadata(
     chat_id: str,
     meta: dict[str, Any],
 ) -> None:
+    """Populate phone number, JID, business state, and display name for an Android contact."""
     chat_row_ids = _resolve_android_chat_row_ids(
         conn, chat_id, "contact", ctx.android_chat_row_ids_cache
     )
@@ -192,6 +190,7 @@ def _populate_android_group_metadata(
     chat_id: str,
     meta: dict[str, Any],
 ) -> None:
+    """Populate members, description, creator, and group JID for an Android group."""
     members = _group_members_android(conn, chat_id)
     meta["members"] = members
     if ctx.caps.has_chat_ephemeral:
@@ -306,6 +305,7 @@ def _populate_ios_contact_metadata(
     chat_id: str,
     meta: dict[str, Any],
 ) -> None:
+    """Populate phone number, JID, bio, and business metadata for an iOS contact."""
     cs_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWACHATSESSION)").fetchall()}
     has_cs_ident = "ZCONTACTIDENTIFIER" in cs_cols
     cs_ident_col = "cs.ZCONTACTIDENTIFIER" if has_cs_ident else "NULL"

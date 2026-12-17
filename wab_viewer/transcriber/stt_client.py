@@ -50,11 +50,13 @@ _NON_STREAMING_LOCK = threading.Lock()
 
 
 def _is_wav_only_endpoint(endpoint: str) -> bool:
+    """Return True if endpoint previously rejected non-WAV uploads."""
     with _WAV_ONLY_LOCK:
         return endpoint in _WAV_ONLY_ENDPOINTS
 
 
 def _mark_wav_only_endpoint(endpoint: str) -> None:
+    """Record endpoint as requiring WAV transcoding before upload."""
     with _WAV_ONLY_LOCK:
         if len(_WAV_ONLY_ENDPOINTS) >= _MAX_CACHED_ENDPOINTS:
             _WAV_ONLY_ENDPOINTS.clear()
@@ -62,11 +64,13 @@ def _mark_wav_only_endpoint(endpoint: str) -> None:
 
 
 def _is_non_streaming_endpoint(endpoint: str) -> bool:
+    """Return True if endpoint previously rejected ``stream=true``."""
     with _NON_STREAMING_LOCK:
         return endpoint in _NON_STREAMING_ENDPOINTS
 
 
 def _mark_non_streaming_endpoint(endpoint: str) -> None:
+    """Record endpoint as not supporting SSE streaming."""
     with _NON_STREAMING_LOCK:
         if len(_NON_STREAMING_ENDPOINTS) >= _MAX_CACHED_ENDPOINTS:
             _NON_STREAMING_ENDPOINTS.clear()
@@ -80,6 +84,7 @@ def _build_multipart_body(
     file_bytes: bytes,
     content_type: str,
 ) -> tuple[bytes, str]:
+    """Encode multipart/form-data request body and Content-Type header."""
     boundary = f"----WABViewerBoundary{uuid.uuid4().hex}"
     parts: list[bytes] = []
     for name, val in fields:
@@ -166,8 +171,8 @@ def _post_stt_multipart(
     file_bytes: bytes,
     ctype: str,
     *,
-    stream: bool = False,
-    on_text_chunk: Callable[[str], None] | None = None,
+    stream: bool,
+    on_text_chunk: Callable[[str], None] | None,
 ) -> dict[str, Any]:
     """POST multipart audio payload to /v1/audio/transcriptions and return parsed payload dict."""
     fields: list[tuple[str, str]] = [

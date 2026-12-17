@@ -183,6 +183,7 @@ def is_hallucinated_repetition(text: str) -> bool:
 
 
 def _norm_token(tok: str) -> str:
+    """Lowercase and strip edge punctuation for difflib word alignment."""
     return _PUNCT_STRIP_RE.sub("", tok.lower())
 
 
@@ -267,6 +268,7 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
 
 
 def _is_sentence_end(token: str) -> bool:
+    """Return True if token ends a sentence after stripping closing quotes/brackets."""
     stripped = token.rstrip("\"'”’)]}")
     return stripped.endswith((".", "!", "?", "。", "！", "？"))
 

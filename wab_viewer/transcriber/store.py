@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..context import _discover_allowed_media_roots
+from ..context import _discover_allowed_media_roots, resolve_contained_path
 from ..fts import delete_transcription_fts_entry
 
 if TYPE_CHECKING:
@@ -78,22 +78,11 @@ def resolve_audio_disk_path(
     allowed_roots: list[Path] | None = None,
 ) -> Path | None:
     """Resolve an archive_path relative to output_root safely, returning Path if it exists."""
-    if not archive_path or "\x00" in archive_path:
-        return None
-    norm = archive_path.replace("\\", "/").lstrip("/")
-    parts = [p for p in norm.split("/") if p]
-    if not parts or ".." in parts or "." in parts:
-        return None
-    try:
-        candidate = (output_root / norm).resolve()
-        roots = (
-            allowed_roots
-            if allowed_roots is not None
-            else _discover_allowed_media_roots(output_root)
-        )
-        if not any(candidate.is_relative_to(r) for r in roots):
-            return None
-    except (OSError, ValueError):
+    roots = (
+        allowed_roots if allowed_roots is not None else _discover_allowed_media_roots(output_root)
+    )
+    candidate, _ = resolve_contained_path(output_root, archive_path, roots)
+    if candidate is None:
         return None
     return candidate if candidate.is_file() else None
 

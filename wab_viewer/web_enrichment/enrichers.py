@@ -17,7 +17,24 @@ from .index import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ..context import ViewerContext
+
+
+def _apply_avatar_fields(
+    target: dict[str, Any],
+    entry: dict[str, Any] | None,
+    avatars_dir: Path,
+) -> None:
+    """Populate ``has_avatar`` and ``avatar_v`` on a response dict from an enrichment entry."""
+    av_file = entry.get("avatar_filename") if entry else None
+    if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
+        target["has_avatar"] = True
+        target["avatar_v"] = avatar_version_token(av_file)
+    else:
+        target["has_avatar"] = False
+        target["avatar_v"] = None
 
 
 def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -41,13 +58,7 @@ def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[di
         if ctype == "group":
             gjid = normalize_group_jid(cid) or group_jids.get(cid)
             entry = index.resolve_group(gjid)
-            av_file = entry.get("avatar_filename") if entry else None
-            if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-                chat["has_avatar"] = True
-                chat["avatar_v"] = avatar_version_token(av_file)
-            else:
-                chat["has_avatar"] = False
-                chat["avatar_v"] = None
+            _apply_avatar_fields(chat, entry, avatars_dir)
             continue
 
         pn_hint = str(chat.get("phone_number") or "").strip() or None
@@ -64,13 +75,7 @@ def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[di
                 if fallback:
                     chat["display_name"] = fallback
 
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            chat["has_avatar"] = True
-            chat["avatar_v"] = avatar_version_token(av_file)
-        else:
-            chat["has_avatar"] = False
-            chat["avatar_v"] = None
+        _apply_avatar_fields(chat, entry, avatars_dir)
 
     return chats
 
@@ -114,13 +119,7 @@ def enrich_chat_info(
                 if fallback:
                     info["display_name"] = fallback
 
-    av_file = entry.get("avatar_filename") if entry else None
-    if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-        info["has_avatar"] = True
-        info["avatar_v"] = avatar_version_token(av_file)
-    else:
-        info["has_avatar"] = False
-        info["avatar_v"] = None
+    _apply_avatar_fields(info, entry, avatars_dir)
 
     members = info.get("members")
     if isinstance(members, list) and members:
@@ -139,13 +138,7 @@ def enrich_chat_info(
                 or group_jids.get(nid)
             )
             n_entry = index.resolve_group(ngjid)
-            n_av = n_entry.get("avatar_filename") if n_entry else None
-            if n_av and verified_avatar_path(avatars_dir, n_av) is not None:
-                node["has_avatar"] = True
-                node["avatar_v"] = avatar_version_token(n_av)
-            else:
-                node["has_avatar"] = False
-                node["avatar_v"] = None
+            _apply_avatar_fields(node, n_entry, avatars_dir)
     return info
 
 
@@ -178,13 +171,7 @@ def enrich_calls_list(ctx: ViewerContext, calls: list[dict[str, Any]]) -> list[d
                 fallback = format_web_display_name(entry)
                 if fallback:
                     call["caller_name"] = fallback
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            call["has_avatar"] = True
-            call["avatar_v"] = avatar_version_token(av_file)
-        else:
-            call["has_avatar"] = False
-            call["avatar_v"] = None
+        _apply_avatar_fields(call, entry, avatars_dir)
 
         parts = call.get("participants")
         if isinstance(parts, list):
@@ -227,13 +214,7 @@ def enrich_starred_pinned(ctx: ViewerContext, items: list[dict[str, Any]]) -> li
                 if fallback:
                     item["chat_name"] = fallback
 
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            item["has_avatar"] = True
-            item["avatar_v"] = avatar_version_token(av_file)
-        else:
-            item["has_avatar"] = False
-            item["avatar_v"] = None
+        _apply_avatar_fields(item, entry, avatars_dir)
 
         s_num = str(item.get("sender_number") or "").strip() or None
         if s_num and is_fallback_display_name(item.get("sender_name"), s_num):
@@ -277,13 +258,7 @@ def enrich_common_groups(ctx: ViewerContext, groups: list[dict[str, Any]]) -> li
         cid = str(grp.get("id") or "")
         gjid = normalize_group_jid(cid) or group_jids.get(cid)
         entry = index.resolve_group(gjid)
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            grp["has_avatar"] = True
-            grp["avatar_v"] = avatar_version_token(av_file)
-        else:
-            grp["has_avatar"] = False
-            grp["avatar_v"] = None
+        _apply_avatar_fields(grp, entry, avatars_dir)
     return groups
 
 
@@ -312,16 +287,7 @@ def enrich_contacts_list(
                     web_label = entry.get("pushname")
                 if web_label:
                     contact["push_name"] = str(web_label)
-            av_file = entry.get("avatar_filename")
-            if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-                contact["has_avatar"] = True
-                contact["avatar_v"] = avatar_version_token(av_file)
-            else:
-                contact["has_avatar"] = False
-                contact["avatar_v"] = None
-        else:
-            contact["has_avatar"] = False
-            contact["avatar_v"] = None
+        _apply_avatar_fields(contact, entry, avatars_dir)
 
     for grp in groups:
         if not index.has_data:
@@ -331,13 +297,7 @@ def enrich_contacts_list(
         cid = str(grp.get("chat_id") or "")
         gjid = normalize_group_jid(cid) or group_jids.get(cid)
         entry = index.resolve_group(gjid)
-        av_file = entry.get("avatar_filename") if entry else None
-        if av_file and verified_avatar_path(avatars_dir, av_file) is not None:
-            grp["has_avatar"] = True
-            grp["avatar_v"] = avatar_version_token(av_file)
-        else:
-            grp["has_avatar"] = False
-            grp["avatar_v"] = None
+        _apply_avatar_fields(grp, entry, avatars_dir)
 
 
 def enrich_message_senders(ctx: ViewerContext, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

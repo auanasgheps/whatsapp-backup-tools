@@ -40,8 +40,8 @@ def _strip_none_reactions(rows: list) -> list:
 def _hydrate_transcriptions(
     rows: list[dict[str, Any]],
     cache_conn: sqlite3.Connection | None,
-    chat_id: str | None = None,
-    chat_type: str | None = None,
+    chat_id: str | None,
+    chat_type: str | None,
 ) -> None:
     """Attach saved voice_transcriptions payloads onto audio/voice message dicts."""
     if not rows or cache_conn is None:
