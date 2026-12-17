@@ -195,6 +195,8 @@ def assemble_static_export_js() -> str:
     parts = [
         "// Static Chat Export Bundle\n",
         "(function () {\n  'use strict';\n\n",
+        (_STATIC_EXPORT_DIR / "static_export_i18n.js").read_text(encoding="utf-8").strip(),
+        "\n\n",
         (_STATIC_EXPORT_DIR / "static_export_runtime.js").read_text(encoding="utf-8").strip(),
         "\n\n",
     ]

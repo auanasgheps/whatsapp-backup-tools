@@ -515,16 +515,18 @@ function renderMedia(msg) {
     totalEl.textContent = tp('msg.votes', vCount);
     footer.appendChild(totalEl);
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'msg-poll-view-votes-btn';
-    btn.textContent = t('msg.view_votes');
-    btn.setAttribute('aria-haspopup', 'dialog');
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      showPollDetails(msg.msg_id, btn);
-    });
-    footer.appendChild(btn);
+    if (typeof STATIC_EXPORT === 'undefined' || !STATIC_EXPORT) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'msg-poll-view-votes-btn';
+      btn.textContent = t('msg.view_votes');
+      btn.setAttribute('aria-haspopup', 'dialog');
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        showPollDetails(msg.msg_id, btn);
+      });
+      footer.appendChild(btn);
+    }
 
     container.appendChild(footer);
     return container;

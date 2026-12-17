@@ -52,7 +52,12 @@ _STORED_EXTENSIONS = frozenset(
 def _safe_json_for_script(obj: Any) -> str:
     """Serialize JSON safely for embedding inside an HTML <script> tag."""
     raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    return raw.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return (
+        raw.replace("</", "<\\/")
+        .replace("<!--", "\\u003c!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
 
 
 def _zip_compression_for(path: Path) -> int:
@@ -184,6 +189,8 @@ def _prepare_row_for_export(
             media_map,
         )
         out["live_photo_path"] = new_lp
+    if "live_photo_video_path" in out:
+        out["live_photo_video_path"] = out.get("live_photo_path")
 
     if out.get("quoted_archive_path"):
         q_mtype = str(out.get("quoted_media_type") or "")

@@ -313,9 +313,11 @@ function getSharedAudioContext() {
       }
       activeVoiceNoteStop = pausePlayback;
 
-      if (currentGalleryAudio && !currentGalleryAudio.paused) {
+      if (typeof currentGalleryAudio !== 'undefined' && currentGalleryAudio && !currentGalleryAudio.paused) {
         currentGalleryAudio.pause();
-        if (currentGalleryAudioCell) currentGalleryAudioCell.classList.remove('is-playing');
+        if (typeof currentGalleryAudioCell !== 'undefined' && currentGalleryAudioCell) {
+          currentGalleryAudioCell.classList.remove('is-playing');
+        }
       }
 
       audio.play().then(() => {

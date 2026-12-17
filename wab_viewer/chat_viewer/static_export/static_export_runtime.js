@@ -3,118 +3,12 @@
   const API = '';
   const MEDIA = '';
 
-  const STATIC_I18N = {
-    'common.you': 'You',
-    'common.unknown': 'Unknown',
-    'common.unavailable': 'Unavailable',
-    'common.preserved': 'Preserved',
-    'common.edited': 'Edited',
-    'common.forwarded': 'Forwarded',
-    'common.frequently_forwarded': 'Frequently forwarded',
-    'common.deleted': 'Deleted',
-    'common.today': 'Today',
-    'common.yesterday': 'Yesterday',
-    'msg.quoted_fallback': 'Message',
-    'msg.gif_play': 'Play GIF',
-    'msg.view_once': 'View once',
-    'msg.view_once_photo': 'View-once photo',
-    'msg.view_once_video': 'View-once video',
-    'msg.view_once_audio': 'View-once audio',
-    'msg.voice_note': 'Voice note',
-    'msg.audio': 'Audio',
-    'msg.voice_msg': 'Voice message',
-    'msg.video_msg': 'Video message',
-    'msg.playback_speed_aria': 'Playback speed {rate}x',
-    'msg.document': 'Document',
-    'msg.sticker': 'Sticker',
-    'msg.location': 'Location',
-    'msg.live_location': 'Live location',
-    'msg.shared_location': 'Location',
-    'msg.contact': 'Contact',
-    'msg.contact_card': 'Contact card',
-    'msg.view_contact_vcf': 'Download contact (.vcf)',
-    'msg.poll': 'Poll',
-    'msg.poll_votes': '{count} votes',
-    'msg.missing_media': 'Media unavailable',
-    'msg.deleted_you': 'You deleted this message',
-    'msg.deleted_other': 'This message was deleted',
-    'msg.deleted_admin': 'This message was deleted by an admin',
-    'msg.edited': 'Edited',
-    'msg.edited_on': 'Edited {time}',
-    'msg.pinned_icon': 'Pinned message',
-    'msg.starred_icon': 'Starred message',
-    'msg.forwarded': 'Forwarded',
-    'msg.frequently_forwarded': 'Frequently forwarded',
-    'msg.unopened': 'Unopened',
-    'msg.opened': 'Opened',
-    'msg.jump_to_original': 'Jump to original message',
-    'msg.mute': 'Mute',
-    'msg.unmute': 'Unmute',
-    'msg.mute_video_aria': 'Mute video',
-    'msg.unmute_video_aria': 'Unmute video',
-    'msg.live': 'Live',
-    'msg.live_photo_hint': 'Live Photo',
-    'msg.link_preview_aria': 'Open link: {title}',
-    'media.photo': 'Photo',
-    'media.video': 'Video',
-    'media.voice_message': 'Voice message',
-    'media.audio': 'Audio',
-    'media.document': 'Document',
-    'media.sticker': 'Sticker',
-    'media.gif': 'GIF',
-    'media.contact': 'Contact',
-    'media.location': 'Location',
-    'media.link': 'Link',
-    'details.msg_details': 'Message info',
-    'details.call_details': 'Call info',
-    'details.preserved_from_backup': 'Preserved from backup',
-    'details.reason_msg_deleted': 'Deleted after backup',
-    'details.reason_chat_deleted': 'Chat deleted',
-    'calls.voice_call': 'Voice call',
-    'calls.video_call': 'Video call',
-    'calls.group_voice_call': 'Group voice call',
-    'calls.group_video_call': 'Group video call',
-    'calls.missed_voice': 'Missed voice call',
-    'calls.missed_video': 'Missed video call',
-    'calls.missed': 'Missed',
-    'calls.outgoing': 'Outgoing',
-    'calls.incoming': 'Incoming',
-    'calls.declined': 'Declined',
-    'calls.canceled': 'Canceled',
-    'calls.no_answer': 'No answer',
-    'map.title': 'Open location',
-    'map.google_maps': 'Google Maps',
-    'map.apple_maps': 'Apple Maps',
-    'map.openstreetmap': 'OpenStreetMap',
-    'maps.copy_coords_val': 'Copy {lat}, {lng}',
-    'maps.copied': 'Copied!',
-    'gallery.zoom_reset': '{pct}% (click to reset)',
-    'gallery.zoom_reset_title': 'Click to reset zoom',
-  };
-
-  function t(key, vars) {
-    let str = STATIC_I18N[key] || key;
-    if (vars && typeof vars === 'object') {
-      for (const [k, v] of Object.entries(vars)) {
-        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-      }
-    }
-    return str;
-  }
-
-  function tp(key, count, vars) {
-    return t(key, Object.assign({ count }, vars || {}));
-  }
-
-  function getActiveLang() {
-    return 'en';
-  }
-
   let currentChat = null;
   let msgList = [];
   let isUserAtBottom = false;
   let suppressScroll = false;
   let currentPage = 1;
+  let exportNavGen = 0;
   const pageCache = new Map();
   const pendingPageResolvers = new Map();
   const prefs = { date_format: 'DD/MM/YYYY', theme: 'light', font_size: 'medium', voice_speed: '1' };
@@ -134,8 +28,9 @@
   function formatSystemEventText(msg) {
     if (msg && msg.system_event && msg.system_event.key) {
       const ev = msg.system_event;
-      const params = ev.params || {};
-      return t(ev.key, params);
+      if (Object.prototype.hasOwnProperty.call(STATIC_I18N, ev.key)) {
+        return t(ev.key, ev.params || {});
+      }
     }
     return (msg && msg.text_body) || '';
   }
@@ -261,7 +156,18 @@
   function showMsgDetails() {}
   function showCallDetails() {}
   function showReactionDetails() {}
+  function showPollDetails() {}
   function jumpToTimestamp() { return Promise.resolve(null); }
+
+  function _nextLightboxIndex(from, dir) {
+    let i = from + dir;
+    while (i >= 0 && i < lightboxItems.length) {
+      const item = lightboxItems[i];
+      if (item && !item.is_missing) return i;
+      i += dir;
+    }
+    return -1;
+  }
 
   window.__EXPORT_PAGE_CB = function (pageNum, rows) {
     pageCache.set(pageNum, Array.isArray(rows) ? rows : []);
@@ -293,7 +199,9 @@
         const script = document.createElement('script');
         const padded = String(clamped).padStart(3, '0');
         script.src = `data/page_${padded}.js`;
+        script.onload = () => script.remove();
         script.onerror = () => {
+          script.remove();
           const list = pendingPageResolvers.get(clamped) || [];
           pendingPageResolvers.delete(clamped);
           const err = new Error(`Failed to load page ${clamped}`);
@@ -349,13 +257,16 @@
   async function goToExportPage(pageNum, highlightMsgId) {
     const meta = window.EXPORT_META || {};
     const totalPages = Math.max(1, meta.totalPages || 1);
-    currentPage = Math.max(1, Math.min(pageNum, totalPages));
+    const targetPage = Math.max(1, Math.min(pageNum, totalPages));
+    const navGen = ++exportNavGen;
 
     const scroll = document.getElementById('message-scroll');
     if (!scroll) return;
-    scroll.innerHTML = '';
 
-    const rows = await loadExportPage(currentPage);
+    const rows = await loadExportPage(targetPage);
+    if (navGen !== exportNavGen) return;
+    currentPage = targetPage;
+    scroll.innerHTML = '';
     msgList = rows;
 
     if (rows.length === 0) {
@@ -367,22 +278,15 @@
       const grouped = typeof computeRenderUnits === 'function'
         ? computeRenderUnits(rows)
         : rows.map(m => ({ type: 'single', msg: m }));
-      let lastDateKey = null;
+      let prevTs = null;
       const frag = document.createDocumentFragment();
       for (const item of grouped) {
         const firstMsg = item.type === 'group' ? item.members[0] : item.msg;
         const tsMs = firstMsg.timestamp_ms;
-        const d = new Date(tsMs);
-        const dateKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-        if (dateKey !== lastDateKey) {
-          lastDateKey = dateKey;
-          const div = document.createElement('div');
-          div.className = 'date-divider';
-          const span = document.createElement('span');
-          span.textContent = _formatDateHeader(tsMs);
-          div.appendChild(span);
-          frag.appendChild(div);
+        if (prevTs === null || dayKey(tsMs) !== dayKey(prevTs)) {
+          frag.appendChild(makeDateSeparator(tsMs));
         }
+        prevTs = item.type === 'group' ? item.members[item.members.length - 1].timestamp_ms : tsMs;
         const el = renderBubble(item);
         if (el) frag.appendChild(el);
       }
@@ -391,6 +295,12 @@
 
     _renderPaginationBar(document.getElementById('export-pagination-top'), currentPage, totalPages);
     _renderPaginationBar(document.getElementById('export-pagination-bottom'), currentPage, totalPages);
+
+    const monthSel = document.getElementById('export-month-jump');
+    if (monthSel) {
+      const matchingOpt = Array.from(monthSel.options).find(o => Number(o.value) === currentPage);
+      monthSel.value = matchingOpt ? matchingOpt.value : '';
+    }
 
     if (highlightMsgId) {
       const targetEl = typeof rowForMsgId === 'function' ? rowForMsgId(highlightMsgId) : null;
@@ -561,6 +471,46 @@
         themeBtn.textContent = next === 'dark' ? '☀' : '☾';
       });
     }
+
+    document.addEventListener('keydown', e => {
+      if (document.getElementById('img-lightbox')) {
+        if (e.key === 'ArrowLeft') {
+          const i = _nextLightboxIndex(lightboxIndex, -1);
+          if (i !== -1) {
+            lightboxIndex = i;
+            openLightboxAt(lightboxIndex, -1);
+          }
+        } else if (e.key === 'ArrowRight') {
+          const i = _nextLightboxIndex(lightboxIndex, 1);
+          if (i !== -1) {
+            lightboxIndex = i;
+            openLightboxAt(lightboxIndex, 1);
+          }
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const inp = document.getElementById('export-search-input');
+        if (inp) {
+          inp.focus();
+          inp.select();
+        }
+        return;
+      }
+      if (e.key === '/') {
+        const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+        const isEditable = document.activeElement && (document.activeElement.isContentEditable || tag === 'input' || tag === 'textarea');
+        if (!isEditable) {
+          e.preventDefault();
+          const inp = document.getElementById('export-search-input');
+          if (inp) {
+            inp.focus();
+            inp.select();
+          }
+        }
+      }
+    });
 
     goToExportPage(1, false).catch(err => {
       window.__EXPORT_ERROR = String((err && err.stack) || err);

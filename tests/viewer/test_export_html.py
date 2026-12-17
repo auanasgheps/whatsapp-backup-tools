@@ -195,6 +195,7 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
             "from_me": 1,
             "archive_path": "Contacts/5550103/Sent/photo_1.jpg",
             "live_photo_path": "Contacts/5550103/Sent/live_1.mp4",
+            "live_photo_video_path": "Contacts/5550103/Sent/live_1.mp4",
             "has_thumbnail": 1,
             "quoted_has_thumb": 1,
         },
@@ -202,13 +203,91 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
         media_map,
     )
     assert prepared["live_photo_path"] == "media/2023/Sent/live_1.mp4"
+    assert prepared["live_photo_video_path"] == "media/2023/Sent/live_1.mp4"
     assert prepared["has_thumbnail"] == 0
     assert prepared["quoted_has_thumb"] == 0
     assert live_vid.resolve() in media_map
 
-    html_doc = html_exporter._build_export_html_document("Test", {}, [], False)
+    html_doc = html_exporter._build_export_html_document(
+        "Test", {}, [{"text_body": "<!-- <script>alert(1)</script> -->"}], False
+    )
     assert 'id="map-provider-google"' in html_doc
     assert 'id="map-copy-coords-btn"' in html_doc
+    assert "\\u003c!--" in html_doc
+    assert "<!-- <script>" not in html_doc
+
+
+def test_pyproject_includes_static_export_package_data():
+    import tomllib
+
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    pkg_data = data["tool"]["setuptools"]["package-data"]["wab_viewer.chat_viewer"]
+    assert "static_export/*" in pkg_data
+
+
+def test_export_ios_chat_html_and_markdown(tmp_path: Path):
+    from tests.conftest import make_archive_db, make_ios_db
+    from wab_viewer import main as viewer
+    from wab_viewer.export.fetcher import estimate_chat_export
+    from wab_viewer.export.markdown import export_chat_markdown
+
+    ios_dir = tmp_path / "ios_app"
+    ios_dir.mkdir()
+    wa_conn = make_ios_db(ios_dir / "ChatStorage.sqlite")
+    arch_conn = make_archive_db(ios_dir / ".wa_media_archiver.db")
+
+    wa_conn.execute(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZHIDDEN, ZLASTMESSAGEDATE) "
+        "VALUES (1, '5550177@s.whatsapp.net', 'Bob iOS', 0, 720000000.0)"
+    )
+    wa_conn.execute(
+        "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZSTANZAID, ZMESSAGETYPE, ZTEXT) "
+        "VALUES (10, 1, 0, 720000000.0, 'st-ios-1', 0, 'Hello from iOS')"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+    arch_conn.close()
+
+    app = viewer.create_app(ios_dir, rescan=False)
+    ctx = get_app_viewer_context(app)
+
+    est = estimate_chat_export(ctx, "1", "contact", None, None)
+    assert est["message_count"] == 1
+
+    md_path = tmp_path / "ios.md"
+    md_res = export_chat_markdown(
+        ctx,
+        ExportOptions(
+            chat_id="1",
+            chat_type="contact",
+            export_format="md",
+            include_media=False,
+            include_videos=False,
+            start_ms=None,
+            end_ms=None,
+        ),
+        md_path,
+    )
+    assert md_res["message_count"] == 1
+    assert "Hello from iOS" in md_path.read_text(encoding="utf-8")
+
+    html_path = tmp_path / "ios.html"
+    html_res = html_exporter.export_chat_html(
+        ctx,
+        ExportOptions(
+            chat_id="1",
+            chat_type="contact",
+            export_format="html",
+            include_media=False,
+            include_videos=False,
+            start_ms=None,
+            end_ms=None,
+        ),
+        html_path,
+    )
+    assert html_res["message_count"] == 1
+    assert "Hello from iOS" in html_path.read_text(encoding="utf-8")
 
 
 def _seed_hardlinked_cross_chat(wa_conn, archive_conn, root: Path) -> None:
