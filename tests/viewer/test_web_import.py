@@ -685,6 +685,7 @@ def test_enrichment_index_is_cached_until_new_import() -> None:
     from typing import Any, cast
 
     from wab_viewer import web_enrichment
+    from wab_viewer.web_enrichment import index as web_enrichment_index
 
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -693,7 +694,7 @@ def test_enrichment_index_is_cached_until_new_import() -> None:
     ctx: Any = cast(Any, SimpleNamespace(get_cache=lambda: conn, web_index_cache=None))
 
     with patch.object(
-        web_enrichment,
+        web_enrichment_index,
         "load_enrichment_index",
         wraps=web_enrichment.load_enrichment_index,
     ) as loader:

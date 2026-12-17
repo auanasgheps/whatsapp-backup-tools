@@ -43,7 +43,11 @@ MODULE_ORDER = [
     "32_stats.js",
     "33_contacts.js",
     "34_stats_media_pie.js",
-    "35_voice_transcription.js",
+    "35a_vt_controls_and_stream.js",
+    "35b_vt_captions.js",
+    "35c_vt_drawer_and_batch.js",
+    "35d_vt_drawer_actions.js",
+    "35e_vt_settings_and_tasks.js",
     "36_export.js",
 ]
 

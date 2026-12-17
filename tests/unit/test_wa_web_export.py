@@ -191,18 +191,23 @@ def _build_version_edit(
 
 
 def test_stdlib_only_imports() -> None:
-    """tools/wa_web_export.py must use strictly Python standard library modules."""
+    """tools/wa_web_export.py and tools/_wa_web_export/ must use strictly Python stdlib modules."""
     script_path = Path(exporter.__file__).resolve()
-    tree = ast.parse(script_path.read_text(encoding="utf-8"))
+    pkg_dir = script_path.parent / "_wa_web_export"
+    files = [script_path, *sorted(pkg_dir.glob("*.py"))]
     stdlib_names = sys.stdlib_module_names
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".", 1)[0]
-                assert root in stdlib_names, f"Non-stdlib import: {root}"
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            root = node.module.split(".", 1)[0]
-            assert root in stdlib_names, f"Non-stdlib import: {root}"
+    for src_file in files:
+        tree = ast.parse(src_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".", 1)[0]
+                    assert root in stdlib_names, f"Non-stdlib import in {src_file.name}: {root}"
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
+                root = node.module.split(".", 1)[0]
+                if root == "_wa_web_export":
+                    continue
+                assert root in stdlib_names, f"Non-stdlib import in {src_file.name}: {root}"
 
 
 def test_snappy_overlapping_rle_decompression() -> None:
@@ -540,8 +545,10 @@ def test_lock_detection_blocks_export_and_cli_selection(tmp_path: Path) -> None:
         is_locked=True,
         lock_reason="active",
     )
+    from tools._wa_web_export import exporter as exporter_mod
+
     out_zip = tmp_path / "out.zip"
-    with patch.object(exporter, "probe_profile_lock", return_value=(True, "held by pid 1")):
+    with patch.object(exporter_mod, "probe_profile_lock", return_value=(True, "held by pid 1")):
         with pytest.raises(exporter.BrowserLockedError, match="Chrome"):
             exporter.export_profile_to_zip(prof, out_zip, "linux")
 
@@ -598,9 +605,11 @@ def test_write_export_zip_and_cli_list_profiles(tmp_path: Path) -> None:
         loaded = json.loads(zf.read("manifest.json").decode("utf-8"))
         assert loaded["contacts"][0]["pushname"] == "Alice"
 
+    from tools._wa_web_export import cli as cli_mod
+
     stdout = StringIO()
     with (
-        patch.object(exporter, "discover_profiles", return_value=[]),
+        patch.object(cli_mod, "discover_profiles", return_value=[]),
         patch.object(sys, "stdout", stdout),
     ):
         rc = exporter.main(["--list-profiles"])
