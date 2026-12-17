@@ -2,6 +2,7 @@
 
   let _bulkIndexPollGen = 0;
   let _activeSettingsTab = 'appearance';
+  let _settingsOpener = null;
   const _SETTINGS_MOBILE_QUERY = '(max-width: 640px)';
 
   const _SETTINGS_PAGE_META = {
@@ -42,7 +43,8 @@
     };
     const datePreview = document.getElementById('settings-date-preview');
     if (datePreview) {
-      datePreview.textContent = dateSamples[prefs.date_format] || '25/07/2026';
+      const sample = dateSamples[prefs.date_format] || '25/07/2026';
+      datePreview.textContent = t('settings.date_preview', { date: sample });
     }
 
     const vtOn = prefs.vt_enabled === '1';
@@ -98,6 +100,15 @@
     const subVoice = document.getElementById('settings-sub-voice-ai');
     if (subVoice) {
       subVoice.textContent = t(vtOn ? 'settings.status_enabled' : 'settings.status_disabled');
+    }
+
+    const subSched = document.getElementById('settings-sub-vt-schedule');
+    if (subSched) {
+      const winText = schedOn
+        ? `${prefs.vt_schedule_start || '02:00'}–${prefs.vt_schedule_end || '06:00'}`
+        : t('vt.off');
+      const count = subSched.dataset.taskCount ? Number(subSched.dataset.taskCount) : 0;
+      subSched.textContent = count > 0 ? `${winText} · ${count}` : winText;
     }
 
     const meta = _SETTINGS_PAGE_META[_activeSettingsTab] || _SETTINGS_PAGE_META.appearance;
@@ -224,6 +235,10 @@
   }
 
   async function openSettingsModal(tabId, highlightElId) {
+    const modal = document.getElementById('settings-modal');
+    if (modal && !modal.classList.contains('open')) {
+      _settingsOpener = document.activeElement;
+    }
     _clearSettingsSearch(false);
     const panel = document.getElementById('settings-panel');
     if (panel) panel.classList.remove('mobile-detail-open');
@@ -234,7 +249,7 @@
       selectSettingsTab(_activeSettingsTab || 'appearance', { openMobileDetail: false });
     }
 
-    document.getElementById('settings-modal').classList.add('open');
+    modal.classList.add('open');
 
     if (highlightElId) {
       const target = document.getElementById(highlightElId);
@@ -245,6 +260,17 @@
         });
       }
     }
+
+    requestAnimationFrame(() => {
+      if (!modal.classList.contains('open')) return;
+      const isMobileDetail = panel && panel.classList.contains('mobile-detail-open');
+      const focusTarget = isMobileDetail
+        ? document.getElementById('settings-mobile-back')
+        : (document.querySelector('#settings-rail-nav .settings-rail-item.active') || document.getElementById('settings-close'));
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus({ preventScroll: true });
+      }
+    });
 
     if (typeof loadVtTasksAndSchedule === 'function') {
       loadVtTasksAndSchedule();
@@ -296,6 +322,10 @@
   function closeSettings() {
     const modal = document.getElementById('settings-modal');
     if (modal) modal.classList.remove('open');
+    if (_settingsOpener && _settingsOpener.isConnected && typeof _settingsOpener.focus === 'function') {
+      _settingsOpener.focus({ preventScroll: true });
+    }
+    _settingsOpener = null;
   }
 
   document.getElementById('settings-close').addEventListener('click', closeSettings);
@@ -340,13 +370,44 @@
     });
   }
 
+  function _getSettingsFocusables(panel) {
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(panel.querySelectorAll(sel)).filter(el => {
+      if (el.offsetParent === null) return false;
+      return getComputedStyle(el).visibility !== 'hidden';
+    });
+  }
+
   document.getElementById('settings-modal').addEventListener('keydown', e => {
+    if (e.key === 'Tab') {
+      const panel = document.getElementById('settings-panel');
+      if (!panel) return;
+      const focusables = _getSettingsFocusables(panel);
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!panel.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+      }
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+      return;
+    }
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-    const tag = document.activeElement ? document.activeElement.tagName : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const active = document.activeElement;
+    const tag = active ? active.tagName : '';
+    if (active && (active.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) return;
     const input = document.getElementById('settings-search-input');
     if (input) {
       e.preventDefault();
+      e.stopPropagation();
       input.focus();
     }
   });

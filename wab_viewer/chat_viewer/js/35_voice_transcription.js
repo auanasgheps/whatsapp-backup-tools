@@ -1720,7 +1720,7 @@
     el.addEventListener('change', async () => {
       const prevVal = prefs[prefKey] ?? '';
       const val = el.value.trim();
-      let errEl = el.parentElement ? el.parentElement.querySelector('.vt-inline-status.is-error') : null;
+      let errEl = el.parentElement ? el.parentElement.querySelector('.vt-inline-status[data-vt-validation-error="1"]') : null;
       if (errEl) errEl.remove();
       try {
         const res = await fetch(API + '/preferences', {
@@ -1734,6 +1734,7 @@
           if (el.parentElement) {
             errEl = document.createElement('div');
             errEl.className = 'vt-inline-status is-error';
+            errEl.dataset.vtValidationError = '1';
             errEl.setAttribute('role', 'alert');
             errEl.textContent = d.error || 'Invalid value';
             el.parentElement.appendChild(errEl);
@@ -1911,6 +1912,7 @@
       }
       const subSched = document.getElementById('settings-sub-vt-schedule');
       if (subSched) {
+        subSched.dataset.taskCount = String(tasks.length);
         const winText = sched.enabled
           ? `${sched.start || '02:00'}–${sched.end || '06:00'}`
           : t('vt.off');

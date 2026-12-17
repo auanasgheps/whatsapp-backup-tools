@@ -7355,11 +7355,26 @@ def test_settings_master_detail_navigation_and_search(
             """
             (async () => {
                 const btn = document.getElementById('settings-btn');
-                if (btn) btn.click();
+                if (btn) {
+                    btn.focus();
+                    btn.click();
+                }
                 for (let i = 0; i < 40; i++) {
                     if (document.getElementById('settings-modal')?.classList.contains('open')) break;
                     await new Promise(r => setTimeout(r, 40));
                 }
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+                const panel = document.getElementById('settings-panel');
+                const focusInsideOnOpen = panel.contains(document.activeElement);
+
+                // '/' focuses settings search rather than background sidebar search
+                document.activeElement.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+                );
+                const slashFocusedSettingsSearch = document.activeElement?.id === 'settings-search-input';
+                document.activeElement.blur();
+                panel.focus();
 
                 const rail = document.getElementById('settings-rail');
                 const content = document.querySelector('#settings-panel .settings-content');
@@ -7368,13 +7383,25 @@ def test_settings_master_detail_navigation_and_search(
                 const contentRect = content.getBoundingClientRect();
                 const firstRect = firstTab.getBoundingClientRect();
 
-                // Switch to Voice & AI tab
+                // Switch to Voice & AI tab and verify '/' on <select> and ffmpeg hint preservation
                 const voiceTab = document.querySelector('.settings-rail-item[data-settings-tab="voice-ai"]');
                 voiceTab.click();
                 await new Promise(r => setTimeout(r, 40));
                 const appHidden = document.querySelector('[data-settings-page="appearance"]').classList.contains('is-hidden');
                 const voiceVisible = !document.querySelector('[data-settings-page="voice-ai"]').classList.contains('is-hidden');
                 const pageTitle = document.getElementById('settings-page-title').textContent.trim();
+
+                const wavSelect = document.getElementById('vt-convert-wav');
+                wavSelect.focus();
+                wavSelect.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+                );
+                const selectSlashSafe = document.activeElement?.id !== 'search-input';
+                wavSelect.dispatchEvent(new Event('change'));
+                await new Promise(r => setTimeout(r, 40));
+                const ffmpegHintPreserved = Boolean(document.getElementById('vt-ffmpeg-hint'));
+
+                const datePreviewText = document.getElementById('settings-date-preview').textContent.trim();
 
                 // Search for ffmpeg across tabs
                 const searchInput = document.getElementById('settings-search-input');
@@ -7393,6 +7420,11 @@ def test_settings_master_detail_navigation_and_search(
                 await new Promise(r => setTimeout(r, 40));
 
                 return {
+                    focusInsideOnOpen,
+                    slashFocusedSettingsSearch,
+                    selectSlashSafe,
+                    ffmpegHintPreserved,
+                    datePreviewText,
                     sideBySide: contentRect.left >= railRect.right - 2,
                     menuStartsNearTop: (firstRect.top - railRect.top) < 110,
                     appHidden,
@@ -7404,6 +7436,11 @@ def test_settings_master_detail_navigation_and_search(
             """,
             8.0,
         )
+        assert desktop["focusInsideOnOpen"] is True, desktop
+        assert desktop["slashFocusedSettingsSearch"] is True, desktop
+        assert desktop["selectSlashSafe"] is True, desktop
+        assert desktop["ffmpegHintPreserved"] is True, desktop
+        assert desktop["datePreviewText"].startswith("Preview:"), desktop
         assert desktop["sideBySide"] is True, desktop
         assert desktop["menuStartsNearTop"] is True, desktop
         assert desktop["appHidden"] is True, desktop
@@ -7412,7 +7449,16 @@ def test_settings_master_detail_navigation_and_search(
         assert desktop["hitCount"] >= 1, desktop
 
         browser.capture_screenshot(screenshot_dir / "settings_master_detail_desktop.png", 5.0)
-        browser.evaluate("document.getElementById('settings-close').click()", 3.0)
+        restored_id = browser.evaluate(
+            """
+            (() => {
+                document.getElementById('settings-close').click();
+                return document.activeElement ? document.activeElement.id : '';
+            })()
+            """,
+            3.0,
+        )
+        assert restored_id == "settings-btn", restored_id
 
         # Mobile viewport two-level push navigation
         browser.ws.send_json(
