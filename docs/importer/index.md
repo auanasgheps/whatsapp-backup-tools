@@ -43,6 +43,7 @@ Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` 
 | `add ZIP... --me IDENTITY ...` | Import one or more export zips. |
 | `me list` / `me add IDENTITY` / `me remove IDENTITY` | Show or edit your stored identities. |
 | `summary` | One line per conversation: title, direct/group, message count, attachment counts by status, date range. |
+| `serve [--host H] [--port P]` | Browse the imported chats in a web viewer (see [Web Viewer](#web-viewer-serve)). |
 
 `add` options:
 
@@ -54,6 +55,26 @@ Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` 
 | `--extra-attached TEMPLATE` | Extra "file attached" pattern containing `{name}`, e.g. `"{name} (fichier joint)"`. Repeatable. |
 
 Chat titles are taken from the zip filename, so keep one distinct filename per chat. A leading `WhatsApp Chat with `, `WhatsApp Chat - `, `mit ` (German), `con ` (Spanish, Italian), `avec ` (French), `met ` (Dutch) or `com ` (Portuguese) prefix is removed (case-insensitive, `WhatsApp Chat` or `WhatsApp-Chat`), as is any trailing copy suffix such as ` (1)` or ` (12)`.
+
+## Web Viewer (`serve`)
+
+```bash
+wab-import serve --archive-root ./archive            # http://127.0.0.1:8080
+wab-import serve --db ./chats.db --port 9000
+wab-import serve --archive-root ./archive --host 0.0.0.0   # reachable from your LAN
+```
+
+Open the printed URL in a browser. The viewer lists your conversations, shows a conversation's messages with its images, video, audio and files (from `chats_media/`), pages through long chats in both directions, and searches message text within a conversation. It opens the database read-only and never writes to it.
+
+By default it listens on `127.0.0.1` (this PC only), port `8080` (`--port` accepts 1-65535). To read your chats from a phone or another PC on the same network, use `--host 0.0.0.0` and open `http://<this-pc-ip>:<port>` from that device. **There is no authentication:** for any host other than `127.0.0.1`, `localhost` or `::1` the command prints `WARNING: serving on <host> without authentication; anyone on this network can read your chats` to stderr. Only do this on a network you trust. Stop it with Ctrl+C.
+
+Security notes: media is served only by database id (never by a path from the URL), pages carry a strict Content-Security-Policy, and the server is read-only. A missing or invalid database exits with code 2 and a hint to run `init`; a port already in use exits with code 1.
+
+Limits:
+
+- **Search is a plain `LIKE`**: case-insensitive for ASCII only, so searching non-ASCII text (for example accented or Cyrillic letters) is case-sensitive.
+- **Read-only:** no editing, deleting or renaming.
+- It is a separate viewer for now; stage 2b merges the imported chats into `wab-viewer`.
 
 ## Date Order and Clock Format
 
@@ -136,7 +157,7 @@ Only files named in the chat are ever read from the zip. An attachment name with
 
 ## Current Limits
 
-- **No Viewer integration yet.** The database is only readable with `wab-import summary` or any SQLite tool; showing it in `wab-viewer` is stage 2. Telegram import comes later.
+- **No `wab-viewer` integration yet.** Imported chats can be browsed with `wab-import serve`, `wab-import summary` or any SQLite tool; merging them into `wab-viewer` is stage 2b. Telegram import comes later.
 - **Zips are lossy.** Exports contain no reactions, edits, replies, read receipts or deleted-message information.
 - **System lines containing `: `** (for example a changed group subject that includes a colon) may be misread as a message with a sender on Android. iOS writes system lines with a leading invisible U+200E mark and the group name (or the other person) as sender; those are stored as system events and keep their sender, except when the sender equals the chat title (the group name), in which case no contact is created and the sender is left empty. System events never make a chat count as a group. iOS also marks a few ordinary events this way (for example "This message was deleted"), which are therefore stored as system events too.
 - **A message line that starts like a header** (`16/03/2023, 18:00 - ...` inside a multi-line message) still starts a new message. Lines like `16/03/2023 18:00 at the station` (no `, ` or no ` - `/`: ` after the time) are kept as part of the previous message.

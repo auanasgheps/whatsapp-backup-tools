@@ -123,3 +123,134 @@ def test_extra_attached_invalid_template(db, make_zip, capsys, template):
     z = make_zip({"_chat.txt": CHAT})
     main(["init", "--db", db])
     assert main(["add", str(z), "--me", "Dora", "--extra-attached", template, "--db", db]) == 2
+
+
+# --- serve -------------------------------------------------------------------
+
+
+@pytest.fixture
+def served(db, monkeypatch):
+    """An initialised DB; run_server and create_app are recorded instead of serving."""
+    import wab_import.main as m
+
+    assert main(["init", "--db", db]) == 0
+    calls = {}
+    monkeypatch.setattr(m, "run_server", lambda app, host, port: calls.update(host=host, port=port))
+    real = m.create_app
+
+    def spy(path):
+        calls["db"] = path
+        return real(path)
+
+    monkeypatch.setattr(m, "create_app", spy)
+    return calls
+
+
+def test_serve_missing_db_exits_2(db, capsys):
+    assert main(["serve", "--db", db]) == 2
+    assert "init" in capsys.readouterr().err
+
+
+def test_serve_invalid_db_exits_2(tmp_path, capsys):
+    bad = tmp_path / "bad.db"
+    bad.write_text("not sqlite")
+    assert main(["serve", "--db", str(bad)]) == 2
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "init" in err and err.count("\n") == 1
+    assert main(["serve", "--db", str(tmp_path)]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_serve_loopback_no_warning(db, served, capsys):
+    assert main(["serve", "--db", db]) == 0
+    cap = capsys.readouterr()
+    assert "WARNING" not in cap.err
+    assert "http://127.0.0.1:8080" in cap.out
+    assert served["host"] == "127.0.0.1" and served["port"] == 8080
+    assert str(served["db"]) == db
+
+
+@pytest.mark.parametrize("host", ["localhost", "::1"])
+def test_serve_other_loopbacks_no_warning(db, served, capsys, host):
+    assert main(["serve", "--db", db, "--host", host, "--port", "9000"]) == 0
+    cap = capsys.readouterr()
+    assert "WARNING" not in cap.err
+    assert (f"http://[{host}]:9000" if ":" in host else f"http://{host}:9000") in cap.out
+
+
+def test_serve_nonloopback_warns(db, served, capsys):
+    assert main(["serve", "--db", db, "--host", "0.0.0.0", "--port", "9001"]) == 0
+    cap = capsys.readouterr()
+    assert (
+        "WARNING: serving on 0.0.0.0 without authentication; anyone on this network "
+        "can read your chats" in cap.err
+    )
+    assert "http://<this-pc-ip>:9001" in cap.out
+    assert served["host"] == "0.0.0.0"
+
+
+def test_serve_specific_host_url(db, served, capsys):
+    assert main(["serve", "--db", db, "--host", "192.168.1.5"]) == 0
+    cap = capsys.readouterr()
+    assert "WARNING: serving on 192.168.1.5" in cap.err
+    assert "http://192.168.1.5:8080" in cap.out
+
+
+def test_serve_archive_root(tmp_path, served, capsys):
+    root = tmp_path / "root"
+    assert main(["init", "--archive-root", str(root)]) == 0
+    assert main(["serve", "--archive-root", str(root)]) == 0
+    assert served["db"] == root / "chats.db"
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "-1", "abc"])
+def test_serve_rejects_bad_port(db, port, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["serve", "--db", db, "--port", port])
+    assert exc.value.code == 2
+
+
+def test_serve_keyboard_interrupt_is_quiet(db, served, monkeypatch, capsys):
+    import wab_import.main as m
+
+    def boom(app, host, port):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(m, "run_server", boom)
+    assert main(["serve", "--db", db]) == 0
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_serve_port_in_use_exits_1(db, served, monkeypatch, capsys):
+    import wab_import.main as m
+
+    def boom(app, host, port):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setattr(m, "run_server", boom)
+    assert main(["serve", "--db", db]) == 1
+    err = capsys.readouterr().err
+    assert "8080" in err and "Traceback" not in err
+
+
+def test_run_server_disables_debug_and_reloader():
+    import wab_import.main as m
+
+    seen = {}
+
+    class App:
+        def run(self, **kw):
+            seen.update(kw)
+
+    m.run_server(App(), "127.0.0.1", 8080)
+    assert seen == {"host": "127.0.0.1", "port": 8080, "threaded": True}
+
+
+def test_package_data_declares_web_assets():
+    import tomllib
+    from pathlib import Path
+
+    data = tomllib.loads(Path(__file__).parents[2].joinpath("pyproject.toml").read_text())
+    entry = data["tool"]["setuptools"]["package-data"]["wab_import.web"]
+    assert "static/*" in entry
+    assert "templates/*.html" in entry or "templates/*" in entry

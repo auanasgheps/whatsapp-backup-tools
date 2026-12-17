@@ -17,6 +17,10 @@ from .identity import (
     remove_identity,
 )
 from .importer import import_zips
+from .web.app import create_app
+
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+_ANY_HOST = {"0.0.0.0", "::"}
 
 
 def _add_location(p: argparse.ArgumentParser) -> None:
@@ -24,6 +28,16 @@ def _add_location(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--archive-root", type=Path, help="archive root; the database is <archive-root>/chats.db"
     )
+
+
+def _port(value: str) -> int:
+    try:
+        port = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid port: {value!r}") from None
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("port must be between 1 and 65535")
+    return port
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("summary", help="list imported conversations")
     _add_location(p)
+
+    p = sub.add_parser("serve", help="browse the imported chats in a local web viewer")
+    _add_location(p)
+    p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
+    p.add_argument("--port", type=_port, default=8080, help="port to listen on (default 8080)")
     return parser
 
 
@@ -167,6 +186,39 @@ def _cmd_summary(conn) -> int:
     return 0
 
 
+def run_server(app, host: str, port: int) -> None:
+    app.run(host=host, port=port, threaded=True)
+
+
+def _cmd_serve(args, path: Path) -> int:
+    try:
+        app = create_app(path)
+    except FileNotFoundError:
+        return _err(f"{path} does not exist; run 'wab-import init' first")
+    except ValueError as exc:
+        return _err(f"{exc}; run 'wab-import init' to create one")
+    host, port = args.host, args.port
+    if host not in _LOOPBACK:
+        print(
+            f"WARNING: serving on {host} without authentication; "
+            "anyone on this network can read your chats",
+            file=sys.stderr,
+        )
+    if host in _ANY_HOST:
+        shown = "<this-pc-ip>"
+    else:
+        shown = f"[{host}]" if ":" in host else host
+    print(f"Open http://{shown}:{port} (Ctrl+C to stop)", flush=True)
+    try:
+        run_server(app, host, port)
+    except KeyboardInterrupt:
+        return 0
+    except OSError as exc:
+        print(f"wab-import: cannot listen on {host}:{port}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     path = _db_path(args)
@@ -174,6 +226,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _err("no database location: pass --db PATH or --archive-root PATH")
     if args.command == "init":
         return _cmd_init(args, path)
+    if args.command == "serve":
+        return _cmd_serve(args, path)
     try:
         conn = open_db(path)
     except FileNotFoundError:
