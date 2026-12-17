@@ -66,30 +66,40 @@ def _sender_key(sender: str | None, me: frozenset[str]) -> str:
 
 def _dedup_keys(
     platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage], me: frozenset[str]
-) -> list[str]:
-    """Deterministic per-message keys.
+) -> list[tuple[str, str]]:
+    """Deterministic per-message keys as (resolved, raw) pairs.
 
-    The sender is the resolved contact key (_sender_key), so my messages labelled with a
-    name in one export and a phone number in another still match.
-    The occurrence counter is per (sender, minute, content) in file order within the
-    parsed zip, so identical short messages in one minute both survive. Limit: an export
-    truncated mid-minute can only line up approximately with an earlier one (counters
-    restart at 0), which may merge, never duplicate, repeated identical messages.
+    The resolved key uses the resolved contact key (_sender_key), so my messages labelled
+    with a name in one export and a phone number in another still match. The raw key uses
+    the sender string verbatim, so it does not depend on the identity set: a message stored
+    before a string became one of my identities still matches after it is added. New rows
+    store the resolved key; a message is a duplicate if either key already exists.
+    Each variant has its own occurrence counter per (sender, minute, content) in file
+    order within the parsed zip, so identical short messages in one minute both survive.
+    Limit: an export truncated mid-minute can only line up approximately with an earlier
+    one (counters restart at 0), which may merge, never duplicate, repeated identical
+    messages.
     Attachments hash the constant "attachment" instead of kind_for(): an omitted marker
     has no filename (kind "other"), so a per-extension kind would stop a later export
     with the real file from matching the omitted row it must upgrade.
     """
-    seen: Counter[tuple[str, str, str]] = Counter()
-    keys = []
-    for m in msgs:
-        minute = _minute(m)
-        content = "attachment" if m.attachment else f"text:{m.text}"
-        sender = _sender_key(m.sender, me)
+    seen_resolved: Counter[tuple[str, str, str]] = Counter()
+    seen_raw: Counter[tuple[str, str, str]] = Counter()
+
+    def make(seen: Counter, sender: str, minute: str, content: str) -> str:
         slot = (sender, minute, content)
         n = seen[slot]
         seen[slot] += 1
         raw = "\x1f".join([str(platform_id), str(conv_id), minute, sender, content, str(n)])
-        keys.append(hashlib.sha256(raw.encode("utf-8")).hexdigest())
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    keys = []
+    for m in msgs:
+        minute = _minute(m)
+        content = "attachment" if m.attachment else f"text:{m.text}"
+        resolved = make(seen_resolved, _sender_key(m.sender, me), minute, content)
+        raw = make(seen_raw, m.sender or "", minute, content)
+        keys.append((resolved, raw))
     return keys
 
 
@@ -304,32 +314,32 @@ def _import(
         added = skipped = copied = 0
         conv_dir = media_dir / str(conv_id)
         keys = _dedup_keys(platform_id, conv_id, msgs, me)
-        for m, dkey in zip(msgs, keys, strict=True):
+        for m, (dkey, rawkey) in zip(msgs, keys, strict=True):
             kind = "attachment" if m.attachment else ("system" if m.is_system else "text")
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO message(conversation_id, sender_contact_id, kind, text,"
-                " sent_at, raw_header, dedup_key, source_zip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    conv_id,
-                    contacts.get(m.sender) if m.sender else None,
-                    kind,
-                    m.text,
-                    m.sent_at.isoformat(),
-                    m.raw_header,
-                    dkey,
-                    zip_path.name,
-                ),
-            )
-            is_new = cur.rowcount == 1
-            if is_new:
+            found = conn.execute(
+                "SELECT id FROM message WHERE conversation_id = ? AND dedup_key IN (?, ?)",
+                (conv_id, dkey, rawkey),
+            ).fetchone()
+            if found:
+                msg_id = found[0]
+                skipped += 1
+            else:
+                cur = conn.execute(
+                    "INSERT INTO message(conversation_id, sender_contact_id, kind, text,"
+                    " sent_at, raw_header, dedup_key, source_zip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        conv_id,
+                        contacts.get(m.sender) if m.sender else None,
+                        kind,
+                        m.text,
+                        m.sent_at.isoformat(),
+                        m.raw_header,
+                        dkey,
+                        zip_path.name,
+                    ),
+                )
                 msg_id = cur.lastrowid
                 added += 1
-            else:
-                msg_id = conn.execute(
-                    "SELECT id FROM message WHERE conversation_id = ? AND dedup_key = ?",
-                    (conv_id, dkey),
-                ).fetchone()[0]
-                skipped += 1
             if not m.attachment:
                 continue
             existing = conn.execute(

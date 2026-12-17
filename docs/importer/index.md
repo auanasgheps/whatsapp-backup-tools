@@ -87,7 +87,7 @@ wab-import me remove "Dora" --archive-root ./archive
 
 ## Idempotency and Overlapping Exports
 
-Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two identical messages in one minute are both kept). The sender is the resolved contact: all of your identities count as the same sender, so a message labelled `Dora` in one export and `+39 333 1234567` in a later one is not stored twice.
+Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two identical messages in one minute are both kept). The sender is the resolved contact: all of your identities count as the same sender, so a message labelled `Dora` in one export and `+39 333 1234567` in a later one is not stored twice. Matching also works the other way round: a message first imported before you added a number to your identities (stored under its raw sender string) is still recognised after you add it, so re-importing the same zip adds nothing.
 
 - Re-adding the same zip adds nothing.
 - A later export that overlaps an earlier one adds only the new messages.

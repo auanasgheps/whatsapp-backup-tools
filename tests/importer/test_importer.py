@@ -409,3 +409,56 @@ def test_reimport_with_ios_system_lines_adds_nothing(env, make_zip):
     assert import_zip(conn, acc, z, media).messages_added == 3
     r = import_zip(conn, acc, z, media)
     assert (r.messages_added, r.messages_skipped) == (0, 3)
+
+
+def test_readd_zip_after_me_add_adds_nothing(env, make_zip):
+    conn, acc, media = env
+    b = (
+        line("10:00", "Anna", "hi")
+        + line("10:01", "+39 333 123 4567", "ciao")
+        + line("10:01", "+39 333 123 4567", "ciao")
+    )
+    z = make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna.zip")
+    assert import_zip(conn, acc, z, media).messages_added == 3
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    r = import_zip(conn, acc, z, media)
+    assert (r.messages_added, r.messages_skipped) == (0, 3)
+    assert len(q(conn, "SELECT 1 FROM message")) == 3
+
+
+def test_readd_after_me_add_still_upgrades_omitted(env, make_zip):
+    conn, acc, media = env
+    a = line("10:00", "+39 333 123 4567", "<Media omitted>")
+    b = line("10:00", "+39 333 123 4567", "IMG-1.jpg (file attached)")
+    import_zip(conn, acc, make_zip({"_chat.txt": a}, "WhatsApp Chat with X.zip"), media)
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    r = import_zip(
+        conn,
+        acc,
+        make_zip({"_chat.txt": b, "IMG-1.jpg": b"xyz"}, "WhatsApp Chat with X (2).zip"),
+        media,
+    )
+    assert r.messages_added == 0 and r.attachments_copied == 1
+    assert [r[0] for r in q(conn, "SELECT status FROM attachment")] == ["ok"]
+
+
+def test_me_name_change_between_overlapping_exports_no_duplicates(env, make_zip):
+    conn, acc, media = env
+    a = line("10:00", "Dora", "hi") + line("10:01", "Anna", "yo")
+    b = line("10:00", "+39 333 1111111", "hi") + line("10:01", "Anna", "yo")
+    import_zip(conn, acc, make_zip({"_chat.txt": a}, "WhatsApp Chat with Anna.zip"), media)
+    r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
+    assert r.messages_added == 0
+    assert len(q(conn, "SELECT 1 FROM message")) == 2
+
+
+def test_identical_same_minute_messages_survive_both_variants(env, make_zip):
+    conn, acc, media = env
+    a = line("10:00", "+39 333 123 4567", "ok") + line("10:00", "+39 333 123 4567", "ok")
+    z = make_zip({"_chat.txt": a}, "WhatsApp Chat with Anna.zip")
+    assert import_zip(conn, acc, z, media).messages_added == 2
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    b = a + line("10:00", "+39 333 123 4567", "ok")
+    r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
+    assert r.messages_added == 1
+    assert len(q(conn, "SELECT 1 FROM message WHERE text = 'ok'")) == 3
