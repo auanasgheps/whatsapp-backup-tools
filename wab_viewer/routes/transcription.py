@@ -28,6 +28,7 @@ from ..transcriber import (
     transcribe_single_message,
 )
 from ..transcription_scheduler import (
+    claim_vt_sweep,
     clear_finished_tasks,
     collect_pending_archived_for_chat,
     fetch_chat_voice_notes_with_conn,
@@ -36,6 +37,8 @@ from ..transcription_scheduler import (
     list_active_failed_chat_targets,
     list_tasks,
     open_worker_cache_conn,
+    release_vt_sweep,
+    reserve_vt_sweep,
     resolve_chat_display_name,
     run_auto_transcribe_sweep,
     start_vt_batch_state,
@@ -63,7 +66,32 @@ def _same_endpoint_origin(url_a: str, url_b: str) -> bool:
     if not ha or ha != hb:
         return False
     default_port = 443 if pa.scheme.lower() == "https" else 80
-    return (pa.port or default_port) == (pb.port or default_port)
+    try:
+        port_a = pa.port
+        port_b = pb.port
+    except ValueError:
+        return False
+    return (port_a or default_port) == (port_b or default_port)
+
+
+def _collect_uncleaned_chat_items(ctx, cache, chat_id: str, chat_type: str) -> list[dict[str, Any]]:
+    """Return pending Stage 2 cleanup items [{msg_id, timestamp_ms}] for a chat."""
+    all_items = _fetch_chat_voice_notes(ctx, chat_id, chat_type)
+    ts_map = {int(it["msg_id"]): int(it["timestamp_ms"]) for it in all_items}
+    uncleaned_rows = cache.execute(
+        """
+        SELECT msg_id FROM voice_transcriptions
+        WHERE chat_id = ? AND chat_type = ?
+          AND status = 'done'
+          AND TRIM(raw_text) != ''
+          AND (cleaned_text IS NULL OR TRIM(cleaned_text) = '')
+        """,
+        (chat_id, chat_type),
+    ).fetchall()
+    return [
+        {"msg_id": int(r["msg_id"]), "timestamp_ms": ts_map.get(int(r["msg_id"]), 0)}
+        for r in uncleaned_rows
+    ]
 
 
 def _format_vt_payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -399,7 +427,7 @@ def api_transcribe_chat_clear():
 def api_transcribe_clear_all():
     ctx = get_viewer_context()
     with ctx.vt_lock:
-        if ctx.vt_state.get("running"):
+        if ctx.vt_state.get("running") or ctx.vt_state.get("sweep_active"):
             return jsonify(
                 {"error": "Cannot clear all transcriptions while a batch job is running"}
             ), 409
@@ -421,7 +449,7 @@ def api_transcribe_chat():
         return jsonify({"error": "chat_id and chat_type are required"}), 400
 
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
@@ -503,7 +531,7 @@ def api_transcribe_chat_cleanup():
         return jsonify({"error": "chat_id and chat_type are required"}), 400
 
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
@@ -513,22 +541,7 @@ def api_transcribe_chat_cleanup():
     if not cfg["llm_url"] or not cfg["llm_model"]:
         return jsonify({"error": "Cleanup LLM URL and model must be configured"}), 400
 
-    all_items = _fetch_chat_voice_notes(ctx, chat_id, chat_type)
-    ts_map = {int(it["msg_id"]): int(it["timestamp_ms"]) for it in all_items}
-    uncleaned_rows = cache.execute(
-        """
-        SELECT msg_id FROM voice_transcriptions
-        WHERE chat_id = ? AND chat_type = ?
-          AND status = 'done'
-          AND TRIM(raw_text) != ''
-          AND (cleaned_text IS NULL OR TRIM(cleaned_text) = '')
-        """,
-        (chat_id, chat_type),
-    ).fetchall()
-    pending = [
-        {"msg_id": int(r["msg_id"]), "timestamp_ms": ts_map.get(int(r["msg_id"]), 0)}
-        for r in uncleaned_rows
-    ]
+    pending = _collect_uncleaned_chat_items(ctx, cache, chat_id, chat_type)
 
     if not pending:
         return jsonify({"ok": True, "total": 0})
@@ -621,7 +634,7 @@ def api_transcribe_resume():
 def api_transcribe_cancel():
     ctx = get_viewer_context()
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             ctx.vt_state["cancel_requested"] = True
             ctx.vt_state["paused"] = False
             ctx.vt_pause_event.set()
@@ -862,7 +875,7 @@ def api_transcribe_tasks_clear():
 def api_transcribe_task_retry(task_id: int):
     ctx = get_viewer_context()
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
@@ -883,22 +896,7 @@ def api_transcribe_task_retry(task_id: int):
             return jsonify({"error": "Transcript cleanup is disabled in Settings"}), 400
         if not cfg["llm_url"] or not cfg["llm_model"]:
             return jsonify({"error": "Cleanup LLM URL and model must be configured"}), 400
-        all_items = _fetch_chat_voice_notes(ctx, chat_id, chat_type)
-        ts_map = {int(it["msg_id"]): int(it["timestamp_ms"]) for it in all_items}
-        uncleaned_rows = cache.execute(
-            """
-            SELECT msg_id FROM voice_transcriptions
-            WHERE chat_id = ? AND chat_type = ?
-              AND status = 'done'
-              AND TRIM(raw_text) != ''
-              AND (cleaned_text IS NULL OR TRIM(cleaned_text) = '')
-            """,
-            (chat_id, chat_type),
-        ).fetchall()
-        pending = [
-            {"msg_id": int(r["msg_id"]), "timestamp_ms": ts_map.get(int(r["msg_id"]), 0)}
-            for r in uncleaned_rows
-        ]
+        pending = _collect_uncleaned_chat_items(ctx, cache, chat_id, chat_type)
         if not pending:
             return jsonify({"ok": True, "total": 0})
         new_task_id = start_vt_batch_state(
@@ -980,11 +978,16 @@ def _run_retry_failed_worker(ctx, chat_targets: list[tuple[str, str, str]]) -> N
         _open_fresh_wa_conn,
     )
 
+    if not claim_vt_sweep(ctx, "retry"):
+        return
     cache_conn = open_worker_cache_conn(ctx)
     wa_conn = _open_fresh_wa_conn(ctx)
     pres_conn = _open_fresh_preserved_conn(ctx)
     try:
         for chat_id, chat_type, chat_name in chat_targets:
+            with ctx.vt_lock:
+                if ctx.vt_state.get("cancel_requested"):
+                    break
             pending, done_count, archived_total = collect_pending_archived_for_chat(
                 ctx,
                 cache_conn,
@@ -1029,13 +1032,14 @@ def _run_retry_failed_worker(ctx, chat_targets: list[tuple[str, str, str]]) -> N
         if pres_conn is not None:
             pres_conn.close()
         cache_conn.close()
+        release_vt_sweep(ctx)
 
 
 @bp.route("/api/transcribe/tasks/retry-failed", methods=["POST"])
 def api_transcribe_tasks_retry_failed():
     ctx = get_viewer_context()
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
@@ -1049,11 +1053,18 @@ def api_transcribe_tasks_retry_failed():
     if not targets:
         return jsonify({"ok": True, "queued_chats": 0})
 
-    threading.Thread(
-        target=_run_retry_failed_worker,
-        args=(ctx, targets),
-        daemon=True,
-    ).start()
+    if not reserve_vt_sweep(ctx, "retry"):
+        return jsonify({"error": "A transcription batch is already running"}), 409
+
+    try:
+        threading.Thread(
+            target=_run_retry_failed_worker,
+            args=(ctx, targets),
+            daemon=True,
+        ).start()
+    except Exception:
+        release_vt_sweep(ctx)
+        raise
     return jsonify({"ok": True, "queued_chats": len(targets)})
 
 
@@ -1061,7 +1072,7 @@ def api_transcribe_tasks_retry_failed():
 def api_transcribe_run_scheduled():
     ctx = get_viewer_context()
     with ctx.vt_lock:
-        if ctx.vt_state["running"]:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
             return jsonify({"error": "A transcription batch is already running"}), 409
 
     cache = ctx.get_cache()
@@ -1078,10 +1089,17 @@ def api_transcribe_run_scheduled():
     if flagged_count == 0:
         return jsonify({"ok": True, "flagged_chats": 0})
 
-    threading.Thread(
-        target=run_auto_transcribe_sweep,
-        args=(ctx,),
-        kwargs={"trigger": "scheduled", "ignore_schedule": True},
-        daemon=True,
-    ).start()
+    if not reserve_vt_sweep(ctx, "scheduled"):
+        return jsonify({"error": "A transcription batch is already running"}), 409
+
+    try:
+        threading.Thread(
+            target=run_auto_transcribe_sweep,
+            args=(ctx,),
+            kwargs={"trigger": "scheduled", "ignore_schedule": True},
+            daemon=True,
+        ).start()
+    except Exception:
+        release_vt_sweep(ctx)
+        raise
     return jsonify({"ok": True, "flagged_chats": flagged_count})

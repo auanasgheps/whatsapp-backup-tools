@@ -418,6 +418,57 @@ def get_task(cache_conn: sqlite3.Connection, task_id: int) -> dict[str, Any] | N
     return format_task_row(row) if row is not None else None
 
 
+def reserve_vt_sweep(ctx: ViewerContext, trigger: str) -> bool:
+    """Reserve ctx.vt_state for an incoming background sweep thread."""
+    with ctx.vt_lock:
+        if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
+            return False
+        ctx.vt_state.update(
+            {
+                "sweep_active": True,
+                "mode": "transcribe",
+                "trigger": trigger,
+                "cancel_requested": False,
+                "aborted_reason": None,
+            }
+        )
+        ctx._vt_sweep_owner_tid = None
+        return True
+
+
+def claim_vt_sweep(ctx: ViewerContext, trigger: str) -> bool:
+    """Claim or take ownership of the active VT sweep on the current thread."""
+    tid = threading.get_ident()
+    with ctx.vt_lock:
+        if ctx.vt_state.get("sweep_active"):
+            if ctx._vt_sweep_owner_tid is None:
+                ctx._vt_sweep_owner_tid = tid
+                return True
+            return ctx._vt_sweep_owner_tid == tid
+        if ctx.vt_state["running"]:
+            return False
+        ctx.vt_state.update(
+            {
+                "sweep_active": True,
+                "mode": "transcribe",
+                "trigger": trigger,
+                "cancel_requested": False,
+                "aborted_reason": None,
+            }
+        )
+        ctx._vt_sweep_owner_tid = tid
+        return True
+
+
+def release_vt_sweep(ctx: ViewerContext) -> None:
+    """Release VT sweep ownership held by the current thread (or unowned reservation)."""
+    tid = threading.get_ident()
+    with ctx.vt_lock:
+        if ctx._vt_sweep_owner_tid in (None, tid):
+            ctx.vt_state["sweep_active"] = False
+            ctx._vt_sweep_owner_tid = None
+
+
 def start_vt_batch_state(
     ctx: ViewerContext,
     cache_conn: sqlite3.Connection,
@@ -434,6 +485,8 @@ def start_vt_batch_state(
     """Atomically claim ctx.vt_state, create a task log row, and return task_id (or None if busy)."""
     with ctx.vt_lock:
         if ctx.vt_state["running"]:
+            return None
+        if ctx.vt_state.get("sweep_active") and ctx._vt_sweep_owner_tid != threading.get_ident():
             return None
         ctx.vt_pause_event.set()
         task_id = create_task_entry(
@@ -581,6 +634,8 @@ def run_auto_transcribe_sweep(
     """
     from .transcriber import get_vt_config, run_chat_transcription_batch
 
+    if not claim_vt_sweep(ctx, trigger):
+        return 0
     cache_conn = open_worker_cache_conn(ctx)
     wa_conn: sqlite3.Connection | None = None
     pres_conn: sqlite3.Connection | None = None
@@ -604,6 +659,9 @@ def run_auto_transcribe_sweep(
         for row in flagged:
             if ctx.vt_scheduler_stop.is_set():
                 break
+            with ctx.vt_lock:
+                if ctx.vt_state.get("cancel_requested"):
+                    break
             cfg = get_vt_config(cache_conn)
             if not cfg["enabled"] or not cfg["stt_url"]:
                 break
@@ -667,6 +725,7 @@ def run_auto_transcribe_sweep(
         if pres_conn is not None:
             pres_conn.close()
         cache_conn.close()
+        release_vt_sweep(ctx)
     return chats_started
 
 
@@ -682,6 +741,8 @@ def _scheduler_loop(ctx: ViewerContext, poll_interval: float) -> None:
     while not ctx.vt_scheduler_stop.is_set():
         if not ctx.cache_db_path.is_file():
             return
+        woken = ctx.vt_scheduler_wakeup.is_set()
+        ctx.vt_scheduler_wakeup.clear()
         try:
             cache_conn = open_worker_cache_conn(ctx)
             try:
@@ -706,25 +767,30 @@ def _scheduler_loop(ctx: ViewerContext, poll_interval: float) -> None:
 
             if cfg["enabled"] and cfg["stt_url"] and has_flagged:
                 with ctx.vt_lock:
-                    is_busy = bool(ctx.vt_state["running"])
+                    is_busy = bool(ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"))
                 if not is_busy:
                     if cfg["schedule_enabled"]:
                         if is_within_schedule_window(cfg):
                             run_auto_transcribe_sweep(
                                 ctx, trigger="scheduled", ignore_schedule=False
                             )
+                            with ctx.vt_lock:
+                                aborted = ctx.vt_state.get("aborted_reason")
+                            if not aborted:
+                                last_fingerprint = current_fp
+                                _save_vt_fingerprint(ctx, current_fp)
+                    elif archive_changed or woken:
+                        run_auto_transcribe_sweep(ctx, trigger="auto", ignore_schedule=True)
+                        with ctx.vt_lock:
+                            aborted = ctx.vt_state.get("aborted_reason")
+                        if not aborted:
                             last_fingerprint = current_fp
                             _save_vt_fingerprint(ctx, current_fp)
-                    elif archive_changed or ctx.vt_scheduler_wakeup.is_set():
-                        run_auto_transcribe_sweep(ctx, trigger="auto", ignore_schedule=True)
-                        last_fingerprint = current_fp
-                        _save_vt_fingerprint(ctx, current_fp)
             elif archive_changed:
                 last_fingerprint = current_fp
         except Exception:
             pass
 
-        ctx.vt_scheduler_wakeup.clear()
         # Wait until either stop signal, wakeup signal, or poll_interval elapses
         deadline = time.monotonic() + poll_interval
         while not ctx.vt_scheduler_stop.is_set() and not ctx.vt_scheduler_wakeup.is_set():

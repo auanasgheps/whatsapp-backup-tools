@@ -18,7 +18,8 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -624,6 +625,17 @@ def parse_stt_response(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any
     return raw_text, [], "none"
 
 
+def _validate_replacement_template(pat: re.Pattern[str], dst: str) -> None:
+    """Validate that replacement template dst is valid for pat's capturing groups."""
+    if pat.groups > 100:
+        return
+    idx_to_name = {idx: name for name, idx in pat.groupindex.items()}
+    dummy_parts = [
+        f"(?P<{idx_to_name[i]}>)" if i in idx_to_name else "()" for i in range(1, pat.groups + 1)
+    ]
+    re.compile("".join(dummy_parts)).sub(dst, "")
+
+
 def parse_replacement_rules(raw_rules: str) -> list[tuple[re.Pattern[str], str]]:
     """Parse and compile newline-separated 'from -> to' or 're:pattern -> to' rules."""
     if not raw_rules or not raw_rules.strip():
@@ -661,6 +673,10 @@ def parse_replacement_rules(raw_rules: str) -> list[tuple[re.Pattern[str], str]]
             if re.search(r"\w$", src):
                 escaped = rf"{escaped}\b"
             pat = re.compile(escaped, re.IGNORECASE)
+        try:
+            _validate_replacement_template(pat, dst)
+        except (re.error, IndexError) as e:
+            raise ValueError(f"Line {line_no}: invalid replacement template ({e})") from e
         compiled.append((pat, dst))
     return compiled
 
@@ -673,11 +689,19 @@ def apply_replacement_rules(text: str, rules: list[tuple[re.Pattern[str], str]])
     for pat, dst in rules:
         try:
             result = pat.sub(dst, result)
-        except re.error as e:
+        except (re.error, IndexError) as e:
             raise ValueError(f"Invalid replacement template {dst!r}: {e}") from e
     if result != text:
         result = re.sub(r" {2,}", " ", result).strip()
     return result
+
+
+def _apply_rules_or_raise(text: str, rules: list[tuple[re.Pattern[str], str]]) -> str:
+    """Apply replacement rules, translating template errors into TranscriptionError."""
+    try:
+        return apply_replacement_rules(text, rules)
+    except ValueError as e:
+        raise TranscriptionError(f"Invalid replacement rule: {e}") from e
 
 
 def _load_effective_replacement_rules(
@@ -799,7 +823,6 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
 
     matcher = difflib.SequenceMatcher(None, raw_norm, clean_norm, autojunk=False)
     aligned: list[dict[str, Any]] = [{"w": tok, "s": 0.0, "e": 0.0} for tok in cleaned_tokens]
-    matched_flags = [False] * len(cleaned_tokens)
 
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
@@ -807,7 +830,6 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
                 rw = expanded_raw[i1 + offset]
                 aligned[j1 + offset]["s"] = rw["s"]
                 aligned[j1 + offset]["e"] = rw["e"]
-                matched_flags[j1 + offset] = True
         elif tag in ("replace", "insert") and j2 > j1:
             if i1 > 0:
                 span_start = expanded_raw[i1 - 1]["e"]
@@ -831,7 +853,6 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
                 we = span_start + (k + 1) * step
                 aligned[j1 + k]["s"] = ws
                 aligned[j1 + k]["e"] = max(ws, we)
-                matched_flags[j1 + k] = True
 
     prev_s = 0.0
     for item in aligned:
@@ -843,6 +864,7 @@ def align_cleaned_words(raw_words: list[dict[str, Any]], cleaned_text: str) -> l
     return aligned
 
 
+_MAX_CACHED_ENDPOINTS = 256
 _WAV_ONLY_ENDPOINTS: set[str] = set()
 _WAV_ONLY_LOCK = threading.Lock()
 _NON_STREAMING_ENDPOINTS: set[str] = set()
@@ -856,6 +878,8 @@ def _is_wav_only_endpoint(endpoint: str) -> bool:
 
 def _mark_wav_only_endpoint(endpoint: str) -> None:
     with _WAV_ONLY_LOCK:
+        if len(_WAV_ONLY_ENDPOINTS) >= _MAX_CACHED_ENDPOINTS:
+            _WAV_ONLY_ENDPOINTS.clear()
         _WAV_ONLY_ENDPOINTS.add(endpoint)
 
 
@@ -866,6 +890,8 @@ def _is_non_streaming_endpoint(endpoint: str) -> bool:
 
 def _mark_non_streaming_endpoint(endpoint: str) -> None:
     with _NON_STREAMING_LOCK:
+        if len(_NON_STREAMING_ENDPOINTS) >= _MAX_CACHED_ENDPOINTS:
+            _NON_STREAMING_ENDPOINTS.clear()
         _NON_STREAMING_ENDPOINTS.add(endpoint)
 
 
@@ -880,6 +906,8 @@ def convert_audio_to_wav(audio_path: Path, timeout: int) -> bytes:
     kwargs: dict[str, Any] = {
         "capture_output": True,
         "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
         "timeout": conv_timeout,
     }
     if sys.platform == "win32":
@@ -942,14 +970,22 @@ def _iter_sse_events(resp: Any) -> Iterator[tuple[str, str]]:
 
     def _read_lines() -> Iterator[bytes]:
         if hasattr(resp, "readline"):
+            pending = bytearray()
             while True:
-                line = resp.readline(65536)
-                if not line:
+                chunk = resp.readline(65536)
+                if not chunk:
+                    if pending:
+                        yield bytes(pending)
                     break
-                if b"\n" in line[:-1]:
-                    yield from line.splitlines(keepends=True)
-                else:
-                    yield line
+                if total_bytes + len(pending) + len(chunk) > _MAX_HTTP_RESPONSE_BYTES:
+                    raise TranscriptionError("STT streaming response exceeded 16 MiB limit")
+                pending.extend(chunk)
+                while True:
+                    nl_pos = pending.find(b"\n")
+                    if nl_pos == -1:
+                        break
+                    yield bytes(pending[: nl_pos + 1])
+                    del pending[: nl_pos + 1]
             return
         raw_all = resp.read(_MAX_HTTP_RESPONSE_BYTES + 1)
         if raw_all:
@@ -1507,7 +1543,10 @@ def call_llm_cleanup(
 
         try:
             data = json.loads(resp_body)
-            content = str(data["choices"][0]["message"]["content"]).strip()
+            raw_content = data["choices"][0]["message"]["content"]
+            if not isinstance(raw_content, str):
+                raise TypeError("message content is not a string")
+            content = raw_content.strip()
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
             raise TranscriptionError(f"Unexpected response from cleanup LLM: {e}") from e
 
@@ -1515,6 +1554,8 @@ def call_llm_cleanup(
         cleaned_parts.append(content)
 
     cleaned = " ".join(p for p in cleaned_parts if p).strip()
+    if not cleaned:
+        raise TranscriptionError("Cleanup LLM returned empty output")
     if len(raw_text) >= 40:
         ratio = len(cleaned) / len(raw_text)
         if ratio < 0.40 or ratio > 1.50:
@@ -1522,6 +1563,19 @@ def call_llm_cleanup(
                 f"Cleanup output rejected by length-ratio guard ({ratio:.0%} of original)"
             )
     return cleaned
+
+
+@contextmanager
+def _locked_cache_tx(ctx: ViewerContext, cache_conn: sqlite3.Connection) -> Generator[None]:
+    """Serialize write operations under ctx.cache_write_lock with commit/rollback."""
+    with ctx.cache_write_lock:
+        try:
+            yield
+            cache_conn.commit()
+        except Exception:
+            if cache_conn.in_transaction:
+                cache_conn.rollback()
+            raise
 
 
 def sync_transcription_fts(
@@ -1747,7 +1801,7 @@ def _transcribe_single_core(
             except json.JSONDecodeError:
                 words = []
         if raw_text and eff_rules:
-            replaced = apply_replacement_rules(raw_text, eff_rules)
+            replaced = _apply_rules_or_raise(raw_text, eff_rules)
             if replaced != raw_text:
                 raw_text = replaced
                 if timing_kind in ("word", "segment") and words:
@@ -1772,7 +1826,7 @@ def _transcribe_single_core(
             **stt_kwargs,
         )
         if raw_text and eff_rules:
-            replaced = apply_replacement_rules(raw_text, eff_rules)
+            replaced = _apply_rules_or_raise(raw_text, eff_rules)
             if replaced != raw_text:
                 raw_text = replaced
                 if timing_kind in ("word", "segment") and words:
@@ -1802,7 +1856,7 @@ def _transcribe_single_core(
                 raw_words=words,
             )
             if cleaned_text and eff_rules:
-                cleaned_text = apply_replacement_rules(cleaned_text, eff_rules)
+                cleaned_text = _apply_rules_or_raise(cleaned_text, eff_rules)
             aligned = align_cleaned_words(words, cleaned_text)
             clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
             cleanup_model = cfg["llm_model"]
@@ -1812,7 +1866,7 @@ def _transcribe_single_core(
             cleanup_model = None
 
     effective_text = effective_transcription_text(raw_text, cleaned_text)
-    with ctx.cache_write_lock:
+    with _locked_cache_tx(ctx, cache_conn):
         cur_row = cache_conn.execute(
             "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
             "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -1849,7 +1903,6 @@ def _transcribe_single_core(
             fts_indexed=new_fts,
             fts_text=new_fts_text,
         )
-        cache_conn.commit()
 
     row = cache_conn.execute(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -1933,11 +1986,11 @@ def _cleanup_single_core(
         raw_words=raw_words,
     )
     if cleaned_text and eff_rules:
-        cleaned_text = apply_replacement_rules(cleaned_text, eff_rules)
+        cleaned_text = _apply_rules_or_raise(cleaned_text, eff_rules)
     aligned = align_cleaned_words(raw_words, cleaned_text)
     clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
 
-    with ctx.cache_write_lock:
+    with _locked_cache_tx(ctx, cache_conn):
         cur_row = cache_conn.execute(
             "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
             "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -1974,7 +2027,6 @@ def _cleanup_single_core(
                 chat_type,
             ),
         )
-        cache_conn.commit()
 
     row = cache_conn.execute(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -2201,7 +2253,7 @@ def run_chat_transcription_batch(
                     "status": "error",
                     "error_msg": str(e),
                 }
-                with ctx.cache_write_lock:
+                with _locked_cache_tx(ctx, cache_conn):
                     cur_row = cache_conn.execute(
                         "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
                         "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -2230,7 +2282,6 @@ def run_chat_transcription_batch(
                         fts_indexed=0,
                         fts_text=None,
                     )
-                    cache_conn.commit()
                 if e.is_connection_error:
                     consecutive_conn_errors += 1
                 else:

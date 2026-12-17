@@ -279,7 +279,9 @@ class ViewerContext:
             "aborted_reason": None,
             "recent_results": [],
             "active_stream": None,
+            "sweep_active": False,
         }
+        self._vt_sweep_owner_tid: int | None = None
         self.vt_visible_hints: dict[tuple[str, str], tuple[set[int], float]] = {}
 
     def mark_visible_vt_messages(
