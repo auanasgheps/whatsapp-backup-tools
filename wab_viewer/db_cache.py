@@ -580,6 +580,7 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
                 cache_path,
                 cache_path.with_name(cache_path.name + "-wal"),
                 cache_path.with_name(cache_path.name + "-shm"),
+                cache_path.with_name(cache_path.name + "-journal"),
             ):
                 try:
                     p.unlink(missing_ok=True)
@@ -1078,6 +1079,7 @@ def open_and_migrate_archive_db(
     _ensure_writable(archive_db_path)
     archive_conn = sqlite3.connect(str(archive_db_path), check_same_thread=False)
     archive_conn.execute("PRAGMA busy_timeout = 5000")
+    archive_conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
     archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.row_factory = sqlite3.Row
     archive_conn.executescript("""

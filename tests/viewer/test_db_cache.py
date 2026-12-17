@@ -780,3 +780,124 @@ class TestViewerContextThreadSafety:
         assert ctx.web_contact_ident_cache is None
         assert ctx.web_group_jid_cache is None
         assert ctx.contacts_generation >= 16
+
+    def test_open_and_migrate_archive_db_sets_incremental_auto_vacuum(self, tmp_path):
+        conn, cleared = viewer_db_cache.open_and_migrate_archive_db(
+            tmp_path / ".wa_media_archiver.db",
+            rescan=False,
+            source_is_changed=False,
+            has_prior_stamp=False,
+        )
+        try:
+            assert cleared is True
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+            assert conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        finally:
+            conn.close()
+
+    def test_cache_db_upgrade_paths_match_fresh_schema(self, tmp_path):
+        def _schema(c: sqlite3.Connection):
+            tbls = {}
+            for (name,) in c.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall():
+                tbls[name] = {
+                    (r[1], r[2], r[3], r[4], r[5])
+                    for r in c.execute(f"PRAGMA table_info({name})").fetchall()
+                }
+            idxs = {
+                r[0]
+                for r in c.execute(
+                    "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'"
+                ).fetchall()
+            }
+            return tbls, idxs
+
+        fresh_dir = tmp_path / "fresh"
+        fresh_dir.mkdir()
+        fresh_conn = viewer_db_cache._open_cache_db(fresh_dir)
+        fresh_tables, fresh_indexes = _schema(fresh_conn)
+        fresh_conn.close()
+
+        # Simulate v2 (v0.90) and v3 (early voice transcription without auto_transcribe/replacements/fts_text/web_*)
+        v3_dir = tmp_path / "v3"
+        v3_dir.mkdir()
+        seed = sqlite3.connect(str(v3_dir / ".wa_viewer.db"))
+        seed.executescript(
+            """
+            CREATE TABLE message_index (rowid INTEGER PRIMARY KEY, chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, timestamp_ms INTEGER NOT NULL);
+            CREATE INDEX idx_midx_chat_ts ON message_index(chat_id, timestamp_ms);
+            CREATE INDEX idx_midx_chat_type_ts ON message_index(chat_id, chat_type, timestamp_ms);
+            CREATE VIRTUAL TABLE message_index_fts USING fts5(text_body, content='');
+            CREATE TABLE sync_meta (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE indexed_chats (chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, PRIMARY KEY (chat_id, chat_type));
+            CREATE TABLE user_preferences (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE stats_cache (cache_key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, payload_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+            CREATE TABLE voice_transcriptions (
+                msg_id INTEGER NOT NULL, chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, archive_path TEXT NOT NULL,
+                raw_text TEXT NOT NULL DEFAULT '', cleaned_text TEXT, raw_words_json TEXT, clean_words_json TEXT,
+                timing_kind TEXT NOT NULL DEFAULT 'word', language TEXT, stt_model TEXT, cleanup_model TEXT,
+                status TEXT NOT NULL DEFAULT 'done', error_msg TEXT, fts_indexed INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (msg_id, chat_id, chat_type)
+            );
+            CREATE INDEX idx_vt_chat ON voice_transcriptions(chat_id, chat_type);
+            CREATE INDEX idx_vt_path ON voice_transcriptions(archive_path);
+            CREATE TABLE chat_transcription_prefs (
+                chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, auto_cleanup INTEGER NOT NULL DEFAULT 0,
+                language TEXT, prompt TEXT, PRIMARY KEY (chat_id, chat_type)
+            );
+            PRAGMA user_version = 3;
+            """
+        )
+        seed.close()
+        upgraded = viewer_db_cache._open_cache_db(v3_dir)
+        try:
+            assert upgraded.execute("PRAGMA user_version").fetchone()[0] == 5
+            up_tables, up_indexes = _schema(upgraded)
+            assert up_tables == fresh_tables
+            assert up_indexes == fresh_indexes
+        finally:
+            upgraded.close()
+
+    def test_close_thread_conns_and_locked_row_id_cache(self, tmp_path):
+        import threading
+
+        wa_path = tmp_path / "msgstore.db"
+        make_android_db(wa_path).close()
+        make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        ctx = app.extensions["viewer"]
+
+        observed: list[bool] = []
+        errors: list[BaseException] = []
+
+        def worker(idx: int) -> None:
+            try:
+                ctx.get_wa()
+                ctx.get_archive()
+                ctx.get_cache()
+                assert getattr(ctx.wa_local, "conn", None) is not None
+                assert getattr(ctx.wa_local, "archive_conn", None) is not None
+                assert getattr(ctx.wa_local, "cache_conn", None) is not None
+                ctx.android_chat_row_ids_cache[(f"chat-{idx}", "contact")] = [idx]
+                _ = ctx.android_chat_row_ids_cache.get((f"chat-{idx}", "contact"))
+                ctx.close_thread_conns()
+                observed.append(
+                    getattr(ctx.wa_local, "conn", None) is None
+                    and getattr(ctx.wa_local, "archive_conn", None) is None
+                    and getattr(ctx.wa_local, "cache_conn", None) is None
+                )
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+
+        assert not errors, errors
+        assert observed == [True] * 6
+        assert isinstance(ctx.android_chat_row_ids_cache, dict)

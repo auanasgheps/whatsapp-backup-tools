@@ -127,8 +127,8 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
             )
         if "updated_at" not in existing_contacts:
             conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
-    if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
-        conn.execute("PRAGMA user_version = 4")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
+        conn.execute("PRAGMA user_version = 5")
     conn.commit()
     return conn
 

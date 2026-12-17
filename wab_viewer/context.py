@@ -7,7 +7,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from shared import db
 
@@ -195,6 +195,46 @@ def _discover_allowed_media_roots(output_root: Path) -> list[Path]:
     return roots
 
 
+class _ThreadSafeCacheDict(dict[tuple[str, str], list[int]]):
+    """Thread-safe dict synchronizing lookups and mutations on a shared RLock."""
+
+    def __init__(self, lock: threading.RLock) -> None:
+        super().__init__()
+        self._lock = lock
+
+    def __getitem__(self, key: tuple[str, str]) -> list[int]:
+        with self._lock:
+            return super().__getitem__(key)
+
+    def __setitem__(self, key: tuple[str, str], value: list[int]) -> None:
+        with self._lock:
+            super().__setitem__(key, value)
+
+    def __delitem__(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            super().__delitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        with self._lock:
+            return super().__contains__(key)
+
+    def get(self, key: object, default: Any = None) -> Any:
+        with self._lock:
+            return super().get(key, default)
+
+    def setdefault(self, key: tuple[str, str], default: Any = None) -> Any:
+        with self._lock:
+            return super().setdefault(key, default)
+
+    def pop(self, key: object, *args: Any) -> Any:
+        with self._lock:
+            return super().pop(key, *args)
+
+    def clear(self) -> None:
+        with self._lock:
+            super().clear()
+
+
 class ViewerContext:
     """Encapsulates all per-app database connections, locks, capabilities, and SQL queries."""
 
@@ -230,7 +270,10 @@ class ViewerContext:
         self.schema_alert = schema_alert
         self.caps = caps
         self.queries = queries
-        self.android_chat_row_ids_cache: dict[tuple[str, str], list[int]] = {}
+        self.cache_dict_lock = threading.RLock()
+        self.android_chat_row_ids_cache: dict[tuple[str, str], list[int]] = _ThreadSafeCacheDict(
+            self.cache_dict_lock
+        )
         self.android_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.ios_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.thumbnail_404_cache: set[str] = set()
@@ -239,7 +282,6 @@ class ViewerContext:
         self.ios_communities_cache: dict | None = None
         self.stats_cache_lock = threading.Lock()
         self.cache_write_lock = threading.Lock()
-        self.cache_dict_lock = threading.Lock()
         self.web_import_lock = threading.Lock()
         self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
@@ -995,6 +1037,25 @@ class ViewerContext:
                             owner_conn.commit()
                     except sqlite3.Error:
                         pass
+
+    def close_thread_conns(self) -> None:
+        """Close and clear all thread-local SQLite connections opened on the current thread."""
+        for attr in ("conn", "pres_conn", "cache_conn", "archive_conn"):
+            t_conn = getattr(self.wa_local, attr, None)
+            if t_conn is None:
+                continue
+            setattr(self.wa_local, attr, None)
+            try:
+                if t_conn.in_transaction:
+                    t_conn.rollback()
+            except sqlite3.Error:
+                pass
+            try:
+                t_conn.close()
+            except sqlite3.Error:
+                pass
+        if hasattr(self.wa_local, "contacts_gen"):
+            delattr(self.wa_local, "contacts_gen")
 
     def get_cache(self) -> sqlite3.Connection:
         """Return thread-local FTS/preference cache DB connection."""
