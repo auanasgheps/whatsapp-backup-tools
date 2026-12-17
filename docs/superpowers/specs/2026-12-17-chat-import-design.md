@@ -78,7 +78,7 @@ Timestamps are stored as naive local time as written (the export carries no time
 
 ### Identity
 
-- Account key: (platform, `--me` string). One account per platform per DB unless the user explicitly passes `--new-account`; a different `--me` than the stored one is an error, not a silent second account. Conversation matching uses the normalised title with known filename prefixes (Android/iOS, localized, trailing `(1)` suffix) stripped. (Builder-check call, pending user confirmation of single-account use.)
+- One account per platform per DB. The account's "me" is a **set of identities** (names and/or phone numbers), like an address-book card with several numbers, because the user's number may change over time (migration). `--me` is repeatable and may be passed on any run; new values are added to the set, never replacing it. Any sender string equal to one of the identities is the single "self" contact for every conversation, so a chat that spans an old and a new number shows one "me". `wab-import me list|add|remove` manages the set. Matching is exact on the normalised string (phone numbers compared digits-only, so `+39 333 1234567` equals `00393331234567`). Removing an identity does not rewrite already-imported messages in stage 1. Conversation matching uses the normalised title with known filename prefixes (Android/iOS, localized, trailing `(1)` suffix) stripped.
 - Each `add` needs `--me "<name or number>"` the first time for an account; it is stored as the "self" contact of that import account. Later imports for the same account reuse it.
 - Contacts are keyed by exact sender string within a platform. No auto-merge between a name and a number. A later manual-merge command is out of scope for stage 1, but the schema keeps contacts in their own table so merging can be added.
 - 1:1 vs group is inferred from distinct non-system senders in the zip (2 = direct, more = group); the conversation title comes from the zip filename (`WhatsApp Chat with X.zip` pattern stripped) and is editable later.
@@ -99,7 +99,8 @@ Each message gets a deterministic key: hash of (platform, conversation id, times
 ## Interfaces (CLI)
 
 - `wab-import init [--db PATH]` creates the DB; refuses if it exists unless `--force` (which asks for confirmation).
-- `wab-import add ZIP... --me NAME [--db PATH] [--date-order dmy|mdy|ymd]`
+- `wab-import add ZIP... --me IDENTITY [--me IDENTITY ...] [--db PATH] [--date-order dmy|mdy|ymd]`
+- `wab-import me list|add IDENTITY|remove IDENTITY [--db PATH]`
 - `wab-import summary [--db PATH]`
 
 ## Testing
