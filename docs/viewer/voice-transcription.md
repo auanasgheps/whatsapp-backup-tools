@@ -249,6 +249,7 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
    - **Transcript Replacements**: Deterministic find-and-replace fixes applied after transcription (one rule per line; `#` lines are comments, up to 500 rules):
      - Plain text: `jon -> John` (case-insensitive, with automatic word boundaries on word characters).
      - Regex: `re:\bk8s\b -> Kubernetes`.
+   - **Stream live transcription**: **Off** by default. Toggle **On** to display partial text in real time while transcribing visible voice notes (requires a streaming-compatible STT server/model such as Speaches or OpenAI; keep **Off** for `parakeet.cpp`, LocalAI `parakeet-cpp`, or `whisper.cpp` models that do not support streaming).
    - Click **Test STT Connection** to verify the server responds and confirm the configured model is available.
 3. **Stage 2 — Cleanup / De-mumbling (Optional)**:
    - Toggle **Enable cleanup / de-mumbling** to **On**.
@@ -307,6 +308,8 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
   - If `Auto detect` guesses the wrong language on 2–3 second voice notes—or Whisper produces a repetition loop—set **Language override** in the chat's **Voice transcription** drawer (or **Default Language** in Settings), or switch to a larger STT model.
 - **Names, acronyms, or recurring mistakes**
   - Add contact names, nicknames, or jargon to **Default Vocabulary Hint** / **Names / dialect / slang hint** to guide Whisper, and use **Transcript Replacements** / **Chat-specific replacements** for guaranteed deterministic corrections.
+- **`STT server streaming error: ... streaming transcription unsupported`**
+  - Your STT server or loaded model (for example LocalAI with `parakeet-cpp`) does not support streaming transcription. Keep **Stream live transcription** set to **Off** in **Settings → Voice & AI** (the default).
 - **`Cleanup output rejected by length-ratio guard`**
   - Stage 2 rejects cleaned text shorter than `40%` or longer than `150%` of the original transcript to protect against truncation or hallucination. Switch to a non-thinking Instruct model (e.g., `gemma3:4b` or `Qwen3-4B-Instruct`) and make sure your LLM server context is at least `4096` tokens (`OLLAMA_CONTEXT_LENGTH=4096` or `context_size: 4096`).
 

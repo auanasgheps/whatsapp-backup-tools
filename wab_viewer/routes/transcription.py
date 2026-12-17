@@ -205,7 +205,7 @@ def api_transcribe_message():
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
     overwrite = bool(data.get("overwrite", False))
-    stream = bool(data.get("stream", False))
+    requested_stream = bool(data.get("stream", False))
 
     msg_info = _lookup_single_audio_msg(ctx, msg_id, chat_id, chat_type)
     if msg_info is None:
@@ -216,6 +216,8 @@ def api_transcribe_message():
         return jsonify({"error": "Audio file is not archived on disk"}), 400
 
     cache = ctx.get_cache()
+    cfg = get_vt_config(cache)
+    stream = requested_stream and bool(cfg["stream_enabled"])
     if not stream:
         try:
             row = transcribe_single_message(
@@ -233,7 +235,6 @@ def api_transcribe_message():
 
         return jsonify({"ok": True, "transcription": _format_vt_payload(row)})
 
-    cfg = get_vt_config(cache)
     if not cfg["enabled"]:
         return jsonify({"error": "Voice transcription is disabled in Settings"}), 400
     if not cfg["stt_url"]:

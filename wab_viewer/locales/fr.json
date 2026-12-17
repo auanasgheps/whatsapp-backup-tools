@@ -883,7 +883,9 @@
     "convert_wav_auto": "Automatique (convertir si le serveur refuse le format)",
     "convert_wav_always": "Toujours (pré-convertir les non-WAV)",
     "convert_wav_off": "Désactivé",
-    "ffmpeg_missing_hint": "ffmpeg est introuvable dans le PATH — installez ffmpeg pour la conversion WAV automatique."
+    "ffmpeg_missing_hint": "ffmpeg est introuvable dans le PATH — installez ffmpeg pour la conversion WAV automatique.",
+    "stream_toggle": "Diffuser la transcription en direct",
+    "stream_toggle_hint": "Afficher le texte partiel pendant la transcription des notes vocales visibles (nécessite un serveur/modèle compatible avec le streaming ; laisser Désactivé pour parakeet.cpp ou whisper.cpp)"
   },
   "export": {
     "title": "Exporter la discussion",

@@ -1166,6 +1166,7 @@ def test_archived_counts_pause_resume_and_task_log_retry(tmp_path: Path, monkeyp
     app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
     client = app.test_client()
     client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "1"})
     client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
 
     # 1. Summary accurately separates archived (2) from theoretical total (3) and missing (1)
@@ -1293,6 +1294,7 @@ def test_auto_transcribe_sweep_respects_schedule_and_transcribes_new_messages(
     app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
     client = app.test_client()
     client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "1"})
     client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
 
     # Flag chat for automatic transcription
@@ -1884,6 +1886,7 @@ def test_route_transcribe_message_sse_stream_and_validation(tmp_path: Path, monk
     assert res_disabled.is_json
 
     client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "1"})
     client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
     client.post("/api/preferences", json={"key": "vt_cleanup_enabled", "value": "1"})
     client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
@@ -1947,6 +1950,7 @@ def test_batch_streaming_only_when_message_is_displayed(tmp_path: Path, monkeypa
     app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
     client = app.test_client()
     client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "1"})
     client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
 
     # Mark ONLY msg 100 as currently displayed (msg 101 is not displayed)
@@ -2008,6 +2012,80 @@ def test_batch_streaming_only_when_message_is_displayed(tmp_path: Path, monkeypa
         time.sleep(0.05)
 
     assert recorded_calls == [("PTT-001.opus", True), ("PTT-002.opus", False)]
+
+
+def test_vt_stream_disabled_by_default_in_message_and_batch(tmp_path: Path, monkeypatch):
+    import time
+
+    from wab_viewer.transcriber import get_vt_config
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_multiple_voice_notes)
+    client = app.test_client()
+    ctx = app.extensions["viewer"]
+
+    # Default config has stream_enabled=False
+    assert get_vt_config(ctx.get_cache())["stream_enabled"] is False
+
+    # Preference validation accepts "0"/"1" and rejects invalid values
+    assert (
+        client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "1"}).status_code
+        == 200
+    )
+    assert get_vt_config(ctx.get_cache())["stream_enabled"] is True
+    assert (
+        client.post("/api/preferences", json={"key": "vt_stream_enabled", "value": "0"}).status_code
+        == 200
+    )
+    assert get_vt_config(ctx.get_cache())["stream_enabled"] is False
+    assert (
+        client.post(
+            "/api/preferences", json={"key": "vt_stream_enabled", "value": "invalid"}
+        ).status_code
+        == 400
+    )
+
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+
+    # Mark msg 100 as visible in the viewport
+    client.get("/api/transcribe/progress?chat_id=123456789&chat_type=contact&visible_ids=100")
+
+    seen_calls: list[tuple[str, bool]] = []
+
+    def _fake_stt(audio_path, *args, **kwargs):
+        seen_calls.append((audio_path.name, bool(kwargs.get("stream", False))))
+        return f"Transcript for {audio_path.name}", [], "none"
+
+    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+
+    # Single-message request with stream=True still runs non-streaming JSON when vt_stream_enabled='0'
+    res_msg = client.post(
+        "/api/transcribe/message",
+        json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact", "stream": True},
+    )
+    assert res_msg.status_code == 200
+    assert res_msg.is_json
+    assert "text/event-stream" not in res_msg.content_type
+    assert res_msg.get_json()["transcription"]["raw_text"] == "Transcript for PTT-001.opus"
+    assert seen_calls == [("PTT-001.opus", False)]
+
+    seen_calls.clear()
+    # Batch transcription also does not stream displayed messages when vt_stream_enabled='0'
+    res_batch = client.post(
+        "/api/transcribe/chat",
+        json={"chat_id": "123456789", "chat_type": "contact", "overwrite": True},
+    )
+    assert res_batch.status_code == 200
+    for _ in range(40):
+        prog = client.get(
+            "/api/transcribe/progress?chat_id=123456789&chat_type=contact&visible_ids=100"
+        ).get_json()
+        assert prog["active_stream"] is None
+        if not prog["running"]:
+            break
+        time.sleep(0.05)
+
+    assert seen_calls == [("PTT-001.opus", False), ("PTT-002.opus", False)]
 
 
 def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path, monkeypatch):
