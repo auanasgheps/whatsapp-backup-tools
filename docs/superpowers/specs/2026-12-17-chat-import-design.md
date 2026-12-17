@@ -53,7 +53,7 @@ Header forms, all of which must parse:
 
 Any line that does not start with a valid header continues the previous message (multi-line messages). Invisible characters (LRM/RLM, BOM, U+202F narrow no-break space, U+00A0) are normalised before matching.
 
-The sender may be a saved name or a phone number (e.g. `+39 333 1234567`). Lines with a date/time but no sender (encryption notice, "X joined", "X changed the subject", etc.) are stored as **system events**, not dropped.
+The sender may be a saved name or a phone number (e.g. `+39 333 1234567`). Lines with a date/time but no sender (encryption notice, "X joined", "X changed the subject", etc.) are stored as **system events**, not dropped. iOS writes system lines with the group name (or the other person) as sender and a body starting with U+200E; such a body that is not an attachment marker is also a system event (no sender), so the LRM is only stripped after the sender has been split off.
 
 ### Date and time: must cover every case
 
@@ -94,7 +94,7 @@ Each message gets a deterministic key: hash of (platform, conversation id, times
 
 ## Schema (neutral, versioned)
 
-`schema_version` table. Core tables: `platform` (e.g. whatsapp_export, telegram_export later), `account` (the user's self identity per platform), `contact` (platform, display name, optional phone, raw sender string), `conversation` (platform, account, title, is_group, source zip, first/last timestamp), `conversation_member`, `message` (conversation, sender contact or null, kind text|system|attachment, text, sent_at, raw header, dedup key, source zip), `attachment` (message, relative path, kind, status ok|omitted|missing, size, sha256), `import_run` (zips, counts, time). Stage 2 needs only to read these. Reactions/edits/replies are not in WhatsApp zips; stage 3 (Telegram) will add nullable columns or tables via the versioned migration mechanism.
+`schema_version` table. Core tables: `platform` (e.g. whatsapp_export, telegram_export later), `account` (one per platform; `self_contact_id` points at the single self contact once an import has seen one of the identities), `contact` (platform, display name, optional phone, raw sender string), `conversation` (platform, account, title, is_group, source zip, first/last timestamp), `conversation_member`, `message` (conversation, sender contact or null, kind text|system|attachment, text, sent_at, raw header, dedup key, source zip), `attachment` (message, path relative to `chats_media/`, kind, status ok|omitted|missing, size, sha256), `import_run` (absolute zip path, status ok|failed, error, counts, time). Stage 2 needs only to read these. Reactions/edits/replies are not in WhatsApp zips; stage 3 (Telegram) will add nullable columns or tables via the versioned migration mechanism.
 
 ## Interfaces (CLI)
 

@@ -33,7 +33,7 @@ Family | group | 9031 messages | attachments: 410 ok, 0 omitted, 12 missing | 20
 
 ## Database Location
 
-Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` (uses `<archive-root>/chats.db`). One of them is required. Attachments are copied to `chats_media/` next to the database, in one subfolder per conversation (named by its numeric database id).
+Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` (uses `<archive-root>/chats.db`). One of them is required. Attachments are copied to `chats_media/` next to the database, in one subfolder per conversation (named by its numeric database id). The `attachment.rel_path` column is relative to that `chats_media/` folder (`<conversation id>/<file name>`).
 
 ## Commands
 
@@ -53,7 +53,7 @@ Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` 
 | `--extra-marker PHRASE` | Extra "media omitted" phrase for languages not built in. Repeatable. |
 | `--extra-attached TEMPLATE` | Extra "file attached" pattern containing `{name}`, e.g. `"{name} (fichier joint)"`. Repeatable. |
 
-Chat titles are taken from the zip filename (a `WhatsApp Chat - ` or `WhatsApp Chat with ` prefix and a trailing ` (1)` copy suffix are removed), so keep one distinct filename per chat.
+Chat titles are taken from the zip filename, so keep one distinct filename per chat. A leading `WhatsApp Chat with `, `WhatsApp Chat - `, `mit ` (German), `con ` (Spanish, Italian), `avec ` (French), `met ` (Dutch) or `com ` (Portuguese) prefix is removed (case-insensitive, `WhatsApp Chat` or `WhatsApp-Chat`), as is any trailing copy suffix such as ` (1)` or ` (12)`.
 
 ## Date Order and Clock Format
 
@@ -87,14 +87,14 @@ wab-import me remove "Dora" --archive-root ./archive
 
 ## Idempotency and Overlapping Exports
 
-Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two `ok` messages in one minute are both kept).
+Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two identical messages in one minute are both kept). The sender is the resolved contact: all of your identities count as the same sender, so a message labelled `Dora` in one export and `+39 333 1234567` in a later one is not stored twice.
 
 - Re-adding the same zip adds nothing.
 - A later export that overlaps an earlier one adds only the new messages.
 - An `HH:mm` export and an `HH:mm:ss` export of the same chat dedupe against each other.
 - A zip is matched to an existing conversation by its normalised title, so the zip filename must stay stable between exports.
 
-Each zip is imported in its own transaction; a failure leaves the database untouched for that zip.
+Each zip is imported in its own transaction. If a zip fails, its messages, conversation and copied media are rolled back; a `failed` row with the error text is still written to `import_run` (successful zips get an `ok` row; both store the zip's absolute path), and identities passed with `--me` stay stored.
 
 ## Attachments
 
@@ -106,11 +106,13 @@ Each attachment line becomes an attachment row with a status:
 | `omitted` | The export was made without media (`<Media omitted>` or a translation). No file. |
 | `missing` | The text names a file that is not in the zip. |
 
-Attachment messages dedupe on sender, minute and a constant "attachment" marker, so a `<Media omitted>` message and the later real-file message from a fuller export are **the same message**: the row is upgraded to `ok` and the file is filled in. Re-export with media and re-import to recover the files.
+Attachment messages dedupe on sender, minute, a constant "attachment" marker and the same-minute occurrence counter, so a `<Media omitted>` message and the later real-file message from a fuller export are **the same message**: the row is upgraded to `ok` and the file is filled in. Re-export with media and re-import to recover the files.
 
-File name collisions are handled safely: two chats that both contain `IMG-0001.jpg` live in separate conversation folders, and inside one conversation a different file with an already-used name is stored as `name-<sha8>.ext`. An identical file (same SHA-256) is never copied twice.
+File name collisions are handled safely: two chats that both contain `IMG-0001.jpg` live in separate conversation folders, and inside one conversation a different file with an already-used name is stored as `name-<sha8>.ext`. An identical file (same SHA-256) is never copied twice. Characters that Windows does not allow in file names (`: ? * " < > |`) are replaced with `_` in the stored name, reserved device names (`CON`, `NUL`, `COM1`, ...) get a `_` prefix, and trailing dots and spaces are dropped; `rel_path` holds the stored name.
 
-Built-in markers cover English and German. For other languages pass `--extra-marker` and `--extra-attached`:
+Text on the lines after an attachment marker (a caption) is kept as the attachment message's text. iOS document lines with a description before the marker (`Report.pdf • 3 pages <attached: 00000010-Report.pdf>`) use the file name from the marker.
+
+Built-in markers cover English (Android and iOS, including iOS `image omitted`-style lines) and German. For other languages pass `--extra-marker` and `--extra-attached`:
 
 ```bash
 wab-import add "Chat.zip" --archive-root ./archive \
@@ -118,11 +120,11 @@ wab-import add "Chat.zip" --archive-root ./archive \
   --extra-attached "{name} (file allegato)"
 ```
 
-An `--extra-attached` template without `{name}` is a usage error.
+An `--extra-attached` template without `{name}`, or with nothing but `{name}`, is a usage error.
 
 ## Zip Safety
 
-Members with absolute paths, `..` traversal, or NUL bytes are rejected, and only files named in the chat are ever read from the zip. A zip with no recognisable chat file (no `_chat.txt` and not exactly one root-level `.txt`), or a chat file without parseable message headers, is refused with a clear error and never produces an empty "successful" import.
+Only files named in the chat are ever read from the zip. An attachment name with an absolute path, `..` traversal or a NUL byte is never read or written; its attachment is recorded as `missing`. A zip with no recognisable chat file (no `_chat.txt` and not exactly one root-level `.txt`), or a chat file without parseable message headers, is refused with a clear error and never produces an empty "successful" import.
 
 ## Exit Codes
 
@@ -130,12 +132,13 @@ Members with absolute paths, `..` traversal, or NUL bytes are rejected, and only
 |---|---|
 | `0` | Success. |
 | `1` | At least one zip failed (ambiguous date order, corrupt or unsafe zip, no chat file, file not found), or `me remove` found no such identity, or `init --force` was declined. Other zips in the same run still import. |
-| `2` | Usage error (no `--db`/`--archive-root`, database missing or already exists, no identity stored, bad template). |
+| `2` | Usage error (no `--db`/`--archive-root`, database missing or already exists, no identity stored, empty or invalid identity, bad template). |
 
 ## Current Limits
 
 - **No Viewer integration yet.** The database is only readable with `wab-import summary` or any SQLite tool; showing it in `wab-viewer` is stage 2. Telegram import comes later.
 - **Zips are lossy.** Exports contain no reactions, edits, replies, read receipts or deleted-message information.
-- **System lines containing `: `** (for example a changed group subject that includes a colon) may be misread as a message with a sender.
+- **System lines containing `: `** (for example a changed group subject that includes a colon) may be misread as a message with a sender on Android. iOS writes system lines with the group name (or the other person) as sender and a leading invisible U+200E mark; those are stored as system events without a sender. iOS also marks a few ordinary events this way (for example "This message was deleted"), which therefore lose their sender.
+- **A message line that starts like a header** (`16/03/2023, 18:00 - ...` inside a multi-line message) still starts a new message. Lines like `16/03/2023 18:00 at the station` (no `, ` or no ` - `/`: ` after the time) are kept as part of the previous message.
 - **No decompressed-size cap** on zip members: only import zips you trust.
 - A very long export truncated mid-minute can only line up approximately with an earlier one; at worst identical repeated messages are merged, never duplicated.
