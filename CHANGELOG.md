@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### 💬 Chat Import (`wab-import`) - *New Tool*
+
+- **WhatsApp "Export chat" Zip Importer (`wab-import`)**: Added `wab_import` (`init`, `add`, `me list|add|remove`, `summary`) and a neutral, versioned SQLite chat store (`shared/chat_store.py`, default `<archive-root>/chats.db`) to import chats that only exist as exported zips. See the [Importer Guide](docs/importer/index.md).
+- **Date Order & 12/24h Detection**: Infers day-first, month-first or year-first dates and 12/24-hour clocks from the whole chat; refuses a zip on true ambiguity instead of guessing, with `--date-order {dmy,mdy,ymd}` to override.
+- **"Me" Identity Set**: Your names and phone numbers are stored per database (`--me`, `me add|remove|list`); phone numbers are matched digits-only.
+- **Idempotent Re-imports**: Deterministic per-message keys (minute-truncated timestamp, sender, text, occurrence counter) so re-adding a zip or importing overlapping exports only adds new messages; `HH:mm` and `HH:mm:ss` exports dedupe.
+- **Media Handling**: Attachments are copied to `chats_media/` and recorded as `ok`, `omitted` or `missing`; a later export with the real file upgrades an earlier `<Media omitted>` message. Name collisions are resolved by content hash, and configurable `--extra-marker` / `--extra-attached` cover other languages.
+- **Safe Zip Extraction**: Rejects absolute, traversing and NUL-byte member paths; one transaction per zip, so a corrupt or refused zip is skipped without affecting the others (exit code 1).
+- **Limits**: No Viewer integration yet (stage 2) and no Telegram adapter; zips carry no reactions or edits; system lines containing `: ` may be misread as having a sender; no decompressed-size cap on zips.
+
+---
+
 ## [0.90]
 
 ### 📁 WhatsApp Backup Archiver (`wab-archiver`)

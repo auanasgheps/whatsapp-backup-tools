@@ -1,0 +1,141 @@
+[← Back to Main Readme](../../README.md) • [Archiver Guide](../archiver/index.md) • [Viewer Guide](../viewer/index.md) • [Sweeper Guide](../sweeper/index.md)
+
+# WhatsApp Chat Importer (`wab-import`)
+
+Import chats from WhatsApp's **Export chat** zips into a neutral SQLite chat database. Use it for chats you no longer have a phone backup of, or that only exist as exported files.
+
+Stage 1 only: the database is created and filled, and `wab-import summary` lets you check the result. The Viewer cannot read it yet (see [Current Limits](#current-limits)).
+
+## Exporting a chat from WhatsApp
+
+In the chat: **menu → More → Export chat** (iOS: contact/group name → **Export Chat**), then choose **Include media** (or **Without media**) and save the zip. Each zip holds one chat: a `_chat.txt` (or a single root-level `.txt`) plus the attached files.
+
+## Quick Start
+
+```bash
+# 1. Create the database (<archive-root>/chats.db)
+wab-import init --archive-root /path/to/archive
+
+# 2. Import one or more zips; tell it who "you" are
+wab-import add "WhatsApp Chat - Alice.zip" "WhatsApp Chat - Family.zip" \
+  --archive-root /path/to/archive --me "Dora" --me "+39 333 1234567"
+
+# 3. Check the result
+wab-import summary --archive-root /path/to/archive
+```
+
+Example `summary` output:
+
+```text
+Alice | direct | 1250 messages | attachments: 40 ok, 3 omitted, 1 missing | 2021-03-02 - 2024-11-30
+Family | group | 9031 messages | attachments: 410 ok, 0 omitted, 12 missing | 2019-01-05 - 2024-12-01
+```
+
+## Database Location
+
+Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` (uses `<archive-root>/chats.db`). One of them is required. Attachments are copied to `chats_media/` next to the database, in one subfolder per conversation (named by its numeric database id).
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `init [--force --yes]` | Create a new, empty database. Refuses to overwrite an existing one. `--force` re-creates it (deleting everything); it asks for confirmation, or pass `--yes` (required when not running interactively). |
+| `add ZIP... --me IDENTITY ...` | Import one or more export zips. |
+| `me list` / `me add IDENTITY` / `me remove IDENTITY` | Show or edit your stored identities. |
+| `summary` | One line per conversation: title, direct/group, message count, attachment counts by status, date range. |
+
+`add` options:
+
+| Option | Meaning |
+|---|---|
+| `--me IDENTITY` | Your name or phone number. Repeatable; stored in the database. Required on the first import. |
+| `--date-order {dmy,mdy,ymd}` | Force the date order instead of detecting it. |
+| `--extra-marker PHRASE` | Extra "media omitted" phrase for languages not built in. Repeatable. |
+| `--extra-attached TEMPLATE` | Extra "file attached" pattern containing `{name}`, e.g. `"{name} (fichier joint)"`. Repeatable. |
+
+Chat titles are taken from the zip filename (a `WhatsApp Chat - ` or `WhatsApp Chat with ` prefix and a trailing ` (1)` copy suffix are removed), so keep one distinct filename per chat.
+
+## Date Order and Clock Format
+
+Exports do not say whether `03/04/21` is 3 April or 4 March, nor whether the clock is 12 or 24 hour. The importer works it out from the whole file:
+
+- **Date order** (day-first, month-first, year-first): every order that makes all dates valid is a candidate (a `25/03/21` rules out month-first). If several remain, the one that keeps the timestamps in chronological order wins.
+- **12h/24h**: 12-hour time is used when AM/PM markers are present (`12:30 AM` is 00:30, `12:30 PM` is 12:30).
+
+If the dates are genuinely ambiguous (for example all days are 12 or less and both readings are chronological), that zip is **refused** rather than guessed. Re-run with `--date-order`:
+
+```bash
+wab-import add "WhatsApp Chat - Alice.zip" --archive-root ./archive --date-order dmy
+```
+
+A refused or unreadable zip does not stop the others in the same command.
+
+## Your Identity ("me")
+
+The messages you sent are recognised by your name or number as it appears in the export. "Me" is a **set** of identities, because the same person may appear as a name in one chat and a phone number in another.
+
+```bash
+wab-import me add "Dora" --archive-root ./archive
+wab-import me add "+39 333 1234567" --archive-root ./archive
+wab-import me list --archive-root ./archive
+wab-import me remove "Dora" --archive-root ./archive
+```
+
+- Phone numbers are compared **digits only**, so `+39 333 123 4567` and `0039-333-1234567` match. A `+` is treated as `00`.
+- Names are compared case-insensitively and Unicode-normalised, ignoring extra whitespace.
+- `--me` on `add` is additive; later imports reuse the stored set. If no identity is stored, `add` fails with a usage error.
+
+## Idempotency and Overlapping Exports
+
+Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two `ok` messages in one minute are both kept).
+
+- Re-adding the same zip adds nothing.
+- A later export that overlaps an earlier one adds only the new messages.
+- An `HH:mm` export and an `HH:mm:ss` export of the same chat dedupe against each other.
+- A zip is matched to an existing conversation by its normalised title, so the zip filename must stay stable between exports.
+
+Each zip is imported in its own transaction; a failure leaves the database untouched for that zip.
+
+## Attachments
+
+Each attachment line becomes an attachment row with a status:
+
+| Status | Meaning |
+|---|---|
+| `ok` | The file is in the zip and was copied to `chats_media/`. |
+| `omitted` | The export was made without media (`<Media omitted>` or a translation). No file. |
+| `missing` | The text names a file that is not in the zip. |
+
+Attachment messages dedupe on sender, minute and a constant "attachment" marker, so a `<Media omitted>` message and the later real-file message from a fuller export are **the same message**: the row is upgraded to `ok` and the file is filled in. Re-export with media and re-import to recover the files.
+
+File name collisions are handled safely: two chats that both contain `IMG-0001.jpg` live in separate conversation folders, and inside one conversation a different file with an already-used name is stored as `name-<sha8>.ext`. An identical file (same SHA-256) is never copied twice.
+
+Built-in markers cover English and German. For other languages pass `--extra-marker` and `--extra-attached`:
+
+```bash
+wab-import add "Chat.zip" --archive-root ./archive \
+  --extra-marker "<Media non incluso>" \
+  --extra-attached "{name} (file allegato)"
+```
+
+An `--extra-attached` template without `{name}` is a usage error.
+
+## Zip Safety
+
+Members with absolute paths, `..` traversal, or NUL bytes are rejected, and only files named in the chat are ever read from the zip. A zip with no recognisable chat file (no `_chat.txt` and not exactly one root-level `.txt`), or a chat file without parseable message headers, is refused with a clear error and never produces an empty "successful" import.
+
+## Exit Codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | At least one zip failed (ambiguous date order, corrupt or unsafe zip, no chat file, file not found), or `me remove` found no such identity, or `init --force` was declined. Other zips in the same run still import. |
+| `2` | Usage error (no `--db`/`--archive-root`, database missing or already exists, no identity stored, bad template). |
+
+## Current Limits
+
+- **No Viewer integration yet.** The database is only readable with `wab-import summary` or any SQLite tool; showing it in `wab-viewer` is stage 2. Telegram import comes later.
+- **Zips are lossy.** Exports contain no reactions, edits, replies, read receipts or deleted-message information.
+- **System lines containing `: `** (for example a changed group subject that includes a colon) may be misread as a message with a sender.
+- **No decompressed-size cap** on zip members: only import zips you trust.
+- A very long export truncated mid-minute can only line up approximately with an earlier one; at worst identical repeated messages are merged, never duplicated.
