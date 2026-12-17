@@ -1068,6 +1068,10 @@ def test_is_android_shared_audio_path():
     assert metadata_writer.is_android_shared_audio_path("Media\\WhatsApp Audio\\song.ogg") is True
     assert metadata_writer.is_android_shared_audio_path("/media/whatsapp audio/track.opus") is True
     assert (
+        metadata_writer.is_android_shared_audio_path("Media/WhatsApp Business Audio/AUD-BIZ.opus")
+        is True
+    )
+    assert (
         metadata_writer.is_android_shared_audio_path(
             "Media/WhatsApp Voice Notes/202605/PTT-001.opus"
         )

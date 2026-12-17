@@ -113,6 +113,69 @@ class TestFilterRules:
             "WhatsApp Images/Sent/IMG-SENT.jpg",
         ]
 
+    def test_skips_symlinks_and_rejects_path_traversal(self, tmp_path, monkeypatch):
+        wa_root = tmp_path / "WhatsApp"
+        output = tmp_path / "Archive"
+        output.mkdir()
+        db_path = tmp_path / "msgstore.db"
+        _create_mock_msgstore(db_path, [], [])
+
+        symlink_target = _write_file(
+            wa_root / "Media" / "WhatsApp Images" / "SYMLINK.jpg", b"secret"
+        )
+        regular = _write_file(wa_root / "Media" / "WhatsApp Images" / "REAL.jpg", b"real")
+
+        real_islink = os.path.islink
+
+        def _fake_islink(p):
+            if os.path.basename(str(p)) == "SYMLINK.jpg":
+                return True
+            return real_islink(p)
+
+        monkeypatch.setattr(os.path, "islink", _fake_islink)
+        logger = _make_logger("test_symlinks")
+        candidates = orphan_archiver.scan_orphan_candidates([str(wa_root)], set(), set(), logger)
+        assert [c.source_path for c in candidates] == [str(regular)]
+        assert symlink_target.exists()
+
+        # Verify traversal candidate outside _Orphaned/ is rejected
+        bad_cand = orphan_archiver.OrphanCandidate(
+            rel_media_path="Media/../outside.jpg",
+            rel_under_media="../outside.jpg",
+            category="..",
+            source_path=str(regular),
+            size_bytes=4,
+            mtime=1700000000.0,
+        )
+        monkeypatch.setattr(
+            orphan_archiver,
+            "scan_orphan_candidates",
+            lambda *_args, **_kwargs: [bad_cand],
+        )
+        arc_conn = arc.open_archive_db(str(output))
+        msg_conn = sqlite3.connect(str(db_path))
+        res = orphan_archiver.archive_orphans(
+            msg_conn.cursor(), arc_conn, [str(wa_root)], str(output), logger, False, False, {}, None
+        )
+        msg_conn.close()
+        arc_conn.close()
+        assert res.copied == 0
+        assert res.warnings == 1
+        assert res.report_rows[0]["status"] == "error"
+        assert not (output / "outside.jpg").exists()
+
+    def test_normalizes_whatsapp_prefixed_media_paths(self):
+        assert (
+            orphan_archiver._normalize_rel_path("WhatsApp/Media/WhatsApp Images/IMG-1.jpg")
+            == "media/whatsapp images/img-1.jpg"
+        )
+        assert (
+            orphan_archiver._normalize_rel_path(
+                "WhatsApp Business\\Media\\WhatsApp Business Images\\BIZ-1.jpg"
+            )
+            == "media/whatsapp business images/biz-1.jpg"
+        )
+
 
 class TestReferenceAndArchiveExclusion:
     def test_excludes_db_referenced_and_disk_verified_archived_files(self, tmp_path):
