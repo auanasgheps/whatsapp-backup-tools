@@ -156,27 +156,30 @@
 
   function makeChatResultItem(chat, q) {
     const el = document.createElement('div');
-    el.className = 'search-result-item';
+    el.className = 'search-result-item sr-chat-item';
 
-    let subHtml = '';
-    if (chat.type === 'group') {
-      const desc = (chat.description || '').trim();
-      subHtml = desc
-        ? _highlightSearchSnippet(_buildSearchSnippet(desc, q, 140), q)
-        : esc(t('chat.group_conversation'));
-    } else {
-      const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
-      subHtml = formattedPhone ? _highlightSearchSnippet(formattedPhone, q) : '';
-    }
+    el.appendChild(_createChatAvatar(chat));
+
+    const formattedPhone = chat.type !== 'group'
+      ? formatPhoneNumber(chat.phone_number || chat.id)
+      : '';
+    const showPhone = Boolean(formattedPhone && formattedPhone !== (chat.display_name || '').trim());
+    const phoneHtml = showPhone
+      ? `<span class="sr-chat-phone">${_highlightSearchSnippet(formattedPhone, q)}</span>`
+      : '';
 
     const tagHtml = (chat.is_preserved_only
-      ? ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
+      ? `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
       : '')
       + (chat.is_archived
-        ? ` <span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
+        ? `<span class="chat-archived-tag">${esc(t('chat.archived_badge'))}</span>`
         : '');
 
-    el.innerHTML = `<div class="sr-chat">${_highlightSearchSnippet(chat.display_name, q)}${tagHtml}</div><div class="sr-text">${subHtml}</div>`;
+    const body = document.createElement('div');
+    body.className = 'sr-chat-body';
+    body.innerHTML = `<div class="sr-chat-top"><span class="sr-chat-name">${_highlightSearchSnippet(chat.display_name, q)}</span>${phoneHtml}${tagHtml}</div><div class="sr-text">${chatPreview(chat)}</div>`;
+    el.appendChild(body);
+
     el.addEventListener('click', () => {
       document.getElementById('search-input').value = '';
       updateSidebarSearchClearBtn();

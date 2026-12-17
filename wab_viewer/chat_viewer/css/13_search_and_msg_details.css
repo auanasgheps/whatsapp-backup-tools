@@ -5,6 +5,46 @@
       transition: background 0.15s;
     }
     .search-result-item:hover { background: var(--surface2); }
+    .search-result-item.sr-chat-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+    }
+    .sr-chat-body {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sr-chat-top {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+    }
+    .sr-chat-name {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    .sr-chat-phone {
+      font-size: 11.5px;
+      font-weight: 400;
+      color: var(--text-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .search-result-item.sr-chat-item .chat-preserved-tag,
+    .search-result-item.sr-chat-item .chat-archived-tag {
+      margin-left: 0;
+      flex-shrink: 0;
+    }
     .search-result-item .sr-chat { font-weight: 600; font-size: 12px; margin-bottom: 2px; }
     .chat-archived-tag {
       display: inline-block;
