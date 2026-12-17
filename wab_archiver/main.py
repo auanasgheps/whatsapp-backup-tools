@@ -1860,10 +1860,10 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                         "Hardlinks": stats["hardlinks"],
                     },
                 )
+            if not args.dry_run and needs_opus_backfill and stats["errors"] == 0:
+                archive_db.mark_opus_backfill_done(cursor)
         finally:
             if not args.dry_run:
-                if needs_opus_backfill:
-                    archive_db.mark_opus_backfill_done(cursor)
                 conn.commit()
             progress.finish(
                 {

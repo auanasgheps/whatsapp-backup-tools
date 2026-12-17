@@ -327,6 +327,7 @@ def get_legacy_opus_metadata_copies_with_origin(
         "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
         "AND (LOWER(archive_path) LIKE '%.opus' OR LOWER(archive_path) LIKE '%.ogg') "
         "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp audio/%' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp business audio/%' "
         "ORDER BY rowid ASC"
     ).fetchall()
 

@@ -27,6 +27,7 @@ output     = "/archive"                 # Archive folder inside the container (m
 # preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
 # link_duplicates  = true               # Save disk space by hardlinking duplicate media across chats
 # exif_timestamps  = true               # Write WhatsApp message timestamps to media EXIF/metadata headers
+# archive_orphans  = false              # Copy unreferenced Android WhatsApp/Media files into _Orphaned/
 # since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
 
 # -----------------------------------------------------------------------------

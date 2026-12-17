@@ -89,7 +89,42 @@ def is_ignored_file(file_name: str) -> bool:
 
 def _normalize_rel_path(path: str) -> str:
     """Normalize a relative Media/... path for cross-platform comparison."""
-    return path.replace("\\", "/").lstrip("/").casefold()
+    normalized = path.replace("\\", "/").lstrip("/").casefold()
+    for prefix in ("whatsapp/", "whatsapp business/"):
+        if normalized.startswith(prefix) and normalized[len(prefix) :].startswith("media/"):
+            return normalized[len(prefix) :]
+    return normalized
+
+
+def _is_within_dir(base_dir_real: str, candidate_path: str) -> bool:
+    """Return True when candidate_path resolves strictly inside base_dir_real."""
+    cand_real = os.path.realpath(candidate_path)
+    if cand_real == base_dir_real:
+        return False
+    try:
+        return os.path.commonpath([base_dir_real, cand_real]) == base_dir_real
+    except ValueError:
+        return False
+
+
+def _build_report_row(
+    cand: OrphanCandidate,
+    archive_path: str,
+    md5_hex: str,
+    status: str,
+    tz: Any,
+) -> dict[str, Any]:
+    """Build a single CSV report dictionary for an evaluated orphan candidate."""
+    mtime_human = datetime.fromtimestamp(cand.mtime, tz=tz).strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        "original_path": cand.rel_media_path,
+        "archive_path": archive_path,
+        "category": cand.category,
+        "size_bytes": cand.size_bytes,
+        "mtime_human": mtime_human,
+        "md5": md5_hex,
+        "status": status,
+    }
 
 
 def format_bytes(num_bytes: int) -> str:
@@ -197,7 +232,7 @@ def scan_orphan_candidates(
                     continue
                 src_path = os.path.join(dirpath, fname)
                 lp_src = db.ensure_long_path(src_path)
-                if not os.path.isfile(lp_src):
+                if os.path.islink(lp_src) or not os.path.isfile(lp_src):
                     continue
                 try:
                     stat = os.stat(lp_src)
@@ -339,28 +374,48 @@ def archive_orphans(
     total_bytes = 0
     report_rows: list[dict[str, Any]] = []
 
+    orphan_root_real = os.path.realpath(os.path.join(output_root, ORPHAN_DIR_NAME))
+
     try:
         for i, cand in enumerate(candidates, 1):
             rel_parts = cand.rel_under_media.split("/")
             dest_path = os.path.join(output_root, ORPHAN_DIR_NAME, *rel_parts)
+            if not _is_within_dir(orphan_root_real, dest_path):
+                logger.warning(
+                    f"Skipping unsafe orphan path outside {ORPHAN_DIR_NAME}: {cand.rel_under_media}"
+                )
+                warnings += 1
+                report_rows.append(
+                    _build_report_row(
+                        cand,
+                        f"{ORPHAN_DIR_NAME}/{cand.rel_under_media}",
+                        "",
+                        "error",
+                        tz,
+                    )
+                )
+                progress.update(
+                    i,
+                    {
+                        "Copied": copied + hardlinked,
+                        "Skipped": skipped_existing,
+                        "Warnings": warnings,
+                    },
+                )
+                continue
             try:
                 src_hash = hashing.file_md5(db.ensure_long_path(cand.source_path))
             except OSError as e:
                 logger.error(f"ERROR reading orphan {cand.source_path}: {e}")
                 warnings += 1
-                mtime_human = datetime.fromtimestamp(cand.mtime, tz=tz).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                )
                 report_rows.append(
-                    {
-                        "original_path": cand.rel_media_path,
-                        "archive_path": f"{ORPHAN_DIR_NAME}/{cand.rel_under_media}",
-                        "category": cand.category,
-                        "size_bytes": cand.size_bytes,
-                        "mtime_human": mtime_human,
-                        "md5": "",
-                        "status": "error",
-                    }
+                    _build_report_row(
+                        cand,
+                        f"{ORPHAN_DIR_NAME}/{cand.rel_under_media}",
+                        "",
+                        "error",
+                        tz,
+                    )
                 )
                 progress.update(
                     i,
@@ -407,18 +462,7 @@ def archive_orphans(
                     warnings += 1
                     status = "error"
 
-            mtime_human = datetime.fromtimestamp(cand.mtime, tz=tz).strftime("%Y-%m-%d %H:%M:%S")
-            report_rows.append(
-                {
-                    "original_path": cand.rel_media_path,
-                    "archive_path": archive_rel,
-                    "category": cand.category,
-                    "size_bytes": cand.size_bytes,
-                    "mtime_human": mtime_human,
-                    "md5": src_hash.hex(),
-                    "status": status,
-                }
-            )
+            report_rows.append(_build_report_row(cand, archive_rel, src_hash.hex(), status, tz))
             progress.update(
                 i,
                 {
@@ -462,7 +506,7 @@ def write_orphan_report(
         "md5",
         "status",
     ]
-    with open(report_path, "w", newline="", encoding="utf-8") as f:
+    with open(db.ensure_long_path(report_path), "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)

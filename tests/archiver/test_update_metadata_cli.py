@@ -643,3 +643,94 @@ class TestUpdateMetadataCliSubcommand:
             "PTT-legacy.opus": 1,
             "PTT-post-skipped.opus": 1,
         }
+
+    def test_opus_backfill_not_marked_done_when_interrupted(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """Interrupted update-metadata must not set opus_metadata_backfill_done prematurely."""
+        out = tmp_path / "OpusInterruptArchive"
+        out.mkdir()
+
+        def _make_ogg_page(
+            htype: int, granule: int, serial: int, seq: int, payload: bytes
+        ) -> bytes:
+            lacing = b"\xff" * (len(payload) // 255) + bytes([len(payload) % 255])
+            hdr = b"OggS\x00" + struct.pack("<BQIII", htype, granule, serial, seq, 0)
+            zeroed = hdr + bytes([len(lacing)]) + lacing + payload
+            crc = metadata_writer.ogg_crc32(zeroed)
+            return zeroed[:22] + struct.pack("<I", crc) + zeroed[26:]
+
+        opus_head = b"OpusHead" + struct.pack("<BBHIhB", 1, 1, 312, 48000, 0, 0)
+        opus_tags = b"OpusTags" + struct.pack("<I", 7) + b"libopus" + struct.pack("<I", 0)
+        raw_opus = (
+            _make_ogg_page(0x02, 0, 0xBEEF, 0, opus_head)
+            + _make_ogg_page(0x00, 0, 0xBEEF, 1, opus_tags)
+            + _make_ogg_page(0x04, 960, 0xBEEF, 2, b"\xfc\x01\x02\x03")
+        )
+
+        p1 = out / "PTT-1.opus"
+        p1.write_bytes(raw_opus)
+        p2 = out / "PTT-2.opus"
+        p2.write_bytes(raw_opus)
+        p_biz_aud = out / "AUD-biz.opus"
+        p_biz_aud.write_bytes(raw_opus)
+
+        conn = arc.open_archive_db(str(out))
+        cur = conn.cursor()
+        ts_ms = 1715340000000
+        for name, orig, h in (
+            ("PTT-1.opus", "Media/WhatsApp Voice Notes/202405/PTT-1.opus", b"h1"),
+            ("PTT-2.opus", "Media/WhatsApp Voice Notes/202405/PTT-2.opus", b"h2"),
+            ("AUD-biz.opus", "Media/WhatsApp Business Audio/AUD-biz.opus", b"h3"),
+        ):
+            arc.record_file_archived(cur, orig, h, name, len(raw_opus), 0, ts_ms)
+            arc.mark_metadata_stamped(cur, name, 2)
+        conn.commit()
+        conn.close()
+
+        # Business shared audio must be excluded from legacy backfill query
+        conn = arc.open_archive_db(str(out))
+        legacy_paths = [r[0] for r in arc.get_legacy_opus_metadata_copies_with_origin(conn)]
+        assert legacy_paths == ["PTT-1.opus", "PTT-2.opus"]
+        conn.close()
+
+        real_write = metadata_writer.write_media_timestamp
+        calls = 0
+
+        def _interrupt_on_second(dest_path: str, ts: int, tz_arg, is_hl: bool) -> bool:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise KeyboardInterrupt("Simulated user interrupt")
+            return real_write(dest_path, ts, tz_arg, is_hl)
+
+        monkeypatch.setattr(metadata_writer, "write_media_timestamp", _interrupt_on_second)
+        logger = logging.getLogger("test_opus_interrupt")
+        args = argparse.Namespace(
+            command="update-metadata",
+            output=str(out),
+            timezone="UTC",
+            force=False,
+            dry_run=False,
+        )
+        with pytest.raises(KeyboardInterrupt):
+            wa.run_update_metadata_mode(args, logger)
+
+        conn = arc.open_archive_db(str(out))
+        assert not arc.is_opus_backfill_done(conn)
+        statuses = dict(
+            conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
+        )
+        assert statuses == {"PTT-1.opus": 1, "PTT-2.opus": 2, "AUD-biz.opus": 2}
+        conn.close()
+
+        # Resuming without --force completes PTT-2.opus and marks backfill done
+        monkeypatch.setattr(metadata_writer, "write_media_timestamp", real_write)
+        wa.run_update_metadata_mode(args, logger)
+        conn = arc.open_archive_db(str(out))
+        assert arc.is_opus_backfill_done(conn)
+        statuses_after = dict(
+            conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
+        )
+        assert statuses_after == {"PTT-1.opus": 1, "PTT-2.opus": 1, "AUD-biz.opus": 2}
+        conn.close()
