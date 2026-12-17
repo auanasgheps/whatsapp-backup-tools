@@ -133,6 +133,7 @@ def api_messages():
                     ctx.output_root,
                     ctx.indexing_state,
                     ctx.indexing_lock,
+                    ctx.cache_write_lock,
                 )
             if ctx.source_type == "android" and rows:
                 rows = [dict(r) for r in rows]
@@ -375,6 +376,7 @@ def api_messages():
             ctx.output_root,
             ctx.indexing_state,
             ctx.indexing_lock,
+            ctx.cache_write_lock,
         )
 
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select

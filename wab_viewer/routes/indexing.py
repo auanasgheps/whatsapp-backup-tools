@@ -16,7 +16,7 @@ from ..db_cache import (
     get_cache_db_path,
     validate_endpoint_url,
 )
-from ..fts import _clear_fts_index, bg_index_all
+from ..fts import _clear_fts_index, bg_index_all, clear_pending_fts_queue
 from ..locales_loader import SUPPORTED_LANGUAGES, load_locale
 
 bp = Blueprint("indexing", __name__)
@@ -89,6 +89,7 @@ def api_index_clear():
     with ctx.indexing_lock:
         if ctx.bulk_index_state["running"]:
             return jsonify({"error": "indexing in progress"}), 409
+    clear_pending_fts_queue(ctx.indexing_lock, ctx.indexing_state)
     with ctx.cache_write_lock:
         cache = ctx.get_cache()
         _clear_fts_index(cache)

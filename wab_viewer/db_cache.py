@@ -233,7 +233,7 @@ def validate_endpoint_url(raw_url: str) -> str | None:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         return "URL must use http:// or https://"
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return "URL must include a hostname"
     if host in ("169.254.169.254", "metadata.google.internal", "metadata"):

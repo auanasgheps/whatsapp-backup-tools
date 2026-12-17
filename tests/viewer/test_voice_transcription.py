@@ -2149,3 +2149,170 @@ def test_legacy_v4_transcription_delete_without_fts_text(tmp_path: Path):
         cache.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('integrity-check')")
     finally:
         cache.close()
+
+
+def test_iter_sse_events_handles_lines_over_64k():
+    """SSE lines exceeding 64 KiB readline chunk size are reassembled before decoding."""
+    from wab_viewer.transcriber import _iter_sse_events
+
+    big_text = "x" * 70000
+    full_line = (f'data: {{"text": "{big_text}"}}\n\n').encode()
+
+    class _ChunkedResp:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._pos = 0
+
+        def readline(self, limit: int = 65536) -> bytes:
+            if self._pos >= len(self._data):
+                return b""
+            nl = self._data.find(b"\n", self._pos)
+            end = len(self._data) if nl == -1 else nl + 1
+            end = min(end, self._pos + limit)
+            chunk = self._data[self._pos : end]
+            self._pos = end
+            return chunk
+
+    events = list(_iter_sse_events(_ChunkedResp(full_line)))
+    assert len(events) == 1
+    payload = json.loads(events[0][1])
+    assert payload["text"] == big_text
+
+
+def test_replacement_template_validation_and_trailing_dot_ssrf(tmp_path: Path):
+    """Invalid replacement templates fail validation (400) and trailing-dot metadata hosts are blocked."""
+    from wab_viewer.transcriber import parse_replacement_rules
+
+    for bad_rule in (r"foo -> \1", r"re:(a) -> \2", r"re:(?P<x>a) -> \g<missing>", r"foo -> \x"):
+        with pytest.raises(ValueError, match="invalid replacement template"):
+            parse_replacement_rules(bad_rule)
+
+    assert viewer_db_cache.validate_endpoint_url("http://metadata.google.internal./") is not None
+    assert viewer_db_cache.validate_endpoint_url("http://metadata./") is not None
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+
+    r1 = client.post("/api/preferences", json={"key": "vt_replacements", "value": r"foo -> \1"})
+    assert r1.status_code == 400
+
+    r2 = client.post(
+        "/api/transcribe/chat-prefs",
+        json={
+            "chat_id": "123456789",
+            "chat_type": "contact",
+            "replacements": r"re:(a) -> \g<nope>",
+        },
+    )
+    assert r2.status_code == 400
+
+    # Malformed port in /api/transcribe/test must return 400, not raise ValueError 500
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
+    client.post("/api/preferences", json={"key": "vt_stt_api_key", "value": "secret-token"})
+    r3 = client.post(
+        "/api/transcribe/test",
+        json={"kind": "stt", "url": "http://localhost:99999", "api_key": "__WAB_SECRET_SET__"},
+    )
+    assert r3.status_code == 400
+
+
+def test_call_llm_cleanup_rejects_null_and_empty_short_output():
+    """LLM cleanup rejects null content or empty strings even on short raw text."""
+
+    class _Resp:
+        def __init__(self, body: dict) -> None:
+            self._raw = json.dumps(body).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, _n: int = -1) -> bytes:
+            return self._raw
+
+    with patch(
+        "wab_viewer.transcriber._open_no_redirect",
+        return_value=_Resp({"choices": [{"message": {"content": None}}]}),
+    ):
+        with pytest.raises(TranscriptionError, match="Unexpected response from cleanup LLM"):
+            call_llm_cleanup("hi", "http://127.0.0.1:8080", "", "test-model", 15)
+
+    with patch(
+        "wab_viewer.transcriber._open_no_redirect",
+        return_value=_Resp({"choices": [{"message": {"content": "<think>hmm</think>   "}}]}),
+    ):
+        with pytest.raises(TranscriptionError, match="empty output"):
+            call_llm_cleanup("short note", "http://127.0.0.1:8080", "", "test-model", 15)
+
+
+def test_sweep_reservation_blocks_concurrent_retry_and_run_scheduled(tmp_path: Path):
+    """Reserve/release sweep prevents concurrent batch launches across retry-failed and run-scheduled."""
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.transcription_scheduler import release_vt_sweep, reserve_vt_sweep
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    client = app.test_client()
+    with app.app_context():
+        ctx = get_viewer_context()
+
+    client.post("/api/preferences", json={"key": "vt_enabled", "value": "1"})
+    client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://127.0.0.1:8000"})
+
+    assert reserve_vt_sweep(ctx, "retry") is True
+    try:
+        res_sched = client.post("/api/transcribe/run-scheduled")
+        assert res_sched.status_code == 409
+        res_retry = client.post("/api/transcribe/tasks/retry-failed")
+        assert res_retry.status_code == 409
+    finally:
+        release_vt_sweep(ctx)
+
+
+def test_scheduler_loop_preserves_fingerprint_on_abort(tmp_path: Path):
+    """Aborted auto-transcribe sweep must not mark vt_last_fingerprint as completed."""
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.transcription_scheduler import _scheduler_loop
+
+    app = _make_android_app(tmp_path, seed_fn=_seed_voice_note)
+    with app.app_context():
+        ctx = get_viewer_context()
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        cache.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('vt_enabled', '1')"
+        )
+        cache.execute(
+            "INSERT OR REPLACE INTO user_preferences (key, value) VALUES ('vt_stt_url', 'http://127.0.0.1:8000')"
+        )
+        cache.execute(
+            "INSERT INTO chat_transcription_prefs (chat_id, chat_type, auto_transcribe) VALUES ('123456789', 'contact', 1)"
+        )
+        cache.commit()
+    finally:
+        cache.close()
+
+    def _aborted_sweep(c, **_kw):
+        with c.vt_lock:
+            c.vt_state["aborted_reason"] = "Circuit breaker tripped"
+        c.vt_scheduler_stop.set()
+        return 1
+
+    with (
+        patch(
+            "wab_viewer.transcription_scheduler.run_auto_transcribe_sweep",
+            side_effect=_aborted_sweep,
+        ),
+        patch.object(ctx.vt_scheduler_stop, "wait", return_value=False),
+    ):
+        _scheduler_loop(ctx, poll_interval=0.1)
+
+    cache = viewer_db_cache._open_cache_db(tmp_path)
+    try:
+        row = cache.execute(
+            "SELECT value FROM sync_meta WHERE key = 'vt_last_fingerprint'"
+        ).fetchone()
+        assert row is None
+    finally:
+        cache.close()

@@ -421,6 +421,7 @@
     closeChatInfo();
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof abortVtRequests === 'function') abortVtRequests();
     if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();
@@ -572,6 +573,7 @@
     closeChatInfo();
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof abortVtRequests === 'function') abortVtRequests();
     if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();

@@ -298,22 +298,24 @@ def _fts_voice_transcriptions_chat(
     chat_type: str,
 ) -> None:
     """Re-index saved voice_transcriptions for a chat into message_index_fts."""
-    try:
-        # Acquire write lock before reading so concurrent transcript deletes/updates
-        # cannot commit between SELECT and INSERT into contentless FTS5.
-        if not cache_conn.in_transaction:
-            cache_conn.execute("BEGIN IMMEDIATE")
-        rows = cache_conn.execute(
-            """
-            SELECT msg_id,
-                   COALESCE(NULLIF(TRIM(cleaned_text), ''), NULLIF(TRIM(raw_text), '')) AS eff_text
-            FROM voice_transcriptions
-            WHERE chat_id = ? AND chat_type = ? AND status = 'done' AND fts_indexed = 0
-            """,
-            (chat_id, chat_type),
-        ).fetchall()
-    except sqlite3.OperationalError:
+    has_vt = cache_conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='voice_transcriptions'"
+    ).fetchone()
+    if not has_vt:
         return
+    # Acquire write lock before reading so concurrent transcript deletes/updates
+    # cannot commit between SELECT and INSERT into contentless FTS5.
+    if not cache_conn.in_transaction:
+        cache_conn.execute("BEGIN IMMEDIATE")
+    rows = cache_conn.execute(
+        """
+        SELECT msg_id,
+               COALESCE(NULLIF(TRIM(cleaned_text), ''), NULLIF(TRIM(raw_text), '')) AS eff_text
+        FROM voice_transcriptions
+        WHERE chat_id = ? AND chat_type = ? AND status = 'done' AND fts_indexed = 0
+        """,
+        (chat_id, chat_type),
+    ).fetchall()
     for r in rows:
         eff_text = r["eff_text"]
         if not eff_text:
@@ -405,6 +407,17 @@ def _ensure_chat_indexed(
 
 _INDEX_QUEUES: dict[int, list[tuple[str, str, str, str, str]]] = {}
 _INDEX_WORKERS: set[int] = set()
+_INDEX_WRITE_LOCKS: dict[int, threading.Lock] = {}
+
+
+def clear_pending_fts_queue(indexing_lock: threading.Lock, indexing_state: dict) -> None:
+    """Drop queued per-chat background FTS tasks and reset non-running state."""
+    lock_id = id(indexing_lock)
+    with indexing_lock:
+        queue = _INDEX_QUEUES.get(lock_id)
+        if queue is not None:
+            queue.clear()
+        indexing_state.clear()
 
 
 def _maybe_start_indexing(
@@ -416,6 +429,7 @@ def _maybe_start_indexing(
     output_root: Path,
     indexing_state: dict,
     indexing_lock,
+    cache_write_lock: threading.Lock | None = None,
 ):
     key = (chat_id, chat_type)
     already = cache_conn.execute(
@@ -426,6 +440,8 @@ def _maybe_start_indexing(
     lock_id = id(indexing_lock)
     cache_db_path = str(get_cache_db_path(output_root))
     with indexing_lock:
+        if cache_write_lock is not None:
+            _INDEX_WRITE_LOCKS[lock_id] = cache_write_lock
         if key in indexing_state:
             return
         indexing_state[key] = "indexing"
@@ -452,8 +468,11 @@ def _bg_index_worker(lock_id: int, state: dict, lock: threading.Lock):
                     _INDEX_WORKERS.discard(lock_id)
                     return
                 task = queue.pop()
+                write_lock = _INDEX_WRITE_LOCKS.get(lock_id)
             cache_db_path, source_type, wa_db_path, chat_id, chat_type = task
-            _bg_index_chat(cache_db_path, source_type, wa_db_path, chat_id, chat_type, state, lock)
+            _bg_index_chat(
+                cache_db_path, source_type, wa_db_path, chat_id, chat_type, state, lock, write_lock
+            )
     except BaseException:
         with lock:
             _INDEX_QUEUES.pop(lock_id, None)
@@ -469,7 +488,11 @@ def _bg_index_chat(
     chat_type: str,
     state: dict,
     lock: threading.Lock,
+    cache_write_lock: threading.Lock | None = None,
 ):
+    from contextlib import nullcontext
+
+    write_guard = cache_write_lock if cache_write_lock is not None else nullcontext()
     try:
         cache_conn = sqlite3.connect(cache_db_path)
         try:
@@ -477,7 +500,13 @@ def _bg_index_chat(
             cache_conn.execute("PRAGMA journal_mode = WAL")
             cache_conn.execute("PRAGMA synchronous = NORMAL")
             cache_conn.row_factory = sqlite3.Row
-            _build_fts_chat(cache_conn, source_type, wa_db_path, chat_id, chat_type)
+            with write_guard:
+                already = cache_conn.execute(
+                    "SELECT 1 FROM indexed_chats WHERE chat_id = ? AND chat_type = ?",
+                    (chat_id, chat_type),
+                ).fetchone()
+                if not already:
+                    _build_fts_chat(cache_conn, source_type, wa_db_path, chat_id, chat_type)
         finally:
             cache_conn.close()
     except Exception:
@@ -572,30 +601,36 @@ def bg_index_all(ctx: ViewerContext) -> None:
             with ctx.indexing_lock:
                 ctx.bulk_index_state["indexed_msgs"] += n
 
-        for row in chat_rows:
-            already = cache_bulk.execute(
-                "SELECT 1 FROM indexed_chats WHERE chat_id = ? AND chat_type = ?",
-                (row["id"], row["type"]),
-            ).fetchone()
-            if not already:
-                _build_fts_chat(
-                    cache_bulk,
-                    ctx.source_type,
-                    ctx.wa_db_path,
-                    row["id"],
-                    row["type"],
-                    on_progress=_on_progress,
-                )
+        try:
+            for row in chat_rows:
+                with ctx.cache_write_lock:
+                    already = cache_bulk.execute(
+                        "SELECT 1 FROM indexed_chats WHERE chat_id = ? AND chat_type = ?",
+                        (row["id"], row["type"]),
+                    ).fetchone()
+                    if not already:
+                        _build_fts_chat(
+                            cache_bulk,
+                            ctx.source_type,
+                            ctx.wa_db_path,
+                            row["id"],
+                            row["type"],
+                            on_progress=_on_progress,
+                        )
 
-        cache_bulk.execute("INSERT INTO message_index_fts(message_index_fts) VALUES('optimize')")
-        cache_bulk.execute("PRAGMA optimize")
-        cache_bulk.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        cache_bulk.commit()
-        needs_row = cache_bulk.execute(
-            "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
-        ).fetchone()
-        deferred_rebuild = bool(needs_row and needs_row["value"] == "1")
-        cache_bulk.close()
+            with ctx.cache_write_lock:
+                cache_bulk.execute(
+                    "INSERT INTO message_index_fts(message_index_fts) VALUES('optimize')"
+                )
+                cache_bulk.execute("PRAGMA optimize")
+                cache_bulk.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                cache_bulk.commit()
+                needs_row = cache_bulk.execute(
+                    "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
+                ).fetchone()
+                deferred_rebuild = bool(needs_row and needs_row["value"] == "1")
+        finally:
+            cache_bulk.close()
     except Exception:
         deferred_rebuild = False
         print(f"[wab_viewer] Bulk index error:\n{traceback.format_exc()}")
@@ -684,4 +719,5 @@ def rebuild_indexed_fts(
             ctx.output_root,
             ctx.indexing_state,
             ctx.indexing_lock,
+            ctx.cache_write_lock,
         )

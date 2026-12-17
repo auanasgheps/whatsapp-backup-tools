@@ -39,11 +39,52 @@
     }
   }
 
-  function _resolveLiveWrap(wrap, msg) {
+  function _resolveLiveWrap(wrap, msg, expectedChatId, expectedChatType) {
+    if (expectedChatId !== undefined && expectedChatId !== null) {
+      if (!currentChat || String(currentChat.id) !== String(expectedChatId) || currentChat.type !== expectedChatType) {
+        return null;
+      }
+    }
     if (wrap && wrap.isConnected) return wrap;
-    if (!currentChat || !msg) return wrap;
-    const row = document.querySelector(`.msg-row[data-msg-id="${msg.msg_id}"]`);
-    return row ? (row.querySelector('.voice-player') || wrap) : wrap;
+    if (!currentChat || !msg) return null;
+    const row = document.querySelector(`.msg-row[data-msg-id="${CSS.escape(String(msg.msg_id))}"]`);
+    return row ? (row.querySelector('.voice-player') || null) : null;
+  }
+
+  function _renderVoiceWrapAndAdjustScroll(targetWrap, preserveExpand) {
+    if (!targetWrap) return;
+    const scroll = document.getElementById('message-scroll');
+    const row = targetWrap.closest ? targetWrap.closest('.msg-row') : null;
+    const oldHeight = row ? row.offsetHeight : 0;
+    if (typeof targetWrap._vtRender === 'function') {
+      targetWrap._vtRender(Boolean(preserveExpand));
+    }
+    if (scroll && row) {
+      _adjustScrollForRowDelta(scroll, row, oldHeight);
+    }
+  }
+
+  function _setVoiceWrapLoadingAndAdjustScroll(targetWrap, labelKey) {
+    if (!targetWrap) return;
+    const scroll = document.getElementById('message-scroll');
+    const row = targetWrap.closest ? targetWrap.closest('.msg-row') : null;
+    const oldHeight = row ? row.offsetHeight : 0;
+    if (typeof targetWrap._vtSetLoading === 'function') {
+      targetWrap._vtSetLoading(labelKey);
+    }
+    if (scroll && row) {
+      _adjustScrollForRowDelta(scroll, row, oldHeight);
+    }
+  }
+
+  const _vtActiveControllers = new Set();
+  function abortVtRequests() {
+    _vtActiveControllers.forEach(ac => {
+      try {
+        ac.abort();
+      } catch (_) {}
+    });
+    _vtActiveControllers.clear();
   }
 
   function _isMessageTranscribed(msg) {
@@ -175,6 +216,7 @@
     let buffer = '';
     let eventName = '';
     let dataLines = [];
+    let streamFinished = false;
 
     function dispatchEvent() {
       if (!dataLines.length) {
@@ -191,44 +233,53 @@
       } catch (_) {}
     }
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let nlIdx;
-      while ((nlIdx = buffer.indexOf('\n')) !== -1) {
-        const line = buffer.slice(0, nlIdx).replace(/\r$/, '');
-        buffer = buffer.slice(nlIdx + 1);
-        if (!line) {
-          dispatchEvent();
-          continue;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          streamFinished = true;
+          break;
         }
-        if (line.startsWith(':')) continue;
-        const colonIdx = line.indexOf(':');
-        const field = colonIdx === -1 ? line : line.slice(0, colonIdx);
-        let val = colonIdx === -1 ? '' : line.slice(colonIdx + 1);
-        if (val.startsWith(' ')) val = val.slice(1);
-        if (field === 'event') {
-          eventName = val.trim();
-        } else if (field === 'data') {
+        buffer += decoder.decode(value, { stream: true });
+        let nlIdx;
+        while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, nlIdx).replace(/\r$/, '');
+          buffer = buffer.slice(nlIdx + 1);
+          if (!line) {
+            dispatchEvent();
+            continue;
+          }
+          if (line.startsWith(':')) continue;
+          const colonIdx = line.indexOf(':');
+          const field = colonIdx === -1 ? line : line.slice(0, colonIdx);
+          let val = colonIdx === -1 ? '' : line.slice(colonIdx + 1);
+          if (val.startsWith(' ')) val = val.slice(1);
+          if (field === 'event') {
+            eventName = val.trim();
+          } else if (field === 'data') {
+            dataLines.push(val);
+          }
+        }
+      }
+      if (buffer) {
+        const rem = buffer.replace(/\r$/, '');
+        if (rem.startsWith('data:')) {
+          let val = rem.slice(5);
+          if (val.startsWith(' ')) val = val.slice(1);
           dataLines.push(val);
         }
       }
-    }
-    if (buffer) {
-      const rem = buffer.replace(/\r$/, '');
-      if (rem.startsWith('data:')) {
-        let val = rem.slice(5);
-        if (val.startsWith(' ')) val = val.slice(1);
-        dataLines.push(val);
+      dispatchEvent();
+    } finally {
+      if (!streamFinished) {
+        reader.cancel().catch(() => {});
       }
     }
-    dispatchEvent();
   }
 
   function _syncStreamedCaptionToViewport(reqChatId, reqChatType, msg, wrap) {
     if (!_isVoiceMsgDisplayed(reqChatId, reqChatType, msg.msg_id)) return;
-    const liveWrap = _resolveLiveWrap(wrap, msg);
+    const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
     if (!liveWrap) return;
     const st = msg._vtStreamState;
     if (!st || !st.active) return;
@@ -292,9 +343,9 @@
       triggerBtn.innerHTML = VT_SPIN_SVG;
     }
     if (hasValidExisting && typeof wrap._vtRender === 'function') {
-      wrap._vtRender();
+      _renderVoiceWrapAndAdjustScroll(wrap, false);
     } else if (showCaptionLoading && typeof wrap._vtSetLoading === 'function') {
-      wrap._vtSetLoading('vt.transcribing');
+      _setVoiceWrapLoadingAndAdjustScroll(wrap, 'vt.transcribing');
     }
 
     function applyOutcome(ok, data, fallbackErr) {
@@ -313,10 +364,13 @@
       }
     }
 
+    const ac = new AbortController();
+    _vtActiveControllers.add(ac);
     try {
       const res = await fetch(API + '/transcribe/message', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: ac.signal,
         body: JSON.stringify({
           msg_id: msg.msg_id,
           chat_id: reqChatId,
@@ -353,30 +407,24 @@
         const data = await res.json().catch(() => ({}));
         applyOutcome(res.ok && data.ok, data, 'Transcription failed');
       }
-      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
-      if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        liveWrap._vtRender();
-      }
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
       const errMsg = err?.message || 'Network error';
       applyOutcome(false, null, errMsg);
-      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
-      if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        liveWrap._vtRender();
-      }
     } finally {
+      _vtActiveControllers.delete(ac);
       delete msg._vtStreamState;
       delete msg._vtBusyStage;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        liveWrap._vtRender();
+        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
       } else if (liveWrap && typeof liveWrap._vtSetLoading === 'function') {
-        liveWrap._vtSetLoading(null);
+        _setVoiceWrapLoadingAndAdjustScroll(liveWrap, null);
       }
-      _setWrapControlsDisabled(liveWrap, false);
-      if (triggerBtn && triggerBtn.classList.contains('voice-vt-btn')) {
+      if (liveWrap) {
+        _setWrapControlsDisabled(liveWrap, false);
+      }
+      if (triggerBtn && triggerBtn.isConnected && triggerBtn.classList.contains('voice-vt-btn')) {
         triggerBtn.classList.remove('is-loading');
         triggerBtn.innerHTML = VT_CAPTIONS_SVG;
         triggerBtn.disabled = _isMessageTranscribed(msg);
@@ -391,9 +439,9 @@
     msg._vtBusyStage = 'cleaning_up';
     _setWrapControlsDisabled(wrap, true);
     if (typeof wrap._vtRender === 'function') {
-      wrap._vtRender();
+      _renderVoiceWrapAndAdjustScroll(wrap, false);
     } else if (typeof wrap._vtSetLoading === 'function') {
-      wrap._vtSetLoading('vt.cleaning_up');
+      _setVoiceWrapLoadingAndAdjustScroll(wrap, 'vt.cleaning_up');
     }
     try {
       const res = await fetch(API + '/transcribe/cleanup', {
@@ -408,30 +456,25 @@
       const data = await res.json().catch(() => ({}));
       if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
       delete msg._vtBusyStage;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!res.ok || !data.ok) {
         msg._vtInlineError = data.error || 'Cleanup failed';
-        if (liveWrap && typeof liveWrap._vtRender === 'function') {
-          liveWrap._vtRender();
-        }
+        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
         return;
       }
       msg._vtInlineError = null;
       msg.transcription = data.transcription;
-      if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        liveWrap._vtRender(true);
-      }
+      _renderVoiceWrapAndAdjustScroll(liveWrap, true);
     } catch (err) {
       delete msg._vtBusyStage;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
+      if (!liveWrap) return;
       msg._vtInlineError = err?.message || 'Cleanup failed';
-      if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        liveWrap._vtRender();
-      }
+      _renderVoiceWrapAndAdjustScroll(liveWrap, false);
     } finally {
       delete msg._vtBusyStage;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
-      _setWrapControlsDisabled(liveWrap, false);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
+      if (liveWrap) _setWrapControlsDisabled(liveWrap, false);
     }
   }
 
@@ -451,23 +494,24 @@
         })
       });
       if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
-      const liveWrap = _resolveLiveWrap(wrap, msg);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (res.ok) {
         msg._vtInlineError = null;
         delete msg.transcription;
-        if (liveWrap && typeof liveWrap._vtRender === 'function') {
-          liveWrap._vtRender();
-        }
+        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
       } else {
         const data = await res.json().catch(() => ({}));
         msg._vtInlineError = data.error || 'Delete failed';
-        if (liveWrap && typeof liveWrap._vtRender === 'function') {
-          liveWrap._vtRender();
-        }
+        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
       }
-    } catch (_) {
+    } catch (err) {
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
+      if (!liveWrap) return;
+      msg._vtInlineError = err?.message || 'Delete failed';
+      _renderVoiceWrapAndAdjustScroll(liveWrap, false);
     } finally {
-      _setWrapControlsDisabled(_resolveLiveWrap(wrap, msg), false);
+      const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
+      if (liveWrap) _setWrapControlsDisabled(liveWrap, false);
     }
   }
 
@@ -989,16 +1033,19 @@
   let _vtBatchRunning = false;
   let _vtBatchPaused = false;
   let _vtLastState = null;
+  let _vtDrawerOrigChatKey = null;
+  let _vtDrawerOrigPrefs = null;
 
   async function resumeVtProgressPollIfRunning() {
     try {
       const res = await fetch(API + '/transcribe/progress');
       if (!res.ok) return;
       const st = await res.json();
-      _vtBatchRunning = Boolean(st.running);
+      const active = Boolean(st.running || st.sweep_active);
+      _vtBatchRunning = active;
       _vtBatchPaused = Boolean(st.paused);
       _vtLastState = st;
-      if (st.running) {
+      if (active) {
         _startVtProgressPoll();
       }
     } catch (_) {}
@@ -1048,6 +1095,8 @@
   }
 
   function closeChatTranscriptionDrawer() {
+    _vtDrawerOrigChatKey = null;
+    _vtDrawerOrigPrefs = null;
     const drawer = document.getElementById('chat-transcription-drawer');
     if (drawer) {
       drawer.classList.remove('open');
@@ -1057,6 +1106,9 @@
 
   async function openChatTranscriptionDrawer() {
     if (!currentChat) return;
+    const reqChatId = currentChat.id;
+    const reqChatType = currentChat.type;
+    const reqChatKey = `${reqChatType}:${reqChatId}`;
     if (typeof closeChatMenu === 'function') closeChatMenu();
     if (typeof closeChatInfo === 'function') closeChatInfo();
     if (typeof closeChatStarred === 'function') closeChatStarred();
@@ -1082,20 +1134,21 @@
     }
 
     try {
-      const params = new URLSearchParams({ chat_id: currentChat.id, chat_type: currentChat.type });
+      const params = new URLSearchParams({ chat_id: reqChatId, chat_type: reqChatType });
       const [res, progRes] = await Promise.all([
         fetch(API + '/transcribe/chat-prefs?' + params),
         fetch(API + '/transcribe/progress').catch(() => null),
       ]);
       const data = await res.json();
       if (!res.ok) return;
+      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
       let anyBatchRunning = _vtBatchRunning;
       let progData = _vtLastState;
       if (progRes && progRes.ok) {
         const parsed = await progRes.json().catch(() => null);
         if (parsed) {
           progData = parsed;
-          anyBatchRunning = Boolean(parsed.running);
+          anyBatchRunning = Boolean(parsed.running || parsed.sweep_active);
           _vtBatchRunning = anyBatchRunning;
           _vtBatchPaused = Boolean(parsed.paused);
           _vtLastState = parsed;
@@ -1169,8 +1222,6 @@
       }
 
       const autoTranscribeEl = document.getElementById('vt-chat-auto-transcribe');
-      if (autoTranscribeEl) autoTranscribeEl.checked = Boolean(data.auto_transcribe);
-
       const schedNote = document.getElementById('vt-drawer-schedule-note');
       if (schedNote) {
         if (data.schedule && data.schedule.enabled) {
@@ -1184,13 +1235,34 @@
         }
       }
 
-      if (autoCleanupEl) autoCleanupEl.checked = Boolean(data.auto_cleanup);
       const langEl = document.getElementById('vt-chat-language');
-      if (langEl) langEl.value = data.language || '';
       const promptEl = document.getElementById('vt-chat-prompt');
-      if (promptEl) promptEl.value = data.prompt || '';
       const replEl = document.getElementById('vt-chat-replacements');
-      if (replEl) replEl.value = data.replacements || '';
+      const freshOpen = _vtDrawerOrigChatKey !== reqChatKey || !_vtDrawerOrigPrefs;
+      const nextOrig = {
+        auto_cleanup: Boolean(data.auto_cleanup),
+        auto_transcribe: Boolean(data.auto_transcribe),
+        language: data.language || '',
+        prompt: data.prompt || '',
+        replacements: data.replacements || '',
+      };
+      if (freshOpen || !autoTranscribeEl || autoTranscribeEl.checked === _vtDrawerOrigPrefs.auto_transcribe) {
+        if (autoTranscribeEl) autoTranscribeEl.checked = nextOrig.auto_transcribe;
+      }
+      if (freshOpen || !autoCleanupEl || autoCleanupEl.checked === _vtDrawerOrigPrefs.auto_cleanup) {
+        if (autoCleanupEl) autoCleanupEl.checked = nextOrig.auto_cleanup;
+      }
+      if (freshOpen || !langEl || langEl.value === _vtDrawerOrigPrefs.language) {
+        if (langEl) langEl.value = nextOrig.language;
+      }
+      if (freshOpen || !promptEl || promptEl.value === _vtDrawerOrigPrefs.prompt) {
+        if (promptEl) promptEl.value = nextOrig.prompt;
+      }
+      if (freshOpen || !replEl || replEl.value === _vtDrawerOrigPrefs.replacements) {
+        if (replEl) replEl.value = nextOrig.replacements;
+      }
+      _vtDrawerOrigChatKey = reqChatKey;
+      _vtDrawerOrigPrefs = nextOrig;
     } catch (_) {}
   }
 
@@ -1262,7 +1334,8 @@
         const qs = params.toString();
         const res = await fetch(API + '/transcribe/progress' + (qs ? '?' + qs : ''));
         const st = await res.json();
-        _vtBatchRunning = Boolean(st.running);
+        const isActive = Boolean(st.running || st.sweep_active);
+        _vtBatchRunning = isActive;
         _vtBatchPaused = Boolean(st.paused);
         _vtLastState = st;
         if (st.recent_results && st.recent_results.length) {
@@ -1272,7 +1345,7 @@
           _hydrateActiveBatchStream(st.active_stream);
         }
         _syncDrawerLiveProgress(st);
-        if (st.running) {
+        if (isActive) {
           if (_vtBannerHideTimer) {
             clearTimeout(_vtBannerHideTimer);
             _vtBannerHideTimer = null;
@@ -1501,12 +1574,21 @@
           replacements
         })
       });
+      if (res.ok) {
+        _vtDrawerOrigPrefs = {
+          auto_cleanup: autoCleanup,
+          auto_transcribe: autoTranscribe,
+          language,
+          prompt,
+          replacements,
+        };
+      }
       if (res.ok && statusEl) {
         statusEl.classList.remove('is-error');
         statusEl.textContent = t('vt.saved');
         setTimeout(() => { statusEl.textContent = ''; }, 1800);
         if (autoTranscribe) {
-          setTimeout(() => { resumeVtProgressPollIfRunning(); }, 600);
+          _startVtProgressPoll();
         }
       } else if (!res.ok && statusEl) {
         const d = await res.json().catch(() => ({}));
@@ -1532,11 +1614,16 @@
   function _clearRenderedTranscriptions() {
     if (Array.isArray(msgList)) {
       msgList.forEach(m => {
-        if (m && m.transcription) m.transcription = null;
+        if (m) {
+          if (m.transcription) m.transcription = null;
+          delete m._vtInlineError;
+          delete m._vtStreamState;
+          delete m._vtBusyStage;
+        }
       });
     }
     document.querySelectorAll('.voice-player').forEach(player => {
-      if (typeof player._vtRender === 'function') player._vtRender();
+      _renderVoiceWrapAndAdjustScroll(player, false);
     });
   }
 
@@ -1545,6 +1632,7 @@
     vtClearChatBtn.addEventListener('click', async () => {
       if (!currentChat) return;
       if (!confirm(t('vt.clear_chat_confirm'))) return;
+      const statusEl = document.getElementById('vt-chat-prefs-status');
       vtClearChatBtn.disabled = true;
       try {
         const res = await fetch(API + '/transcribe/chat', {
@@ -1553,12 +1641,25 @@
           body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type })
         });
         if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          if (statusEl) {
+            statusEl.classList.add('is-error');
+            statusEl.textContent = errData.error || 'Clear failed';
+          }
           vtClearChatBtn.disabled = false;
           return;
         }
+        if (statusEl) {
+          statusEl.classList.remove('is-error');
+          statusEl.textContent = '';
+        }
         _clearRenderedTranscriptions();
         openChatTranscriptionDrawer();
-      } catch (_) {
+      } catch (err) {
+        if (statusEl) {
+          statusEl.classList.add('is-error');
+          statusEl.textContent = err?.message || 'Clear failed';
+        }
         vtClearChatBtn.disabled = false;
       }
     });
@@ -1569,18 +1670,28 @@
     vtClearAllBtn.addEventListener('click', async () => {
       if (!confirm(t('vt.clear_all_confirm'))) return;
       vtClearAllBtn.disabled = true;
+      const orig = vtClearAllBtn.textContent;
       try {
         const res = await fetch(API + '/transcribe/all', { method: 'DELETE' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          vtClearAllBtn.title = errData.error || 'Clear failed';
+          vtClearAllBtn.textContent = errData.error || 'Error';
+          setTimeout(() => { vtClearAllBtn.textContent = orig; }, 2500);
+          return;
+        }
         _clearRenderedTranscriptions();
         const drawer = document.getElementById('chat-transcription-drawer');
         if (drawer && drawer.classList.contains('open')) {
           openChatTranscriptionDrawer();
         }
-        const orig = vtClearAllBtn.textContent;
+        vtClearAllBtn.title = '';
         vtClearAllBtn.textContent = t('settings.cleared');
         setTimeout(() => { vtClearAllBtn.textContent = orig; }, 2000);
-      } catch (_) {
+      } catch (err) {
+        vtClearAllBtn.title = err?.message || 'Clear failed';
+        vtClearAllBtn.textContent = err?.message || 'Error';
+        setTimeout(() => { vtClearAllBtn.textContent = orig; }, 2500);
       } finally {
         vtClearAllBtn.disabled = false;
       }
@@ -1706,16 +1817,25 @@
         cur.add(day);
       }
       const nextVal = Array.from(cur).sort().join(',');
+      const prevVal = prefs.vt_schedule_days;
       prefs.vt_schedule_days = nextVal;
       syncVtScheduleDaysUI();
       try {
-        await fetch(API + '/preferences', {
+        const res = await fetch(API + '/preferences', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ key: 'vt_schedule_days', value: nextVal })
         });
+        if (!res.ok) {
+          prefs.vt_schedule_days = prevVal;
+          syncVtScheduleDaysUI();
+          return;
+        }
         loadVtTasksAndSchedule();
-      } catch (_) {}
+      } catch (_) {
+        prefs.vt_schedule_days = prevVal;
+        syncVtScheduleDaysUI();
+      }
     });
   }
 
@@ -1910,10 +2030,12 @@
       try {
         const res = await fetch(API + '/transcribe/run-scheduled', { method: 'POST' });
         if (res.ok) {
-          setTimeout(() => {
-            resumeVtProgressPollIfRunning();
+          const data = await res.json().catch(() => ({}));
+          if (data.flagged_chats > 0) {
+            _startVtProgressPoll();
+          } else {
             loadVtTasksAndSchedule();
-          }, 400);
+          }
         }
       } catch (_) {
       } finally {
@@ -1931,10 +2053,12 @@
       try {
         const res = await fetch(API + '/transcribe/tasks/retry-failed', { method: 'POST' });
         if (res.ok) {
-          setTimeout(() => {
-            resumeVtProgressPollIfRunning();
+          const data = await res.json().catch(() => ({}));
+          if (data.queued_chats > 0) {
+            _startVtProgressPoll();
+          } else {
             loadVtTasksAndSchedule();
-          }, 400);
+          }
         }
       } catch (_) {
       } finally {
