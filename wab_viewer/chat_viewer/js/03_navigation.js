@@ -144,22 +144,8 @@
     return tip;
   }
 
-  function _createChatListItem(chat, opts) {
-    const nested = Boolean(opts && opts.nested);
-    const el = document.createElement('div');
-    const isActive = currentChat && String(currentChat.id) === String(chat.id) && currentChat.type === chat.type;
+  function _createChatAvatar(chat) {
     const isAnn = Number(chat.group_type) === 2;
-    el.className = 'chat-item'
-      + (chat.type === 'group' ? ' group' : '')
-      + (isAnn ? ' is-announcement' : '')
-      + (nested ? ' community-nested-item' : '')
-      + (isActive ? ' active' : '');
-    el.dataset.id = chat.id;
-    el.dataset.type = chat.type;
-
-    const avatarWrap = document.createElement('div');
-    avatarWrap.className = 'chat-item-avatar-wrap';
-
     const avatar = document.createElement('div');
     avatar.className = 'chat-item-avatar' + (isAnn ? ' announcement-avatar' : '');
     const avatarKey = chat.phone_number || chat.id || chat.display_name;
@@ -177,7 +163,25 @@
       });
     }
     avatar.setAttribute('aria-hidden', 'true');
-    avatarWrap.appendChild(avatar);
+    return avatar;
+  }
+
+  function _createChatListItem(chat, opts) {
+    const nested = Boolean(opts && opts.nested);
+    const el = document.createElement('div');
+    const isActive = currentChat && String(currentChat.id) === String(chat.id) && currentChat.type === chat.type;
+    const isAnn = Number(chat.group_type) === 2;
+    el.className = 'chat-item'
+      + (chat.type === 'group' ? ' group' : '')
+      + (isAnn ? ' is-announcement' : '')
+      + (nested ? ' community-nested-item' : '')
+      + (isActive ? ' active' : '');
+    el.dataset.id = chat.id;
+    el.dataset.type = chat.type;
+
+    const avatarWrap = document.createElement('div');
+    avatarWrap.className = 'chat-item-avatar-wrap';
+    avatarWrap.appendChild(_createChatAvatar(chat));
 
     const ephemSec = Number(chat.ephemeral_duration) || 0;
     if (ephemSec > 0) {
