@@ -202,9 +202,15 @@ def bind_server(app, host: str, port: int):
         sock.close()  # werkzeug holds its own duplicate
 
 
+def _allowed_hosts(host: str) -> list[str]:
+    """Hostnames accepted in the Host header besides IP literals and localhost."""
+    names = [host, socket.gethostname(), socket.gethostname() + ".local", socket.getfqdn()]
+    return [n for n in dict.fromkeys(names) if n and n not in _ANY_HOST]
+
+
 def _cmd_serve(args, path: Path) -> int:
     try:
-        app = create_app(path)
+        app = create_app(path, allowed_hosts=_allowed_hosts(args.host))
     except FileNotFoundError:
         return _err(f"{path} does not exist; run 'wab-import init' first")
     except ValueError as exc:

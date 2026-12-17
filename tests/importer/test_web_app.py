@@ -1,6 +1,8 @@
 import pytest
 from wab_import.web.app import create_app
 
+pytestmark = pytest.mark.importer
+
 
 @pytest.fixture
 def client(chat_db):
@@ -384,3 +386,40 @@ def test_js_paging_is_generation_guarded():
         body = js.split(f"async function {fn}")[1].split("async function")[0]
         assert "gen !== S.gen" in body and "S.conv.id !== cid" in body, fn
     assert "S.searchReq" in js and "stok !== S.searchReq" in js
+
+
+@pytest.mark.parametrize("path", ["/", "/api/conversations", "/media/1", "/static/app.js"])
+def test_bad_host_rejected(client, path):
+    r = client.get(path, headers={"Host": "evil.example"})
+    assert r.status_code == 400 and r.get_json() == {"error": "invalid host"}
+    assert "evil" not in r.get_data(as_text=True)
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+
+
+@pytest.mark.parametrize(
+    "host", ["127.0.0.1:8080", "localhost", "LOCALHOST:1", "[::1]:8080", "192.168.1.5"]
+)
+def test_good_hosts_allowed(client, host):
+    assert client.get("/api/conversations", headers={"Host": host}).status_code == 200
+
+
+def test_allowlisted_host(chat_db):
+    db, conn = chat_db
+    conn.commit()
+    c = create_app(db, allowed_hosts=["MyBox.lan"]).test_client()
+    assert c.get("/api/conversations", headers={"Host": "mybox.lan:80"}).status_code == 200
+    assert c.get("/api/conversations", headers={"Host": "other.lan"}).status_code == 400
+
+
+@pytest.mark.parametrize("name", ["a.js", "a.css"])
+def test_attachment_downloads_are_octet_stream(chat_db, name):
+    db, conn = chat_db
+    aid = ok_attachment(conn)
+    rel = conn.execute("SELECT rel_path FROM attachment WHERE id=?", (aid,)).fetchone()[0]
+    folder = (db.parent / "chats_media" / rel).parent
+    (folder / name).write_text("x")
+    conn.execute("UPDATE attachment SET rel_path=? WHERE id=?", (f"{folder.name}/{name}", aid))
+    conn.commit()
+    r = create_app(db).test_client().get(f"/media/{aid}")
+    assert r.headers["Content-Type"].startswith("application/octet-stream")
+    assert r.headers["Content-Disposition"].startswith("attachment")

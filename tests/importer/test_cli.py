@@ -150,9 +150,10 @@ def served(db, monkeypatch):
     monkeypatch.setattr(m, "bind_server", fake_bind)
     real = m.create_app
 
-    def spy(path):
+    def spy(path, allowed_hosts=()):
         calls["db"] = path
-        return real(path)
+        calls["allowed_hosts"] = list(allowed_hosts)
+        return real(path, allowed_hosts=allowed_hosts)
 
     monkeypatch.setattr(m, "create_app", spy)
     return calls
@@ -295,3 +296,12 @@ def test_package_data_declares_web_assets():
     entry = data["tool"]["setuptools"]["package-data"]["wab_import.web"]
     assert "static/*" in entry
     assert "templates/*.html" in entry or "templates/*" in entry
+
+
+def test_serve_passes_host_allowlist(db, served):
+    import socket
+
+    assert main(["serve", "--db", db, "--host", "mybox.lan"]) == 0
+    hosts = served["allowed_hosts"]
+    assert "mybox.lan" in hosts and socket.gethostname() in hosts
+    assert socket.gethostname() + ".local" in hosts

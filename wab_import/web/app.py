@@ -1,6 +1,7 @@
 """Flask app for the read-only web viewer over the neutral chat DB."""
 
 import datetime
+import ipaddress
 import logging
 import mimetypes
 import sqlite3
@@ -58,7 +59,28 @@ def _parse_before(raw: str | None) -> tuple[str, int] | None:
     return sent_at, value
 
 
-def create_app(db_path: Path) -> Flask:
+def _hostname(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[1:].split("]", 1)[0]
+    if host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host
+
+
+def _host_allowed(host: str, allowed: set[str]) -> bool:
+    name = _hostname(host)
+    if name in allowed or name == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def create_app(db_path: Path, allowed_hosts=()) -> Flask:
+    allowed = {_hostname(h) for h in allowed_hosts if h}
     db_path = Path(db_path)
     try:
         queries.open_readonly(db_path).close()  # fail fast on a bad path / non-chat DB
@@ -86,6 +108,11 @@ def create_app(db_path: Path) -> Flask:
         conn = g.pop("db", None)
         if conn is not None:
             conn.close()
+
+    @app.before_request
+    def check_host():  # defeats DNS rebinding: only IP literals, localhost and allowlisted names
+        if not _host_allowed(request.host, allowed):
+            raise ApiError("invalid host", 400)
 
     @app.before_request
     def reject_huge_ids():
@@ -166,7 +193,7 @@ def create_app(db_path: Path) -> Flask:
             ctype, inline = "application/octet-stream", False
         resp = send_file(
             path,
-            mimetype=ctype,
+            mimetype=ctype if inline else "application/octet-stream",
             conditional=True,
             as_attachment=not inline,
             download_name=path.name,
