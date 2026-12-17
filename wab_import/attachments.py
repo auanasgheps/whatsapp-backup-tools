@@ -30,7 +30,17 @@ _OMITTED = {
     "sticker omitted",
     "gif omitted",
     "document omitted",
+    "contact card omitted",
+    # iOS German exports without media
+    "bild weggelassen",
+    "video weggelassen",
+    "audio weggelassen",
+    "sticker weggelassen",
+    "gif weggelassen",
+    "dokument weggelassen",
 }
+# iOS documents keep a descriptive prefix: "Report.pdf • 3 pages document omitted".
+_OMITTED_PREFIXED = re.compile(r"^.+ document omitted$", re.IGNORECASE)
 
 _KINDS: dict[str, Kind] = {}
 for _kind, _exts in {
@@ -71,7 +81,11 @@ def classify_body(
         if m:
             return AttachmentRef(m.group("n").strip(), "ok")
     low = first.lower()
-    if low in _OMITTED or low in {x.strip().lower() for x in extra_markers}:
+    if (
+        low in _OMITTED
+        or _OMITTED_PREFIXED.match(first)
+        or low in {x.strip().lower() for x in extra_markers}
+    ):
         return AttachmentRef(None, "omitted")
     return None
 

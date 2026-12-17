@@ -355,3 +355,44 @@ def test_caption_kept_on_attachment_message(env, make_zip):
     import_zip(conn, acc, z, media)
     assert q(conn, "SELECT kind, text FROM message")[0][:] == ("attachment", "look")
     assert q(conn, "SELECT status FROM attachment")[0][0] == "ok"
+
+
+def _ios(t, who, text):
+    return f"[13/05/2023, {t}] {who}: {text}\n"
+
+
+def test_ios_group_name_system_line_creates_no_contact(env, make_zip):
+    conn, acc, media = env
+    chat = _ios("10:00:01", "Family", '\u200eAnna created group "Family"') + _ios(
+        "10:01:00", "Anna", "hi"
+    )
+    z = make_zip({"_chat.txt": chat}, "WhatsApp Chat - Family.zip")
+    import_zip(conn, acc, z, media)
+    kind, contact = q(conn, "SELECT kind, sender_contact_id FROM message ORDER BY id")[0]
+    assert (kind, contact) == ("system", None)
+    assert q(conn, "SELECT 1 FROM contact WHERE display_name = 'Family'") == []
+
+
+def test_ios_system_line_with_real_author_keeps_contact(env, make_zip):
+    conn, acc, media = env
+    chat = _ios("10:00:01", "Anna", "\u200eAnna changed the subject") + _ios("10:01:00", "Bob", "x")
+    import_zip(conn, acc, make_zip({"_chat.txt": chat}, "WhatsApp Chat - Family.zip"), media)
+    kind, name = q(
+        conn,
+        "SELECT m.kind, c.display_name FROM message m JOIN contact c"
+        " ON c.id = m.sender_contact_id ORDER BY m.id",
+    )[0]
+    assert (kind, name) == ("system", "Anna")
+
+
+def test_system_lines_do_not_make_a_chat_a_group(env, make_zip):
+    conn, acc, media = env
+    chat = (
+        _ios("10:00:00", "Anna", "\u200eAnna added Bob")
+        + _ios("10:00:01", "Bob", "\u200eBob joined")
+        + _ios("10:00:02", "Cy", "\u200eCy joined")
+        + _ios("10:01:00", "Anna", "hi")
+        + _ios("10:02:00", "Dora", "yo")
+    )
+    import_zip(conn, acc, make_zip({"_chat.txt": chat}, "WhatsApp Chat - Pair.zip"), media)
+    assert q(conn, "SELECT is_group FROM conversation")[0][0] == 0

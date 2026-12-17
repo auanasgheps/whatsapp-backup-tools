@@ -39,6 +39,9 @@ class ParsedMessage:
     sender: str | None
     text: str
     attachment: AttachmentRef | None
+    # Header line without a sender (Android), or an iOS line whose body starts with U+200E
+    # and is not an attachment. iOS system lines keep their "sender" (often the chat name).
+    is_system: bool = False
 
 
 @dataclass
@@ -97,8 +100,7 @@ def parse_chat(
         body = body.replace(_LRM, "")
         first, _, caption = body.partition("\n")
         attachment = classify_body(first, extra_markers, extra_attached)
-        if ios_system and attachment is None:
-            sender = None  # iOS system event attributed to the group / other party
+        is_system = (sender is None or ios_system) and attachment is None
         messages.append(
             ParsedMessage(
                 sent_at=parse_timestamp(m["date"], m["time"], fmt),
@@ -106,6 +108,7 @@ def parse_chat(
                 sender=sender,
                 text=caption if attachment else body,
                 attachment=attachment,
+                is_system=is_system,
             )
         )
     return ParsedChat(messages, fmt)

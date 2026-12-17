@@ -8,7 +8,7 @@ import sqlite3
 import zipfile
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from wab_import.attachments import kind_for
@@ -270,7 +270,14 @@ def _import(
                 " VALUES (?, ?, ?, ?, ?)",
                 (platform_id, account_id, title, key, zip_path.name),
             ).lastrowid
-        senders = {m.sender for m in parsed.messages if m.sender}
+        # iOS prints the chat name as the "sender" of group events: not a person.
+        msgs = [
+            replace(m, sender=None)
+            if m.is_system and m.sender and _title_key(m.sender) == key
+            else m
+            for m in parsed.messages
+        ]
+        senders = {m.sender for m in msgs if m.sender}
         contacts: dict[str, int] = {}
         for s in senders:
             contacts[s] = _contact_for(conn, platform_id, account_id, s, me)
@@ -278,13 +285,14 @@ def _import(
                 "INSERT OR IGNORE INTO conversation_member VALUES (?, ?)", (conv_id, contacts[s])
             )
 
-        times = [m.sent_at.isoformat() for m in parsed.messages]
+        times = [m.sent_at.isoformat() for m in msgs]
+        speakers = {contacts[m.sender] for m in msgs if m.sender and not m.is_system}
         conn.execute(
             "UPDATE conversation SET is_group = MAX(is_group, ?),"
             " first_sent_at = MIN(COALESCE(first_sent_at, ?), ?),"
             " last_sent_at = MAX(COALESCE(last_sent_at, ?), ?) WHERE id = ?",
             (
-                int(len(set(contacts.values())) > 2),
+                int(len(speakers) > 2),
                 min(times),
                 min(times),
                 max(times),
@@ -295,9 +303,9 @@ def _import(
 
         added = skipped = copied = 0
         conv_dir = media_dir / str(conv_id)
-        keys = _dedup_keys(platform_id, conv_id, parsed.messages, me)
-        for m, dkey in zip(parsed.messages, keys, strict=True):
-            kind = "attachment" if m.attachment else ("text" if m.sender else "system")
+        keys = _dedup_keys(platform_id, conv_id, msgs, me)
+        for m, dkey in zip(msgs, keys, strict=True):
+            kind = "attachment" if m.attachment else ("system" if m.is_system else "text")
             cur = conn.execute(
                 "INSERT OR IGNORE INTO message(conversation_id, sender_contact_id, kind, text,"
                 " sent_at, raw_header, dedup_key, source_zip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

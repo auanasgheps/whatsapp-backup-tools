@@ -166,7 +166,7 @@ def test_prose_mentioning_file_attached_is_text():
 def test_ios_group_created_is_system():
     chat = '[13/05/2023, 10:00:01] Family: \u200eAnna created group "Family"'
     (m,) = parse_chat(chat).messages
-    assert m.sender is None
+    assert (m.sender, m.is_system) == ("Family", True)
     assert m.text == 'Anna created group "Family"'
     assert m.attachment is None
 
@@ -177,8 +177,9 @@ def test_ios_encryption_notice_is_system():
         "[13/05/2023, 10:01:00] Anna: hi"
     )
     sysmsg, msg = parse_chat(chat).messages
-    assert (sysmsg.sender, sysmsg.text) == (None, "Messages and calls are end-to-end encrypted.")
-    assert (msg.sender, msg.text) == ("Anna", "hi")
+    assert (sysmsg.sender, sysmsg.text) == ("Anna", "Messages and calls are end-to-end encrypted.")
+    assert sysmsg.is_system is True
+    assert (msg.sender, msg.text, msg.is_system) == ("Anna", "hi", False)
 
 
 @pytest.mark.parametrize(
@@ -193,3 +194,27 @@ def test_ios_lrm_attachment_keeps_sender(body, filename, status):
     (m,) = parse_chat(f"\u200e[13/05/2023, 10:00:01] Anna: {body}").messages
     assert m.sender == "Anna"
     assert (m.attachment.filename, m.attachment.status) == (filename, status)
+
+
+def test_ios_system_line_keeps_sender():
+    (m,) = parse_chat("[13/05/2023, 10:00:01] Anna: \u200eAnna changed the subject").messages
+    assert m.sender == "Anna"
+    assert m.is_system is True
+
+
+def test_ios_location_share_is_system_with_sender():
+    chat = "[13/05/2023, 10:00:01] Anna: \u200eLocation: https://maps.google.com/?q=1,2"
+    (m,) = parse_chat(chat).messages
+    assert m.sender == "Anna"
+    assert m.is_system is True
+
+
+def test_ios_attachment_with_lrm_still_attachment():
+    (m,) = parse_chat("[13/05/2023, 10:00:01] Anna: \u200e<attached: 1-A.jpg>").messages
+    assert m.is_system is False
+    assert m.attachment.filename == "1-A.jpg"
+
+
+def test_header_without_sender_is_system():
+    (m,) = parse_chat("13/05/2023, 10:00 - Messages are end-to-end encrypted.").messages
+    assert (m.sender, m.is_system) == (None, True)
