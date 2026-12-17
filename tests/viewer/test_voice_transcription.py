@@ -406,7 +406,9 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
         ],
         "word",
     )
-    with patch("wab_viewer.transcriber.call_stt_api", return_value=stt_mock_return) as mock_stt:
+    with patch(
+        "wab_viewer.transcriber.single.call_stt_api", return_value=stt_mock_return
+    ) as mock_stt:
         r1 = client.post(
             "/api/transcribe/message",
             json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
@@ -427,7 +429,7 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
         assert mock_stt.call_count == 1
 
     # Stage 2 cleanup
-    with patch("wab_viewer.transcriber.call_llm_cleanup", return_value="Hello Alice."):
+    with patch("wab_viewer.transcriber.single.call_llm_cleanup", return_value="Hello Alice."):
         rc = client.post(
             "/api/transcribe/cleanup",
             json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
@@ -550,7 +552,7 @@ def test_negative_preserved_msg_id_transcription(tmp_path: Path):
     client.post("/api/preferences", json={"key": "vt_stt_url", "value": "http://localhost:8000"})
 
     with patch(
-        "wab_viewer.transcriber.call_stt_api",
+        "wab_viewer.transcriber.single.call_stt_api",
         return_value=("Preserved voice note", [{"w": "Preserved", "s": 0.0, "e": 0.5}], "word"),
     ):
         res = client.post(
@@ -622,7 +624,7 @@ def test_connection_probe_and_batch_chat_transcription(tmp_path: Path, monkeypat
 
     # Batch transcription for chat
     with patch(
-        "wab_viewer.transcriber.call_stt_api",
+        "wab_viewer.transcriber.single.call_stt_api",
         return_value=("Batch note", [{"w": "Batch", "s": 0.0, "e": 0.4}], "word"),
     ):
         batch_res = client.post(
@@ -1196,7 +1198,7 @@ def test_archived_counts_pause_resume_and_task_log_retry(tmp_path: Path, monkeyp
             raise TranscriptionError("Transient decode failure")
         return "Second message retried", [{"w": "Second", "s": 0.0, "e": 0.4}], "word"
 
-    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+    monkeypatch.setattr("wab_viewer.transcriber.single.call_stt_api", _fake_stt)
 
     start_res = client.post(
         "/api/transcribe/chat",
@@ -1311,14 +1313,14 @@ def test_auto_transcribe_sweep_respects_schedule_and_transcribes_new_messages(
     )
 
     monkeypatch.setattr(
-        "wab_viewer.transcriber.call_stt_api",
+        "wab_viewer.transcriber.single.call_stt_api",
         lambda *args, **kwargs: ("Auto transcribed", [{"w": "Auto", "s": 0.0, "e": 0.3}], "word"),
     )
 
     # Enable schedule and force outside window -> sweep should do nothing
     client.post("/api/preferences", json={"key": "vt_schedule_enabled", "value": "1"})
     monkeypatch.setattr(
-        "wab_viewer.transcription_scheduler.is_within_schedule_window",
+        "wab_viewer.transcription_scheduler.runner.is_within_schedule_window",
         lambda cfg, now=None: False,
     )
     with app.app_context():
@@ -1327,11 +1329,11 @@ def test_auto_transcribe_sweep_respects_schedule_and_transcribes_new_messages(
 
     # Now inside window -> sweep transcribes the 2 archived voice notes (skipping missing #102)
     monkeypatch.setattr(
-        "wab_viewer.transcription_scheduler.is_within_schedule_window",
+        "wab_viewer.transcription_scheduler.runner.is_within_schedule_window",
         lambda cfg, now=None: True,
     )
     monkeypatch.setattr(
-        "wab_viewer.transcriber.is_within_schedule_window",
+        "wab_viewer.transcriber.batch.is_within_schedule_window",
         lambda cfg, now=None: True,
     )
     with app.app_context():
@@ -1450,7 +1452,7 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
     )
 
     monkeypatch.setattr(
-        "wab_viewer.transcriber.call_stt_api",
+        "wab_viewer.transcriber.single.call_stt_api",
         lambda *args, **kwargs: (
             "um jon uses k8s",
             [
@@ -1464,7 +1466,7 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
     )
     # Simulate an LLM that removes filler 'um' but accidentally reverts 'John' -> 'jon'
     monkeypatch.setattr(
-        "wab_viewer.transcriber.call_llm_cleanup",
+        "wab_viewer.transcriber.single.call_llm_cleanup",
         lambda raw_text, *args, **kwargs: raw_text.replace("um ", "").replace("John", "jon"),
     )
 
@@ -1556,7 +1558,9 @@ def test_call_stt_api_auto_converts_on_400_and_caches_endpoint(tmp_path: Path, m
     fake_wav = b"RIFF" + (b"\x00" * 40) + b"\x01\x02\x03\x04"
 
     monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
-    monkeypatch.setattr("wab_viewer.transcriber.convert_audio_to_wav", lambda _p, _t: fake_wav)
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.stt_client.convert_audio_to_wav", lambda _p, _t: fake_wav
+    )
     with transcriber._WAV_ONLY_LOCK:
         transcriber._WAV_ONLY_ENDPOINTS.clear()
 
@@ -1623,7 +1627,9 @@ def test_call_stt_api_auto_does_not_cache_when_retry_fails(tmp_path: Path, monke
     fake_wav = b"RIFF" + (b"\x00" * 40) + b"\x01\x02\x03\x04"
 
     monkeypatch.setattr("wab_viewer.transcriber.shutil.which", lambda _name: "ffmpeg")
-    monkeypatch.setattr("wab_viewer.transcriber.convert_audio_to_wav", lambda _p, _t: fake_wav)
+    monkeypatch.setattr(
+        "wab_viewer.transcriber.stt_client.convert_audio_to_wav", lambda _p, _t: fake_wav
+    )
     with transcriber._WAV_ONLY_LOCK:
         transcriber._WAV_ONLY_ENDPOINTS.clear()
 
@@ -1975,7 +1981,7 @@ def test_batch_streaming_only_when_message_is_displayed(tmp_path: Path, monkeypa
             return "Partial live text complete", [], "none"
         return "Offscreen note", [{"w": "Offscreen", "s": 0.0, "e": 0.4}], "word"
 
-    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+    monkeypatch.setattr("wab_viewer.transcriber.single.call_stt_api", _fake_stt)
 
     res = client.post(
         "/api/transcribe/chat",
@@ -2056,7 +2062,7 @@ def test_vt_stream_disabled_by_default_in_message_and_batch(tmp_path: Path, monk
         seen_calls.append((audio_path.name, bool(kwargs.get("stream", False))))
         return f"Transcript for {audio_path.name}", [], "none"
 
-    monkeypatch.setattr("wab_viewer.transcriber.call_stt_api", _fake_stt)
+    monkeypatch.setattr("wab_viewer.transcriber.single.call_stt_api", _fake_stt)
 
     # Single-message request with stream=True still runs non-streaming JSON when vt_stream_enabled='0'
     res_msg = client.post(
@@ -2099,7 +2105,7 @@ def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path
     client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
 
     with patch(
-        "wab_viewer.transcriber.call_stt_api",
+        "wab_viewer.transcriber.single.call_stt_api",
         return_value=("uniquealpha transcript", [], "none"),
     ):
         res = client.post(
@@ -2142,7 +2148,7 @@ def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path
 
         # Stage 2 cleanup updates only msg 100 in FTS5
         with patch(
-            "wab_viewer.transcriber.call_llm_cleanup",
+            "wab_viewer.transcriber.single.call_llm_cleanup",
             return_value="uniquebeta cleaned",
         ):
             res_clean = client.post(
@@ -2311,14 +2317,14 @@ def test_call_llm_cleanup_rejects_null_and_empty_short_output():
             return self._raw
 
     with patch(
-        "wab_viewer.transcriber._open_no_redirect",
+        "wab_viewer.transcriber.cleanup._open_no_redirect",
         return_value=_Resp({"choices": [{"message": {"content": None}}]}),
     ):
         with pytest.raises(TranscriptionError, match="Unexpected response from cleanup LLM"):
             call_llm_cleanup("hi", "http://127.0.0.1:8080", "", "test-model", 15)
 
     with patch(
-        "wab_viewer.transcriber._open_no_redirect",
+        "wab_viewer.transcriber.cleanup._open_no_redirect",
         return_value=_Resp({"choices": [{"message": {"content": "<think>hmm</think>   "}}]}),
     ):
         with pytest.raises(TranscriptionError, match="empty output"):
@@ -2379,7 +2385,7 @@ def test_scheduler_loop_preserves_fingerprint_on_abort(tmp_path: Path):
 
     with (
         patch(
-            "wab_viewer.transcription_scheduler.run_auto_transcribe_sweep",
+            "wab_viewer.transcription_scheduler.runner.run_auto_transcribe_sweep",
             side_effect=_aborted_sweep,
         ),
         patch.object(ctx.vt_scheduler_stop, "wait", return_value=False),
