@@ -355,7 +355,11 @@ def _ensure_wa_indexes(wa_db_path: Path) -> None:
                         "CREATE INDEX IF NOT EXISTS idx_zwamessage_chat_type_date "
                         "ON ZWAMESSAGE(ZCHATSESSION, ZMESSAGETYPE, ZMESSAGEDATE)"
                     )
-        if "idx_zwamessage_pin_lookup" not in existing or "idx_zwamessage_stanza" not in existing:
+        if (
+            "idx_zwamessage_pin_lookup" not in existing
+            or "idx_zwamessage_stanza" not in existing
+            or "idx_zwamessage_biz_event" not in existing
+        ):
             has_ios = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ZWAMESSAGE'"
             ).fetchone()
@@ -373,6 +377,16 @@ def _ensure_wa_indexes(wa_db_path: Path) -> None:
                 if "idx_zwamessage_stanza" not in existing and "ZSTANZAID" in zwa_cols:
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_zwamessage_stanza ON ZWAMESSAGE(ZSTANZAID)"
+                    )
+                if (
+                    "idx_zwamessage_biz_event" not in existing
+                    and {"ZCHATSESSION", "ZMESSAGETYPE", "ZGROUPEVENTTYPE", "ZMESSAGEDATE"}
+                    <= zwa_cols
+                ):
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_zwamessage_biz_event "
+                        "ON ZWAMESSAGE(ZCHATSESSION, ZMESSAGEDATE) "
+                        "WHERE ZMESSAGETYPE IN (6, 10) AND ZGROUPEVENTTYPE IN (38, 61, 69)"
                     )
         if "idx_message_key_id" not in existing:
             has_android = conn.execute(

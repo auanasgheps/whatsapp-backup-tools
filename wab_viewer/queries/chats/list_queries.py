@@ -15,6 +15,7 @@ from ...system_events import ALLOWED_GROUP_SYSTEM_ACTIONS
 from ...web_enrichment import enrich_chat_list
 from ..communities import enrich_chats_with_communities
 from ..sql_builder import _SUPPORTED_ANDROID_SYSTEM_ACTIONS, _clean_user_sql
+from ._business import get_android_business_chats, get_ios_business_chats
 from .list_formatting import apply_last_message_preview
 
 
@@ -51,89 +52,6 @@ def _load_android_pinned_chats(ctx: Any) -> dict[str, int]:
     except sqlite3.Error:
         return {}
     return pinned
-
-
-def _load_android_business_chats(conn: sqlite3.Connection, ctx: Any) -> dict[int, str | None]:
-    """Load chat_row_id -> business_name from optional message_system_business_state.
-
-    ``privacy_message_type = 1`` denotes a standard/personal account notice (not a
-    business account). Only chats whose latest notice has ``privacy_message_type``
-    other than ``1`` (e.g. ``2``, ``3``, ``5``) are treated as active business chats,
-    and ``business_name`` is resolved from the most recent non-standard notice.
-    """
-    biz_map: dict[int, str | None] = {}
-    if not ctx.caps.has_msg_sys_biz_state:
-        return biz_map
-    try:
-        rows = conn.execute(
-            """
-            SELECT m.chat_row_id, b.privacy_message_type, b.business_name
-            FROM message_system_business_state b
-            JOIN message m ON m._id = b.message_row_id
-            WHERE m.message_type = 7
-            ORDER BY m.timestamp DESC, m._id DESC
-            """
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return biz_map
-    non_biz_chats: set[int] = set()
-    for row in rows:
-        cid = row[0]
-        if cid is None:
-            continue
-        cid_int = int(cid)
-        if cid_int in non_biz_chats:
-            continue
-        ptype = row[1]
-        if ptype is None or int(ptype) == 1:
-            if cid_int not in biz_map:
-                non_biz_chats.add(cid_int)
-            continue
-        bname = str(row[2]).strip() if row[2] else None
-        if cid_int not in biz_map:
-            biz_map[cid_int] = bname or None
-        elif not biz_map[cid_int] and bname:
-            biz_map[cid_int] = bname
-    return biz_map
-
-
-def _load_ios_business_chats(conn: sqlite3.Connection, ctx: Any) -> dict[str, str | None]:
-    """Load ZCHATSESSION Z_PK -> business_name from iOS business system events (38, 61, 69)."""
-    biz_map: dict[str, str | None] = {}
-    if not ctx.caps.has_ios_group_event:
-        return biz_map
-    try:
-        rows = conn.execute(
-            """
-            SELECT ZCHATSESSION, ZTEXT
-            FROM ZWAMESSAGE
-            WHERE ZMESSAGETYPE IN (6, 10)
-              AND ZGROUPEVENTTYPE IN (38, 61, 69)
-            ORDER BY ZMESSAGEDATE DESC
-            """
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return biz_map
-    for row in rows:
-        cid = row[0]
-        if cid is None:
-            continue
-        cid_str = str(cid)
-        bname: str | None = None
-        raw_txt = (row[1] or "").strip()
-        if raw_txt.startswith("{"):
-            try:
-                bdata = json.loads(raw_txt)
-                raw_bname = bdata.get("verified_biz_name") or bdata.get("business_name")
-                if raw_bname:
-                    bname = str(raw_bname).strip() or None
-            except (json.JSONDecodeError, AttributeError):
-                pass
-        if cid_str not in biz_map:
-            biz_map[cid_str] = bname
-        elif not biz_map[cid_str] and bname:
-            biz_map[cid_str] = bname
-    return biz_map
 
 
 def _query_android_chats(conn: sqlite3.Connection, ctx: Any) -> list[dict[str, Any]]:
@@ -220,7 +138,7 @@ def _query_android_chats(conn: sqlite3.Connection, ctx: Any) -> list[dict[str, A
     chat_raw_jid_col = "j_chat.raw_string" if ctx.caps.has_jid_raw_string else "NULL"
     chat_real_jid_col = "j_chat_real.raw_string" if ctx.caps.has_jid_raw_string else "NULL"
     android_pinned_map = _load_android_pinned_chats(ctx)
-    android_biz_map = _load_android_business_chats(conn, ctx)
+    android_biz_map = get_android_business_chats(conn, ctx)
     android_group_root_clause = "OR (c.group_type = 1)" if ctx.caps.has_chat_group_type else ""
     rows = conn.execute(f"""
         SELECT
@@ -827,7 +745,7 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
     else:
         rows = _query_ios_chats(conn, ctx)
         ios_contacts_map = _load_ios_system_contacts(conn, rows)
-        ios_biz_map = _load_ios_business_chats(conn, ctx)
+        ios_biz_map = get_ios_business_chats(conn, ctx)
 
     result = []
     for r in rows:

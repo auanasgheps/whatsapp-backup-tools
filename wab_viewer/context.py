@@ -158,6 +158,7 @@ class QuerySet:
     ios_is_document_undownloaded: str
     android_media_id_select: str | None = None
     ios_media_id_select: str | None = None
+    ios_stat_aggregate_select: str | None = None
     android_emd_join: str = ""
     android_archive_copies_join: str = ""
 
@@ -250,6 +251,10 @@ class ViewerContext:
             tuple[int, dict[str, tuple[str | None, str | None]]] | None
         ) = None
         self.web_group_jid_cache: tuple[int, dict[str, str]] | None = None
+        self.android_business_cache: (
+            tuple[str, dict[int, tuple[int, int, bool, str | None, int, int]]] | None
+        ) = None
+        self.ios_business_cache: tuple[str, dict[str, str | None]] | None = None
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
         self.vt_lock = threading.Lock()
         self.vt_pause_event = threading.Event()
@@ -319,6 +324,8 @@ class ViewerContext:
             self.web_index_cache = None
             self.web_contact_ident_cache = None
             self.web_group_jid_cache = None
+            self.android_business_cache = None
+            self.ios_business_cache = None
         with self.stats_cache_lock:
             self.contacts_generation += 1
             self.stats_lru_cache.clear()
