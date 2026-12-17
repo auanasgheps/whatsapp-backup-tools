@@ -57,3 +57,11 @@ def test_ensure_account_is_single(conn):
     assert ensure_account(conn) == ensure_account(conn)
     assert conn.execute("SELECT COUNT(*) FROM account").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM platform").fetchone()[0] == 1
+
+
+def test_unicode_nfc_nfd_equal(conn):
+    nfc, nfd = "Jos\u00e9", "Jose\u0301"
+    assert normalize_identity(nfc) == normalize_identity(nfd)
+    acc = ensure_account(conn)
+    assert add_identities(conn, acc, [nfc]) == ["jos\u00e9"]
+    assert add_identities(conn, acc, [nfd]) == []

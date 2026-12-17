@@ -2,6 +2,7 @@
 
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterable
 
 _PHONE_STRIP = re.compile(r"[\s+\-().]")
@@ -15,7 +16,8 @@ def normalize_identity(raw: str) -> str:
     stripped = _PHONE_STRIP.sub("", text)
     if stripped.isascii() and stripped.isdigit() and len(stripped) >= 7:
         return ("00" + stripped) if text.startswith("+") else stripped
-    return " ".join(text.casefold().split())
+    folded = unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+    return " ".join(folded.split())
 
 
 def ensure_account(conn: sqlite3.Connection, platform: str = "whatsapp_export") -> int:
