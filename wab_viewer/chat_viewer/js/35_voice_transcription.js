@@ -326,7 +326,8 @@
       && (prevTranscription.raw_text || prevTranscription.cleaned_text || '').trim()
     );
     const showCaptionLoading = !hasValidExisting;
-    const canStream = _isVoiceMsgDisplayed(reqChatId, reqChatType, msg.msg_id);
+    const canStream = prefs.vt_stream_enabled === '1'
+      && _isVoiceMsgDisplayed(reqChatId, reqChatType, msg.msg_id);
 
     _ensureStreamScrollSync();
     msg._vtBusyStage = 'transcribing';

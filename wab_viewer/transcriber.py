@@ -144,6 +144,7 @@ def get_vt_config(cache_conn: sqlite3.Connection) -> dict[str, Any]:
         "prompt": (raw.get("vt_prompt") or "").strip(),
         "replacements": (raw.get("vt_replacements") or "").strip(),
         "convert_wav": (raw.get("vt_convert_wav") or "auto").strip() or "auto",
+        "stream_enabled": raw.get("vt_stream_enabled") == "1",
         "timeout": timeout,
         "cleanup_enabled": raw.get("vt_cleanup_enabled") == "1",
         "llm_url": (raw.get("vt_llm_url") or "").strip(),
@@ -1812,7 +1813,7 @@ def _transcribe_single_core(
                 cleanup_model = None
     else:
         stt_kwargs: dict[str, Any] = {"convert_wav": cfg["convert_wav"]}
-        if stream:
+        if stream and cfg["stream_enabled"]:
             stt_kwargs["stream"] = True
             stt_kwargs["on_text_chunk"] = on_stage1_text
         raw_text, words, timing_kind = call_stt_api(
@@ -2127,13 +2128,16 @@ def run_chat_transcription_batch(
                     ctx.vt_state["aborted_reason"] = "Cancelled by user"
                 break
 
-            if enforce_schedule_window:
-                cfg = get_vt_config(cache_conn)
-                if cfg["schedule_enabled"] and not is_within_schedule_window(cfg):
-                    window_closed = True
-                    with ctx.vt_lock:
-                        ctx.vt_state["aborted_reason"] = "Paused: outside schedule window"
-                    break
+            cfg = get_vt_config(cache_conn)
+            if (
+                enforce_schedule_window
+                and cfg["schedule_enabled"]
+                and not is_within_schedule_window(cfg)
+            ):
+                window_closed = True
+                with ctx.vt_lock:
+                    ctx.vt_state["aborted_reason"] = "Paused: outside schedule window"
+                break
 
             msg_id = int(item["msg_id"])
             archive_path = str(item.get("archive_path") or "")
@@ -2161,7 +2165,9 @@ def run_chat_transcription_batch(
                 continue
 
             try:
-                stream_item = ctx.is_vt_msg_displayed(chat_id, chat_type, msg_id)
+                stream_item = bool(cfg["stream_enabled"]) and ctx.is_vt_msg_displayed(
+                    chat_id, chat_type, msg_id
+                )
 
                 def _on_batch_stage1_text(
                     text: str,

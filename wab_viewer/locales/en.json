@@ -883,7 +883,9 @@
     "convert_wav_auto": "Auto (convert if server rejects format)",
     "convert_wav_always": "Always (pre-convert non-WAV)",
     "convert_wav_off": "Off",
-    "ffmpeg_missing_hint": "ffmpeg was not found on PATH — install ffmpeg for automatic WAV conversion."
+    "ffmpeg_missing_hint": "ffmpeg was not found on PATH — install ffmpeg for automatic WAV conversion.",
+    "stream_toggle": "Stream live transcription",
+    "stream_toggle_hint": "Display partial text while transcribing visible voice notes (requires a streaming-compatible server/model; keep Off for parakeet.cpp or whisper.cpp)"
   },
   "export": {
     "title": "Export Chat",

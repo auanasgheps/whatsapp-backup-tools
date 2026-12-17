@@ -883,7 +883,9 @@
     "convert_wav_auto": "Automático (convertir si el servidor rechaza el formato)",
     "convert_wav_always": "Siempre (preconvertir si no es WAV)",
     "convert_wav_off": "Desactivado",
-    "ffmpeg_missing_hint": "No se encontró ffmpeg en el PATH — instala ffmpeg para la conversión automática a WAV."
+    "ffmpeg_missing_hint": "No se encontró ffmpeg en el PATH — instala ffmpeg para la conversión automática a WAV.",
+    "stream_toggle": "Transmitir transcripción en directo",
+    "stream_toggle_hint": "Mostrar texto parcial al transcribir notas de voz visibles (requiere un servidor/modelo compatible con streaming; mantener Desactivado para parakeet.cpp o whisper.cpp)"
   },
   "export": {
     "title": "Exportar chat",

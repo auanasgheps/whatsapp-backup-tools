@@ -187,6 +187,7 @@ VALID_PREF_VALUES = {
         "zh",
     },
     "vt_cleanup_enabled": {"0", "1"},
+    "vt_stream_enabled": {"0", "1"},
     "vt_convert_wav": {"off", "auto", "always"},
     "vt_schedule_enabled": {"0", "1"},
 }

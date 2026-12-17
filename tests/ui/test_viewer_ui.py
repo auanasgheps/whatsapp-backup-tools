@@ -7401,6 +7401,22 @@ def test_settings_master_detail_navigation_and_search(
                 await new Promise(r => setTimeout(r, 40));
                 const ffmpegHintPreserved = Boolean(document.getElementById('vt-ffmpeg-hint'));
 
+                const streamOffBtn = document.querySelector('#settings-vt-stt-card .pref-btn[data-pref="vt_stream_enabled"][data-value="0"]');
+                const streamOnBtn = document.querySelector('#settings-vt-stt-card .pref-btn[data-pref="vt_stream_enabled"][data-value="1"]');
+                const streamDefaultOff = Boolean(
+                    streamOffBtn?.classList.contains('active')
+                    && streamOnBtn
+                    && !streamOnBtn.classList.contains('active')
+                );
+                if (streamOnBtn) streamOnBtn.click();
+                await new Promise(r => setTimeout(r, 50));
+                const streamToggledOn = Boolean(
+                    streamOnBtn?.classList.contains('active')
+                    && !streamOffBtn?.classList.contains('active')
+                );
+                if (streamOffBtn) streamOffBtn.click();
+                await new Promise(r => setTimeout(r, 50));
+
                 const datePreviewText = document.getElementById('settings-date-preview').textContent.trim();
 
                 // Search for ffmpeg across tabs
@@ -7424,6 +7440,8 @@ def test_settings_master_detail_navigation_and_search(
                     slashFocusedSettingsSearch,
                     selectSlashSafe,
                     ffmpegHintPreserved,
+                    streamDefaultOff,
+                    streamToggledOn,
                     datePreviewText,
                     sideBySide: contentRect.left >= railRect.right - 2,
                     menuStartsNearTop: (firstRect.top - railRect.top) < 110,
@@ -7440,6 +7458,8 @@ def test_settings_master_detail_navigation_and_search(
         assert desktop["slashFocusedSettingsSearch"] is True, desktop
         assert desktop["selectSlashSafe"] is True, desktop
         assert desktop["ffmpegHintPreserved"] is True, desktop
+        assert desktop["streamDefaultOff"] is True, desktop
+        assert desktop["streamToggledOn"] is True, desktop
         assert desktop["datePreviewText"].startswith("Preview:"), desktop
         assert desktop["sideBySide"] is True, desktop
         assert desktop["menuStartsNearTop"] is True, desktop

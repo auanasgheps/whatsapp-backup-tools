@@ -907,7 +907,7 @@ HTML_TEMPLATE = (
               </div>
             </div>
 
-            <div class="settings-group" id="settings-vt-stt-card" data-settings-item="voice-ai" data-search-keywords="stt speech to text server url api key model language vocabulary prompt replacements timeout wav ffmpeg">
+            <div class="settings-group" id="settings-vt-stt-card" data-settings-item="voice-ai" data-search-keywords="stt speech to text server url api key model language vocabulary prompt replacements timeout wav ffmpeg stream streaming live">
               <div class="settings-group-title" data-i18n="vt.stt_group_title">Stage 1 — Speech-to-Text (STT)</div>
               <div class="settings-form-grid">
                 <div class="settings-field">
@@ -966,6 +966,16 @@ HTML_TEMPLATE = (
                   <label class="settings-label" for="vt-replacements" data-i18n="vt.default_replacements">Transcript Replacements</label>
                   <div class="settings-hint" data-i18n="vt.replacements_hint">Deterministic fixes applied after transcription (one per line: wrong -&gt; right or re:pattern -&gt; right)</div>
                   <textarea id="vt-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;re:\bk8s\b -&gt; Kubernetes" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
+                </div>
+              </div>
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="vt.stream_toggle">Stream live transcription</div>
+                  <div class="settings-hint" data-i18n="vt.stream_toggle_hint">Display partial text while transcribing visible voice notes (requires a streaming-compatible server/model; keep Off for parakeet.cpp or whisper.cpp)</div>
+                </div>
+                <div class="settings-segmented" style="flex-shrink:0;">
+                  <button type="button" class="pref-btn" data-pref="vt_stream_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                  <button type="button" class="pref-btn" data-pref="vt_stream_enabled" data-value="1" data-i18n="vt.on">On</button>
                 </div>
               </div>
               <div class="vt-master-footer">
