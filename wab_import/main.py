@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from shared.chat_store import init_db, open_db
+from werkzeug.serving import make_server
 
 from .attachments import classify_body
 from .identity import (
@@ -186,8 +188,18 @@ def _cmd_summary(conn) -> int:
     return 0
 
 
-def run_server(app, host: str, port: int) -> None:
-    app.run(host=host, port=port, threaded=True)
+def bind_server(app, host: str, port: int):
+    """Bind the listening socket now (OSError if the port is taken); serve with serve_forever().
+
+    werkzeug's own bind failure prints a banner and calls sys.exit, so we bind the socket
+    ourselves and hand it over.
+    """
+    family = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)[0][0]
+    sock = socket.create_server((host, port), family=family)
+    try:
+        return make_server(host, port, app, threaded=True, fd=sock.fileno())
+    finally:
+        sock.close()  # werkzeug holds its own duplicate
 
 
 def _cmd_serve(args, path: Path) -> int:
@@ -204,18 +216,22 @@ def _cmd_serve(args, path: Path) -> int:
             "anyone on this network can read your chats",
             file=sys.stderr,
         )
+    try:
+        server = bind_server(app, host, port)
+    except OSError as exc:
+        print(f"error: cannot listen on {host}:{port}: {exc.strerror or exc}", file=sys.stderr)
+        return 1
     if host in _ANY_HOST:
         shown = "<this-pc-ip>"
     else:
         shown = f"[{host}]" if ":" in host else host
     print(f"Open http://{shown}:{port} (Ctrl+C to stop)", flush=True)
     try:
-        run_server(app, host, port)
+        server.serve_forever()
     except KeyboardInterrupt:
-        return 0
-    except OSError as exc:
-        print(f"wab-import: cannot listen on {host}:{port}: {exc.strerror or exc}", file=sys.stderr)
-        return 1
+        pass
+    finally:
+        server.server_close()
     return 0
 
 

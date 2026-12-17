@@ -135,7 +135,19 @@ def served(db, monkeypatch):
 
     assert main(["init", "--db", db]) == 0
     calls = {}
-    monkeypatch.setattr(m, "run_server", lambda app, host, port: calls.update(host=host, port=port))
+
+    class Fake:
+        def serve_forever(self):
+            calls["served"] = True
+
+        def server_close(self):
+            calls["closed"] = True
+
+    def fake_bind(app, host, port):
+        calls.update(host=host, port=port)
+        return Fake()
+
+    monkeypatch.setattr(m, "bind_server", fake_bind)
     real = m.create_app
 
     def spy(path):
@@ -213,37 +225,66 @@ def test_serve_rejects_bad_port(db, port, capsys):
 def test_serve_keyboard_interrupt_is_quiet(db, served, monkeypatch, capsys):
     import wab_import.main as m
 
-    def boom(app, host, port):
-        raise KeyboardInterrupt
+    closed = []
 
-    monkeypatch.setattr(m, "run_server", boom)
+    class Fake:
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(m, "bind_server", lambda app, host, port: Fake())
     assert main(["serve", "--db", db]) == 0
     assert "Traceback" not in capsys.readouterr().err
+    assert closed == [True]
 
 
-def test_serve_port_in_use_exits_1(db, served, monkeypatch, capsys):
-    import wab_import.main as m
-
-    def boom(app, host, port):
-        raise OSError(98, "Address already in use")
-
-    monkeypatch.setattr(m, "run_server", boom)
-    assert main(["serve", "--db", db]) == 1
-    err = capsys.readouterr().err
-    assert "8080" in err and "Traceback" not in err
-
-
-def test_run_server_disables_debug_and_reloader():
+def test_serve_warning_precedes_bind(db, served, monkeypatch, capsys):
     import wab_import.main as m
 
     seen = {}
 
-    class App:
-        def run(self, **kw):
-            seen.update(kw)
+    def bind(app, host, port):
+        seen["err"] = capsys.readouterr().err
+        raise OSError(98, "Address already in use")
 
-    m.run_server(App(), "127.0.0.1", 8080)
-    assert seen == {"host": "127.0.0.1", "port": 8080, "threaded": True}
+    monkeypatch.setattr(m, "bind_server", bind)
+    assert main(["serve", "--db", db, "--host", "0.0.0.0"]) == 1
+    assert "WARNING: serving on 0.0.0.0" in seen["err"]
+
+
+def test_serve_port_in_use_real_socket(db, capsys):
+    import socket
+
+    assert main(["init", "--db", db]) == 0
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        assert main(["serve", "--db", db, "--port", str(port)]) == 1
+    cap = capsys.readouterr()
+    lines = cap.err.strip().splitlines()
+    assert len(lines) == 1 and "cannot listen" in lines[0] and str(port) in lines[0]
+    assert "Open http" not in cap.out
+
+
+def test_bind_server_binds_and_serves(db):
+    import threading
+    import urllib.request
+
+    import wab_import.main as m
+    from wab_import.web.app import create_app
+
+    assert main(["init", "--db", db]) == 0
+    server = m.bind_server(create_app(db), "127.0.0.1", 0)
+    try:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.port}/api/conversations") as r:
+            assert r.status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_package_data_declares_web_assets():
