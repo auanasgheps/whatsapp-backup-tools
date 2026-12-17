@@ -73,7 +73,7 @@ flowchart LR
 1. Ensure you are signed in to [web.whatsapp.com](https://web.whatsapp.com/) in a supported Chromium-based desktop browser. 
    - If you're doing this only for extraction purposes, use Whatsapp Web for a while, let it sync all info from your phone and scroll your chat / contact list to cache as many avatars as possible. Whatsapp Web does not load everything at once, and the script does only pull data that has been cached.
 2. **Close your browser completely** (on Windows and macOS, check the system tray / menu bar to ensure background browser processes are not still running).
-3. Run the exporter from the repository root (or copy `tools/wa_web_export.py` to the machine where your browser is installed):
+3. Run the exporter from the repository root (or copy `tools/wa_web_export.py` together with `tools/_wa_web_export/` to the machine where your browser is installed — no `wab-tools` installation or third-party packages are required):
 
 ```bash
 python tools/wa_web_export.py

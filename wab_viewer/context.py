@@ -195,6 +195,38 @@ def _discover_allowed_media_roots(output_root: Path) -> list[Path]:
     return roots
 
 
+def resolve_contained_path(
+    output_root: Path,
+    rel_path: str,
+    allowed_roots: list[Path],
+) -> tuple[Path | None, list[Path]]:
+    """Resolve a relative media path if it stays strictly within allowed_roots.
+
+    Returns ``(resolved_path, effective_roots)`` where ``resolved_path`` is
+    ``None`` on invalid input, path traversal, or symlink escape. Refreshes
+    ``allowed_roots`` when the first path segment names a whitelisted media
+    container that may have been created after startup.
+    """
+    if not rel_path or "\x00" in rel_path:
+        return None, allowed_roots
+    norm = str(rel_path).replace("\\", "/").lstrip("/")
+    parts = [part for part in norm.split("/") if part]
+    if not parts or ".." in parts or "." in parts:
+        return None, allowed_roots
+    try:
+        candidate = (output_root / norm).resolve()
+    except (OSError, ValueError):
+        return None, allowed_roots
+    if any(candidate.is_relative_to(root) for root in allowed_roots):
+        return candidate, allowed_roots
+    if parts[0] in _ALLOWED_MEDIA_CONTAINERS:
+        refreshed = _discover_allowed_media_roots(output_root)
+        if any(candidate.is_relative_to(root) for root in refreshed):
+            return candidate, refreshed
+        return None, refreshed
+    return None, allowed_roots
+
+
 class _ThreadSafeCacheDict(dict[tuple[str, str], list[int]]):
     """Thread-safe dict synchronizing lookups and mutations on a shared RLock."""
 
@@ -357,6 +389,20 @@ class ViewerContext:
                 self.vt_visible_hints.pop(key, None)
                 return False
             return int(msg_id) in ids
+
+    def resolve_media_path(self, rel_path: str) -> Path | None:
+        """Resolve a relative media path inside allowed media roots without disk check."""
+        with self.cache_dict_lock:
+            roots = getattr(self, "allowed_media_roots", None)
+        if roots is None:
+            roots = _discover_allowed_media_roots(self.output_root)
+            with self.cache_dict_lock:
+                self.allowed_media_roots = roots
+        resolved, refreshed = resolve_contained_path(self.output_root, rel_path, roots)
+        if refreshed is not roots:
+            with self.cache_dict_lock:
+                self.allowed_media_roots = refreshed
+        return resolved
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""

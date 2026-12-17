@@ -35,6 +35,7 @@ from ._common import _collect_uncleaned_chat_items, bp
 
 @bp.route("/api/transcribe/tasks", methods=["GET"])
 def api_transcribe_tasks_list():
+    """List persisted transcription tasks alongside current scheduler status."""
     ctx = get_viewer_context()
     try:
         limit = int(request.args.get("limit") or 50)
@@ -73,6 +74,7 @@ def api_transcribe_tasks_list():
 
 @bp.route("/api/transcribe/tasks", methods=["DELETE"])
 def api_transcribe_tasks_clear():
+    """Delete finished transcription task log entries."""
     ctx = get_viewer_context()
     cache = ctx.get_cache()
     deleted = clear_finished_tasks(ctx, cache)
@@ -81,6 +83,7 @@ def api_transcribe_tasks_clear():
 
 @bp.route("/api/transcribe/tasks/<int:task_id>/retry", methods=["POST"])
 def api_transcribe_task_retry(task_id: int):
+    """Retry remaining or failed items from a previous transcription/cleanup task."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
@@ -240,6 +243,7 @@ def _run_retry_failed_worker(ctx, chat_targets: list[tuple[str, str, str]]) -> N
 
 @bp.route("/api/transcribe/tasks/retry-failed", methods=["POST"])
 def api_transcribe_tasks_retry_failed():
+    """Queue a background sweep retrying all chats with active failed transcriptions."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
@@ -273,6 +277,7 @@ def api_transcribe_tasks_retry_failed():
 
 @bp.route("/api/transcribe/run-scheduled", methods=["POST"])
 def api_transcribe_run_scheduled():
+    """Trigger an immediate auto-transcribe sweep across all flagged chats."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):

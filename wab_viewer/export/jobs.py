@@ -78,6 +78,7 @@ class ExportJobManager:
         atexit.register(self.cleanup_all)
 
     def _cleanup_expired_locked(self) -> None:
+        """Evict finished export jobs older than _JOB_TTL_SECONDS (caller holds _lock)."""
         now = time.time()
         expired_ids = [
             jid
@@ -134,6 +135,8 @@ class ExportJobManager:
         return job
 
     def _run_job(self, ctx: ViewerContext, job: ExportJob) -> None:
+        """Execute a background chat export job and update status/cleanup."""
+
         def _progress(cur: int, tot: int) -> None:
             with self._lock:
                 job.current = cur

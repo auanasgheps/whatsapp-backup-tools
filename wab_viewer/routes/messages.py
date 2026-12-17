@@ -48,21 +48,19 @@ from ..queries.sql_builder import (
     _clean_user_sql,
     _ios_chat_filter,
     _resolve_android_chat_filter,
+    ios_apple_lower_bound,
+    ios_apple_upper_bound,
 )
 from ..web_enrichment import enrich_message_senders
 
 bp = Blueprint("messages", __name__)
 
-_APPLE_EPOCH_OFFSET = 978307200.0
-
 
 def _ios_apple_bound(ms_val: int, inclusive: bool, is_upper: bool) -> tuple[str, float]:
     """Return (SQLite operator, Apple CoreData timestamp) for a Unix-ms boundary."""
     if is_upper:
-        adj_ms = ms_val + 1 if inclusive else ms_val
-        return "<", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
-    adj_ms = ms_val if inclusive else ms_val + 1
-    return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+        return ios_apple_upper_bound(ms_val, inclusive)
+    return ios_apple_lower_bound(ms_val, inclusive)
 
 
 def _parse_limit_param(raw: str | None, default: int, max_limit: int) -> int:

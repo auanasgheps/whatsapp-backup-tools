@@ -28,6 +28,7 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Validate redirect targets and strip Authorization headers across origins."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Validate redirect target URL against SSRF rules and strip cross-origin auth."""
         err = validate_endpoint_url(newurl)
         if err:
             raise urllib.error.HTTPError(newurl, code, f"Blocked redirect: {err}", headers, fp)
@@ -48,6 +49,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject HTTP redirects on sensitive POST endpoints."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Block all HTTP redirects on sensitive transcription/cleanup POST endpoints."""
         raise urllib.error.HTTPError(
             newurl,
             code,
@@ -61,20 +63,24 @@ _ORIG_URLOPEN = urllib.request.urlopen
 
 
 def _build_redirect_safe_opener() -> urllib.request.OpenerDirector:
+    """Create a urllib opener enforcing SSRF redirect validation."""
     return urllib.request.build_opener(_SafeRedirectHandler())
 
 
 def _build_no_redirect_opener() -> urllib.request.OpenerDirector:
+    """Create a urllib opener that rejects all HTTP redirects."""
     return urllib.request.build_opener(_NoRedirectHandler())
 
 
 def _open_redirect_safe(req: urllib.request.Request, timeout: int):
+    """Open an HTTP request with SSRF-validated redirect handling."""
     if urllib.request.urlopen is not _ORIG_URLOPEN:
         return urllib.request.urlopen(req, timeout=timeout)
     return _build_redirect_safe_opener().open(req, timeout=timeout)
 
 
 def _open_no_redirect(req: urllib.request.Request, timeout: int):
+    """Open an HTTP request with redirects disabled."""
     if urllib.request.urlopen is not _ORIG_URLOPEN:
         return urllib.request.urlopen(req, timeout=timeout)
     return _build_no_redirect_opener().open(req, timeout=timeout)
@@ -164,6 +170,7 @@ def resolve_llm_endpoint(raw_url: str) -> str:
 
 
 def _format_connection_error(url: str, exc: Exception) -> str:
+    """Format an actionable connection error message, hinting at Docker host routing."""
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
     msg = str(exc)

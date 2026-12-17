@@ -208,8 +208,8 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
     assert prepared["quoted_has_thumb"] == 0
     assert live_vid.resolve() in media_map
 
-    html_doc = html_exporter._build_export_html_document(
-        "Test", {}, [{"text_body": "<!-- <script>alert(1)</script> -->"}], False
+    html_doc = html_exporter._build_inline_export_html(
+        "Test", {}, [{"text_body": "<!-- <script>alert(1)</script> -->"}]
     )
     assert 'id="map-provider-google"' in html_doc
     assert 'id="map-copy-coords-btn"' in html_doc

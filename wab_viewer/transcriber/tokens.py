@@ -98,10 +98,12 @@ def _merge_by_leading_space(tokens: list[dict[str, Any]]) -> list[dict[str, Any]
 
 
 def _compare_token_key(text: str) -> str:
+    """Normalize curly apostrophes and casing for subword alignment."""
     return text.replace("\u2019", "'").lower()
 
 
 def _strip_edge_punct(text: str) -> str:
+    """Strip leading and trailing punctuation characters from a token."""
     return _PUNCT_STRIP_RE.sub("", text)
 
 

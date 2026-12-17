@@ -210,25 +210,11 @@ def _prepare_row_for_export(
     return out
 
 
-def _build_export_html_document(
-    chat_title: str,
-    inline_meta: dict[str, Any] | None,
-    inline_messages: list[dict[str, Any]] | None,
-    chunked: bool,
-) -> str:
-    """Assemble the complete static HTML document."""
+def _render_export_html_shell(chat_title: str, data_scripts: str) -> str:
+    """Assemble the complete static HTML document around prebuilt data scripts."""
     escaped_title = html.escape(f"Chat with {chat_title}")
     css_bundle = assemble_static_export_css()
     js_bundle = assemble_static_export_js()
-
-    if chunked:
-        data_scripts = '<script src="data/index.js"></script>'
-    else:
-        meta_json = _safe_json_for_script(inline_meta or {})
-        msgs_json = _safe_json_for_script(inline_messages or [])
-        data_scripts = (
-            f"<script>window.EXPORT_META={meta_json};window.EXPORT_MESSAGES={msgs_json};</script>"
-        )
 
     return f"""<!DOCTYPE html>
 <html lang="en" data-theme="light">
@@ -319,6 +305,25 @@ def _build_export_html_document(
 </body>
 </html>
 """
+
+
+def _build_inline_export_html(
+    chat_title: str,
+    inline_meta: dict[str, Any],
+    inline_messages: list[dict[str, Any]],
+) -> str:
+    """Build a self-contained static HTML document with inline JSON message data."""
+    meta_json = _safe_json_for_script(inline_meta)
+    msgs_json = _safe_json_for_script(inline_messages)
+    data_scripts = (
+        f"<script>window.EXPORT_META={meta_json};window.EXPORT_MESSAGES={msgs_json};</script>"
+    )
+    return _render_export_html_shell(chat_title, data_scripts)
+
+
+def _build_chunked_export_html(chat_title: str) -> str:
+    """Build a static HTML document shell loading chunked pages from ``data/index.js``."""
+    return _render_export_html_shell(chat_title, '<script src="data/index.js"></script>')
 
 
 def export_chat_html(
@@ -437,31 +442,16 @@ def export_chat_html(
             all_messages: list[dict[str, Any]] = []
             for _, p_path in chunk_files:
                 all_messages.extend(json.loads(p_path.read_text(encoding="utf-8")))
-            html_str = _build_export_html_document(
-                chat_title=chat_title,
-                inline_meta=export_meta,
-                inline_messages=all_messages,
-                chunked=False,
-            )
+            html_str = _build_inline_export_html(chat_title, export_meta, all_messages)
             dest_path.write_text(html_str, encoding="utf-8", newline="\n")
         else:
             if chunked:
-                html_str = _build_export_html_document(
-                    chat_title=chat_title,
-                    inline_meta=None,
-                    inline_messages=None,
-                    chunked=True,
-                )
+                html_str = _build_chunked_export_html(chat_title)
             else:
                 all_messages = []
                 for _, p_path in chunk_files:
                     all_messages.extend(json.loads(p_path.read_text(encoding="utf-8")))
-                html_str = _build_export_html_document(
-                    chat_title=chat_title,
-                    inline_meta=export_meta,
-                    inline_messages=all_messages,
-                    chunked=False,
-                )
+                html_str = _build_inline_export_html(chat_title, export_meta, all_messages)
 
             total_items = len(media_map) + (len(chunk_files) if chunked else 0) + 1
             written_items = 0

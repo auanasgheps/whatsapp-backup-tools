@@ -436,7 +436,7 @@ def api_search():
             _hydrate_mentions(pres_results, ctx.source_type, wa, pres)
             results.extend(pres_results)
 
-    _hydrate_transcriptions(results, fts_conn)
+    _hydrate_transcriptions(results, fts_conn, None, None)
     for r in results:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)

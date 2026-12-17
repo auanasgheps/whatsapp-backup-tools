@@ -29,6 +29,7 @@ from ._common import (
 
 @bp.route("/api/transcribe/message", methods=["POST"])
 def api_transcribe_message():
+    """Transcribe a single voice message (JSON response or SSE live stream)."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -142,6 +143,7 @@ def api_transcribe_message():
 
 @bp.route("/api/transcribe/cleanup", methods=["POST"])
 def api_transcribe_cleanup():
+    """Run Stage 2 LLM cleanup on an existing raw transcription."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -176,6 +178,7 @@ def api_transcribe_cleanup():
 
 @bp.route("/api/transcribe/message", methods=["DELETE"])
 def api_transcribe_delete():
+    """Delete a single saved voice transcription and its FTS5 index entry."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -209,6 +212,7 @@ def api_transcribe_delete():
 
 @bp.route("/api/transcribe/chat", methods=["DELETE"])
 def api_transcribe_chat_clear():
+    """Delete all saved voice transcriptions for a single chat."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -238,6 +242,7 @@ def api_transcribe_chat_clear():
 
 @bp.route("/api/transcribe/all", methods=["DELETE"])
 def api_transcribe_clear_all():
+    """Delete every saved voice transcription across all chats."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state.get("running") or ctx.vt_state.get("sweep_active"):

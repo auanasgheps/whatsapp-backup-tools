@@ -24,6 +24,7 @@ from ._common import (
 
 @bp.route("/api/transcribe/test", methods=["POST"])
 def api_transcribe_test():
+    """Test connectivity and model availability for a configured STT or LLM endpoint."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -61,6 +62,7 @@ def api_transcribe_test():
 
 @bp.route("/api/transcribe/chat-prefs", methods=["GET"])
 def api_transcribe_chat_prefs_get():
+    """Return per-chat transcription preferences, voice-note counts, and schedule info."""
     ctx = get_viewer_context()
     chat_id = str(request.args.get("chat_id") or "").strip()
     chat_type = str(request.args.get("chat_type") or "").strip()
@@ -136,6 +138,7 @@ def api_transcribe_chat_prefs_get():
 
 @bp.route("/api/transcribe/chat-prefs", methods=["POST"])
 def api_transcribe_chat_prefs_post():
+    """Update per-chat transcription preferences and validate replacement rules."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:

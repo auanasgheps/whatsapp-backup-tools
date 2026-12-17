@@ -12,6 +12,20 @@ from ..db_cache import _ensure_jid_map_resolved
 if TYPE_CHECKING:
     from ..context import QuerySet, SchemaCapabilities
 
+_APPLE_EPOCH_OFFSET = 978307200.0
+
+
+def ios_apple_lower_bound(ms_val: int, inclusive: bool) -> tuple[str, float]:
+    """Return ``(SQLite operator, Apple CoreData timestamp)`` for a Unix-ms lower bound."""
+    adj_ms = ms_val if inclusive else ms_val + 1
+    return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+
+
+def ios_apple_upper_bound(ms_val: int, inclusive: bool) -> tuple[str, float]:
+    """Return ``(SQLite operator, Apple CoreData timestamp)`` for a Unix-ms upper bound."""
+    adj_ms = ms_val + 1 if inclusive else ms_val
+    return "<", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+
 
 def _clean_user_sql(col_expr: str) -> str:
     """Return SQL expression stripping multi-device ':device' and '.agent' suffixes from a JID user string."""

@@ -27,6 +27,7 @@ from ._common import (
 
 @bp.route("/api/transcribe/chat", methods=["POST"])
 def api_transcribe_chat():
+    """Start a background batch transcription job for a single chat."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -111,6 +112,7 @@ def api_transcribe_chat():
 
 @bp.route("/api/transcribe/chat/cleanup", methods=["POST"])
 def api_transcribe_chat_cleanup():
+    """Start a background Stage 2 cleanup batch for uncleaned transcripts in a chat."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -163,6 +165,7 @@ def api_transcribe_chat_cleanup():
 
 @bp.route("/api/transcribe/progress")
 def api_transcribe_progress():
+    """Return current batch transcription progress and any active displayed stream."""
     ctx = get_viewer_context()
     vis_chat_id = (request.args.get("chat_id") or "").strip()
     vis_chat_type = (request.args.get("chat_type") or "").strip()
@@ -200,6 +203,7 @@ def api_transcribe_progress():
 
 @bp.route("/api/transcribe/pause", methods=["POST"])
 def api_transcribe_pause():
+    """Pause the active batch transcription job after its current item."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if not ctx.vt_state["running"]:
@@ -211,6 +215,7 @@ def api_transcribe_pause():
 
 @bp.route("/api/transcribe/resume", methods=["POST"])
 def api_transcribe_resume():
+    """Resume a paused batch transcription job."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if not ctx.vt_state["running"]:
@@ -222,6 +227,7 @@ def api_transcribe_resume():
 
 @bp.route("/api/transcribe/cancel", methods=["POST"])
 def api_transcribe_cancel():
+    """Request cancellation of the active batch transcription job or sweep."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):

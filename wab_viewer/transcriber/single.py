@@ -38,10 +38,10 @@ def _transcribe_single_core(
     chat_type: str,
     archive_path: str,
     timestamp_ms: int,
-    overwrite: bool = False,
-    stream: bool = False,
-    on_stage1_text: Callable[[str], None] | None = None,
-    on_stage2_start: Callable[[], None] | None = None,
+    overwrite: bool,
+    stream: bool,
+    on_stage1_text: Callable[[str], None] | None,
+    on_stage2_start: Callable[[], None] | None,
 ) -> dict[str, Any]:
     """Transcribe a single message and return the persisted row dict."""
     cfg = get_vt_config(cache_conn)
