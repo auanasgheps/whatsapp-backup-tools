@@ -218,3 +218,9 @@ def test_ios_attachment_with_lrm_still_attachment():
 def test_header_without_sender_is_system():
     (m,) = parse_chat("13/05/2023, 10:00 - Messages are end-to-end encrypted.").messages
     assert (m.sender, m.is_system) == (None, True)
+
+
+def test_prose_ending_in_document_omitted_stays_text():
+    (m,) = parse_chat("13/05/2023, 10:00 - Anna: I said that document omitted").messages
+    assert m.attachment is None
+    assert m.text == "I said that document omitted"

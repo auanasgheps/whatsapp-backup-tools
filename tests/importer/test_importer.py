@@ -396,3 +396,16 @@ def test_system_lines_do_not_make_a_chat_a_group(env, make_zip):
     )
     import_zip(conn, acc, make_zip({"_chat.txt": chat}, "WhatsApp Chat - Pair.zip"), media)
     assert q(conn, "SELECT is_group FROM conversation")[0][0] == 0
+
+
+def test_reimport_with_ios_system_lines_adds_nothing(env, make_zip):
+    conn, acc, media = env
+    chat = (
+        _ios("10:00:01", "Family", '\u200eAnna created group "Family"')
+        + _ios("10:00:02", "Anna", "\u200eAnna changed the subject")
+        + _ios("10:01:00", "Anna", "hi")
+    )
+    z = make_zip({"_chat.txt": chat}, "WhatsApp Chat - Family.zip")
+    assert import_zip(conn, acc, z, media).messages_added == 3
+    r = import_zip(conn, acc, z, media)
+    assert (r.messages_added, r.messages_skipped) == (0, 3)

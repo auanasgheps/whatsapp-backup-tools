@@ -40,7 +40,7 @@ _OMITTED = {
     "dokument weggelassen",
 }
 # iOS documents keep a descriptive prefix: "Report.pdf • 3 pages document omitted".
-_OMITTED_PREFIXED = re.compile(r"^.+ document omitted$", re.IGNORECASE)
+_OMITTED_PREFIXED = re.compile(r"^.+ • \d+ pages? document omitted$", re.IGNORECASE)
 
 _KINDS: dict[str, Kind] = {}
 for _kind, _exts in {

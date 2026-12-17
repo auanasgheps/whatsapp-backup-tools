@@ -94,3 +94,10 @@ def test_classify_uses_first_line(body, expected):
 def test_name_only_template_rejected(template):
     with pytest.raises(ValueError):
         classify_body("hello there", extra_attached=[template])
+
+
+@pytest.mark.parametrize(
+    "body", ["I said that document omitted", "Please read the document omitted"]
+)
+def test_prose_ending_in_document_omitted_is_not_attachment(body):
+    assert classify_body(body) is None
