@@ -78,13 +78,19 @@ Timestamps are stored as naive local time as written (the export carries no time
 
 ### Identity
 
+- Account key: (platform, `--me` string). One account per platform per DB unless the user explicitly passes `--new-account`; a different `--me` than the stored one is an error, not a silent second account. Conversation matching uses the normalised title with known filename prefixes (Android/iOS, localized, trailing `(1)` suffix) stripped. (Builder-check call, pending user confirmation of single-account use.)
 - Each `add` needs `--me "<name or number>"` the first time for an account; it is stored as the "self" contact of that import account. Later imports for the same account reuse it.
 - Contacts are keyed by exact sender string within a platform. No auto-merge between a name and a number. A later manual-merge command is out of scope for stage 1, but the schema keeps contacts in their own table so merging can be added.
 - 1:1 vs group is inferred from distinct non-system senders in the zip (2 = direct, more = group); the conversation title comes from the zip filename (`WhatsApp Chat with X.zip` pattern stripped) and is editable later.
 
+### Zip handling (builder-check calls)
+
+- The chat file is `_chat.txt`; otherwise the single `.txt` at the zip root (Android names it `WhatsApp Chat with X.txt`). Zero or several candidates: that zip is refused.
+- `add` processes zips one transaction each. A refused or corrupt zip (ambiguous date order, traversal, bad archive) is reported and skipped; the others still import; exit code is non-zero if any zip failed. `import_run` records per-zip outcome.
+
 ### Idempotency
 
-Each message gets a deterministic key: hash of (platform, conversation id, timestamp, sender, text/attachment name, and an occurrence counter for identical keys within one timestamp). Re-adding a zip, or a later export that overlaps an earlier one, inserts only unseen keys. A conversation is matched to an existing one by (platform, import account, normalised title). Attachments already copied (same content hash) are not copied twice.
+Each message gets a deterministic key: hash of (platform, conversation id, timestamp **truncated to the minute**, sender, text, and an occurrence counter for identical keys within one minute). Seconds are stored but not hashed, so an `HH:mm` export and an `HH:mm:ss` export of the same message dedupe. Attachment messages hash sender + minute + kind of marker (not the filename or marker wording), so `<Media omitted>` in one export and `IMG-001.jpg (file attached)` in a later one are the same message; the later export upgrades an `omitted`/`missing` attachment row to `ok` and fills in the file. (Builder-check call.) Re-adding a zip, or a later export that overlaps an earlier one, inserts only unseen keys. A conversation is matched to an existing one by (platform, import account, normalised title). Attachments already copied (same content hash) are not copied twice.
 
 ## Schema (neutral, versioned)
 
