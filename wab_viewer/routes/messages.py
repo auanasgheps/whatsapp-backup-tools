@@ -95,7 +95,10 @@ def api_messages():
     after = request.args.get("after")
     inclusive = request.args.get("inclusive") in ("1", "true")
     limit = _parse_limit_param(request.args.get("limit"), 50, 200)
-    cursor_id = _parse_cursor_id(request.args.get("cursor_id"))
+    try:
+        cursor_id = _parse_cursor_id(request.args.get("cursor_id"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     b_val = None
     if before:
@@ -116,7 +119,7 @@ def api_messages():
         rows = arch_conn.execute(
             """SELECT * FROM recent_messages
                WHERE chat_id = ? AND chat_type = ?
-               ORDER BY timestamp_ms DESC LIMIT ?""",
+               ORDER BY timestamp_ms DESC, msg_id DESC LIMIT ?""",
             (chat_id, chat_type, limit),
         ).fetchall()
         if rows:
@@ -300,6 +303,8 @@ def api_messages():
                         pres_rows = _query_preserved_messages(
                             pres, chat_id, chat_type, None, None, False, False, limit
                         )
+                        if call_after_ms is not None and pres_rows:
+                            pres_rows = [r for r in pres_rows if r["timestamp_ms"] >= call_after_ms]
                         if pres_rows:
                             rows = _merge_messages(rows, pres_rows, True, limit)
                     _hydrate_mentions(rows, ctx.source_type, ctx.get_wa(), pres)

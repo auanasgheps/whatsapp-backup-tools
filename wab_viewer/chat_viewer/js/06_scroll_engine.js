@@ -35,7 +35,12 @@
         await _pinToBottom(_loadGen);
         return;
       }
+      if (_jumpAbortController) {
+        _jumpAbortController.abort();
+      }
+      hideJumpHud();
       const gen = ++_loadGen;
+      loading = false;
       msgList = [];
       noMoreOlder = false;
       noMoreNewer = true;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sqlite3
 from pathlib import Path
@@ -410,33 +411,46 @@ def get_enrichment_index(ctx: ViewerContext) -> WebEnrichmentIndex:
     cache_conn = ctx.get_cache()
     row = cache_conn.execute("SELECT value FROM sync_meta WHERE key = 'web_import_at'").fetchone()
     version = str(row["value"]) if row else None
-    cached = ctx.web_index_cache
-    if cached is not None and cached[0] == version:
-        return cached[1]
+    gen = getattr(ctx, "contacts_generation", 0)
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.web_index_cache
+        if cached is not None and cached[0] == version:
+            return cached[1]
     index = load_enrichment_index(cache_conn)
-    ctx.web_index_cache = (version, index)
+    with lock if lock is not None else contextlib.nullcontext():
+        if getattr(ctx, "contacts_generation", 0) == gen:
+            ctx.web_index_cache = (version, index)
     return index
 
 
 def _cached_contact_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | None, str | None]]:
     """Return the chat identity map, rebuilt only when the contacts generation changes."""
     generation = ctx.contacts_generation
-    cached = ctx.web_contact_ident_cache
-    if cached is not None and cached[0] == generation:
-        return cached[1]
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.web_contact_ident_cache
+        if cached is not None and cached[0] == generation:
+            return cached[1]
     mapping = _load_contact_chat_ident_map(ctx)
-    ctx.web_contact_ident_cache = (generation, mapping)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.contacts_generation == generation:
+            ctx.web_contact_ident_cache = (generation, mapping)
     return mapping
 
 
 def _cached_group_jid_map(ctx: ViewerContext) -> dict[str, str]:
     """Return the group row to JID map, rebuilt only when the contacts generation changes."""
     generation = ctx.contacts_generation
-    cached = ctx.web_group_jid_cache
-    if cached is not None and cached[0] == generation:
-        return cached[1]
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.web_group_jid_cache
+        if cached is not None and cached[0] == generation:
+            return cached[1]
     mapping = _load_group_row_to_jid_map(ctx)
-    ctx.web_group_jid_cache = (generation, mapping)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.contacts_generation == generation:
+            ctx.web_group_jid_cache = (generation, mapping)
     return mapping
 
 

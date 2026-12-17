@@ -2517,3 +2517,117 @@ class TestReviewFixRegressions:
             msgs = resp.get_json()
             assert len(msgs) == 5
             assert all(m["media_type"] != "call" for m in msgs)
+
+    def test_android_incomplete_recent_messages_excludes_ancient_preserved(self, tmp_path):
+        """Incomplete recent_messages (< limit) must not inject older preserved rows ahead of uncached live rows."""
+        wa_path = tmp_path / "msgstore.db"
+        with make_android_db(wa_path) as conn:
+            conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100201', '15550100201@s.whatsapp.net')"
+            )
+            conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+            rows = [
+                (i, 10, i % 2, 1, 1790800000000 + i * 1000, f"msg-{i}", 0, f"k-{i}")
+                for i in range(1, 61)
+            ]
+            conn.executemany(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+
+        pres_dir = tmp_path / "Whatsapp Databases"
+        pres_dir.mkdir(exist_ok=True)
+        with sqlite3.connect(str(pres_dir / "preserved_messages.db")) as pconn:
+            pconn.execute("""
+                CREATE TABLE preserved_messages (
+                    stanza_id TEXT,
+                    chat_id TEXT,
+                    chat_type TEXT,
+                    sender_jid TEXT,
+                    sender TEXT,
+                    timestamp_ms INTEGER,
+                    text_body TEXT,
+                    media_type TEXT,
+                    from_me INTEGER,
+                    preservation_reason TEXT
+                )
+            """)
+            pconn.execute(
+                "INSERT INTO preserved_messages VALUES ('pres-2020', '15550100201', 'contact', '15550100201@s.whatsapp.net', 'Alice', 1593169179000, 'ancient preserved', 'text', 0, 'deleted_on_phone')"
+            )
+            pconn.commit()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+
+        arch_path = tmp_path / ".wa_media_archiver.db"
+        with sqlite3.connect(str(arch_path)) as aconn:
+            aconn.executemany(
+                """INSERT INTO recent_messages (
+                    msg_id, chat_id, chat_type, from_me, sender, timestamp_ms, media_type, text_body
+                ) VALUES (?, '15550100201', 'contact', 0, '+15550100201', ?, 'text', ?)""",
+                [(i, 1790800000000 + i * 1000, f"msg-{i}") for i in range(56, 61)],
+            )
+            aconn.commit()
+
+        with app.test_client() as client:
+            resp = client.get("/api/messages?chat_id=15550100201&chat_type=contact&limit=50")
+            assert resp.status_code == 200
+            msgs = resp.get_json()
+            assert [m["msg_id"] for m in msgs] == [60, 59, 58, 57, 56]
+
+            oldest = msgs[-1]
+            resp2 = client.get(
+                f"/api/messages?chat_id=15550100201&chat_type=contact&limit=50"
+                f"&before={oldest['timestamp_ms']}&inclusive=1&cursor_id={oldest['msg_id']}"
+            )
+            assert resp2.status_code == 200
+            older_msgs = resp2.get_json()
+            assert len(older_msgs) == 50
+            assert older_msgs[0]["msg_id"] == 55
+
+    def test_api_messages_invalid_cursor_id_returns_400(self, tmp_path):
+        wa_path = tmp_path / "msgstore.db"
+        with make_android_db(wa_path) as conn:
+            conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100202', '15550100202@s.whatsapp.net')"
+            )
+            conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+            conn.commit()
+        make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get(
+                "/api/messages?chat_id=15550100202&chat_type=contact&before=1700000000000&cursor_id=not_an_int"
+            )
+            assert resp.status_code == 400
+            assert "cursor_id" in resp.get_json()["error"]
+
+    def test_recent_messages_shared_timestamp_deterministic_order(self, tmp_path):
+        wa_path = tmp_path / "msgstore.db"
+        with make_android_db(wa_path) as conn:
+            conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100203', '15550100203@s.whatsapp.net')"
+            )
+            conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+            conn.commit()
+        arch_path = tmp_path / ".wa_media_archiver.db"
+        with make_archive_db(arch_path) as aconn:
+            # Insert in ascending msg_id order with identical timestamp_ms
+            aconn.executemany(
+                """INSERT INTO recent_messages (
+                    msg_id, chat_id, chat_type, from_me, sender, timestamp_ms, media_type, text_body
+                ) VALUES (?, '15550100203', 'contact', 0, 'Alice', 1700000000000, 'text', ?)""",
+                [(i, f"same-ts-{i}") for i in range(1, 11)],
+            )
+            aconn.commit()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            resp = client.get("/api/messages?chat_id=15550100203&chat_type=contact&limit=5")
+            assert resp.status_code == 200
+            assert [m["msg_id"] for m in resp.get_json()] == [10, 9, 8, 7, 6]
