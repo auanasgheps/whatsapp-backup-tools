@@ -20,6 +20,12 @@ def test_whatsapp_to_markdown_formatting():
         whatsapp_to_markdown("Run `*not bold*` and ```_not italic_```")
         == "Run `*not bold*` and ```_not italic_```"
     )
+    # Preserve URLs with underscores/asterisks and handle nested formatting
+    assert (
+        whatsapp_to_markdown("See https://example.com/_foo_bar_/baz and *_nested_*")
+        == "See https://example.com/_foo_bar_/baz and ***nested***"
+    )
+    assert whatsapp_to_markdown("_*italic bold*_") == "***italic bold***"
 
 
 def test_export_markdown_excludes_system_events_and_reactions(tmp_path: Path):
@@ -189,3 +195,122 @@ def test_export_markdown_formats_sender_quote_poll_call_location_vcard():
     assert vcard_md is not None
     assert "*[Contact: Dr. Smith]*" in vcard_md
     assert vcard_md.count("Dr. Smith") == 1
+
+    voice_row = {
+        "media_type": "audio",
+        "is_voice_note": 1,
+        "media_duration": 14,
+        "timestamp_ms": 0,
+        "from_me": 0,
+        "sender": "Alice",
+        "chat_type": "contact",
+        "transcription": {"status": "done", "cleaned_text": "See you @5550101"},
+        "text_body": "Ping @5550101",
+        "mentions": {"5550101": {"name": "Bob"}},
+    }
+    voice_md = _format_message_block(voice_row, "Alice")
+    assert voice_md is not None
+    assert "**[--:--] Alice:**" in voice_md
+    assert "*[Voice note 0:14]*" in voice_md
+    assert "Ping @Bob" in voice_md
+
+
+def test_export_multibatch_and_window_dedups_preserved_and_calls(tmp_path: Path):
+    import sqlite3
+
+    from wab_viewer.export.fetcher import iter_chat_messages_batched
+
+    def _seed(wa_conn, archive_conn, root):
+        wa_conn.execute("INSERT INTO jid (_id, user) VALUES (31, '5550131')")
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+            "VALUES (7, 31, NULL, 0, 1700000080000, 705)"
+        )
+        for idx in range(1, 6):
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+                "VALUES (?, 7, 0, 31, ?, ?, 0)",
+                (700 + idx, 1700000000000 + idx * 10000, f"Live {idx}"),
+            )
+        wa_conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS call_log (
+                _id INTEGER PRIMARY KEY AUTOINCREMENT,
+                call_id TEXT,
+                jid_row_id INTEGER,
+                from_me INTEGER,
+                timestamp INTEGER,
+                video_call INTEGER,
+                duration INTEGER,
+                call_result INTEGER,
+                group_jid_row_id INTEGER
+            )
+            """
+        )
+        wa_conn.execute(
+            "INSERT INTO call_log (_id, call_id, jid_row_id, from_me, timestamp, video_call, duration, call_result) "
+            "VALUES (1, 'call-early', 31, 0, 1700000005000, 0, 0, 2)"
+        )
+        wa_conn.execute(
+            "INSERT INTO call_log (_id, call_id, jid_row_id, from_me, timestamp, video_call, duration, call_result) "
+            "VALUES (2, 'call-mid', 31, 1, 1700000025000, 0, 30, 5)"
+        )
+        wa_conn.execute(
+            "INSERT INTO call_log (_id, call_id, jid_row_id, from_me, timestamp, video_call, duration, call_result) "
+            "VALUES (3, 'call-late', 31, 0, 1700000090000, 0, 0, 2)"
+        )
+        wa_conn.commit()
+
+    pres_db = tmp_path / "preserved_messages.db"
+    pconn = sqlite3.connect(str(pres_db))
+    pconn.execute(
+        """
+        CREATE TABLE preserved_messages (
+            chat_id TEXT, chat_type TEXT, timestamp_ms INTEGER, from_me INTEGER,
+            sender TEXT, text_body TEXT, media_type TEXT, media_name TEXT,
+            archive_path TEXT, original_path TEXT, stanza_id TEXT
+        )
+        """
+    )
+    pconn.execute(
+        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000004000, 0, 'Alice', 'Pres early', 'text', NULL, NULL, NULL, 's-early')"
+    )
+    pconn.execute(
+        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000015000, 0, 'Alice', 'Pres mid', 'text', NULL, NULL, NULL, 's-mid')"
+    )
+    pconn.execute(
+        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000095000, 0, 'Alice', 'Pres late', 'text', NULL, NULL, NULL, 's-late')"
+    )
+    pconn.commit()
+    pconn.close()
+
+    app = _make_android_app(tmp_path, _seed)
+    ctx = get_app_viewer_context(app)
+
+    # Multi-batch full export: preserved & calls must appear exactly once each
+    all_rows = [
+        r
+        for batch in iter_chat_messages_batched(ctx, "5550131", "contact", None, None, batch_size=2)
+        for r in batch
+    ]
+    texts = [r.get("text_body") for r in all_rows if r.get("text_body")]
+    assert texts.count("Pres early") == 1
+    assert texts.count("Pres mid") == 1
+    assert texts.count("Pres late") == 1
+    call_ids = [r["call"]["id"] for r in all_rows if r.get("media_type") == "call"]
+    assert call_ids == ["call-early", "call-mid", "call-late"]
+
+    # Windowed export [1700000010000, 1700000040000]: exclude early & late preserved/calls
+    win_rows = [
+        r
+        for batch in iter_chat_messages_batched(
+            ctx, "5550131", "contact", 1700000010000, 1700000040000, batch_size=2
+        )
+        for r in batch
+    ]
+    win_texts = [r.get("text_body") for r in win_rows if r.get("text_body")]
+    assert "Pres mid" in win_texts
+    assert "Pres early" not in win_texts
+    assert "Pres late" not in win_texts
+    win_call_ids = [r["call"]["id"] for r in win_rows if r.get("media_type") == "call"]
+    assert win_call_ids == ["call-mid"]

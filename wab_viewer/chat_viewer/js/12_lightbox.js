@@ -365,8 +365,12 @@ function isLightboxMedia(m) {
     const msg = lightboxItems[index];
     if (!msg) return;
 
-    const sep = outputRoot.includes('\\') ? '\\' : '/';
-    const fullPath = outputRoot.replace(/[/\\]+$/, '') + sep + msg.archive_path.replace(/\//g, sep);
+    const isStatic = typeof STATIC_EXPORT !== 'undefined' && STATIC_EXPORT;
+    const rootStr = (!isStatic && typeof outputRoot === 'string') ? outputRoot : '';
+    const sep = rootStr.includes('\\') ? '\\' : '/';
+    const fullPath = rootStr
+      ? rootStr.replace(/[/\\]+$/, '') + sep + msg.archive_path.replace(/\//g, sep)
+      : msg.archive_path;
 
     let lb = document.getElementById('img-lightbox');
     const isNewLb = !lb;
@@ -428,7 +432,9 @@ function isLightboxMedia(m) {
         e.stopPropagation();
         const curMsg = lightboxItems[lightboxIndex];
         if (!curMsg) return;
-        const curFullPath = outputRoot.replace(/[/\\]+$/, '') + sep + curMsg.archive_path.replace(/\//g, sep);
+        const curFullPath = rootStr
+          ? rootStr.replace(/[/\\]+$/, '') + sep + curMsg.archive_path.replace(/\//g, sep)
+          : curMsg.archive_path;
         copyToClipboard(curFullPath, copyBtn, null);
       });
       pathRow.appendChild(pathText);

@@ -7180,10 +7180,20 @@ def test_export_modal_and_static_html_file_rendering(
     from wab_viewer.export.fetcher import ExportOptions
 
     def _seed(wa_conn, archive_conn, root):
+        import base64
+
+        media_dir = root / "Contacts" / "5550140" / "Received"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        )
+        (media_dir / "pic.png").write_bytes(tiny_png)
+        (media_dir / "vn.opus").write_bytes(b"OggS")
+
         wa_conn.execute("INSERT INTO jid (_id, user) VALUES (40, '5550140')")
         wa_conn.execute(
             "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
-            "VALUES (6, 40, NULL, 0, 1700000050000, 605)"
+            "VALUES (6, 40, NULL, 0, 1700000070000, 607)"
         )
         for i in range(1, 6):
             wa_conn.execute(
@@ -7191,27 +7201,58 @@ def test_export_modal_and_static_html_file_rendering(
                 "VALUES (?, 6, ?, 40, ?, ?, 0)",
                 (600 + i, i % 2, 1700000000000 + i * 10000, f"Offline msg {i}"),
             )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (606, 6, 0, 40, 1700000060000, 'Photo caption', 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+            "VALUES (606, 'WhatsApp/Media/WhatsApp Images/pic.png', 'pic.png', 'image/png')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("WhatsApp/Media/WhatsApp Images/pic.png", "Contacts/5550140/Received/pic.png"),
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (607, 6, 0, 40, 1700000070000, '', 2)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+            "VALUES (607, 'WhatsApp/Media/WhatsApp Voice Notes/vn.opus', 'vn.opus', 'audio/ogg')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("WhatsApp/Media/WhatsApp Voice Notes/vn.opus", "Contacts/5550140/Received/vn.opus"),
+        )
         wa_conn.commit()
+        archive_conn.commit()
 
     app_dir = tmp_path / "static_app"
     app_dir.mkdir()
     app = _make_android_app(app_dir, _seed)
     ctx = get_app_viewer_context(app)
-    monkeypatch.setattr(html_exporter, "EXPORT_PAGE_SIZE", 2)
-    out_html = tmp_path / "static_export.html"
+    monkeypatch.setattr(html_exporter, "EXPORT_PAGE_SIZE", 5)
+    out_zip = tmp_path / "static_export.zip"
     html_exporter.export_chat_html(
         ctx,
         ExportOptions(
             chat_id="6",
             chat_type="contact",
             export_format="html",
-            include_media=False,
-            include_videos=False,
+            include_media=True,
+            include_videos=True,
             start_ms=None,
             end_ms=None,
         ),
-        out_html,
+        out_zip,
     )
+    import zipfile
+
+    unzip_dir = tmp_path / "unzipped_export"
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        zf.extractall(unzip_dir)
+    out_html = unzip_dir / "index.html"
 
     from .cdp_driver import find_free_port, launch_browser_session
 
@@ -7229,13 +7270,33 @@ def test_export_modal_and_static_html_file_rendering(
         static_res = static_session.evaluate(
             """
             (async () => {
+                window.__PAGE_ERRORS = [];
+                window.addEventListener('error', e => window.__PAGE_ERRORS.push(e.message || String(e)));
+
                 const page1Count = document.querySelectorAll('#message-scroll .msg-row').length;
+                const dateSepCount = document.querySelectorAll('#message-scroll .date-separator').length;
                 const pageInfo1 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
                 const nextBtn = [...document.querySelectorAll('#export-pagination-top .export-page-btn')]
                     .find(b => b.textContent.includes('Next'));
                 if (nextBtn) nextBtn.click();
                 await new Promise(r => setTimeout(r, 150));
                 const pageInfo2 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
+
+                // Open lightbox on photo in page 2 and close via Escape
+                const imgEl = document.querySelector('#message-scroll .msg-media img');
+                if (imgEl) imgEl.click();
+                await new Promise(r => setTimeout(r, 100));
+                const lbOpen = Boolean(document.getElementById('img-lightbox'));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                await new Promise(r => setTimeout(r, 350));
+                // Trigger Escape + '/' with no modal open (tests phoneLayout guard)
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
+
+                // Click voice note play button (tests currentGalleryAudio guard)
+                const playBtn = document.querySelector('#message-scroll .voice-play-btn');
+                if (playBtn) playBtn.click();
+                await new Promise(r => setTimeout(r, 100));
 
                 document.getElementById('export-theme-btn').click();
                 const theme = document.documentElement.getAttribute('data-theme');
@@ -7247,15 +7308,29 @@ def test_export_modal_and_static_html_file_rendering(
                 const searchCount = document.getElementById('export-search-count')?.textContent || '';
                 const exportErr = window.__EXPORT_ERROR || null;
                 const msgLen = (window.EXPORT_MESSAGES || []).length;
-                return { page1Count, pageInfo1, pageInfo2, theme, searchCount, exportErr, msgLen };
+                return {
+                    page1Count,
+                    dateSepCount,
+                    pageInfo1,
+                    pageInfo2,
+                    lbOpen,
+                    theme,
+                    searchCount,
+                    exportErr,
+                    pageErrors: window.__PAGE_ERRORS,
+                    msgLen,
+                };
             })()
             """,
             10.0,
         )
         assert static_res["exportErr"] is None, static_res["exportErr"]
-        assert static_res["page1Count"] == 2, static_res
-        assert static_res["pageInfo1"] == "Page 1 of 3"
-        assert static_res["pageInfo2"] == "Page 2 of 3"
+        assert static_res["pageErrors"] == [], static_res["pageErrors"]
+        assert static_res["page1Count"] == 5, static_res
+        assert static_res["dateSepCount"] >= 1, static_res
+        assert static_res["pageInfo1"] == "Page 1 of 2"
+        assert static_res["pageInfo2"] == "Page 2 of 2"
+        assert static_res["lbOpen"] is True
         assert static_res["theme"] == "dark"
         assert static_res["searchCount"] == "1 / 1"
     finally:

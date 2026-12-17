@@ -24,6 +24,7 @@ from ..preserved import _merge_messages, _query_preserved_messages, _resolve_quo
 from ..queries.calls import _fetch_chat_calls_for_window, _merge_chat_calls_with_messages
 from ..queries.chats import get_chat_info
 from ..queries.sql_builder import _ios_chat_filter, _resolve_android_chat_filter
+from ..web_enrichment import enrich_message_senders
 
 _APPLE_EPOCH_OFFSET = 978307200.0
 _NON_MEDIA_TYPES = frozenset(
@@ -310,16 +311,21 @@ def _attach_reactions_readonly(
         return
     if ctx.source_type == "android" and ctx.caps.has_reactions:
         msg_ids = [r["msg_id"] for r in rows]
-        placeholders = ",".join("?" * len(msg_ids))
-        cached = arch_conn.execute(
-            f"SELECT msg_id, reactions FROM reactions_cache "
-            f"WHERE chat_id = ? AND msg_id IN ({placeholders})",
-            [chat_id] + msg_ids,
-        ).fetchall()
-        cached_map = {r["msg_id"]: r["reactions"] for r in cached}
+        cached_map: dict[Any, Any] = {}
+        for idx in range(0, len(msg_ids), 900):
+            chunk = msg_ids[idx : idx + 900]
+            placeholders = ",".join("?" * len(chunk))
+            cached = arch_conn.execute(
+                f"SELECT msg_id, reactions FROM reactions_cache "
+                f"WHERE chat_id = ? AND msg_id IN ({placeholders})",
+                [chat_id] + chunk,
+            ).fetchall()
+            for r in cached:
+                cached_map[r["msg_id"]] = r["reactions"]
         missing = [mid for mid in msg_ids if mid not in cached_map]
-        if missing:
-            missing_ph = ",".join("?" * len(missing))
+        for idx in range(0, len(missing), 900):
+            m_chunk = missing[idx : idx + 900]
+            missing_ph = ",".join("?" * len(m_chunk))
             from_wa = wa_conn.execute(
                 f"""
                 SELECT ao.parent_message_row_id AS msg_id,
@@ -329,7 +335,7 @@ def _attach_reactions_readonly(
                 WHERE ao.parent_message_row_id IN ({missing_ph})
                 GROUP BY ao.parent_message_row_id
                 """,
-                missing,
+                m_chunk,
             ).fetchall()
             for wr in from_wa:
                 cached_map[wr["msg_id"]] = wr["reactions"]
@@ -436,6 +442,7 @@ def iter_chat_messages_batched(
             pres_rows, [], pres_calls, False, len(pres_rows) + len(pres_calls) + 100
         )
         _hydrate_transcriptions(merged, cache_conn, chat_id, chat_type)
+        enrich_message_senders(ctx, merged)
         normalized = _normalize_message_rows(merged)
         for i in range(0, len(normalized), batch_size):
             yield normalized[i : i + batch_size]
@@ -551,6 +558,7 @@ def iter_chat_messages_batched(
 
         if rows:
             _hydrate_transcriptions(rows, cache_conn, chat_id, chat_type)
+            enrich_message_senders(ctx, rows)
             yield _normalize_message_rows(rows)
 
         if is_last:

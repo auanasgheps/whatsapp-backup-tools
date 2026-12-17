@@ -13,6 +13,7 @@ from ..context import ViewerContext
 from .fetcher import ExportOptions, get_export_chat_meta, iter_chat_messages_batched
 
 _CODE_SPLIT_RE = re.compile(r"(```[\s\S]*?```|`[^`\n]+`)")
+_URL_SPLIT_RE = re.compile(r"(https?://[^\s<>\"]+)")
 _WA_FORMAT_RE = re.compile(
     r"(?<![\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?![\w*])"
     r"|(?<![\w_])_([^\s_](?:[^_\n]*?[^\s_])?)_(?![\w_])"
@@ -20,13 +21,20 @@ _WA_FORMAT_RE = re.compile(
 )
 
 
-def _replace_wa_token(match: re.Match[str]) -> str:
-    bold, italic, strike = match.groups()
-    if bold is not None:
-        return f"**{bold}**"
-    if italic is not None:
-        return f"*{italic}*"
-    return f"~~{strike}~~"
+def _format_wa_inline(text: str, depth: int) -> str:
+    """Apply WhatsApp inline formatting recursively up to depth 2."""
+    if not text or depth > 2:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        bold, italic, strike = match.groups()
+        if bold is not None:
+            return f"**{_format_wa_inline(bold, depth + 1)}**"
+        if italic is not None:
+            return f"*{_format_wa_inline(italic, depth + 1)}*"
+        return f"~~{_format_wa_inline(strike, depth + 1)}~~"
+
+    return _WA_FORMAT_RE.sub(_replace, text)
 
 
 def whatsapp_to_markdown(text: str) -> str:
@@ -39,8 +47,41 @@ def whatsapp_to_markdown(text: str) -> str:
         if idx % 2 == 1:
             out.append(seg)
             continue
-        out.append(_WA_FORMAT_RE.sub(_replace_wa_token, seg))
+        url_parts = _URL_SPLIT_RE.split(seg)
+        for u_idx, part in enumerate(url_parts):
+            if u_idx % 2 == 1:
+                out.append(part)
+            else:
+                out.append(_format_wa_inline(part, 0))
     return "".join(out)
+
+
+def _safe_format_ts(ts_ms: int, fmt: str, fallback: str) -> str:
+    """Format Unix-ms timestamp safely across platforms and epoch edges."""
+    if ts_ms <= 0:
+        return fallback
+    try:
+        return datetime.fromtimestamp(ts_ms / 1000.0).strftime(fmt)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return fallback
+
+
+def _resolve_mentions_text(text: str, mentions: Any) -> str:
+    """Replace @token placeholders with resolved contact display names."""
+    if not text or not isinstance(mentions, dict) or not mentions:
+        return text
+    keys = sorted((str(k) for k in mentions if k), key=len, reverse=True)
+    if not keys:
+        return text
+    pattern = re.compile(r"(^|[^A-Za-z0-9_])@(" + "|".join(re.escape(k) for k in keys) + r")(?!\d)")
+
+    def _sub(match: re.Match[str]) -> str:
+        prefix, tok = match.group(1), match.group(2)
+        info = mentions.get(tok)
+        name = info.get("name") if isinstance(info, dict) else None
+        return f"{prefix}@{name}" if name else match.group(0)
+
+    return pattern.sub(_sub, text)
 
 
 def _format_duration_compact(seconds_or_ms: Any) -> str:
@@ -87,7 +128,13 @@ def _format_media_tag(row: dict[str, Any]) -> str:
     if mtype == "sticker":
         return "*[Sticker]*"
     if mtype in ("ptt", "audio"):
-        label = "Voice note" if mtype == "ptt" else "Audio"
+        is_vn = (
+            mtype == "ptt"
+            or bool(row.get("is_voice_note"))
+            or bool(row.get("waveform"))
+            or bool(row.get("audio_waveform"))
+        )
+        label = "Voice note" if is_vn else "Audio"
         tag = f"*[{label} {dur}]*" if dur else f"*[{label}]*"
         vt = row.get("transcription")
         transcript = ""
@@ -178,7 +225,10 @@ def _format_quote_line(row: dict[str, Any], chat_title: str) -> str | None:
             or row.get("quoted_sender_number")
             or (chat_title if row.get("chat_type") == "contact" else "Unknown")
         )
-    preview = _truncate_text(whatsapp_to_markdown(q_text), 120) if q_text else f"[{q_mtype}]"
+    resolved_q = _resolve_mentions_text(q_text, row.get("mentions"))
+    preview = (
+        _truncate_text(whatsapp_to_markdown(resolved_q), 120) if resolved_q else f"[{q_mtype}]"
+    )
     return f"> {q_sender}: {preview}"
 
 
@@ -189,7 +239,7 @@ def _format_message_block(row: dict[str, Any], chat_title: str) -> str | None:
         return None
 
     ts_ms = int(row.get("timestamp_ms") or 0)
-    time_str = datetime.fromtimestamp(ts_ms / 1000.0).strftime("%H:%M")
+    time_str = _safe_format_ts(ts_ms, "%H:%M", "--:--")
     sender = _resolve_sender_label(row, chat_title)
 
     markers: list[str] = []
@@ -213,7 +263,7 @@ def _format_message_block(row: dict[str, Any], chat_title: str) -> str | None:
     ):
         body_md = ""
     else:
-        body_md = whatsapp_to_markdown(raw_text)
+        body_md = whatsapp_to_markdown(_resolve_mentions_text(raw_text, row.get("mentions")))
 
     parts: list[str] = []
     if marker_prefix:
@@ -285,7 +335,7 @@ def export_chat_markdown(
                     last_ts_ms = ts_ms
                     msg_count += 1
 
-                    date_str = datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y-%m-%d")
+                    date_str = _safe_format_ts(ts_ms, "%Y-%m-%d", "Unknown Date")
                     if date_str != current_date:
                         current_date = date_str
                         body_tmp.write(f"\n## {date_str}\n\n")
@@ -306,8 +356,8 @@ def export_chat_markdown(
             type_line = "1-on-1 Chat"
 
         if first_ts_ms is not None and last_ts_ms is not None:
-            d1 = datetime.fromtimestamp(first_ts_ms / 1000.0).strftime("%Y-%m-%d")
-            d2 = datetime.fromtimestamp(last_ts_ms / 1000.0).strftime("%Y-%m-%d")
+            d1 = _safe_format_ts(first_ts_ms, "%Y-%m-%d", "Unknown")
+            d2 = _safe_format_ts(last_ts_ms, "%Y-%m-%d", "Unknown")
             span_label = (
                 "All conversation"
                 if options.start_ms is None and options.end_ms is None

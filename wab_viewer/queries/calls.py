@@ -1161,7 +1161,7 @@ def _query_android_chat_calls(
         op = "<=" if before_inclusive else "<"
         where_parts.append(f"cl.timestamp {op} ?")
         params.append(before_ms)
-    elif after_ms is not None:
+    if after_ms is not None:
         op = ">=" if after_inclusive else ">"
         where_parts.append(f"cl.timestamp {op} ?")
         params.append(after_ms)
@@ -1386,7 +1386,7 @@ def _query_ios_chat_calls(
             before_apple = (float(before_ms) / 1000.0) - 978307200.0 + 0.002
             where_parts.append("cl.ZDATE <= ?")
             params.append(before_apple)
-        elif after_ms is not None:
+        if after_ms is not None:
             after_apple = (float(after_ms) / 1000.0) - 978307200.0 - 0.002
             where_parts.append("cl.ZDATE >= ?")
             params.append(after_apple)
@@ -1486,7 +1486,7 @@ def _query_ios_chat_calls(
                 continue
             if not before_inclusive and ts_ms >= before_ms:
                 continue
-        elif after_ms is not None:
+        if after_ms is not None:
             if after_inclusive and ts_ms < after_ms:
                 continue
             if not after_inclusive and ts_ms <= after_ms:
@@ -1606,7 +1606,7 @@ def _query_preserved_chat_calls(
             op = "<=" if before_inclusive else "<"
             where_parts.append(f"timestamp_ms {op} ?")
             params.append(before_ms)
-        elif after_ms is not None:
+        if after_ms is not None:
             op = ">=" if after_inclusive else ">"
             where_parts.append(f"timestamp_ms {op} ?")
             params.append(after_ms)

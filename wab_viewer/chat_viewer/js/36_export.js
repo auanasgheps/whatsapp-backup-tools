@@ -29,6 +29,8 @@
   let estimateTimer = null;
   let lastEstimate = null;
   let lastTriggerEl = null;
+  let drawerSessionGen = 0;
+  let estimateGen = 0;
 
   function _getSelectedFormat() {
     for (const r of fmtCards) {
@@ -116,11 +118,13 @@
 
   async function _fetchEstimate() {
     if (!currentChat) return;
+    const estGen = ++estimateGen;
+    const targetChatId = currentChat.id;
     lastEstimate = null;
     _renderEstimate();
     const { start_ms, end_ms } = _getTimeRangeParams();
     const params = new URLSearchParams({
-      chat_id: currentChat.id,
+      chat_id: targetChatId,
       chat_type: currentChat.type || '',
     });
     if (start_ms !== null) params.set('start_ms', String(start_ms));
@@ -128,9 +132,12 @@
     try {
       const res = await fetch(`${API}/export/estimate?${params.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      lastEstimate = await res.json();
+      const estData = await res.json();
+      if (estGen !== estimateGen || !currentChat || currentChat.id !== targetChatId) return;
+      lastEstimate = estData;
       _renderEstimate();
     } catch (_err) {
+      if (estGen !== estimateGen) return;
       if (estimateEl) estimateEl.textContent = t('export.estimate_failed');
     }
   }
@@ -160,6 +167,8 @@
   }
 
   function closeChatExportDrawer() {
+    drawerSessionGen++;
+    estimateGen++;
     clearTimeout(pollTimer);
     clearTimeout(estimateTimer);
     if (activeJobId) {
@@ -175,6 +184,7 @@
 
   function openChatExportDrawer() {
     if (!currentChat) return;
+    drawerSessionGen++;
     lastTriggerEl = document.activeElement;
     if (typeof closeChatMenu === 'function') closeChatMenu();
     if (typeof closeChatInfo === 'function') closeChatInfo();
@@ -271,6 +281,7 @@
       end_ms,
     };
 
+    const sessionGen = drawerSessionGen;
     try {
       const res = await fetch(`${API}/export/start`, {
         method: 'POST',
@@ -278,10 +289,17 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      if (sessionGen !== drawerSessionGen || !drawer.classList.contains('open')) {
+        if (res.ok && data && data.job_id) {
+          fetch(`${API}/export/cancel/${encodeURIComponent(data.job_id)}`, { method: 'POST' }).catch(() => {});
+        }
+        return;
+      }
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       activeJobId = data.job_id;
       _pollJobStatus(activeJobId);
     } catch (err) {
+      if (sessionGen !== drawerSessionGen) return;
       _setExportingState(false);
       _showError(err.message || t('export.failed'));
     }
