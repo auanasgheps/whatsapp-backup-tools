@@ -182,15 +182,17 @@ def import_zip(
         )
         conn.commit()
         return result
-    except (sqlite3.Error, KeyboardInterrupt, SystemExit):
-        # DB errors are not a "bad zip": surface them instead of mislabelling.
-        conn.rollback()
-        _cleanup(created)
-        raise
-    except Exception as exc:  # noqa: BLE001
-        # Per-zip boundary: ValueError, BadZipFile, OSError, but also zlib.error (corrupt
-        # deflate), NotImplementedError (unsupported compression), RuntimeError (encrypted).
-        failure = exc
+    except BaseException as exc:
+        if isinstance(exc, Exception) and not isinstance(exc, sqlite3.Error):
+            # Per-zip boundary: ValueError, BadZipFile, OSError, but also zlib.error (corrupt
+            # deflate), NotImplementedError (unsupported compression), RuntimeError (encrypted).
+            failure = exc
+        else:
+            # sqlite3.Error is not a "bad zip", and non-Exception BaseExceptions must not
+            # leave the BEGIN open: roll back, clean up, re-raise.
+            conn.rollback()
+            _cleanup(created)
+            raise
     conn.rollback()
     _cleanup(created)
     _record_run(conn, zip_path, 0, 0, 0)

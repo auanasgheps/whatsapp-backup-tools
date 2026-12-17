@@ -53,6 +53,7 @@ def test_me_identities_map_to_one_self_contact(env, make_zip):
     ids = {r[0] for r in q(conn, "SELECT sender_contact_id FROM message ORDER BY id")}
     assert len(ids) == 2
     assert len(q(conn, "SELECT 1 FROM contact")) == 2
+    assert q(conn, "SELECT is_group FROM conversation")[0][0] == 0
 
 
 def test_reimport_same_zip_adds_nothing(env, make_zip):
@@ -275,3 +276,10 @@ def test_extra_attached_template_end_to_end(env, make_zip):
     r = import_zip(conn, acc, z, media, extra_attached=["<adjunto: {name}>"])
     assert r.ok and r.attachments_copied == 1
     assert q(conn, "SELECT status FROM attachment")[0][0] == "ok"
+
+
+def test_import_zips_forwards_extra_attached(env, make_zip):
+    conn, acc, media = env
+    z = make_zip({"_chat.txt": line("10:00", "Anna", "<adjunto: IMG-5.jpg>"), "IMG-5.jpg": b"q"})
+    (r,) = import_zips(conn, acc, [z], media, extra_attached=["<adjunto: {name}>"])
+    assert r.ok and r.attachments_copied == 1
