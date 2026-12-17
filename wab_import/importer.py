@@ -14,16 +14,17 @@ from pathlib import Path
 from wab_import.attachments import kind_for
 from wab_import.identity import identity_set, normalize_identity
 from wab_import.parser import ParsedMessage, parse_chat
-from wab_import.zipio import find_chat_member, read_chat_text, safe_member_path
+from wab_import.zipio import disk_safe_name, find_chat_member, read_chat_text, safe_member_path
 
-_TITLE_PREFIXES = (
-    "WhatsApp Chat with ",
-    "WhatsApp Chat - ",
-    "WhatsApp Chat con ",
-    "WhatsApp-Chat mit ",
+# "WhatsApp Chat with X", "WhatsApp-Chat mit X", "WhatsApp Chat - X", ... (any case).
+_TITLE_PREFIX = re.compile(
+    r"^whatsapp[ -]chat(?: (?:with|mit|con|avec|met|com)| -) ", re.IGNORECASE
 )
 _COPY_SUFFIX = re.compile(r"\s*\(\d+\)$")
-_ME_SENDER = "<me>"
+# raw_sender / dedup identity of the self contact. Contains NUL, which the parser strips
+# from chat text, so no real sender can collide with it. The contact itself is found
+# through account.self_contact_id.
+_SELF_KEY = "\x00me"
 
 
 @dataclass
@@ -41,10 +42,7 @@ def conversation_title(zip_path: Path) -> str:
     if stem.lower().endswith(".zip"):
         stem = stem[:-4]
     stem = _COPY_SUFFIX.sub("", stem).strip()
-    for prefix in _TITLE_PREFIXES:
-        if stem.startswith(prefix):
-            stem = stem[len(prefix) :]
-            break
+    stem = _TITLE_PREFIX.sub("", stem, count=1)
     return stem.strip() or Path(zip_path).stem
 
 
@@ -59,9 +57,20 @@ def _minute(m: ParsedMessage) -> str:
     return m.sent_at.replace(second=0, microsecond=0).isoformat(timespec="minutes")
 
 
-def _dedup_keys(platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage]) -> list[str]:
+def _sender_key(sender: str | None, me: frozenset[str]) -> str:
+    """The sender as used for dedup: one key for all my identities, else the raw string."""
+    if sender is None:
+        return ""
+    return _SELF_KEY if _is_me(sender, me) else sender
+
+
+def _dedup_keys(
+    platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage], me: frozenset[str]
+) -> list[str]:
     """Deterministic per-message keys.
 
+    The sender is the resolved contact key (_sender_key), so my messages labelled with a
+    name in one export and a phone number in another still match.
     The occurrence counter is per (sender, minute, content) in file order within the
     parsed zip, so identical short messages in one minute both survive. Limit: an export
     truncated mid-minute can only line up approximately with an earlier one (counters
@@ -70,15 +79,16 @@ def _dedup_keys(platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage]) -
     has no filename (kind "other"), so a per-extension kind would stop a later export
     with the real file from matching the omitted row it must upgrade.
     """
-    seen: Counter[tuple[str | None, str, str]] = Counter()
+    seen: Counter[tuple[str, str, str]] = Counter()
     keys = []
     for m in msgs:
         minute = _minute(m)
         content = "attachment" if m.attachment else f"text:{m.text}"
-        slot = (m.sender, minute, content)
+        sender = _sender_key(m.sender, me)
+        slot = (sender, minute, content)
         n = seen[slot]
         seen[slot] += 1
-        raw = "\x1f".join([str(platform_id), str(conv_id), minute, m.sender or "", content, str(n)])
+        raw = "\x1f".join([str(platform_id), str(conv_id), minute, sender, content, str(n)])
         keys.append(hashlib.sha256(raw.encode("utf-8")).hexdigest())
     return keys
 
@@ -108,13 +118,30 @@ def _ensure_contact(conn, platform_id, raw_sender, display, phone) -> int:
     ).fetchone()[0]
 
 
-def _contact_for(conn, platform_id: int, sender: str, me: frozenset[str]) -> int:
+def _norm(sender: str) -> str:
     try:
-        norm = normalize_identity(sender)
+        return normalize_identity(sender)
     except ValueError:
-        norm = sender
-    if norm in me:
-        return _ensure_contact(conn, platform_id, _ME_SENDER, "Me", None)
+        return sender
+
+
+def _is_me(sender: str, me: frozenset[str]) -> bool:
+    return _norm(sender) in me
+
+
+def _self_contact(conn, platform_id: int, account_id: int) -> int:
+    row = conn.execute("SELECT self_contact_id FROM account WHERE id = ?", (account_id,)).fetchone()
+    if row[0] is not None:
+        return row[0]
+    contact_id = _ensure_contact(conn, platform_id, _SELF_KEY, "Me", None)
+    conn.execute("UPDATE account SET self_contact_id = ? WHERE id = ?", (contact_id, account_id))
+    return contact_id
+
+
+def _contact_for(conn, platform_id: int, account_id: int, sender: str, me: frozenset[str]) -> int:
+    if _is_me(sender, me):
+        return _self_contact(conn, platform_id, account_id)
+    norm = _norm(sender)
     phone = norm if norm.isdigit() else None
     return _ensure_contact(conn, platform_id, sender, sender, phone)
 
@@ -131,17 +158,25 @@ def _attachment_file(zf, names: set[str], filename: str | None, conv_dir: Path, 
         return None
     data = zf.read(member)
     sha = hashlib.sha256(data).hexdigest()
-    path, new = _place_media(conv_dir, member.rsplit("/", 1)[-1], data, sha)
+    # The zip lookup uses the original name; only the on-disk basename is sanitised.
+    path, new = _place_media(conv_dir, disk_safe_name(member.rsplit("/", 1)[-1]), data, sha)
     if new:
         created.append(path)
     return path.name, len(data), sha
 
 
-def _record_run(conn, zip_path, added, skipped, copied) -> None:
+def _record_run(conn, zip_path, added, skipped, copied, error: str | None = None) -> None:
     conn.execute(
-        "INSERT INTO import_run(zips, messages_added, messages_skipped, attachments_added)"
-        " VALUES (?, ?, ?, ?)",
-        (str(zip_path), added, skipped, copied),
+        "INSERT INTO import_run(zips, status, error, messages_added, messages_skipped,"
+        " attachments_added) VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            str(Path(zip_path).resolve()),
+            "ok" if error is None else "failed",
+            error,
+            added,
+            skipped,
+            copied,
+        ),
     )
 
 
@@ -195,9 +230,10 @@ def import_zip(
             raise
     conn.rollback()
     _cleanup(created)
-    _record_run(conn, zip_path, 0, 0, 0)
+    error = str(failure) or type(failure).__name__
+    _record_run(conn, zip_path, 0, 0, 0, error)
     conn.commit()
-    return ZipResult(zip_path, False, error=str(failure) or type(failure).__name__)
+    return ZipResult(zip_path, False, error=error)
 
 
 def _cleanup(created: Iterable[Path]) -> None:
@@ -237,7 +273,7 @@ def _import(
         senders = {m.sender for m in parsed.messages if m.sender}
         contacts: dict[str, int] = {}
         for s in senders:
-            contacts[s] = _contact_for(conn, platform_id, s, me)
+            contacts[s] = _contact_for(conn, platform_id, account_id, s, me)
             conn.execute(
                 "INSERT OR IGNORE INTO conversation_member VALUES (?, ?)", (conv_id, contacts[s])
             )
@@ -259,7 +295,7 @@ def _import(
 
         added = skipped = copied = 0
         conv_dir = media_dir / str(conv_id)
-        keys = _dedup_keys(platform_id, conv_id, parsed.messages)
+        keys = _dedup_keys(platform_id, conv_id, parsed.messages, me)
         for m, dkey in zip(parsed.messages, keys, strict=True):
             kind = "attachment" if m.attachment else ("text" if m.sender else "system")
             cur = conn.execute(

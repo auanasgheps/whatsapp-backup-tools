@@ -4,6 +4,7 @@ import pytest
 from wab_import.zipio import (
     ChatFileNotFound,
     UnsafeZipError,
+    disk_safe_name,
     extract_member,
     find_chat_member,
     read_chat_text,
@@ -55,3 +56,24 @@ def test_reads_bom_utf8(make_zip):
     z = make_zip({"_chat.txt": b"\xef\xbb\xbfhello \xc3\xa8"})
     with zipfile.ZipFile(z) as zf:
         assert read_chat_text(zf, "_chat.txt") == "hello è"
+
+
+@pytest.mark.parametrize(
+    "name, safe",
+    [
+        ("IMG-1.jpg", "IMG-1.jpg"),
+        ('a:b?c*d"e<f>g|h.jpg', "a_b_c_d_e_f_g_h.jpg"),
+        ("tab\there.jpg", "tab_here.jpg"),
+        ("CON", "_CON"),
+        ("con.txt", "_con.txt"),
+        ("Nul.tar.gz", "_Nul.tar.gz"),
+        ("COM1.jpg", "_COM1.jpg"),
+        ("lpt9", "_lpt9"),
+        ("COM10.jpg", "COM10.jpg"),
+        ("console.jpg", "console.jpg"),
+        ("name. . ", "name"),
+        ("...", "_"),
+    ],
+)
+def test_disk_safe_name(name, safe):
+    assert disk_safe_name(name) == safe

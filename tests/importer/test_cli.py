@@ -118,7 +118,8 @@ def test_date_order_flag_resolves_ambiguous_zip(db, make_zip, capsys):
     assert conn.execute("SELECT sent_at FROM message").fetchone()[0].startswith("2023-01-02")
 
 
-def test_extra_attached_invalid_template(db, make_zip, capsys):
+@pytest.mark.parametrize("template", ["nope", "{name}"])
+def test_extra_attached_invalid_template(db, make_zip, capsys, template):
     z = make_zip({"_chat.txt": CHAT})
     main(["init", "--db", db])
-    assert main(["add", str(z), "--me", "Dora", "--extra-attached", "nope", "--db", db]) == 2
+    assert main(["add", str(z), "--me", "Dora", "--extra-attached", template, "--db", db]) == 2

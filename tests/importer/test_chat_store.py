@@ -110,3 +110,19 @@ def test_attachment_status_check(tmp_path):
         conn.execute(
             "INSERT INTO attachment(message_id, kind, status) VALUES (?, 'image', 'bad')", (m,)
         )
+
+
+def test_import_run_status_check(tmp_path):
+    conn = chat_store.init_db(tmp_path / "c.db")
+    conn.execute("INSERT INTO import_run(zips, status) VALUES ('/a.zip', 'ok')")
+    conn.execute("INSERT INTO import_run(zips, status, error) VALUES ('/b.zip', 'failed', 'x')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO import_run(zips, status) VALUES ('/c.zip', 'bogus')")
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("INSERT INTO import_run(zips) VALUES ('/d.zip')")
+
+
+def test_account_self_contact_column(tmp_path):
+    conn = chat_store.init_db(tmp_path / "c.db")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(account)")}
+    assert "self_contact_id" in cols

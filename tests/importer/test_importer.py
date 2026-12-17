@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from shared.chat_store import init_db
 from wab_import.identity import add_identities, ensure_account
@@ -213,6 +215,15 @@ def test_bad_zip_and_missing_chat_fail(env, make_zip, tmp_path):
         ("WhatsApp Chat con Anna.zip", "Anna"),
         ("WhatsApp-Chat mit Anna.zip", "Anna"),
         ("WhatsApp Chat with Anna (2).zip", "Anna"),
+        ("WhatsApp Chat with Anna (12).zip", "Anna"),
+        ("whatsapp chat WITH Anna.zip", "Anna"),
+        ("WhatsApp-Chat with Anna.zip", "Anna"),
+        ("WhatsApp Chat mit Anna.zip", "Anna"),
+        ("WhatsApp Chat con Ana.zip", "Ana"),
+        ("WhatsApp Chat avec Anne.zip", "Anne"),
+        ("WhatsApp-chat met Anna.zip", "Anna"),
+        ("WhatsApp Chat com Ana (3).zip", "Ana"),
+        ("WhatsApp-Chat - Anna.zip", "Anna"),
         ("whatever.zip", "whatever"),
     ],
 )
@@ -283,3 +294,64 @@ def test_import_zips_forwards_extra_attached(env, make_zip):
     z = make_zip({"_chat.txt": line("10:00", "Anna", "<adjunto: IMG-5.jpg>"), "IMG-5.jpg": b"q"})
     (r,) = import_zips(conn, acc, [z], media, extra_attached=["<adjunto: {name}>"])
     assert r.ok and r.attachments_copied == 1
+
+
+def test_import_run_status_error_and_absolute_path(env, make_zip, tmp_path, monkeypatch):
+    conn, acc, media = env
+    good = make_zip({"_chat.txt": line("10:00", "A", "x")}, "WhatsApp Chat with Good.zip")
+    bad = make_zip({"_chat.txt": "01/02/2023, 10:00 - A: x\n"}, "WhatsApp Chat with Bad.zip")
+    monkeypatch.chdir(tmp_path)
+    import_zips(conn, acc, [Path(good.name), Path(bad.name)], media)
+    rows = q(conn, "SELECT zips, status, error, messages_added FROM import_run ORDER BY id")
+    assert [(r["status"], r["messages_added"]) for r in rows] == [("ok", 1), ("failed", 0)]
+    assert rows[0]["error"] is None
+    assert rows[1]["error"] and "date-order" in rows[1]["error"]
+    assert rows[0]["zips"] == str(good.resolve()) and Path(rows[1]["zips"]).is_absolute()
+
+
+def test_my_changed_sender_string_does_not_duplicate(env, make_zip):
+    conn, acc, media = env
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    a = line("10:00", "Anna", "hi") + line("10:01", "Dora", "ciao") + line("10:01", "Dora", "ok")
+    b = (
+        line("10:00", "Anna", "hi")
+        + line("10:01", "+39 333 123 4567", "ciao")
+        + line("10:01", "+39 333 123 4567", "ok")
+        + line("10:02", "Anna", "new")
+    )
+    import_zip(conn, acc, make_zip({"_chat.txt": a}, "WhatsApp Chat with Anna.zip"), media)
+    r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
+    assert (r.messages_added, r.messages_skipped) == (1, 3)
+    assert len(q(conn, "SELECT 1 FROM message")) == 4
+
+
+def test_literal_me_sender_is_not_self(env, make_zip):
+    conn, acc, media = env
+    chat = line("10:00", "<me>", "i am not you") + line("10:01", "Dora", "hello")
+    import_zip(conn, acc, make_zip({"_chat.txt": chat}), media)
+    self_id = q(conn, "SELECT self_contact_id FROM account WHERE id = ?", acc)[0][0]
+    assert self_id is not None
+    senders = [r[0] for r in q(conn, "SELECT sender_contact_id FROM message ORDER BY id")]
+    assert senders[1] == self_id and senders[0] != self_id
+    assert q(conn, "SELECT raw_sender FROM contact WHERE id = ?", senders[0])[0][0] == "<me>"
+
+
+def test_windows_illegal_attachment_name_stored_sanitised(env, make_zip):
+    conn, acc, media = env
+    name = 'IMG:1?*"<x>|.jpg'
+    z = make_zip({"_chat.txt": line("10:00", "Anna", f"{name} (file attached)"), name: b"img"})
+    r = import_zip(conn, acc, z, media)
+    assert r.ok and r.attachments_copied == 1
+    rel = q(conn, "SELECT rel_path FROM attachment")[0][0]
+    assert rel == "1/IMG_1____x__.jpg"
+    assert (media / rel).read_bytes() == b"img"
+
+
+def test_caption_kept_on_attachment_message(env, make_zip):
+    conn, acc, media = env
+    z = make_zip(
+        {"_chat.txt": line("10:00", "Anna", "IMG-1.jpg (file attached)\nlook"), "IMG-1.jpg": b"a"}
+    )
+    import_zip(conn, acc, z, media)
+    assert q(conn, "SELECT kind, text FROM message")[0][:] == ("attachment", "look")
+    assert q(conn, "SELECT status FROM attachment")[0][0] == "ok"

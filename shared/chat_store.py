@@ -16,7 +16,9 @@ CREATE TABLE platform (
 CREATE TABLE account (
     id INTEGER PRIMARY KEY,
     platform_id INTEGER NOT NULL UNIQUE REFERENCES platform(id),
-    label TEXT
+    label TEXT,
+    -- the single "me" contact; NULL until the first import that sees one of my identities
+    self_contact_id INTEGER REFERENCES contact(id)
 );
 
 CREATE TABLE identity (
@@ -72,6 +74,7 @@ CREATE INDEX idx_message_conv_time ON message(conversation_id, sent_at);
 CREATE TABLE attachment (
     id INTEGER PRIMARY KEY,
     message_id INTEGER NOT NULL REFERENCES message(id),
+    -- relative to the chats_media/ folder next to the DB: "<conversation id>/<file name>"
     rel_path TEXT,
     kind TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('ok', 'omitted', 'missing')),
@@ -83,7 +86,9 @@ CREATE INDEX idx_attachment_sha ON attachment(sha256);
 
 CREATE TABLE import_run (
     id INTEGER PRIMARY KEY,
-    zips TEXT NOT NULL,
+    zips TEXT NOT NULL,  -- resolved absolute path of the zip
+    status TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
+    error TEXT,
     messages_added INTEGER NOT NULL DEFAULT 0,
     messages_skipped INTEGER NOT NULL DEFAULT 0,
     attachments_added INTEGER NOT NULL DEFAULT 0,

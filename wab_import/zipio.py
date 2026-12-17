@@ -1,8 +1,20 @@
 """Safe access to untrusted WhatsApp export zips."""
 
+import re
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
+
+_WIN_ILLEGAL = re.compile(r'[\x00-\x1f:?*"<>|\\/]')
+_WIN_RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", re.IGNORECASE)
+
+
+def disk_safe_name(name: str) -> str:
+    """Return a basename that can be created on Windows as well as POSIX."""
+    safe = _WIN_ILLEGAL.sub("_", name).rstrip(". ")
+    if _WIN_RESERVED.match(safe.split(".", 1)[0]):
+        safe = "_" + safe
+    return safe or "_"
 
 
 class UnsafeZipError(ValueError):
