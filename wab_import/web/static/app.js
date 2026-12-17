@@ -6,7 +6,7 @@
 
   var S = {
     convs: [], conv: null, msgs: [], hasMore: false, hasNewer: false,
-    loading: false, filterTimer: null, today: ""
+    req: 0, paging: false, filterTimer: null, today: ""
   };
 
   function showBanner(node, msg) {
@@ -94,24 +94,26 @@
     box.replaceChildren(el("p", "empty", msg));
   }
 
-  function renderPane(keepTop) {
+  // prepend: content was added above, keep the viewport anchored.
+  // Otherwise (append / fresh render) scrollTop is left untouched.
+  function renderPane(prepend) {
     var sc = $("messages");
     var prevH = sc.scrollHeight, prevT = sc.scrollTop;
     if (!S.msgs.length) paneMessage("No messages in this conversation.");
     else U.renderMessages($("msg-list"), S.msgs, !!S.conv.is_group, openImage);
     $("older").hidden = !S.hasMore;
     $("newer").hidden = !S.hasNewer;
-    if (keepTop) sc.scrollTop = prevT + (sc.scrollHeight - prevH);
+    if (prepend) sc.scrollTop = prevT + (sc.scrollHeight - prevH);
   }
 
   async function openConversation(c, aroundId) {
-    if (S.loading) return;
-    S.loading = true;
+    var tok = ++S.req;
     var ok = false;
     try {
       var d = aroundId != null
         ? await api("/api/conversations/" + c.id + "/around/" + aroundId)
         : await api("/api/conversations/" + c.id + "/messages?limit=" + PAGE);
+      if (tok !== S.req) return false;
       enterPane(c);
       S.msgs = d.messages; S.hasMore = !!d.has_more; S.hasNewer = !!d.has_more_after;
       renderPane(false);
@@ -128,52 +130,59 @@
       }
       if (aroundId != null && !anchor) showBanner($("pane-banner"), "That message is no longer available.");
     } catch (e) {
+      if (tok !== S.req) return false;
       if (S.conv && S.conv.id === c.id) showBanner($("pane-banner"), e.message);
       else showBanner($("banner"), e.message);
-    } finally { S.loading = false; }
+    }
     return ok;
   }
 
   async function loadOlder() {
-    if (S.loading || !S.hasMore || !S.msgs.length) return;
-    S.loading = true;
+    if (S.paging || !S.hasMore || !S.msgs.length) return;
+    S.paging = true;
+    var tok = S.req;
     var first = S.msgs[0];
     try {
       var d = await api("/api/conversations/" + S.conv.id + "/messages?limit=" + PAGE +
         "&before=" + encodeURIComponent(first.sent_at + "|" + first.id));
+      if (tok !== S.req) return;
       S.msgs = d.messages.concat(S.msgs);
       S.hasMore = !!d.has_more;
       renderPane(true);
       showBanner($("pane-banner"), "");
-    } catch (e) { showBanner($("pane-banner"), e.message); }
-    finally { S.loading = false; }
+    } catch (e) { if (tok === S.req) showBanner($("pane-banner"), e.message); }
+    finally { S.paging = false; }
   }
 
   async function loadNewer() {
-    if (S.loading || !S.hasNewer || !S.msgs.length) return;
-    S.loading = true;
+    if (S.paging || !S.hasNewer || !S.msgs.length) return;
+    S.paging = true;
+    var tok = S.req;
     var last = S.msgs[S.msgs.length - 1];
     try {
       var d = await api("/api/conversations/" + S.conv.id + "/around/" + last.id);
+      if (tok !== S.req) return;
       var seen = {};
       S.msgs.forEach(function (m) { seen[m.id] = true; });
       d.messages.forEach(function (m) { if (!seen[m.id]) S.msgs.push(m); });
       S.hasNewer = !!d.has_more_after;
-      renderPane(true);
+      renderPane(false);
       showBanner($("pane-banner"), "");
-    } catch (e) { showBanner($("pane-banner"), e.message); }
-    finally { S.loading = false; }
+    } catch (e) { if (tok === S.req) showBanner($("pane-banner"), e.message); }
+    finally { S.paging = false; }
   }
 
   async function jumpToDate(ev) {
     ev.preventDefault();
     var v = $("date").value;
     if (!S.conv || !v) return;
+    var tok = ++S.req;
     try {
       var d = await api("/api/conversations/" + S.conv.id + "/date/" + encodeURIComponent(v));
+      if (tok !== S.req) return;
       if (d.message_id == null) showBanner($("pane-banner"), "No messages on or after " + v + ".");
       else await openConversation(S.conv, d.message_id);
-    } catch (e) { showBanner($("pane-banner"), e.message); }
+    } catch (e) { if (tok === S.req) showBanner($("pane-banner"), e.message); }
   }
 
   // ---- search ----
@@ -254,7 +263,7 @@
     $("lightbox").addEventListener("click", function (e) { if (e.target === this) closeImage(); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && closeImage()) e.preventDefault(); });
     $("messages").addEventListener("scroll", function () {
-      if (this.scrollTop < 40 && S.hasMore && !S.loading) loadOlder();
+      if (this.scrollTop < 40 && S.hasMore) loadOlder();
     });
     $("app").classList.add("show-list");
     loadConversations();

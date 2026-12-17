@@ -370,3 +370,9 @@ def test_shipped_assets_respect_csp():
     html = _shipped_texts()["templates/index.html"]
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)
     assert "<style" not in html
+
+
+def test_js_uses_request_tokens_not_a_loading_lock():
+    js = (_WEB / "static" / "app.js").read_text()
+    assert "S.loading" not in js
+    assert "++S.req" in js and "tok !== S.req" in js
