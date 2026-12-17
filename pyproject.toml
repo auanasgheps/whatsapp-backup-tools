@@ -61,13 +61,14 @@ Issues = "https://github.com/auanasgheps/whatsapp-backup-tools/issues"
 wab-archiver = "wab_archiver.__main__:main"
 wab-viewer = "wab_viewer.__main__:main"
 wab-sweeper = "wab_sweeper.__main__:main"
+wab-import = "wab_import.__main__:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["shared*", "wab_archiver*", "wab_viewer*", "wab_sweeper*"]
+include = ["shared*", "wab_archiver*", "wab_viewer*", "wab_sweeper*", "wab_import*"]
 
 [tool.setuptools.package-data]
 "wab_viewer" = ["locales/*.json"]
@@ -76,7 +77,7 @@ include = ["shared*", "wab_archiver*", "wab_viewer*", "wab_sweeper*"]
 [tool.ruff]
 target-version = "py311"
 line-length = 100
-src = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "tests"]
+src = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "wab_import", "tests"]
 
 [tool.ruff.lint]
 select = [
@@ -103,7 +104,7 @@ indent-style = "space"
 line-ending = "auto"
 
 [tool.ty.src]
-include = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "tests"]
+include = ["shared", "wab_archiver", "wab_viewer", "wab_sweeper", "wab_import", "tests"]
 exclude = ["Extras"]
 
 [tool.ty.environment]
