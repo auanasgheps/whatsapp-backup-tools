@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -33,6 +35,7 @@ MAX_UPLOAD_ZIP_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_JSON_BYTES = 32 * 1024 * 1024
 MAX_AVATAR_FILE_BYTES = 16 * 1024 * 1024
 MAX_TOTAL_AVATARS_BYTES = 256 * 1024 * 1024
+MAX_ZIP_ENTRIES = 100_000
 _SAFE_ARC_AVATAR_RE = re.compile(r"^avatars/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
@@ -105,7 +108,11 @@ def _parse_and_validate_bundle(
 
     with zf:
         infos_by_name: dict[str, zipfile.ZipInfo] = {}
-        for info in zf.infolist():
+        for idx, info in enumerate(zf.infolist(), start=1):
+            if idx > MAX_ZIP_ENTRIES:
+                raise UploadValidationError(
+                    f"Zip archive exceeds maximum entry limit ({MAX_ZIP_ENTRIES})."
+                )
             _validate_zip_member_path(info.filename)
             infos_by_name[info.filename] = info
 
@@ -125,7 +132,11 @@ def _parse_and_validate_bundle(
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise UploadValidationError(f"Malformed manifest.json: {exc}") from exc
 
-        if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        if (
+            not isinstance(manifest, dict)
+            or type(manifest.get("schema_version")) is not int
+            or manifest.get("schema_version") != 1
+        ):
             raise UploadValidationError("Unsupported manifest.json schema_version (expected 1).")
         if (
             not isinstance(manifest.get("contacts"), list)
@@ -179,6 +190,7 @@ def _compute_account_overlap(
     ctx: ViewerContext,
     contacts: list[dict[str, Any]],
     groups: list[dict[str, Any]],
+    lid_mappings: list[Any],
 ) -> tuple[int, int, float, bool]:
     """Compare incoming web entries against local archive identities to warn on wrong accounts."""
     archive_phones: set[str] = set()
@@ -188,17 +200,36 @@ def _compute_account_overlap(
     for cid, (pn, lid) in _load_contact_chat_ident_map(ctx).items():
         if pn:
             archive_phones.add(pn)
-        else:
+        elif not lid and not cid.lower().endswith("@lid"):
             d = canonical_digits(cid)
             if d:
                 archive_phones.add(d)
         if lid:
             archive_lids.add(lid)
-        if cid.endswith("@lid"):
+        if cid.lower().endswith("@lid"):
             archive_lids.add(cid.lower())
+
+    try:
+        arch_rows = ctx.get_archive().execute("SELECT number FROM contacts").fetchall()
+        for ar in arch_rows:
+            d = canonical_digits(str(ar[0] or ""))
+            if d:
+                archive_phones.add(d)
+    except sqlite3.OperationalError:
+        pass
 
     for gjid in _load_group_row_to_jid_map(ctx).values():
         archive_groups.add(gjid)
+
+    incoming_lid_to_phone: dict[str, str] = {}
+    for lm in lid_mappings:
+        if not isinstance(lm, dict):
+            continue
+        lid_raw = str(lm.get("lid") or "").strip().lower()
+        pn_raw = canonical_digits(str(lm.get("phone_digits") or ""))
+        if lid_raw and pn_raw and not lid_raw.startswith("@"):
+            lid_norm = lid_raw if lid_raw.endswith("@lid") else f"{lid_raw}@lid"
+            incoming_lid_to_phone[lid_norm] = pn_raw
 
     total_archive_ids = len(archive_phones) + len(archive_lids) + len(archive_groups)
     matched = 0
@@ -216,7 +247,15 @@ def _compute_account_overlap(
         elif etype == "lid":
             low = raw_id.lower()
             lid_norm = low if low.endswith("@lid") else f"{low}@lid"
-            if low and lid_norm in archive_lids:
+            mapped_pn = incoming_lid_to_phone.get(lid_norm)
+            if (
+                low
+                and not low.startswith("@")
+                and (
+                    lid_norm in archive_lids
+                    or (mapped_pn is not None and mapped_pn in archive_phones)
+                )
+            ):
                 matched += 1
             else:
                 unmatched += 1
@@ -251,6 +290,8 @@ def _normalize_row_for_db(
             return None
     elif raw_type == "lid":
         low = raw_id.lower()
+        if not low or low.startswith("@"):
+            return None
         eid = low if low.endswith("@lid") else f"{low}@lid"
     elif raw_type == "contact":
         eid = canonical_digits(raw_id)
@@ -268,7 +309,12 @@ def _normalize_row_for_db(
     about_str = str(about).strip() if isinstance(about, str) and about.strip() else None
     raw_about_ts = entry.get("about_ts")
     about_ts = (
-        int(raw_about_ts) if isinstance(raw_about_ts, (int, float)) and raw_about_ts > 0 else None
+        int(raw_about_ts)
+        if isinstance(raw_about_ts, (int, float))
+        and not isinstance(raw_about_ts, bool)
+        and math.isfinite(raw_about_ts)
+        and raw_about_ts > 0
+        else None
     )
 
     push = entry.get("pushname")
@@ -278,7 +324,14 @@ def _normalize_row_for_db(
     blevel = entry.get("business_level")
     blevel_str = str(blevel).strip() if isinstance(blevel, str) and blevel.strip() else None
     src_upd = entry.get("source_updated_at")
-    src_upd_int = int(src_upd) if isinstance(src_upd, (int, float)) and src_upd > 0 else 0
+    src_upd_int = (
+        int(src_upd)
+        if isinstance(src_upd, (int, float))
+        and not isinstance(src_upd, bool)
+        and math.isfinite(src_upd)
+        and src_upd > 0
+        else 0
+    )
 
     return (
         raw_type,
@@ -305,24 +358,29 @@ def _stage_avatar_blobs(
     written_paths: list[Path] = []
     seen_targets: set[str] = set()
 
-    for canonical_name, img_bytes in decoded_avatars.values():
-        if canonical_name in seen_targets:
-            continue
-        seen_targets.add(canonical_name)
-        dest = avatars_dir / canonical_name
-        if dest.is_file():
-            continue
-        fd, tmp_name = tempfile.mkstemp(prefix=".av_", suffix=".tmp", dir=str(avatars_dir))
-        os.close(fd)
-        tmp_path = Path(tmp_name)
-        try:
-            tmp_path.write_bytes(img_bytes)
-            os.replace(tmp_path, dest)
-            written_paths.append(dest)
-        except BaseException:
-            if tmp_path.exists():
-                tmp_path.unlink()
-            raise
+    try:
+        for canonical_name, img_bytes in decoded_avatars.values():
+            if canonical_name in seen_targets:
+                continue
+            seen_targets.add(canonical_name)
+            dest = avatars_dir / canonical_name
+            if dest.is_file():
+                continue
+            fd, tmp_name = tempfile.mkstemp(prefix=".av_", suffix=".tmp", dir=str(avatars_dir))
+            os.close(fd)
+            tmp_path = Path(tmp_name)
+            try:
+                tmp_path.write_bytes(img_bytes)
+                os.replace(tmp_path, dest)
+                written_paths.append(dest)
+            except BaseException:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+                raise
+    except BaseException:
+        for p in written_paths:
+            p.unlink(missing_ok=True)
+        raise
 
     return written_paths
 
@@ -433,32 +491,15 @@ def api_web_import_upload():
             continue
         lid_raw = str(lm.get("lid") or "").strip().lower()
         pn_raw = canonical_digits(str(lm.get("phone_digits") or ""))
-        if lid_raw and pn_raw:
+        if lid_raw and pn_raw and not lid_raw.startswith("@"):
             lid_norm = lid_raw if lid_raw.endswith("@lid") else f"{lid_raw}@lid"
             lid_rows.append((lid_norm, pn_raw, now_ms))
 
     matched, unmatched, ratio, low_warning = _compute_account_overlap(
-        ctx, manifest["contacts"], manifest["groups"]
+        ctx, manifest["contacts"], manifest["groups"], manifest["lid_mappings"]
     )
 
     avatars_dir = get_avatars_dir(ctx.output_root)
-    try:
-        newly_written = _stage_avatar_blobs(avatars_dir, decoded_avatars)
-    except PermissionError as exc:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        f"Cannot write to avatars folder '{avatars_dir}' ({exc}). "
-                        "Ensure the output folder is writable."
-                    )
-                }
-            ),
-            500,
-        )
-    except OSError as exc:
-        return jsonify({"error": f"Failed staging avatars on disk: {exc}"}), 500
-
     source_meta = manifest.get("source_meta")
     if not isinstance(source_meta, dict):
         source_meta = {}
@@ -496,61 +537,81 @@ def api_web_import_upload():
             imported_at = excluded.imported_at
     """
 
-    referenced_names: set[str] = set()
-    try:
-        with ctx.cache_write_lock:
-            cache = ctx.get_cache()
-            cache.execute("BEGIN IMMEDIATE")
-            try:
-                if db_rows:
-                    cache.executemany(upsert_sql, db_rows)
-                if lid_rows:
+    imp_lock = getattr(ctx, "web_import_lock", None)
+    with imp_lock if imp_lock is not None else contextlib.nullcontext():
+        try:
+            newly_written = _stage_avatar_blobs(avatars_dir, decoded_avatars)
+        except PermissionError as exc:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            f"Cannot write to avatars folder '{avatars_dir}' ({exc}). "
+                            "Ensure the output folder is writable."
+                        )
+                    }
+                ),
+                500,
+            )
+        except OSError as exc:
+            return jsonify({"error": f"Failed staging avatars on disk: {exc}"}), 500
+
+        referenced_names: set[str] = set()
+        try:
+            with ctx.cache_write_lock:
+                cache = ctx.get_cache()
+                cache.execute("BEGIN IMMEDIATE")
+                try:
+                    if db_rows:
+                        cache.executemany(upsert_sql, db_rows)
+                    if lid_rows:
+                        cache.executemany(
+                            """
+                            INSERT INTO web_lid_mappings (lid, phone_digits, imported_at)
+                            VALUES (?, ?, ?)
+                            ON CONFLICT(lid) DO UPDATE SET
+                                phone_digits = excluded.phone_digits,
+                                imported_at = excluded.imported_at
+                            """,
+                            lid_rows,
+                        )
+                    meta_pairs = [
+                        ("web_import_at", str(now_ms)),
+                        ("web_import_browser", str(source_meta.get("browser") or "")),
+                        ("web_import_os", str(source_meta.get("os") or "")),
+                        ("web_import_profile", str(source_meta.get("profile") or "")),
+                        ("web_import_matched_chats", str(matched)),
+                        ("web_import_unmatched_entries", str(unmatched)),
+                        ("web_import_overlap_ratio", str(ratio)),
+                        ("web_import_low_overlap", "1" if low_warning else "0"),
+                    ]
                     cache.executemany(
-                        """
-                        INSERT INTO web_lid_mappings (lid, phone_digits, imported_at)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT(lid) DO UPDATE SET
-                            phone_digits = excluded.phone_digits,
-                            imported_at = excluded.imported_at
-                        """,
-                        lid_rows,
+                        "INSERT INTO sync_meta (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        meta_pairs,
                     )
-                meta_pairs = [
-                    ("web_import_at", str(now_ms)),
-                    ("web_import_browser", str(source_meta.get("browser") or "")),
-                    ("web_import_os", str(source_meta.get("os") or "")),
-                    ("web_import_profile", str(source_meta.get("profile") or "")),
-                    ("web_import_matched_chats", str(matched)),
-                    ("web_import_unmatched_entries", str(unmatched)),
-                    ("web_import_overlap_ratio", str(ratio)),
-                    ("web_import_low_overlap", "1" if low_warning else "0"),
-                ]
-                cache.executemany(
-                    "INSERT INTO sync_meta (key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    meta_pairs,
-                )
-                cache.commit()
-            except BaseException:
-                cache.rollback()
-                raise
+                    cache.commit()
+                except BaseException:
+                    cache.rollback()
+                    raise
 
-            referenced_names = {
-                str(r[0])
-                for r in cache.execute(
-                    "SELECT DISTINCT avatar_filename FROM web_enrichment WHERE avatar_filename IS NOT NULL"
-                ).fetchall()
-            }
-    except sqlite3.OperationalError as exc:
-        for p in newly_written:
-            p.unlink(missing_ok=True)
-        return jsonify({"error": f"Database error saving imported web data: {exc}"}), 500
-    except BaseException:
-        for p in newly_written:
-            p.unlink(missing_ok=True)
-        raise
+                referenced_names = {
+                    str(r[0])
+                    for r in cache.execute(
+                        "SELECT DISTINCT avatar_filename FROM web_enrichment WHERE avatar_filename IS NOT NULL"
+                    ).fetchall()
+                }
+        except sqlite3.OperationalError as exc:
+            for p in newly_written:
+                p.unlink(missing_ok=True)
+            return jsonify({"error": f"Database error saving imported web data: {exc}"}), 500
+        except BaseException:
+            for p in newly_written:
+                p.unlink(missing_ok=True)
+            raise
 
-    _cleanup_orphaned_avatars(avatars_dir, referenced_names)
+        _cleanup_orphaned_avatars(avatars_dir, referenced_names)
+
     ctx.invalidate_contacts_cache()
 
     status = _read_status_payload(ctx)
@@ -562,30 +623,32 @@ def api_web_import_upload():
 def api_web_import_clear():
     """Delete all imported WhatsApp Web enrichment rows, sync metadata, and avatar files."""
     ctx = get_viewer_context()
-    with ctx.cache_write_lock:
-        cache = ctx.get_cache()
-        cache.execute("BEGIN IMMEDIATE")
-        try:
-            cache.execute("DELETE FROM web_enrichment")
-            cache.execute("DELETE FROM web_lid_mappings")
-            cache.execute("DELETE FROM sync_meta WHERE key LIKE 'web_import_%'")
-            cache.commit()
-        except BaseException:
-            cache.rollback()
-            raise
+    imp_lock = getattr(ctx, "web_import_lock", None)
+    with imp_lock if imp_lock is not None else contextlib.nullcontext():
+        with ctx.cache_write_lock:
+            cache = ctx.get_cache()
+            cache.execute("BEGIN IMMEDIATE")
+            try:
+                cache.execute("DELETE FROM web_enrichment")
+                cache.execute("DELETE FROM web_lid_mappings")
+                cache.execute("DELETE FROM sync_meta WHERE key LIKE 'web_import_%'")
+                cache.commit()
+            except BaseException:
+                cache.rollback()
+                raise
 
-    avatars_dir = get_avatars_dir(ctx.output_root)
-    if avatars_dir.is_dir():
-        for child in avatars_dir.iterdir():
-            if child.is_file():
-                try:
-                    child.unlink()
-                except OSError:
-                    pass
-        try:
-            avatars_dir.rmdir()
-        except OSError:
-            pass
+        avatars_dir = get_avatars_dir(ctx.output_root)
+        if avatars_dir.is_dir():
+            for child in avatars_dir.iterdir():
+                if child.is_file():
+                    try:
+                        child.unlink()
+                    except OSError:
+                        pass
+            try:
+                avatars_dir.rmdir()
+            except OSError:
+                pass
 
     ctx.invalidate_contacts_cache()
     return jsonify({"ok": True})

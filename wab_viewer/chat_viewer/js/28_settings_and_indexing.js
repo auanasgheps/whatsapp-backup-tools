@@ -584,6 +584,16 @@
             currentChat = updated;
             const titleEl = document.getElementById('chat-title');
             if (titleEl) titleEl.textContent = updated.display_name || updated.id;
+            const bizBadge = document.getElementById('chat-header-business-badge');
+            if (bizBadge) {
+              bizBadge.style.display = 'none';
+              if (updated.type === 'contact' && updated.is_business) {
+                bizBadge.title = updated.business_name
+                  ? `${t('chat.business_badge_title')}: ${updated.business_name}`
+                  : t('chat.business_badge_title');
+                bizBadge.style.display = 'inline-flex';
+              }
+            }
             const hdrAv = document.getElementById('chat-header-avatar');
             const isAnnHdr = updated.type === 'group' && Number(updated.group_type) === 2;
             if (hdrAv && typeof applyAvatarMedia === 'function') {
@@ -707,12 +717,23 @@
       webClearBtn.disabled = true;
       try {
         const res = await fetch(API + '/web-import', { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
         if (res.ok) {
           await _refreshViewerAfterWebImport();
           _renderWebImportStatus({ has_data: false });
           _setWebImportFeedback(t('settings.web_import_cleared'), false);
+        } else {
+          _setWebImportFeedback(
+            t('settings.web_import_failed', { error: data.error || `HTTP ${res.status}` }),
+            true
+          );
         }
-      } catch (_) {}
+      } catch (err) {
+        _setWebImportFeedback(
+          t('settings.web_import_failed', { error: err?.message || 'Network error' }),
+          true
+        );
+      }
       webClearBtn.disabled = false;
     });
   }

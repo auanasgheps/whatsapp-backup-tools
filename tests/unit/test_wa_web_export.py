@@ -875,3 +875,78 @@ def test_parse_v8_ssv_ignores_zero_trailer_offset() -> None:
     v8_body = b"\xff\x10" + b"o" + b'"\x02id' + b'"\x03abc' + b"{" + b"\x01"
     blink_header = b"\xff\x15\xfe" + b"\x00" * 12
     assert exporter.parse_v8_ssv(blink_header + v8_body) == {"id": "abc"}
+
+
+def test_v8_ssv_depth_limit_iterative_verify_and_shared_view() -> None:
+    """V8 SSV enforces depth limits cleanly, handles repeated 0x3F iteratively, and skips shared 0x56 views."""
+    # Deeply nested JS objects exceed MAX_SSV_DEPTH -> ValueError (never RecursionError).
+    deep_obj = b"\xff\x10" + (b"o" + _encode_ssv_string("a", "onebyte")) * 300 + b"0"
+    with pytest.raises(ValueError, match="nesting depth"):
+        exporter.parse_v8_ssv(deep_obj)
+
+    # Iterative kVerifyObjectCount (0x3F) prefixes above MAX_SSV_DEPTH succeed cleanly.
+    many_verify = b"\xff\x10" + (b"\x3f\x00" * 300) + _encode_ssv_string("ok", "onebyte")
+    assert exporter.parse_v8_ssv(many_verify) == "ok"
+
+    # Root object (id=0), ArrayBuffer (id=1) followed by ObjectReference(1) + kArrayBufferView (0x56).
+    shared_view = (
+        b"\xff\x10"
+        b"o"
+        + _encode_ssv_string("buf", "onebyte")
+        + b"B\x02hi"
+        + _encode_ssv_string("view", "onebyte")
+        + b"^\x01V\x01\x00\x02"
+        + b"{\x02"
+    )
+    parsed = exporter.parse_v8_ssv(shared_view)
+    assert parsed["buf"] == b"hi"
+    assert parsed["view"] == b"hi"
+
+
+def test_preview_direct_path_fallback_when_full_uncached() -> None:
+    """Exporter falls back to previewDirectPath when fullDirectPath is absent from disk cache."""
+    contact_store, thumb_store = 4, 9
+    db_meta_key = (
+        _encode_idb_prefix(0, 0, 0)
+        + bytes([201])
+        + _encode_idb_string_with_length("https_web.whatsapp.com_0")
+        + _encode_idb_string_with_length("model-storage")
+    )
+    sk1 = _encode_idb_prefix(1, 0, 0) + bytes([50]) + _encode_uvarint(contact_store) + bytes([0])
+    sk2 = _encode_idb_prefix(1, 0, 0) + bytes([50]) + _encode_uvarint(thumb_store) + bytes([0])
+
+    def _ssv(props: list[tuple[str, bytes]]) -> bytes:
+        body = bytearray(b"\xff\x0f\x6f")
+        for k, v in props:
+            body.extend(_encode_ssv_string(k, "onebyte"))
+            body.extend(v)
+        body.extend(b"\x7b" + _encode_uvarint(len(props)))
+        return _encode_uvarint(1) + bytes(body)
+
+    full_path = "/v/t61.24694-24/full_uncached.jpg"
+    preview_path = "/v/t61.24694-24/preview_cached.jpg"
+    records = {
+        db_meta_key: _encode_idb_int(1),
+        sk1: "contact".encode("utf-16-be"),
+        sk2: "profile-pic-thumb".encode("utf-16-be"),
+        _encode_idb_prefix(1, contact_store, 1) + b"c1": _ssv(
+            [
+                ("id", _encode_ssv_string("15550104@c.us", "onebyte")),
+                ("pushname", _encode_ssv_string("Dana", "onebyte")),
+            ]
+        ),
+        _encode_idb_prefix(1, thumb_store, 1) + b"t1": _ssv(
+            [
+                ("id", _encode_ssv_string("15550104@c.us", "onebyte")),
+                ("fullDirectPath", _encode_ssv_string(full_path, "onebyte")),
+                ("previewDirectPath", _encode_ssv_string(preview_path, "onebyte")),
+            ]
+        ),
+    }
+    jpg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00"
+    manifest, blobs = exporter.build_manifest_and_avatars(
+        records,
+        {"os": "linux", "browser": "Chrome", "profile": "Default"},
+        {preview_path: (jpg, "jpg")},
+    )
+    assert manifest["contacts"][0]["avatar_file"] in blobs

@@ -693,6 +693,7 @@ def api_messages_at():
         )
         combined = list(reversed(merged_before)) + merged_after
         _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
+        enrich_message_senders(ctx, combined)
         return jsonify(_normalize_message_rows(combined))
 
     assert ctx.source_type is not None
