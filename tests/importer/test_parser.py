@@ -92,3 +92,10 @@ def test_forced_order():
 def test_no_headers_raises(text):
     with pytest.raises(NoMessagesFound):
         parse_chat(text)
+
+
+def test_extra_attached_end_to_end():
+    chat = "13/05/2023, 10:00 - Ana: IMG.jpg (archivo adjunto)"
+    (m,) = parse_chat(chat, extra_attached=["{name} (archivo adjunto)"]).messages
+    assert m.attachment.filename == "IMG.jpg"
+    assert m.text == ""

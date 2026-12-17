@@ -48,7 +48,11 @@ def _normalise(text: str) -> str:
 
 
 def parse_chat(
-    text: str, *, forced_order: str | None = None, extra_markers: Sequence[str] = ()
+    text: str,
+    *,
+    forced_order: str | None = None,
+    extra_markers: Sequence[str] = (),
+    extra_attached: Sequence[str] = (),
 ) -> ParsedChat:
     blocks: list[tuple[re.Match[str], list[str]]] = []
     for line in _normalise(text).split("\n"):
@@ -69,7 +73,7 @@ def parse_chat(
         first_nl = body.find("\n")
         if sep != -1 and (first_nl == -1 or sep < first_nl):
             sender, body = body[:sep], body[sep + 2 :]
-        attachment = classify_body(body, extra_markers)
+        attachment = classify_body(body, extra_markers, extra_attached)
         messages.append(
             ParsedMessage(
                 sent_at=parse_timestamp(m["date"], m["time"], fmt),

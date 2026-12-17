@@ -36,13 +36,24 @@ class AttachmentRef:
     status: Literal["ok", "omitted"]
 
 
-def classify_body(body: str, extra_markers: Sequence[str] = ()) -> AttachmentRef | None:
+def _compile_template(template: str) -> re.Pattern[str]:
+    if "{name}" not in template:
+        raise ValueError(f"Attachment template lacks a {{name}} placeholder: {template!r}")
+    head, _, tail = template.partition("{name}")
+    pattern = f"^{re.escape(head.strip())}\\s*(?P<n>.+?)\\s*{re.escape(tail.strip())}$"
+    return re.compile(pattern, re.IGNORECASE)
+
+
+def classify_body(
+    body: str, extra_markers: Sequence[str] = (), extra_attached: Sequence[str] = ()
+) -> AttachmentRef | None:
     body = body.strip()
-    for pat in _OK_PATTERNS:
+    extra = [_compile_template(t) for t in extra_attached]
+    for pat in [*_OK_PATTERNS, *extra]:
         m = pat.match(body)
         if m:
             return AttachmentRef(m.group("n").strip(), "ok")
-    if body.lower() in _OMITTED or body in extra_markers:
+    if body.lower() in _OMITTED or body.lower() in {x.strip().lower() for x in extra_markers}:
         return AttachmentRef(None, "omitted")
     return None
 

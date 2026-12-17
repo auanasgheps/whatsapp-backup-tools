@@ -43,3 +43,23 @@ def test_extra_markers():
 )
 def test_kind_for(name, kind):
     assert kind_for(name) == kind
+
+
+@pytest.mark.parametrize(
+    "template, body",
+    [
+        ("{name} (archivo adjunto)", "IMG.jpg (archivo adjunto)"),
+        ("<adjunto: {name}>", "<ADJUNTO: IMG.jpg>"),
+    ],
+)
+def test_extra_attached_templates(template, body):
+    assert classify_body(body, extra_attached=[template]) == AttachmentRef("IMG.jpg", "ok")
+
+
+def test_extra_markers_case_insensitive():
+    assert classify_body("IMMAGINE OMESSA", ["immagine omessa"]) == AttachmentRef(None, "omitted")
+
+
+def test_template_without_placeholder_raises():
+    with pytest.raises(ValueError):
+        classify_body("x", extra_attached=["(archivo adjunto)"])
