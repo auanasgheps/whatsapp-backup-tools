@@ -376,3 +376,11 @@ def test_js_uses_request_tokens_not_a_loading_lock():
     js = (_WEB / "static" / "app.js").read_text()
     assert "S.loading" not in js
     assert "++S.req" in js and "tok !== S.req" in js
+
+
+def test_js_paging_is_generation_guarded():
+    js = (_WEB / "static" / "app.js").read_text()
+    for fn in ("loadOlder", "loadNewer"):
+        body = js.split(f"async function {fn}")[1].split("async function")[0]
+        assert "gen !== S.gen" in body and "S.conv.id !== cid" in body, fn
+    assert "S.searchReq" in js and "stok !== S.searchReq" in js

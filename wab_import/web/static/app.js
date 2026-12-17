@@ -6,7 +6,7 @@
 
   var S = {
     convs: [], conv: null, msgs: [], hasMore: false, hasNewer: false,
-    req: 0, paging: false, filterTimer: null, today: ""
+    req: 0, gen: 0, paging: false, searchReq: 0, filterTimer: null, today: ""
   };
 
   function showBanner(node, msg) {
@@ -76,7 +76,12 @@
     return true;
   }
 
+  // Anything that changes which conversation/window is shown invalidates
+  // in-flight paging requests and frees the paging flag.
+  function newGen() { S.gen++; S.paging = false; }
+
   function enterPane(c) {
+    newGen();
     S.conv = c; S.msgs = []; S.hasMore = false; S.hasNewer = false;
     $("title").textContent = c.title;
     $("subtitle").textContent = (c.is_group ? "Group \u00b7 " : "") + c.message_count + " messages";
@@ -108,6 +113,7 @@
 
   async function openConversation(c, aroundId) {
     var tok = ++S.req;
+    newGen();
     var ok = false;
     try {
       var d = aroundId != null
@@ -140,36 +146,36 @@
   async function loadOlder() {
     if (S.paging || !S.hasMore || !S.msgs.length) return;
     S.paging = true;
-    var tok = S.req;
+    var gen = S.gen, cid = S.conv.id;
     var first = S.msgs[0];
     try {
-      var d = await api("/api/conversations/" + S.conv.id + "/messages?limit=" + PAGE +
+      var d = await api("/api/conversations/" + cid + "/messages?limit=" + PAGE +
         "&before=" + encodeURIComponent(first.sent_at + "|" + first.id));
-      if (tok !== S.req) return;
+      if (gen !== S.gen || !S.conv || S.conv.id !== cid) return;
       S.msgs = d.messages.concat(S.msgs);
       S.hasMore = !!d.has_more;
       renderPane(true);
       showBanner($("pane-banner"), "");
-    } catch (e) { if (tok === S.req) showBanner($("pane-banner"), e.message); }
-    finally { S.paging = false; }
+    } catch (e) { if (gen === S.gen) showBanner($("pane-banner"), e.message); }
+    finally { if (gen === S.gen) S.paging = false; }
   }
 
   async function loadNewer() {
     if (S.paging || !S.hasNewer || !S.msgs.length) return;
     S.paging = true;
-    var tok = S.req;
+    var gen = S.gen, cid = S.conv.id;
     var last = S.msgs[S.msgs.length - 1];
     try {
-      var d = await api("/api/conversations/" + S.conv.id + "/around/" + last.id);
-      if (tok !== S.req) return;
+      var d = await api("/api/conversations/" + cid + "/around/" + last.id);
+      if (gen !== S.gen || !S.conv || S.conv.id !== cid) return;
       var seen = {};
       S.msgs.forEach(function (m) { seen[m.id] = true; });
       d.messages.forEach(function (m) { if (!seen[m.id]) S.msgs.push(m); });
       S.hasNewer = !!d.has_more_after;
       renderPane(false);
       showBanner($("pane-banner"), "");
-    } catch (e) { if (tok === S.req) showBanner($("pane-banner"), e.message); }
-    finally { S.paging = false; }
+    } catch (e) { if (gen === S.gen) showBanner($("pane-banner"), e.message); }
+    finally { if (gen === S.gen) S.paging = false; }
   }
 
   async function jumpToDate(ev) {
@@ -177,6 +183,7 @@
     var v = $("date").value;
     if (!S.conv || !v) return;
     var tok = ++S.req;
+    newGen();
     try {
       var d = await api("/api/conversations/" + S.conv.id + "/date/" + encodeURIComponent(v));
       if (tok !== S.req) return;
@@ -208,10 +215,12 @@
     ev.preventDefault();
     var q = $("q").value.trim();
     if (!q) { clearResults(); return; }
+    var stok = ++S.searchReq;
     var scopeThis = document.querySelector('input[name="scope"]:checked').value === "this" && S.conv;
     try {
       var d = await api("/api/search?q=" + encodeURIComponent(q) +
         (scopeThis ? "&conversation=" + S.conv.id : ""));
+      if (stok !== S.searchReq) return;
       showBanner($("banner"), "");
       var ul = $("results");
       ul.replaceChildren();
@@ -241,7 +250,7 @@
       ul.hidden = false;
       $("conv-list").hidden = true; $("list-empty").hidden = true;
       $("app").classList.add("show-list");
-    } catch (e) { showBanner($("banner"), e.message); }
+    } catch (e) { if (stok === S.searchReq) showBanner($("banner"), e.message); }
   }
 
   // ---- wiring ----
