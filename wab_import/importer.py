@@ -1,0 +1,298 @@
+"""Import WhatsApp export zips into the neutral chat DB (one transaction per zip)."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import sqlite3
+import zipfile
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from wab_import.attachments import kind_for
+from wab_import.identity import identity_set, normalize_identity
+from wab_import.parser import ParsedMessage, parse_chat
+from wab_import.zipio import find_chat_member, read_chat_text, safe_member_path
+
+_TITLE_PREFIXES = (
+    "WhatsApp Chat with ",
+    "WhatsApp Chat - ",
+    "WhatsApp Chat con ",
+    "WhatsApp-Chat mit ",
+)
+_COPY_SUFFIX = re.compile(r"\s*\(\d+\)$")
+_ME_SENDER = "<me>"
+
+
+@dataclass
+class ZipResult:
+    zip_path: Path
+    ok: bool
+    error: str | None = None
+    messages_added: int = 0
+    messages_skipped: int = 0
+    attachments_copied: int = 0
+
+
+def conversation_title(zip_path: Path) -> str:
+    stem = Path(zip_path).name
+    if stem.lower().endswith(".zip"):
+        stem = stem[:-4]
+    stem = _COPY_SUFFIX.sub("", stem).strip()
+    for prefix in _TITLE_PREFIXES:
+        if stem.startswith(prefix):
+            stem = stem[len(prefix) :]
+            break
+    return stem.strip() or Path(zip_path).stem
+
+
+def _title_key(title: str) -> str:
+    try:
+        return normalize_identity(title)
+    except ValueError:
+        return title
+
+
+def _minute(m: ParsedMessage) -> str:
+    return m.sent_at.replace(second=0, microsecond=0).isoformat(timespec="minutes")
+
+
+def _dedup_keys(platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage]) -> list[str]:
+    """Deterministic per-message keys.
+
+    The occurrence counter is per (sender, minute, content) in file order within the
+    parsed zip, so identical short messages in one minute both survive. Limit: an export
+    truncated mid-minute can only line up approximately with an earlier one (counters
+    restart at 0), which may merge, never duplicate, repeated identical messages.
+    Attachments hash the constant "attachment" instead of kind_for(): an omitted marker
+    has no filename (kind "other"), so a per-extension kind would stop a later export
+    with the real file from matching the omitted row it must upgrade.
+    """
+    seen: Counter[tuple[str | None, str, str]] = Counter()
+    keys = []
+    for m in msgs:
+        minute = _minute(m)
+        content = "attachment" if m.attachment else f"text:{m.text}"
+        slot = (m.sender, minute, content)
+        n = seen[slot]
+        seen[slot] += 1
+        raw = "\x1f".join([str(platform_id), str(conv_id), minute, m.sender or "", content, str(n)])
+        keys.append(hashlib.sha256(raw.encode("utf-8")).hexdigest())
+    return keys
+
+
+def _place_media(conv_dir: Path, filename: str, data: bytes, sha: str) -> tuple[Path, bool]:
+    """Write ``data`` under conv_dir; return (path, newly_created)."""
+    target = conv_dir / filename
+    if target.exists():
+        if hashlib.sha256(target.read_bytes()).hexdigest() == sha:
+            return target, False
+        target = conv_dir / f"{target.stem}-{sha[:8]}{target.suffix}"
+        if target.exists():
+            return target, False
+    conv_dir.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target, True
+
+
+def _ensure_contact(conn, platform_id, raw_sender, display, phone) -> int:
+    conn.execute(
+        "INSERT OR IGNORE INTO contact(platform_id, display_name, phone, raw_sender)"
+        " VALUES (?, ?, ?, ?)",
+        (platform_id, display, phone, raw_sender),
+    )
+    return conn.execute(
+        "SELECT id FROM contact WHERE platform_id = ? AND raw_sender = ?", (platform_id, raw_sender)
+    ).fetchone()[0]
+
+
+def _contact_for(conn, platform_id: int, sender: str, me: frozenset[str]) -> int:
+    try:
+        norm = normalize_identity(sender)
+    except ValueError:
+        norm = sender
+    if norm in me:
+        return _ensure_contact(conn, platform_id, _ME_SENDER, "Me", None)
+    phone = norm if norm.isdigit() else None
+    return _ensure_contact(conn, platform_id, sender, sender, phone)
+
+
+def _attachment_file(zf, names: set[str], filename: str | None, conv_dir: Path, created: list):
+    """Return (rel name, size, sha) for an ok attachment, or None if unavailable."""
+    if not filename:
+        return None
+    try:
+        member = safe_member_path(filename).as_posix()
+    except ValueError:
+        return None
+    if member not in names:
+        return None
+    data = zf.read(member)
+    sha = hashlib.sha256(data).hexdigest()
+    path, new = _place_media(conv_dir, member.rsplit("/", 1)[-1], data, sha)
+    if new:
+        created.append(path)
+    return path.name, len(data), sha
+
+
+def _record_run(conn, zip_path, added, skipped, copied) -> None:
+    conn.execute(
+        "INSERT INTO import_run(zips, messages_added, messages_skipped, attachments_added)"
+        " VALUES (?, ?, ?, ?)",
+        (str(zip_path), added, skipped, copied),
+    )
+
+
+def import_zip(
+    conn: sqlite3.Connection,
+    account_id: int,
+    zip_path: Path,
+    media_dir: Path,
+    *,
+    forced_order: str | None = None,
+    extra_markers: Sequence[str] = (),
+) -> ZipResult:
+    zip_path = Path(zip_path)
+    me = identity_set(conn, account_id)  # reads only; keep it outside the transaction
+    if conn.in_transaction:
+        conn.commit()
+    created: list[Path] = []
+    conn.execute("BEGIN")
+    try:
+        result = _import(
+            conn, account_id, zip_path, Path(media_dir), me, forced_order, extra_markers, created
+        )
+        _record_run(
+            conn,
+            zip_path,
+            result.messages_added,
+            result.messages_skipped,
+            result.attachments_copied,
+        )
+        conn.commit()
+        return result
+    except (ValueError, zipfile.BadZipFile, OSError) as exc:
+        failure = exc
+    except BaseException:
+        conn.rollback()
+        _cleanup(created)
+        raise
+    conn.rollback()
+    _cleanup(created)
+    _record_run(conn, zip_path, 0, 0, 0)
+    conn.commit()
+    return ZipResult(zip_path, False, error=str(failure) or type(failure).__name__)
+
+
+def _cleanup(created: Iterable[Path]) -> None:
+    for p in created:
+        p.unlink(missing_ok=True)
+
+
+def _import(conn, account_id, zip_path, media_dir, me, forced_order, extra_markers, created):
+    platform_id = conn.execute(
+        "SELECT platform_id FROM account WHERE id = ?", (account_id,)
+    ).fetchone()[0]
+    with zipfile.ZipFile(zip_path) as zf:
+        text = read_chat_text(zf, find_chat_member(zf))
+        parsed = parse_chat(text, forced_order=forced_order, extra_markers=extra_markers)
+        names = {i.filename for i in zf.infolist() if not i.is_dir()}
+
+        title = conversation_title(zip_path)
+        key = _title_key(title)
+        row = conn.execute(
+            "SELECT id FROM conversation WHERE account_id = ? AND title_key = ?", (account_id, key)
+        ).fetchone()
+        if row:
+            conv_id = row[0]
+        else:
+            conv_id = conn.execute(
+                "INSERT INTO conversation(platform_id, account_id, title, title_key, source_zip)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (platform_id, account_id, title, key, zip_path.name),
+            ).lastrowid
+        senders = {m.sender for m in parsed.messages if m.sender}
+        times = [m.sent_at.isoformat() for m in parsed.messages]
+        conn.execute(
+            "UPDATE conversation SET is_group = MAX(is_group, ?),"
+            " first_sent_at = MIN(COALESCE(first_sent_at, ?), ?),"
+            " last_sent_at = MAX(COALESCE(last_sent_at, ?), ?) WHERE id = ?",
+            (int(len(senders) > 2), min(times), min(times), max(times), max(times), conv_id),
+        )
+
+        contacts: dict[str, int] = {}
+        for s in senders:
+            contacts[s] = _contact_for(conn, platform_id, s, me)
+            conn.execute(
+                "INSERT OR IGNORE INTO conversation_member VALUES (?, ?)", (conv_id, contacts[s])
+            )
+
+        added = skipped = copied = 0
+        conv_dir = media_dir / str(conv_id)
+        keys = _dedup_keys(platform_id, conv_id, parsed.messages)
+        for m, dkey in zip(parsed.messages, keys, strict=True):
+            kind = "attachment" if m.attachment else ("text" if m.sender else "system")
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO message(conversation_id, sender_contact_id, kind, text,"
+                " sent_at, raw_header, dedup_key, source_zip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    conv_id,
+                    contacts.get(m.sender) if m.sender else None,
+                    kind,
+                    m.text,
+                    m.sent_at.isoformat(),
+                    m.raw_header,
+                    dkey,
+                    zip_path.name,
+                ),
+            )
+            is_new = cur.rowcount == 1
+            if is_new:
+                msg_id = cur.lastrowid
+                added += 1
+            else:
+                msg_id = conn.execute(
+                    "SELECT id FROM message WHERE conversation_id = ? AND dedup_key = ?",
+                    (conv_id, dkey),
+                ).fetchone()[0]
+                skipped += 1
+            if not m.attachment:
+                continue
+            existing = conn.execute(
+                "SELECT id, status FROM attachment WHERE message_id = ?", (msg_id,)
+            ).fetchone()
+            if existing and existing["status"] == "ok":
+                continue
+            file = _attachment_file(zf, names, m.attachment.filename, conv_dir, created)
+            if file is None:
+                if existing:
+                    continue
+                status = "omitted" if m.attachment.status == "omitted" else "missing"
+                conn.execute(
+                    "INSERT INTO attachment(message_id, kind, status) VALUES (?, ?, ?)",
+                    (msg_id, kind_for(m.attachment.filename), status),
+                )
+                continue
+            name, size, sha = file
+            rel = f"{conv_id}/{name}"
+            akind = kind_for(m.attachment.filename)
+            if existing:
+                conn.execute(
+                    "UPDATE attachment SET rel_path=?, kind=?, status='ok', size=?, sha256=?"
+                    " WHERE id = ?",
+                    (rel, akind, size, sha, existing["id"]),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO attachment(message_id, rel_path, kind, status, size, sha256)"
+                    " VALUES (?, ?, ?, 'ok', ?, ?)",
+                    (msg_id, rel, akind, size, sha),
+                )
+            copied += 1
+    return ZipResult(zip_path, True, None, added, skipped, copied)
+
+
+def import_zips(conn, account_id, zip_paths, media_dir, **kw) -> list[ZipResult]:
+    return [import_zip(conn, account_id, Path(z), media_dir, **kw) for z in zip_paths]
