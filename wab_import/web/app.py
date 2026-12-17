@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 
 from flask import Flask, g, jsonify, render_template, request, send_file
+from werkzeug.exceptions import HTTPException
 
 from . import queries
 
@@ -15,6 +16,9 @@ _CSP = (
     "base-uri 'none'; frame-ancestors 'none'"
 )
 _UNSAFE_INLINE = {"image/svg+xml", "text/html", "application/xhtml+xml", "text/xml"}
+
+
+MAX_ID = 2**63 - 1
 
 
 class ApiError(Exception):
@@ -31,9 +35,12 @@ def _int_arg(name: str, default: int | None = None) -> int | None:
     if raw is None:
         return default
     try:
-        return int(raw.strip())
+        value = int(raw.strip())
     except ValueError:
         raise ApiError(f"invalid {name}", 400)
+    if abs(value) > MAX_ID:
+        raise ApiError(f"invalid {name}", 400)
+    return value
 
 
 def _parse_before(raw: str | None) -> tuple[str, int] | None:
@@ -43,9 +50,12 @@ def _parse_before(raw: str | None) -> tuple[str, int] | None:
     if not sep or not sent_at:
         raise ApiError("invalid before", 400)
     try:
-        return sent_at, int(mid)
+        value = int(mid)
     except ValueError:
         raise ApiError("invalid before", 400)
+    if abs(value) > MAX_ID:
+        raise ApiError("invalid before", 400)
+    return sent_at, value
 
 
 def create_app(db_path: Path) -> Flask:
@@ -76,6 +86,18 @@ def create_app(db_path: Path) -> Flask:
         conn = g.pop("db", None)
         if conn is not None:
             conn.close()
+
+    @app.before_request
+    def reject_huge_ids():
+        if any(isinstance(v, int) and v > MAX_ID for v in (request.view_args or {}).values()):
+            raise ApiError("not found", 404)
+
+    @app.errorhandler(Exception)
+    def unexpected(exc):
+        if isinstance(exc, HTTPException):
+            return exc
+        app.logger.error("unhandled %s", type(exc).__name__)  # never log message text or paths
+        return _error("internal error", 500)
 
     @app.errorhandler(ApiError)
     def api_error(exc):
@@ -127,7 +149,7 @@ def create_app(db_path: Path) -> Flask:
     @app.get("/api/search")
     def api_search():
         q = (request.args.get("q") or "").strip()
-        if not q:
+        if not q or "\x00" in q:
             return _error("q is required", 400)
         conversation = _int_arg("conversation")
         limit = _int_arg("limit", 50)

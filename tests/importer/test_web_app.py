@@ -189,3 +189,117 @@ def test_request_db_failure_is_generic_500(chat_db):
     db.rename(db.with_name("gone.db"))
     r = app.test_client().get("/api/conversations")
     assert r.status_code == 500 and r.get_json() == {"error": "database unavailable"}
+
+
+BIG = "9" * 23
+
+
+@pytest.mark.parametrize(
+    "path,status",
+    [
+        (f"/api/conversations/{BIG}/messages", 404),
+        (f"/api/conversations/1/around/{BIG}", 404),
+        (f"/api/conversations/{BIG}/date/2023-01-01", 404),
+        (f"/media/{BIG}", 404),
+        (f"/api/conversations/1/messages?before=2023-01-01 10:00|{BIG}", 400),
+        (f"/api/search?q=a&conversation={BIG}", 400),
+        (f"/api/conversations/1/messages?limit={BIG}", 400),
+        ("/api/search?q=a%00b", 400),
+    ],
+)
+def test_huge_ints_and_nul_are_json_4xx(client, path, status):
+    r = client.get(path)
+    assert r.status_code == status
+    assert r.get_json()["error"]
+
+
+def test_catch_all_generic_json_no_leak(chat_db, monkeypatch, caplog):
+    db, conn = chat_db
+    conn.commit()
+    from wab_import.web import queries
+
+    def boom(*a, **k):
+        raise RuntimeError("secret /path text")
+
+    monkeypatch.setattr(queries, "list_conversations", boom)
+    app = create_app(db)
+    app.config["PROPAGATE_EXCEPTIONS"] = False
+    with caplog.at_level("DEBUG"):
+        r = app.test_client().get("/api/conversations")
+    assert r.status_code == 500 and r.get_json() == {"error": "internal error"}
+    assert "secret" not in r.get_data(as_text=True)
+    assert "secret" not in caplog.text and "/path" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "name,prefix",
+    [
+        ("a.htm", "attachment"),
+        ("a.xhtml", "attachment"),
+        ("a.js", "attachment"),
+        ("noext", "attachment"),
+        ("a.png", "inline"),
+        ("a.pdf", "inline"),
+        ("a.mp3", "inline"),
+        ("a.mp4", "inline"),
+    ],
+)
+def test_media_disposition_exact(chat_db, name, prefix):
+    db, conn = chat_db
+    aid = ok_attachment(conn)
+    rel = conn.execute("SELECT rel_path FROM attachment WHERE id=?", (aid,)).fetchone()[0]
+    folder = (db.parent / "chats_media" / rel).parent
+    (folder / name).write_bytes(b"<script>alert(1)</script>")
+    conn.execute("UPDATE attachment SET rel_path=? WHERE id=?", (f"{folder.name}/{name}", aid))
+    conn.commit()
+    r = create_app(db).test_client().get(f"/media/{aid}")
+    cd = r.headers["Content-Disposition"]
+    assert (cd == "inline") if prefix == "inline" else cd.startswith("attachment")
+    if prefix == "attachment":
+        assert not r.headers["Content-Type"].startswith(("text/html", "application/javascript"))
+
+
+def test_media_range_206(chat_db):
+    db, conn = chat_db
+    conn.commit()
+    r = (
+        create_app(db)
+        .test_client()
+        .get(f"/media/{ok_attachment(conn)}", headers={"Range": "bytes=0-3"})
+    )
+    assert r.status_code == 206 and r.data == b"\x89PNG"
+    assert r.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_non_get_405(client):
+    assert client.post("/api/conversations").status_code == 405
+    assert client.delete("/media/1").status_code == 405
+
+
+def test_csp_on_error_responses(client):
+    assert "Content-Security-Policy" in client.get("/api/search").headers  # 400
+    assert "Content-Security-Policy" in client.get("/nope").headers  # 404
+
+
+def test_tampered_variants_404(chat_db, tmp_path):
+    import os
+
+    db, conn = chat_db
+    media = db.parent / "chats_media"
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(b"x")
+    aid = ok_attachment(conn)
+    rel = conn.execute("SELECT rel_path FROM attachment WHERE id=?", (aid,)).fetchone()[0]
+    link = (media / rel).parent / "link.png"
+    os.symlink(outside, link)
+    c = create_app(db).test_client()
+    for bad in (
+        str(outside),
+        "../outside.png",
+        "../../outside.png",
+        f"{link.parent.name}/link.png",
+    ):
+        conn.execute("UPDATE attachment SET rel_path=? WHERE id=?", (bad, aid))
+        conn.commit()
+        assert c.get(f"/media/{aid}").status_code == 404, bad
