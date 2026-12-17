@@ -40,6 +40,7 @@ def test_import_basic(env, make_zip):
     kinds = [r[0] for r in q(conn, "SELECT kind FROM message ORDER BY id")]
     assert kinds == ["system", "text", "text", "attachment", "text"]
     assert len(q(conn, "SELECT 1 FROM contact")) == 2
+    assert q(conn, "SELECT is_group FROM conversation")[0][0] == 0
     assert q(conn, "SELECT status FROM attachment")[0][0] == "ok"
     assert len(q(conn, "SELECT 1 FROM import_run")) == 1
 
@@ -218,3 +219,59 @@ def test_title_prefix_variants(name, title):
     from pathlib import Path
 
     assert conversation_title(Path("/x") / name) == title
+
+
+def _corrupt(path):
+    import zipfile
+
+    with zipfile.ZipFile(path) as zf:
+        off = zf.infolist()[0].header_offset
+    raw = bytearray(path.read_bytes())
+    name_len = int.from_bytes(raw[off + 26 : off + 28], "little")
+    extra_len = int.from_bytes(raw[off + 28 : off + 30], "little")
+    start = off + 30 + name_len + extra_len
+    for i in range(start, start + 8):
+        raw[i] ^= 0xFF
+    path.write_bytes(bytes(raw))
+
+
+def test_corrupt_deflate_member_skipped_others_import(env, make_zip, tmp_path):
+    import zipfile
+
+    conn, acc, media = env
+    chat = "".join(line(f"10:{i:02d}", "Anna", f"message number {i} " * 5) for i in range(30))
+    g1 = make_zip({"_chat.txt": line("10:00", "A", "x")}, "WhatsApp Chat with G1.zip")
+    bad = tmp_path / "WhatsApp Chat with Bad.zip"
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("_chat.txt", chat)
+    _corrupt(bad)
+    g2 = make_zip({"_chat.txt": line("10:00", "A", "y")}, "WhatsApp Chat with G2.zip")
+    res = import_zips(conn, acc, [g1, bad, g2], media)
+    assert [r.ok for r in res] == [True, False, True]
+    assert res[1].error
+    assert sorted(r[0] for r in q(conn, "SELECT title FROM conversation")) == ["G1", "G2"]
+    assert len(q(conn, "SELECT 1 FROM import_run")) == 3
+
+
+def test_encrypted_member_fails_cleanly(env, tmp_path):
+    import zipfile
+
+    conn, acc, media = env
+    z = tmp_path / "enc.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("_chat.txt", line("10:00", "A", "x"))
+    raw = bytearray(z.read_bytes())
+    for sig, off in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        raw[raw.index(sig) + off] |= 1  # set the "encrypted" flag
+    z.write_bytes(bytes(raw))
+    r = import_zip(conn, acc, z, media)
+    assert not r.ok and r.error
+    assert q(conn, "SELECT 1 FROM message") == []
+
+
+def test_extra_attached_template_end_to_end(env, make_zip):
+    conn, acc, media = env
+    z = make_zip({"_chat.txt": line("10:00", "Anna", "<adjunto: IMG-5.jpg>"), "IMG-5.jpg": b"q"})
+    r = import_zip(conn, acc, z, media, extra_attached=["<adjunto: {name}>"])
+    assert r.ok and r.attachments_copied == 1
+    assert q(conn, "SELECT status FROM attachment")[0][0] == "ok"

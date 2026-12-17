@@ -153,6 +153,7 @@ def import_zip(
     *,
     forced_order: str | None = None,
     extra_markers: Sequence[str] = (),
+    extra_attached: Sequence[str] = (),
 ) -> ZipResult:
     zip_path = Path(zip_path)
     me = identity_set(conn, account_id)  # reads only; keep it outside the transaction
@@ -162,7 +163,15 @@ def import_zip(
     conn.execute("BEGIN")
     try:
         result = _import(
-            conn, account_id, zip_path, Path(media_dir), me, forced_order, extra_markers, created
+            conn,
+            account_id,
+            zip_path,
+            Path(media_dir),
+            me,
+            forced_order,
+            extra_markers,
+            extra_attached,
+            created,
         )
         _record_run(
             conn,
@@ -173,12 +182,15 @@ def import_zip(
         )
         conn.commit()
         return result
-    except (ValueError, zipfile.BadZipFile, OSError) as exc:
-        failure = exc
-    except BaseException:
+    except (sqlite3.Error, KeyboardInterrupt, SystemExit):
+        # DB errors are not a "bad zip": surface them instead of mislabelling.
         conn.rollback()
         _cleanup(created)
         raise
+    except Exception as exc:  # noqa: BLE001
+        # Per-zip boundary: ValueError, BadZipFile, OSError, but also zlib.error (corrupt
+        # deflate), NotImplementedError (unsupported compression), RuntimeError (encrypted).
+        failure = exc
     conn.rollback()
     _cleanup(created)
     _record_run(conn, zip_path, 0, 0, 0)
@@ -191,13 +203,20 @@ def _cleanup(created: Iterable[Path]) -> None:
         p.unlink(missing_ok=True)
 
 
-def _import(conn, account_id, zip_path, media_dir, me, forced_order, extra_markers, created):
+def _import(
+    conn, account_id, zip_path, media_dir, me, forced_order, extra_markers, extra_attached, created
+):
     platform_id = conn.execute(
         "SELECT platform_id FROM account WHERE id = ?", (account_id,)
     ).fetchone()[0]
     with zipfile.ZipFile(zip_path) as zf:
         text = read_chat_text(zf, find_chat_member(zf))
-        parsed = parse_chat(text, forced_order=forced_order, extra_markers=extra_markers)
+        parsed = parse_chat(
+            text,
+            forced_order=forced_order,
+            extra_markers=extra_markers,
+            extra_attached=extra_attached,
+        )
         names = {i.filename for i in zf.infolist() if not i.is_dir()}
 
         title = conversation_title(zip_path)
@@ -214,20 +233,27 @@ def _import(conn, account_id, zip_path, media_dir, me, forced_order, extra_marke
                 (platform_id, account_id, title, key, zip_path.name),
             ).lastrowid
         senders = {m.sender for m in parsed.messages if m.sender}
-        times = [m.sent_at.isoformat() for m in parsed.messages]
-        conn.execute(
-            "UPDATE conversation SET is_group = MAX(is_group, ?),"
-            " first_sent_at = MIN(COALESCE(first_sent_at, ?), ?),"
-            " last_sent_at = MAX(COALESCE(last_sent_at, ?), ?) WHERE id = ?",
-            (int(len(senders) > 2), min(times), min(times), max(times), max(times), conv_id),
-        )
-
         contacts: dict[str, int] = {}
         for s in senders:
             contacts[s] = _contact_for(conn, platform_id, s, me)
             conn.execute(
                 "INSERT OR IGNORE INTO conversation_member VALUES (?, ?)", (conv_id, contacts[s])
             )
+
+        times = [m.sent_at.isoformat() for m in parsed.messages]
+        conn.execute(
+            "UPDATE conversation SET is_group = MAX(is_group, ?),"
+            " first_sent_at = MIN(COALESCE(first_sent_at, ?), ?),"
+            " last_sent_at = MAX(COALESCE(last_sent_at, ?), ?) WHERE id = ?",
+            (
+                int(len(set(contacts.values())) > 2),
+                min(times),
+                min(times),
+                max(times),
+                max(times),
+                conv_id,
+            ),
+        )
 
         added = skipped = copied = 0
         conv_dir = media_dir / str(conv_id)
