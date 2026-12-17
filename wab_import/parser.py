@@ -10,14 +10,20 @@ from datetime import datetime
 from wab_import.attachments import AttachmentRef, classify_body
 from wab_import.dates import DateFormat, detect_format, parse_timestamp
 
-_INVISIBLE = re.compile("[\ufeff\u200e\u200f\u202a-\u202e]")
+_LRM = "\u200e"
+# Removed everywhere. U+200E (LRM) is kept until a message body has been split from its
+# sender, because iOS marks system lines (sent "by" the group or the other person) with it.
+_INVISIBLE = re.compile("[\x00\ufeff\u200f\u202a-\u202e]")
+_DATE = r"(?P<date>\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4})"
+_TIME = r"(?P<time>\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?(?![A-Za-z]))?)"
+# Bracket form: "[date, time] " or "[date time] ". Otherwise "date, time" must be followed
+# by " - " or ": ", so prose such as "16/03/2023 18:00 at the station" is a continuation.
 _HEADER = re.compile(
-    r"""^\[?
-    (?P<date>\d{1,4}[/.\-]\d{1,2}[/.\-]\d{1,4})
-    (?:,\s*|\s+)
-    (?P<time>\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?(?![A-Za-z]))?)
-    (?:\s*\]|(?=[\s:\-]))
-    (?:\s*-\s+|:\s+|\s+)?""",
+    rf"""^(?P<br>\[)?
+    {_DATE}
+    (?(br)(?:,\s*|\s+)|,\s*)
+    {_TIME}
+    (?(br)\s*\]\s*|(?:\s*-\s+|:\s+))""",
     re.VERBOSE,
 )
 
@@ -47,6 +53,19 @@ def _normalise(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _match_header(line: str) -> tuple[re.Match[str], str] | None:
+    """Match a header ignoring LRMs; return it and the raw rest of the line (LRMs kept)."""
+    m = _HEADER.match(line.replace(_LRM, ""))
+    if not m:
+        return None
+    need, i = m.end(), 0
+    while need:
+        if line[i] != _LRM:
+            need -= 1
+        i += 1
+    return m, line[i:]
+
+
 def parse_chat(
     text: str,
     *,
@@ -56,9 +75,9 @@ def parse_chat(
 ) -> ParsedChat:
     blocks: list[tuple[re.Match[str], list[str]]] = []
     for line in _normalise(text).split("\n"):
-        m = _HEADER.match(line)
-        if m:
-            blocks.append((m, [line[m.end() :]]))
+        hit = _match_header(line)
+        if hit:
+            blocks.append((hit[0], [hit[1]]))
         elif blocks:
             blocks[-1][1].append(line)
     if not blocks:
@@ -71,15 +90,21 @@ def parse_chat(
         sender: str | None = None
         sep = body.find(": ")
         first_nl = body.find("\n")
+        ios_system = False
         if sep != -1 and (first_nl == -1 or sep < first_nl):
-            sender, body = body[:sep], body[sep + 2 :]
-        attachment = classify_body(body, extra_markers, extra_attached)
+            sender, body = body[:sep].replace(_LRM, ""), body[sep + 2 :]
+            ios_system = body.startswith(_LRM)
+        body = body.replace(_LRM, "")
+        first, _, caption = body.partition("\n")
+        attachment = classify_body(first, extra_markers, extra_attached)
+        if ios_system and attachment is None:
+            sender = None  # iOS system event attributed to the group / other party
         messages.append(
             ParsedMessage(
                 sent_at=parse_timestamp(m["date"], m["time"], fmt),
                 raw_header=m.group(0).strip(),
                 sender=sender,
-                text="" if attachment else body,
+                text=caption if attachment else body,
                 attachment=attachment,
             )
         )

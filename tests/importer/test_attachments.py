@@ -63,3 +63,26 @@ def test_extra_markers_case_insensitive():
 def test_template_without_placeholder_raises():
     with pytest.raises(ValueError):
         classify_body("x", extra_attached=["(archivo adjunto)"])
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ("IMG-1.jpg (file attached)\nlook at this", AttachmentRef("IMG-1.jpg", "ok")),
+        ("<Media omitted>\ncaption", AttachmentRef(None, "omitted")),
+        (
+            "Report.pdf • 3 pages <attached: 00000010-Report.pdf>",
+            AttachmentRef("00000010-Report.pdf", "ok"),
+        ),
+        ("the (file attached) one was wrong", None),
+        ("we attached it <attached somewhere", None),
+    ],
+)
+def test_classify_uses_first_line(body, expected):
+    assert classify_body(body) == expected
+
+
+@pytest.mark.parametrize("template", ["{name}", "  {name}  "])
+def test_name_only_template_rejected(template):
+    with pytest.raises(ValueError):
+        classify_body("hello there", extra_attached=[template])

@@ -99,3 +99,97 @@ def test_extra_attached_end_to_end():
     (m,) = parse_chat(chat, extra_attached=["{name} (archivo adjunto)"]).messages
     assert m.attachment.filename == "IMG.jpg"
     assert m.text == ""
+
+
+# --- I1: date+time without ", " and " - "/": " is not a header outside brackets ---
+
+
+def test_continuation_line_with_date_is_not_a_header():
+    from wab_import.dates import AmbiguousDateOrder
+
+    chat = "01/02/23, 10:00 - Anna: hi\n02/02/23, 10:00 - Dora: remember:\n12/01/23 10:00 dentist\n"
+    # Both readings stay chronological once the fake header is gone: refused, never mdy.
+    with pytest.raises(AmbiguousDateOrder):
+        parse_chat(chat)
+    a, j = parse_chat(chat, forced_order="dmy").messages
+    assert (j.sender, j.text) == ("Dora", "remember:\n12/01/23 10:00 dentist")
+    assert j.sent_at == datetime(2023, 2, 2, 10, 0)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["16/03/2023 18:00 at the station", "16/03/2023, 18:00 at the station"],
+)
+def test_prose_with_date_is_continuation(line):
+    (m,) = parse_chat(f"13/05/2023, 10:00 - Anna: see you\n{line}").messages
+    assert m.text == f"see you\n{line}"
+
+
+def test_bracket_form_without_comma():
+    (m,) = parse_chat("[13/05/2023 10:00:01] Anna: hi").messages
+    assert (m.sender, m.text, m.sent_at) == ("Anna", "hi", datetime(2023, 5, 13, 10, 0, 1))
+
+
+# --- I2: attachment captions and iOS prefixed documents ---
+
+
+def test_android_attachment_with_caption():
+    chat = "13/05/2023, 10:00 - Anna: IMG-20230101-WA0001.jpg (file attached)\nlook at this"
+    (m,) = parse_chat(chat).messages
+    assert m.attachment.filename == "IMG-20230101-WA0001.jpg"
+    assert m.text == "look at this"
+
+
+def test_media_omitted_with_caption():
+    (m,) = parse_chat("13/05/2023, 10:00 - Anna: <Media omitted>\nnice one").messages
+    assert m.attachment.status == "omitted"
+    assert m.text == "nice one"
+
+
+def test_ios_prefixed_document():
+    chat = "[13/05/2023, 10:00:01] Anna: Report.pdf • 3 pages \u200e<attached: 00000010-Report.pdf>"
+    (m,) = parse_chat(chat).messages
+    assert m.sender == "Anna"
+    assert m.attachment.filename == "00000010-Report.pdf"
+    assert m.text == ""
+
+
+def test_prose_mentioning_file_attached_is_text():
+    (m,) = parse_chat("13/05/2023, 10:00 - Anna: the (file attached) one was wrong").messages
+    assert m.attachment is None
+    assert m.text == "the (file attached) one was wrong"
+
+
+# --- I3: iOS system lines carry a sender and an LRM-prefixed body ---
+
+
+def test_ios_group_created_is_system():
+    chat = '[13/05/2023, 10:00:01] Family: \u200eAnna created group "Family"'
+    (m,) = parse_chat(chat).messages
+    assert m.sender is None
+    assert m.text == 'Anna created group "Family"'
+    assert m.attachment is None
+
+
+def test_ios_encryption_notice_is_system():
+    chat = (
+        "\u200e[13/05/2023, 10:00:01] Anna: \u200eMessages and calls are end-to-end encrypted.\n"
+        "[13/05/2023, 10:01:00] Anna: hi"
+    )
+    sysmsg, msg = parse_chat(chat).messages
+    assert (sysmsg.sender, sysmsg.text) == (None, "Messages and calls are end-to-end encrypted.")
+    assert (msg.sender, msg.text) == ("Anna", "hi")
+
+
+@pytest.mark.parametrize(
+    "body, filename, status",
+    [
+        ("\u200e<attached: 00000003-PHOTO.jpg>", "00000003-PHOTO.jpg", "ok"),
+        ("\u200e<Media omitted>", None, "omitted"),
+        ("\u200eimage omitted", None, "omitted"),
+    ],
+)
+def test_ios_lrm_attachment_keeps_sender(body, filename, status):
+    (m,) = parse_chat(f"\u200e[13/05/2023, 10:00:01] Anna: {body}").messages
+    assert m.sender == "Anna"
+    assert (m.attachment.filename, m.attachment.status) == (filename, status)

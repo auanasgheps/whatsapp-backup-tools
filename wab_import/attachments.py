@@ -10,13 +10,27 @@ from typing import Literal
 
 Kind = Literal["image", "video", "audio", "document", "sticker", "other"]
 
+# Matched (with ``search``) against the FIRST line of a body only; later lines are the
+# caption. Android forms must be the whole line. iOS ``<...: name>`` markers must end the
+# line but may follow a descriptive prefix (documents: ``Report.pdf • 3 pages <attached: x>``).
 _OK_PATTERNS = [
     re.compile(r"^(?P<n>.+?) \(file attached\)$"),
-    re.compile(r"^<attached: (?P<n>.+)>$"),
+    re.compile(r"(?:^|\s)<attached: (?P<n>[^<>]+)>$"),
     re.compile(r"^(?P<n>.+?) <angehängt>$"),
-    re.compile(r"^<Anhang: (?P<n>.+)>$"),
+    re.compile(r"(?:^|\s)<Anhang: (?P<n>[^<>]+)>$"),
 ]
-_OMITTED = {"<media omitted>", "<medien ausgeschlossen>", "<medien weggelassen>"}
+_OMITTED = {
+    "<media omitted>",
+    "<medien ausgeschlossen>",
+    "<medien weggelassen>",
+    # iOS English exports without media
+    "image omitted",
+    "video omitted",
+    "audio omitted",
+    "sticker omitted",
+    "gif omitted",
+    "document omitted",
+}
 
 _KINDS: dict[str, Kind] = {}
 for _kind, _exts in {
@@ -40,6 +54,8 @@ def _compile_template(template: str) -> re.Pattern[str]:
     if "{name}" not in template:
         raise ValueError(f"Attachment template lacks a {{name}} placeholder: {template!r}")
     head, _, tail = template.partition("{name}")
+    if not head.strip() and not tail.strip():
+        raise ValueError(f"Attachment template needs text around {{name}}: {template!r}")
     pattern = f"^{re.escape(head.strip())}\\s*(?P<n>.+?)\\s*{re.escape(tail.strip())}$"
     return re.compile(pattern, re.IGNORECASE)
 
@@ -47,13 +63,15 @@ def _compile_template(template: str) -> re.Pattern[str]:
 def classify_body(
     body: str, extra_markers: Sequence[str] = (), extra_attached: Sequence[str] = ()
 ) -> AttachmentRef | None:
-    body = body.strip()
+    """Classify the first line of ``body``; the caller keeps the other lines as caption."""
+    first = body.strip().partition("\n")[0].strip()
     extra = [_compile_template(t) for t in extra_attached]
     for pat in [*_OK_PATTERNS, *extra]:
-        m = pat.match(body)
+        m = pat.search(first)
         if m:
             return AttachmentRef(m.group("n").strip(), "ok")
-    if body.lower() in _OMITTED or body.lower() in {x.strip().lower() for x in extra_markers}:
+    low = first.lower()
+    if low in _OMITTED or low in {x.strip().lower() for x in extra_markers}:
         return AttachmentRef(None, "omitted")
     return None
 
