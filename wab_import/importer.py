@@ -64,16 +64,26 @@ def _sender_key(sender: str | None, me: frozenset[str]) -> str:
     return _SELF_KEY if _is_me(sender, me) else sender
 
 
+def _hash_key(
+    platform_id: int, conv_id: int, minute: str, sender: str, content: str, n: int
+) -> str:
+    raw = "\x1f".join([str(platform_id), str(conv_id), minute, sender, content, str(n)])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _dedup_keys(
     platform_id: int, conv_id: int, msgs: Sequence[ParsedMessage], me: frozenset[str]
-) -> list[tuple[str, str]]:
-    """Deterministic per-message keys as (resolved, raw) pairs.
+) -> list[tuple[str, list[str], tuple[str, str, str, int]]]:
+    """Deterministic per-message keys: (new_key, candidate_keys, slot) per message.
 
-    The resolved key uses the resolved contact key (_sender_key), so my messages labelled
-    with a name in one export and a phone number in another still match. The raw key uses
-    the sender string verbatim, so it does not depend on the identity set: a message stored
-    before a string became one of my identities still matches after it is added. New rows
-    store the resolved key; a message is a duplicate if either key already exists.
+    new_key hashes the resolved contact key (_sender_key), so my messages labelled with a
+    name in one export and a phone number in another still match. candidate_keys are the
+    keys an already-stored row for this message may carry: the resolved variant and the
+    raw-sender variant (independent of the identity set, so rows stored before a string
+    became one of my identities still match), each at every occurrence counter up to this
+    message's own, since changing the identity set merges or splits counter slots. The
+    caller claims each existing row at most once per import. slot is (sender, minute,
+    content, n) for new_key, so the caller can bump n if new_key is already taken.
     Each variant has its own occurrence counter per (sender, minute, content) in file
     order within the parsed zip, so identical short messages in one minute both survive.
     Limit: an export truncated mid-minute can only line up approximately with an earlier
@@ -85,22 +95,27 @@ def _dedup_keys(
     """
     seen_resolved: Counter[tuple[str, str, str]] = Counter()
     seen_raw: Counter[tuple[str, str, str]] = Counter()
-
-    def make(seen: Counter, sender: str, minute: str, content: str) -> str:
-        slot = (sender, minute, content)
-        n = seen[slot]
-        seen[slot] += 1
-        raw = "\x1f".join([str(platform_id), str(conv_id), minute, sender, content, str(n)])
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    keys = []
+    out = []
     for m in msgs:
         minute = _minute(m)
         content = "attachment" if m.attachment else f"text:{m.text}"
-        resolved = make(seen_resolved, _sender_key(m.sender, me), minute, content)
-        raw = make(seen_raw, m.sender or "", minute, content)
-        keys.append((resolved, raw))
-    return keys
+        res_sender = _sender_key(m.sender, me)
+        raw_sender = m.sender or ""
+        n_res = seen_resolved[(res_sender, minute, content)]
+        seen_resolved[(res_sender, minute, content)] += 1
+        n_raw = seen_raw[(raw_sender, minute, content)]
+        seen_raw[(raw_sender, minute, content)] += 1
+        new_key = _hash_key(platform_id, conv_id, minute, res_sender, content, n_res)
+        cands = [
+            _hash_key(platform_id, conv_id, minute, res_sender, content, i)
+            for i in range(n_res + 1)
+        ]
+        cands += [
+            _hash_key(platform_id, conv_id, minute, raw_sender, content, i)
+            for i in range(n_raw + 1)
+        ]
+        out.append((new_key, cands, (res_sender, minute, content, n_res)))
+    return out
 
 
 def _place_media(conv_dir: Path, filename: str, data: bytes, sha: str) -> tuple[Path, bool]:
@@ -314,16 +329,34 @@ def _import(
         added = skipped = copied = 0
         conv_dir = media_dir / str(conv_id)
         keys = _dedup_keys(platform_id, conv_id, msgs, me)
-        for m, (dkey, rawkey) in zip(msgs, keys, strict=True):
+        claimed: set[int] = set()
+        for m, (dkey, cands, (res_sender, minute, content, n)) in zip(msgs, keys, strict=True):
             kind = "attachment" if m.attachment else ("system" if m.is_system else "text")
-            found = conn.execute(
-                "SELECT id FROM message WHERE conversation_id = ? AND dedup_key IN (?, ?)",
-                (conv_id, dkey, rawkey),
-            ).fetchone()
-            if found:
-                msg_id = found[0]
+            marks = ",".join("?" * len(cands))
+            found = next(
+                (
+                    r[0]
+                    for r in conn.execute(
+                        "SELECT id FROM message WHERE conversation_id = ?"
+                        f" AND dedup_key IN ({marks}) ORDER BY id",
+                        (conv_id, *cands),
+                    )
+                    if r[0] not in claimed
+                ),
+                None,
+            )
+            if found is not None:
+                msg_id = found
                 skipped += 1
             else:
+                # The key may be held by an existing row claimed by another message
+                # (identity set changed): bump the occurrence counter until it is free.
+                while conn.execute(
+                    "SELECT 1 FROM message WHERE conversation_id = ? AND dedup_key = ?",
+                    (conv_id, dkey),
+                ).fetchone():
+                    n += 1
+                    dkey = _hash_key(platform_id, conv_id, minute, res_sender, content, n)
                 cur = conn.execute(
                     "INSERT INTO message(conversation_id, sender_contact_id, kind, text,"
                     " sent_at, raw_header, dedup_key, source_zip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -340,6 +373,7 @@ def _import(
                 )
                 msg_id = cur.lastrowid
                 added += 1
+            claimed.add(msg_id)
             if not m.attachment:
                 continue
             existing = conn.execute(

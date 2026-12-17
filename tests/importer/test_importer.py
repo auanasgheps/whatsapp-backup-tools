@@ -462,3 +462,31 @@ def test_identical_same_minute_messages_survive_both_variants(env, make_zip):
     r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
     assert r.messages_added == 1
     assert len(q(conn, "SELECT 1 FROM message WHERE text = 'ok'")) == 3
+
+
+@pytest.mark.parametrize("plus_first", [True, False])
+def test_readd_mixed_identities_same_minute_adds_nothing(env, make_zip, plus_first):
+    conn, acc, media = env
+    p = line("10:00", "+39 333 123 4567", "ok")
+    j = line("10:00", "Dora", "ok")
+    body = p + j if plus_first else j + p
+    z = make_zip({"_chat.txt": body}, "WhatsApp Chat with Anna.zip")
+    assert import_zip(conn, acc, z, media).messages_added == 2
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    r = import_zip(conn, acc, z, media)
+    assert r.messages_added == 0
+    assert len(q(conn, "SELECT 1 FROM message")) == 2
+
+
+@pytest.mark.parametrize("plus_first", [True, False])
+def test_readd_mixed_identities_with_new_message_adds_one(env, make_zip, plus_first):
+    conn, acc, media = env
+    p = line("10:00", "+39 333 123 4567", "ok")
+    j = line("10:00", "Dora", "ok")
+    body = p + j if plus_first else j + p
+    import_zip(conn, acc, make_zip({"_chat.txt": body}, "WhatsApp Chat with Anna.zip"), media)
+    add_identities(conn, acc, ["+39 333 123 4567"])
+    b = body + line("10:01", "Anna", "new")
+    r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
+    assert r.messages_added == 1
+    assert len(q(conn, "SELECT 1 FROM message")) == 3
