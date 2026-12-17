@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -512,9 +513,16 @@ def get_android_community_graph(
     ctx: ViewerContext,
 ) -> dict:
     """Return cached Android community graph for the active ViewerContext."""
-    if ctx.android_communities_cache is None:
-        ctx.android_communities_cache = build_android_community_graph(conn, ctx.caps)
-    return ctx.android_communities_cache
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.android_communities_cache
+    if cached is not None:
+        return cached
+    graph = build_android_community_graph(conn, ctx.caps)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.android_communities_cache is None:
+            ctx.android_communities_cache = graph
+        return ctx.android_communities_cache
 
 
 def build_ios_community_graph(
@@ -690,9 +698,16 @@ def get_ios_community_graph(
     ctx: ViewerContext,
 ) -> dict:
     """Return cached iOS community graph for the active ViewerContext."""
-    if ctx.ios_communities_cache is None:
-        ctx.ios_communities_cache = build_ios_community_graph(conn, ctx.caps)
-    return ctx.ios_communities_cache
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.ios_communities_cache
+    if cached is not None:
+        return cached
+    graph = build_ios_community_graph(conn, ctx.caps)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.ios_communities_cache is None:
+            ctx.ios_communities_cache = graph
+        return ctx.ios_communities_cache
 
 
 def _get_community_graph(

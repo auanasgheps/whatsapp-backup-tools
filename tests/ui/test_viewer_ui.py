@@ -7571,6 +7571,143 @@ def test_incomplete_recent_messages_allows_upward_pagination_and_fills_viewport(
         session.close()
 
 
+def test_scroll_to_bottom_mid_fetch_reloads_newest_messages(tmp_path: Path) -> None:
+    """Clicking #scroll-to-bottom while an older fetch is in flight must reset loading and load the tail."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100303', '15550100303@s.whatsapp.net')"
+    )
+    wa_conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+
+    base_ts = 1700000000000
+    wa_conn.executemany(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (i, 10, i % 2, 1, base_ts + i * 1000, f"Tail race msg {i}", 0, f"k-r-{i}")
+            for i in range(1, 201)
+        ],
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(arch_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100303', 'Carol Race (15550100303)', 'Carol Race')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_scroll_bottom_race"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        res = session.evaluate(
+            """
+            (async () => {
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelectorAll('.chat-item').length >= 1) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                const chat = document.querySelector('.chat-item[data-id="15550100303"]');
+                chat.click();
+                const loading = document.getElementById('chat-loading');
+                for (let j = 0; j < 60; j++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') break;
+                }
+                await new Promise(r => setTimeout(r, 150));
+
+                // Wait until chat FTS index is ready before searching to jump to msg 20
+                for (let j = 0; j < 60; j++) {
+                    const stRes = await fetch('/api/chat-index-status?chat_id=15550100303&chat_type=contact');
+                    const stData = await stRes.json();
+                    if (stData.status === 'done') break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+
+                // Jump to msg 20 so msgList is pruned away from the tail (noMoreNewer = false)
+                const inp = document.getElementById('chat-search-input');
+                inp.value = 'Tail race msg 20';
+                inp.dispatchEvent(new Event('input'));
+                for (let j = 0; j < 60; j++) {
+                    if (
+                        document.querySelector('.msg-row[data-msg-id="20"]') &&
+                        !document.getElementById('chat-jump-hud')?.classList.contains('visible')
+                    ) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                await new Promise(r => setTimeout(r, 100));
+
+                // Delay the next /api/messages?before= fetch so #scroll-to-bottom clicks while loading=true
+                const origFetch = window.fetch.bind(window);
+                let delayedTriggered = false;
+                window.fetch = async (url, opts) => {
+                    const u = String(url);
+                    if (!delayedTriggered && u.includes('/api/messages?') && u.includes('before=')) {
+                        delayedTriggered = true;
+                        await new Promise(r => setTimeout(r, 350));
+                    }
+                    return origFetch(url, opts);
+                };
+
+                const scroll = document.getElementById('message-scroll');
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let w = 0; w < 20 && !delayedTriggered; w++) {
+                    await new Promise(r => setTimeout(r, 20));
+                }
+
+                // Click scroll-to-bottom mid-flight
+                document.getElementById('scroll-to-bottom').click();
+                for (let w = 0; w < 60; w++) {
+                    if (document.querySelector('.msg-row[data-msg-id="200"]')) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                return {
+                    delayedTriggered,
+                    hasLatest200: Boolean(document.querySelector('.msg-row[data-msg-id="200"]')),
+                };
+            })()
+            """,
+            30.0,
+        )
+        assert isinstance(res, dict), res
+        assert res["delayedTriggered"] is True, res
+        assert res["hasLatest200"] is True, res
+    finally:
+        session.close()
+
+
 def test_web_import_settings_avatars_and_clear(tmp_path: Path, screenshot_dir: Path) -> None:
     """Verify Settings ZIP import, live avatar rendering across surfaces, dark/light themes, and clear."""
     import base64

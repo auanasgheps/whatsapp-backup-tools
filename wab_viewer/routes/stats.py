@@ -61,22 +61,23 @@ def _write_global_cache(
     now_ts = int(time.time())
     with ctx.stats_cache_lock:
         ctx.stats_lru_cache[mem_key] = payload
-        try:
-            cache = ctx.get_cache()
-            cache.execute(
-                """
-                INSERT INTO stats_cache (cache_key, fingerprint, payload_json, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(cache_key) DO UPDATE SET
-                    fingerprint = excluded.fingerprint,
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
-                """,
-                (cache_key, fingerprint, encoded, now_ts),
-            )
-            cache.commit()
-        except sqlite3.OperationalError:
-            pass
+        with ctx.cache_write_lock:
+            try:
+                cache = ctx.get_cache()
+                cache.execute(
+                    """
+                    INSERT INTO stats_cache (cache_key, fingerprint, payload_json, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(cache_key) DO UPDATE SET
+                        fingerprint = excluded.fingerprint,
+                        payload_json = excluded.payload_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (cache_key, fingerprint, encoded, now_ts),
+                )
+                cache.commit()
+            except sqlite3.OperationalError:
+                pass
 
 
 def _compute_global_cached(

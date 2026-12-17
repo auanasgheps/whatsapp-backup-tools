@@ -238,6 +238,7 @@ class ViewerContext:
         self.ios_communities_cache: dict | None = None
         self.stats_cache_lock = threading.Lock()
         self.cache_write_lock = threading.Lock()
+        self.cache_dict_lock = threading.Lock()
         self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()
@@ -309,17 +310,22 @@ class ViewerContext:
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""
-        self.android_contact_chats_cache = None
-        self.ios_contact_chats_cache = None
+        with self.cache_dict_lock:
+            self.android_contact_chats_cache = None
+            self.ios_contact_chats_cache = None
+            self.web_index_cache = None
+            self.web_contact_ident_cache = None
+            self.web_group_jid_cache = None
         with self.stats_cache_lock:
             self.contacts_generation += 1
             self.stats_lru_cache.clear()
-            try:
-                cache = self.get_cache()
-                cache.execute("DELETE FROM stats_cache")
-                cache.commit()
-            except sqlite3.OperationalError:
-                pass
+            with self.cache_write_lock:
+                try:
+                    cache = self.get_cache()
+                    cache.execute("DELETE FROM stats_cache")
+                    cache.commit()
+                except sqlite3.OperationalError:
+                    pass
 
     def get_source_fingerprint(self) -> str:
         """Return a stable fingerprint of source, archive, and preserved DB mtimes, WAL sidecars, and contacts generation."""

@@ -197,7 +197,7 @@ def _resolve_android_chat_row_ids(
         row_ids = []
 
     if row_ids:
-        cache[cache_key] = row_ids
+        cache.setdefault(cache_key, row_ids)
     return row_ids
 
 

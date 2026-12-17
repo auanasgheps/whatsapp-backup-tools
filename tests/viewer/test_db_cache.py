@@ -727,3 +727,56 @@ class TestViewerEntrypoint:
 
         mock_create_app.assert_not_called()
         mock_open.assert_not_called()
+
+
+class TestViewerContextThreadSafety:
+    def test_concurrent_stats_write_and_contacts_invalidation(self, tmp_path):
+        import threading
+
+        from tests.conftest import make_android_db, make_archive_db
+        from wab_viewer.routes.stats import _write_global_cache
+
+        wa_path = tmp_path / "msgstore.db"
+        make_android_db(wa_path).close()
+        make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        ctx = app.extensions["viewer"]
+        ctx.web_index_cache = ("v1", object())  # type: ignore[assignment]
+        ctx.web_contact_ident_cache = (0, {})
+        ctx.web_group_jid_cache = (0, {})
+
+        errors: list[BaseException] = []
+
+        def writer(idx: int) -> None:
+            try:
+                for i in range(15):
+                    _write_global_cache(
+                        ctx, "global:overview:arch=1", f"fp-{idx}-{i}", {"ok": True}
+                    )
+            except BaseException as exc:
+                errors.append(exc)
+
+        def invalidator() -> None:
+            try:
+                for _ in range(15):
+                    ctx.invalidate_contacts_cache()
+            except BaseException as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=writer, args=(0,)),
+            threading.Thread(target=writer, args=(1,)),
+            threading.Thread(target=invalidator),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+
+        assert not errors, errors
+        ctx.invalidate_contacts_cache()
+        assert ctx.web_index_cache is None
+        assert ctx.web_contact_ident_cache is None
+        assert ctx.web_group_jid_cache is None
+        assert ctx.contacts_generation >= 16

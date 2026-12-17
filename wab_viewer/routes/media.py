@@ -568,8 +568,9 @@ def api_media_count():
         return jsonify({})
 
     cache_key = (chat_id, chat_type)
-    if cache_key in ctx.media_counts_cache:
-        return jsonify(ctx.media_counts_cache[cache_key])
+    with ctx.cache_dict_lock:
+        if cache_key in ctx.media_counts_cache:
+            return jsonify(ctx.media_counts_cache[cache_key])
 
     by_type: dict = {}
     archived = 0
@@ -808,7 +809,8 @@ def api_media_count():
 
     total = sum(d["count"] for d in by_type.values())
     result = {"total": total, "archived": archived, "by_type": by_type}
-    ctx.media_counts_cache[cache_key] = result
+    with ctx.cache_dict_lock:
+        ctx.media_counts_cache[cache_key] = result
     return jsonify(result)
 
 
@@ -895,9 +897,11 @@ def serve_media(p):
 def _fail_thumb_404(ctx, msg_id: str | int) -> tuple[str, int]:
     cache = getattr(ctx, "thumbnail_404_cache", None)
     if cache is not None:
-        if len(cache) > 3000:
-            cache.clear()
-        cache.add(str(msg_id))
+        lock = getattr(ctx, "cache_dict_lock", None)
+        with lock if lock is not None else contextlib.nullcontext():
+            if len(cache) > 3000:
+                cache.clear()
+            cache.add(str(msg_id))
     return "Thumbnail not found", 404
 
 
@@ -905,8 +909,12 @@ def _fail_thumb_404(ctx, msg_id: str | int) -> tuple[str, int]:
 def api_thumbnail(msg_id):
     ctx = get_viewer_context()
     cache = getattr(ctx, "thumbnail_404_cache", None)
-    if cache is not None and str(msg_id) in cache:
-        return "Thumbnail not found", 404
+    if cache is not None:
+        lock = getattr(ctx, "cache_dict_lock", None)
+        with lock if lock is not None else contextlib.nullcontext():
+            is_cached_404 = str(msg_id) in cache
+        if is_cached_404:
+            return "Thumbnail not found", 404
     conn = ctx.get_wa()
     int_msg_id: int | None = None
     with contextlib.suppress(ValueError, TypeError):

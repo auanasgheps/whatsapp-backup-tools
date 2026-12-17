@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import os
 import re
@@ -1589,22 +1590,36 @@ def _hydrate_mentions(
     except Exception:
         ctx = None
 
+    cache_lock = getattr(ctx, "cache_dict_lock", None) if ctx is not None else None
+    gen = getattr(ctx, "contacts_generation", 0) if ctx is not None else 0
     if source_type == "android":
-        if ctx is not None and ctx.android_contact_chats_cache is not None:
-            token_to_chat, jid_to_chat = ctx.android_contact_chats_cache
+        cached_pair = None
+        if ctx is not None:
+            with cache_lock if cache_lock is not None else contextlib.nullcontext():
+                cached_pair = ctx.android_contact_chats_cache
+        if cached_pair is not None:
+            token_to_chat, jid_to_chat = cached_pair
         elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_android_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
-                ctx.android_contact_chats_cache = (token_to_chat, jid_to_chat)
+                with cache_lock if cache_lock is not None else contextlib.nullcontext():
+                    if getattr(ctx, "contacts_generation", 0) == gen:
+                        ctx.android_contact_chats_cache = (token_to_chat, jid_to_chat)
         else:
             token_to_chat, jid_to_chat = {}, {}
     else:
-        if ctx is not None and ctx.ios_contact_chats_cache is not None:
-            token_to_chat, jid_to_chat = ctx.ios_contact_chats_cache
+        cached_pair = None
+        if ctx is not None:
+            with cache_lock if cache_lock is not None else contextlib.nullcontext():
+                cached_pair = ctx.ios_contact_chats_cache
+        if cached_pair is not None:
+            token_to_chat, jid_to_chat = cached_pair
         elif wa_conn is not None:
             token_to_chat, jid_to_chat = _load_ios_contact_chats(wa_conn, pres_conn)
             if ctx is not None:
-                ctx.ios_contact_chats_cache = (token_to_chat, jid_to_chat)
+                with cache_lock if cache_lock is not None else contextlib.nullcontext():
+                    if getattr(ctx, "contacts_generation", 0) == gen:
+                        ctx.ios_contact_chats_cache = (token_to_chat, jid_to_chat)
         else:
             token_to_chat, jid_to_chat = {}, {}
 

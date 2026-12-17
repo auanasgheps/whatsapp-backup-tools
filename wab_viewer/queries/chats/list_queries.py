@@ -841,11 +841,12 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
             )
             if c_row_id is not None:
                 c_key = (d["id"], d["type"])
-                existing_c = ctx.android_chat_row_ids_cache.get(c_key)
-                if existing_c is None:
-                    ctx.android_chat_row_ids_cache[c_key] = [c_row_id]
-                elif c_row_id not in existing_c:
-                    ctx.android_chat_row_ids_cache[c_key] = [*existing_c, c_row_id]
+                with ctx.cache_dict_lock:
+                    existing_c = ctx.android_chat_row_ids_cache.get(c_key)
+                    if existing_c is None:
+                        ctx.android_chat_row_ids_cache[c_key] = [c_row_id]
+                    elif c_row_id not in existing_c:
+                        ctx.android_chat_row_ids_cache[c_key] = [*existing_c, c_row_id]
         else:
             last_msg_proto = d.pop("last_msg_proto", None)
             cs_last_msg_date = d.pop("cs_last_msg_date", None)
