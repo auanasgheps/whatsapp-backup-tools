@@ -93,6 +93,11 @@ class DiscoveredProfile:
     cache_dirs: tuple[Path, ...]
     is_locked: bool
     lock_reason: str
+    wa_phone: str | None = None
+    wa_pushname: str | None = None
+    browser_account_email: str | None = None
+    last_active_ts: float | None = None
+    storage_size_bytes: int | None = None
 
 
 BROWSER_SPECS: tuple[BrowserSpec, ...] = (
@@ -258,24 +263,155 @@ def _has_profile_marker(profile_dir: Path) -> bool:
     return (profile_dir / "Preferences").is_file() or (profile_dir / "Preferences_02").is_file()
 
 
-def _read_profile_display_name(profile_dir: Path, fallback_name: str) -> str:
-    """Extract friendly profile display name from Preferences without failing discovery."""
+def _read_profile_metadata(profile_dir: Path, fallback_name: str) -> tuple[str, str | None]:
+    """Extract friendly profile display name and signed-in email from Preferences."""
     prefs_path = profile_dir / "Preferences"
     if not prefs_path.is_file():
         prefs_path = profile_dir / "Preferences_02"
     if not prefs_path.is_file():
-        return fallback_name
+        return fallback_name, None
     try:
         data = json.loads(prefs_path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, json.JSONDecodeError):
-        return fallback_name
-    if isinstance(data, dict):
-        prof = data.get("profile")
-        if isinstance(prof, dict):
-            name = prof.get("name")
-            if isinstance(name, str) and name.strip():
-                return name.strip()
-    return fallback_name
+        return fallback_name, None
+    if not isinstance(data, dict):
+        return fallback_name, None
+
+    display_name = fallback_name
+    prof = data.get("profile")
+    if isinstance(prof, dict):
+        name = prof.get("name")
+        if isinstance(name, str) and name.strip():
+            display_name = name.strip()
+
+    email: str | None = None
+    account_info = data.get("account_info")
+    if isinstance(account_info, list):
+        for item in account_info:
+            if isinstance(item, dict):
+                raw_email = item.get("email")
+                if isinstance(raw_email, str) and raw_email.strip():
+                    email = raw_email.strip()
+                    break
+    if email is None and isinstance(prof, dict):
+        raw_user = prof.get("user_name")
+        if isinstance(raw_user, str) and raw_user.strip():
+            email = raw_user.strip()
+    if email is None:
+        google = data.get("google")
+        if isinstance(google, dict):
+            services = google.get("services")
+            if isinstance(services, dict):
+                raw_user = services.get("username")
+                if isinstance(raw_user, str) and raw_user.strip():
+                    email = raw_user.strip()
+
+    return display_name, email
+
+
+_LS_WA_ORIGIN_PREFIX = b"_https://web.whatsapp.com\x00"
+
+
+def _decode_local_storage_key(raw_key: bytes) -> str | None:
+    """Decode a Chromium Local Storage LevelDB key for https://web.whatsapp.com."""
+    if not raw_key.startswith(_LS_WA_ORIGIN_PREFIX):
+        return None
+    rest = raw_key[len(_LS_WA_ORIGIN_PREFIX) :]
+    if len(rest) < 2:
+        return None
+    enc_flag = rest[0]
+    payload = rest[1:]
+    if enc_flag == 1:
+        return payload.decode("latin-1", errors="replace")
+    if enc_flag == 0:
+        return payload.decode("utf-16-le", errors="replace")
+    return None
+
+
+def _decode_local_storage_value(raw_val: bytes) -> str | None:
+    """Decode a Chromium Local Storage LevelDB value and unwrap JSON string quotes."""
+    if not raw_val:
+        return None
+    enc_flag = raw_val[0]
+    payload = raw_val[1:]
+    if enc_flag == 1:
+        text = payload.decode("latin-1", errors="replace")
+    elif enc_flag == 0:
+        text = payload.decode("utf-16-le", errors="replace")
+    else:
+        return None
+    if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, str):
+                text = parsed
+        except json.JSONDecodeError:
+            text = text[1:-1]
+    return clean_text(text)
+
+
+def _extract_phone_from_wid(raw_wid: str | None) -> str | None:
+    """Extract formatted E.164 phone number from a WhatsApp Web WID string."""
+    if not raw_wid:
+        return None
+    local_part = raw_wid.split("@", 1)[0]
+    digits = local_part.split(":", 1)[0].strip()
+    if digits.isdigit() and len(digits) >= 7:
+        return f"+{digits}"
+    return None
+
+
+def _read_wa_local_storage_info(profile_dir: Path) -> tuple[str | None, str | None]:
+    """Read WhatsApp Web phone number and pushname from Local Storage without failing discovery."""
+    ls_dir = profile_dir / "Local Storage" / "leveldb"
+    if not ls_dir.is_dir():
+        return None, None
+    try:
+        records = read_leveldb_snapshot(ls_dir)
+    except (OSError, LevelDBParseError, ValueError):
+        return None, None
+
+    wanted = {"last-wid-md", "last-wid", "pushname"}
+    found: dict[str, str] = {}
+    for raw_key, raw_val in records.items():
+        key_name = _decode_local_storage_key(raw_key)
+        if key_name in wanted:
+            val = _decode_local_storage_value(raw_val)
+            if val is not None:
+                found[key_name] = val
+
+    wa_phone = _extract_phone_from_wid(found.get("last-wid-md")) or _extract_phone_from_wid(
+        found.get("last-wid")
+    )
+    return wa_phone, found.get("pushname")
+
+
+def _read_leveldb_stats(leveldb_dir: Path) -> tuple[float | None, int | None]:
+    """Compute last modified timestamp and total byte size for a LevelDB directory."""
+    try:
+        entries = list(leveldb_dir.iterdir())
+    except OSError:
+        return None, None
+
+    total_bytes = 0
+    latest_mtime: float | None = None
+    has_files = False
+    for entry in entries:
+        try:
+            if not entry.is_file():
+                continue
+            st = entry.stat()
+        except OSError:
+            continue
+        has_files = True
+        total_bytes += st.st_size
+        if entry.name != "LOCK":
+            if latest_mtime is None or st.st_mtime > latest_mtime:
+                latest_mtime = st.st_mtime
+
+    if not has_files:
+        return None, None
+    return latest_mtime, total_bytes
 
 
 def _probe_windows_lock(leveldb_dir: Path) -> tuple[bool, str]:
@@ -468,7 +604,9 @@ def discover_profiles(home_dir: Path, os_name: str) -> list[DiscoveredProfile]:
                     continue
                 is_flat_root = profile_dir == root
                 folder_label = "(root)" if is_flat_root else profile_dir.name
-                display_name = _read_profile_display_name(profile_dir, folder_label)
+                display_name, browser_email = _read_profile_metadata(profile_dir, folder_label)
+                wa_phone, wa_pushname = _read_wa_local_storage_info(profile_dir)
+                last_active_ts, storage_size_bytes = _read_leveldb_stats(leveldb_dir)
                 cache_dirs = _resolve_profile_cache_dirs(
                     home_dir, spec, root, profile_dir, folder_label, os_name
                 )
@@ -484,6 +622,11 @@ def discover_profiles(home_dir: Path, os_name: str) -> list[DiscoveredProfile]:
                         cache_dirs=cache_dirs,
                         is_locked=locked,
                         lock_reason=lock_reason,
+                        wa_phone=wa_phone,
+                        wa_pushname=wa_pushname,
+                        browser_account_email=browser_email,
+                        last_active_ts=last_active_ts,
+                        storage_size_bytes=storage_size_bytes,
                     )
                 )
     return found
@@ -1894,6 +2037,22 @@ def _filter_profiles(
     return filtered
 
 
+def _format_size(num_bytes: int) -> str:
+    """Format byte count into a human-readable size string."""
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    if num_bytes < 1024 * 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    if num_bytes < 1024 * 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.1f} MB"
+    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def _format_timestamp(ts: float) -> str:
+    """Format a POSIX timestamp into a local YYYY-MM-DD HH:MM string."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
 def _print_discovery_summary(profiles: list[DiscoveredProfile]) -> None:
     """Display discovered Chromium WhatsApp Web profiles and lock states."""
     print(f"\nFound {len(profiles)} WhatsApp Web browser profile(s):")
@@ -1905,6 +2064,21 @@ def _print_discovery_summary(profiles: list[DiscoveredProfile]) -> None:
             else prof.profile_folder
         )
         print(f"  [{idx}] {prof.browser_name} - {label}")
+        if prof.wa_phone or prof.wa_pushname:
+            if prof.wa_phone and prof.wa_pushname:
+                account = f"{prof.wa_phone} ({prof.wa_pushname})"
+            else:
+                account = prof.wa_phone or prof.wa_pushname or ""
+            print(f"      Account:   {account}")
+        if prof.browser_account_email:
+            print(f"      Browser:   {prof.browser_account_email}")
+        activity_parts: list[str] = []
+        if prof.last_active_ts is not None:
+            activity_parts.append(_format_timestamp(prof.last_active_ts))
+        if prof.storage_size_bytes is not None:
+            activity_parts.append(_format_size(prof.storage_size_bytes))
+        if activity_parts:
+            print(f"      Activity:  {' | '.join(activity_parts)}")
         print(f"      IndexedDB: {prof.leveldb_dir}")
         print(f"      Status:    {status}")
 
