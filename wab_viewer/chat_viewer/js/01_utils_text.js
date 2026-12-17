@@ -51,6 +51,7 @@
   }
 
   function buildAvatarUrl(chatType, chatId, phone, avatarV) {
+    if (chatType === 'group' && !chatId) return '';
     if (!chatId && !phone) return '';
     const path = chatType === 'group'
       ? `${API}/avatar/group/${encodeURIComponent(String(chatId))}`

@@ -586,7 +586,7 @@ def enrich_chat_info(
                 info["is_business"] = True
             if not info.get("business_name") and entry.get("verified_name"):
                 info["business_name"] = entry["verified_name"]
-            if entry.get("pushname"):
+            if not info.get("pushname") and entry.get("pushname"):
                 info["pushname"] = entry["pushname"]
             if is_fallback_display_name(
                 info.get("display_name"), info.get("number") or mapped_pn or chat_id
@@ -637,6 +637,7 @@ def enrich_calls_list(ctx: ViewerContext, calls: list[dict[str, Any]]) -> list[d
     index = get_enrichment_index(ctx)
     avatars_dir = get_avatars_dir(ctx.output_root)
     group_jids = _cached_group_jid_map(ctx) if index.has_data else {}
+    contact_idents = _cached_contact_ident_map(ctx) if index.has_data else {}
 
     for call in calls:
         if not index.has_data:
@@ -650,8 +651,11 @@ def enrich_calls_list(ctx: ViewerContext, calls: list[dict[str, Any]]) -> list[d
             gjid = normalize_group_jid(cid) or group_jids.get(cid)
             entry = index.resolve_group(gjid)
         else:
-            entry = index.resolve_contact(phone or cid, cid)
-            if entry and is_fallback_display_name(call.get("caller_name"), phone or cid):
+            mapped_pn, mapped_lid = contact_idents.get(cid, (None, None))
+            entry = index.resolve_contact(mapped_lid or phone or cid, phone or mapped_pn or cid)
+            if entry and is_fallback_display_name(
+                call.get("caller_name"), phone or mapped_pn or cid
+            ):
                 fallback = format_web_display_name(entry)
                 if fallback:
                     call["caller_name"] = fallback

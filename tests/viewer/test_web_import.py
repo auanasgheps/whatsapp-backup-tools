@@ -706,3 +706,179 @@ def test_enrichment_index_is_cached_until_new_import() -> None:
         third = web_enrichment.get_enrichment_index(ctx)
         assert third is not first
         assert loader.call_count == 2
+
+
+def test_manifest_edge_validation_overlap_lid_and_saved_contacts(tmp_path: Path) -> None:
+    """Reject schema_version=true, ignore empty/@lid and inf/bool fields, and match @lid via lid_mappings."""
+    wa_conn = make_android_db(tmp_path / "msgstore.db")
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '999000333', '999000333@lid')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden) VALUES (1, 1, 1700000001000, 0)"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(tmp_path / ".wa_media_archiver.db")
+    arch_conn.execute(
+        "INSERT INTO contacts (number, display_name, folder) VALUES ('15550155', 'Saved GroupMate', 'Saved GroupMate (+15550155)')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+
+    with app.test_client() as client:
+        bad_schema = _build_bundle_bytes(
+            {"schema_version": True, "contacts": [], "groups": [], "lid_mappings": []},
+            {},
+        )
+        r_bad = client.post(
+            "/api/web-import/upload",
+            data={"file": (io.BytesIO(bad_schema), "bad_ver.zip")},
+            content_type="multipart/form-data",
+        )
+        assert r_bad.status_code == 400
+
+        # Raw JSON with Infinity + empty @lid + lid_mappings resolving to archive saved contact.
+        raw_manifest = (
+            b'{"schema_version": 1, "contacts": ['
+            b'{"entity_type": "lid", "entity_id": "", "pushname": "BadEmpty"},'
+            b'{"entity_type": "lid", "entity_id": "@lid", "pushname": "BadBare"},'
+            b'{"entity_type": "lid", "entity_id": "888000111@lid", "pushname": "LinkedMate", '
+            b'"about": "Bio", "about_ts": Infinity, "source_updated_at": true},'
+            b'{"entity_type": "contact", "entity_id": "999000333", "pushname": "ShouldNotPhoneMatch"}'
+            b'], "groups": [], '
+            b'"lid_mappings": [{"lid": "888000111@lid", "phone_digits": "15550155"}]}'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", raw_manifest)
+        r_ok = client.post(
+            "/api/web-import/upload",
+            data={"file": (io.BytesIO(buf.getvalue()), "edge.zip")},
+            content_type="multipart/form-data",
+        )
+        assert r_ok.status_code == 200
+        payload = r_ok.get_json()
+        # 888000111@lid matches via lid_mappings->15550155; 999000333 as contact does NOT match @lid chat.
+        assert payload["matched_chats"] == 1
+        assert payload["unmatched_entries"] == 3
+        cache = app.extensions["viewer"].get_cache()
+        assert (
+            cache.execute(
+                "SELECT COUNT(*) FROM web_enrichment WHERE entity_id = '@lid'"
+            ).fetchone()[0]
+            == 0
+        )
+        row = cache.execute(
+            "SELECT about, about_ts, source_updated_at FROM web_enrichment WHERE entity_id = '888000111@lid'"
+        ).fetchone()
+        assert row["about"] == "Bio"
+        assert row["about_ts"] is None
+        assert row["source_updated_at"] == 0
+
+
+def test_ios_call_enrichment_pushname_precedence_and_preserved_messages_at(tmp_path: Path) -> None:
+    """Calls resolve via iOS Z_PK/@lid, chat-info preserves local pushname, and /api/messages/at enriches preserved."""
+    from wab_archiver.preservation import open_preservation_db
+    from wab_viewer.context import get_viewer_context
+    from wab_viewer.web_enrichment import enrich_calls_list, enrich_chat_info
+
+    ios_conn = make_ios_db(tmp_path / "ChatStorage.sqlite")
+    ios_conn.execute(
+        "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZLASTMESSAGEDATE, ZHIDDEN) "
+        "VALUES (77, '777000111@lid', 'Unknown', 725000000.0, 0)"
+    )
+    ios_conn.commit()
+    ios_conn.close()
+    make_archive_db(tmp_path / ".wa_media_archiver.db").close()
+
+    pres_conn = open_preservation_db(str(tmp_path))
+    pres_conn.execute(
+        "INSERT INTO preserved_chats (chat_id, chat_type, chat_jid, subject, newest_ts, msg_count) "
+        "VALUES ('120363000000000055@g.us', 'group', '120363000000000055@g.us', 'Pres Group', 1700000005000, 1)"
+    )
+    pres_conn.execute(
+        """
+        INSERT INTO preserved_messages (
+            stanza_id, msg_id, chat_id, chat_type, chat_jid, from_me, sender, sender_phone,
+            timestamp_ms, media_type, text_body, preserved_at, preservation_reason, source_platform
+        )
+        VALUES (
+            'STZ_AT_1', 1, '120363000000000055@g.us', 'group', '120363000000000055@g.us',
+            0, '15550144', '15550144', 1700000005000, 'text', 'Target preserved msg',
+            '2026-12-16T15:00:00Z', 'deleted', 'ios'
+        )
+        """
+    )
+    pres_conn.commit()
+    pres_conn.close()
+
+    png_bytes = b"\x89PNG\r\n\x1a\nCALL_AVATAR"
+    bundle = _build_bundle_bytes(
+        {
+            "schema_version": 1,
+            "contacts": [
+                {
+                    "entity_type": "lid",
+                    "entity_id": "777000111@lid",
+                    "pushname": "WebLidCaller",
+                    "avatar_file": "avatars/lid_call.png",
+                },
+                {
+                    "entity_type": "contact",
+                    "entity_id": "15550144",
+                    "pushname": "PresSender",
+                },
+            ],
+            "groups": [],
+            "lid_mappings": [],
+        },
+        {"avatars/lid_call.png": png_bytes},
+    )
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    with app.test_client() as client:
+        assert (
+            client.post(
+                "/api/web-import/upload",
+                data={"file": (io.BytesIO(bundle), "ios_call.zip")},
+                content_type="multipart/form-data",
+            ).status_code
+            == 200
+        )
+
+        with app.app_context():
+            ctx = get_viewer_context()
+            calls = [
+                {
+                    "is_group": False,
+                    "chat_id": "77",
+                    "caller_phone": None,
+                    "caller_name": "Unknown",
+                }
+            ]
+            enrich_calls_list(ctx, calls)
+            assert calls[0]["caller_name"] == "~WebLidCaller"
+            assert calls[0]["has_avatar"] is True
+
+            info = enrich_chat_info(
+                ctx,
+                "77",
+                "contact",
+                {"display_name": "Saved", "pushname": "LocalIosPushname"},
+            )
+            assert info["pushname"] == "LocalIosPushname"
+
+        with patch("wab_viewer.context.ViewerContext.get_wa", return_value=None):
+            at_resp = client.get(
+                "/api/messages/at?chat_id=120363000000000055@g.us&chat_type=group&msg_id=-1"
+            )
+            assert at_resp.status_code == 200
+            msgs = at_resp.get_json()
+            assert len(msgs) == 1
+            assert msgs[0]["sender"] == "~PresSender"

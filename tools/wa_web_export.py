@@ -45,6 +45,8 @@ SIMPLECACHE_INITIAL_MAGIC = 0xFCFB6D1BA7725C30
 SIMPLECACHE_FINAL_MAGIC = 0xF4FA6F45970D41D8
 SIMPLECACHE_FLAG_HAS_KEY_SHA256 = 1 << 1
 MAX_AVATAR_BYTES = 16 * 1024 * 1024
+MAX_SSV_DEPTH = 256
+MAX_SIMPLE_CACHE_KEY_BYTES = 65536
 
 _T61_PATH_RE = re.compile(r"(/v/t61\.[^?\s\x00]+)")
 
@@ -300,7 +302,7 @@ def _probe_windows_lock(leveldb_dir: Path) -> tuple[bool, str]:
     return False, ""
 
 
-def _pid_is_alive(pid: int) -> bool:
+def _pid_is_alive(pid: int, ignore_other_uid: bool) -> bool:
     """Check whether a POSIX PID currently exists."""
     if pid <= 0:
         return False
@@ -309,7 +311,9 @@ def _pid_is_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        # When user_data_dir is owned by the current user, a root-owned host PID
+        # (such as Flatpak/Snap PID namespace collision on PID 2) is not our browser.
+        return not ignore_other_uid
     except OSError:
         return True
     return True
@@ -325,7 +329,14 @@ def _probe_posix_lock(user_data_dir: Path, leveldb_dir: Path) -> tuple[bool, str
             target = ""
         if "-" in target:
             pid_part = target.rsplit("-", 1)[-1]
-            if pid_part.isdigit() and _pid_is_alive(int(pid_part)):
+            same_uid_owner = False
+            getuid_fn = getattr(os, "getuid", None)
+            if callable(getuid_owner := getuid_fn):
+                try:
+                    same_uid_owner = user_data_dir.stat().st_uid == getuid_owner()
+                except OSError:
+                    same_uid_owner = False
+            if pid_part.isdigit() and _pid_is_alive(int(pid_part), same_uid_owner):
                 return True, f"SingletonLock active (PID {pid_part})"
 
     lock_file = leveldb_dir / "LOCK"
@@ -836,6 +847,7 @@ class V8Deserializer:
         self._pos = 0
         self._objects: list[Any] = []
         self._trailer_offset: int | None = None
+        self._depth = 0
 
     def parse(self) -> Any:
         """Consume Blink/V8 envelope headers and return the deserialized root value."""
@@ -888,7 +900,19 @@ class V8Deserializer:
         return obj_id
 
     def _read_value(self) -> Any:
+        self._depth += 1
+        if self._depth > MAX_SSV_DEPTH:
+            raise ValueError("V8 SSV nesting depth exceeded")
+        try:
+            return self._read_value_inner()
+        finally:
+            self._depth -= 1
+
+    def _read_value_inner(self) -> Any:
         tag = self._read_tag()
+        while tag == 0x3F:  # '?' kVerifyObjectCount
+            _ = self._read_uvarint_local()
+            tag = self._read_tag()
 
         if tag == 0x30:  # '0' kNull
             return None
@@ -1020,10 +1044,10 @@ class V8Deserializer:
             ref_id = self._read_uvarint_local()
             if ref_id >= len(self._objects):
                 raise ValueError(f"Invalid V8 ObjectReference ID {ref_id}")
-            return self._objects[ref_id]
-        if tag == 0x3F:  # '?' kVerifyObjectCount
-            _ = self._read_uvarint_local()
-            return self._read_value()
+            val = self._objects[ref_id]
+            if self._peek_tag() == 0x56:  # 'V' kArrayBufferView sharing a referenced ArrayBuffer
+                self._skip_array_buffer_view()
+            return val
 
         raise ValueError(f"Unsupported V8 SSV tag 0x{tag:02x} at offset {self._pos - 1}")
 
@@ -1259,7 +1283,7 @@ def _merge_entry(
 ) -> None:
     """Merge normalized metadata for a canonicalized (entity_type, entity_id)."""
     entity_type, entity_id = key
-    target = entries.get(key)
+    target: dict[str, Any] | None = entries.get(key)
     if target is None:
         target = {
             "entity_type": entity_type,
@@ -1273,6 +1297,7 @@ def _merge_entry(
             "is_smb": 0,
             "is_api": 0,
             "avatar_url_path": None,
+            "avatar_url_paths": [],
             "source_updated_at": 0,
         }
         entries[key] = target
@@ -1280,7 +1305,8 @@ def _merge_entry(
     if fields.get("pushname") and not target["pushname"]:
         target["pushname"] = fields["pushname"]
     if fields.get("about"):
-        existing_ts = int(target["about_ts"] or 0)
+        raw_existing_ts = target["about_ts"]
+        existing_ts = int(raw_existing_ts) if isinstance(raw_existing_ts, int) else 0
         raw_inc_ts = fields.get("about_ts")
         incoming_ts = int(raw_inc_ts) if isinstance(raw_inc_ts, int) else 0
         if not target["about"] or incoming_ts >= existing_ts:
@@ -1299,6 +1325,10 @@ def _merge_entry(
         target["is_api"] = 1
     if fields.get("avatar_url_path") and not target["avatar_url_path"]:
         target["avatar_url_path"] = fields["avatar_url_path"]
+    cand_paths: list[str] = target["avatar_url_paths"]
+    for cand_path in fields.get("avatar_url_paths") or ():
+        if cand_path and cand_path not in cand_paths:
+            cand_paths.append(cand_path)
     raw_updated = fields.get("source_updated_at")
     inc_updated = raw_updated if isinstance(raw_updated, int) else 0
     existing_updated = target["source_updated_at"]
@@ -1308,8 +1338,9 @@ def _merge_entry(
         target["source_updated_at"] = inc_updated
 
 
-def _extract_t61_path(obj: dict[str, Any]) -> str | None:
-    """Extract canonical /v/t61 CDN relative path from a profile-pic-thumb object."""
+def _extract_t61_candidates(obj: dict[str, Any]) -> list[str]:
+    """Extract distinct /v/t61 CDN relative paths in preference order."""
+    paths: list[str] = []
     for field in ("fullDirectPath", "previewDirectPath", "eurl", "previewEurl"):
         raw = obj.get(field)
         if not isinstance(raw, str):
@@ -1320,8 +1351,16 @@ def _extract_t61_path(obj: dict[str, Any]) -> str | None:
             q_idx = path_part.find("?")
             if q_idx >= 0:
                 path_part = path_part[:q_idx]
-            return path_part.strip()
-    return None
+            cleaned = path_part.strip()
+            if cleaned and cleaned not in paths:
+                paths.append(cleaned)
+    return paths
+
+
+def _extract_t61_path(obj: dict[str, Any]) -> str | None:
+    """Extract canonical /v/t61 CDN relative path from a profile-pic-thumb object."""
+    candidates = _extract_t61_candidates(obj)
+    return candidates[0] if candidates else None
 
 
 def _has_useful_metadata(
@@ -1519,8 +1558,10 @@ def _read_simple_cache_stream1(file_0_path: Path, data: bytes, key_len: int) -> 
     sha_len = 32 if (s0_flags & SIMPLECACHE_FLAG_HAS_KEY_SHA256) else 0
     eof1_pos = eof0_pos - sha_len - s0_size - 20
     if eof1_pos >= stream1_start:
-        s1_magic, _, _, _ = struct.unpack("<QIII", data[eof1_pos : eof1_pos + 20])
+        s1_magic, _, _, s1_size = struct.unpack("<QIII", data[eof1_pos : eof1_pos + 20])
         if s1_magic == SIMPLECACHE_FINAL_MAGIC:
+            if 0 < s1_size <= eof1_pos - stream1_start:
+                return data[stream1_start : stream1_start + s1_size]
             return data[stream1_start:eof1_pos]
 
     # Fallback check for separate Stream 1 companion file (<hash>_1).
@@ -1534,9 +1575,13 @@ def _read_simple_cache_stream1(file_0_path: Path, data: bytes, key_len: int) -> 
         if len(comp_bytes) >= 24 + key_len + 20:
             c_magic, _, c_key_len, _, _ = struct.unpack("<QIIII", comp_bytes[:24])
             if c_magic == SIMPLECACHE_INITIAL_MAGIC:
-                end_magic = struct.unpack("<QIII", comp_bytes[-20:])[0]
+                end_magic, _, _, c_s1_size = struct.unpack("<QIII", comp_bytes[-20:])
                 if end_magic == SIMPLECACHE_FINAL_MAGIC and 24 + c_key_len <= len(comp_bytes) - 20:
-                    return comp_bytes[24 + c_key_len : -20]
+                    c_start = 24 + c_key_len
+                    c_end = len(comp_bytes) - 20
+                    if 0 < c_s1_size <= c_end - c_start:
+                        return comp_bytes[c_start : c_start + c_s1_size]
+                    return comp_bytes[c_start:c_end]
     return None
 
 
@@ -1552,17 +1597,29 @@ def _scan_simple_cache(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tup
         if not entry.is_file() or not entry.name.endswith("_0"):
             continue
         try:
-            data = entry.read_bytes()
+            with entry.open("rb") as handle:
+                header = handle.read(24)
+                if len(header) < 24:
+                    continue
+                initial_magic, _, key_len, _, _ = struct.unpack("<QIIII", header)
+                if (
+                    initial_magic != SIMPLECACHE_INITIAL_MAGIC
+                    or key_len <= 0
+                    or key_len > MAX_SIMPLE_CACHE_KEY_BYTES
+                ):
+                    continue
+                key_bytes = handle.read(key_len)
+                if len(key_bytes) < key_len:
+                    continue
+                key_text = key_bytes.decode("utf-8", errors="replace")
+                t61 = _extract_t61_from_cache_key(key_text)
+                if t61 is None or t61 not in wanted_paths or t61 in results:
+                    continue
+                rest = handle.read()
         except OSError:
             continue
+        data = header + key_bytes + rest
         if len(data) < 44:
-            continue
-        initial_magic, _, key_len, _, _ = struct.unpack("<QIIII", data[:24])
-        if initial_magic != SIMPLECACHE_INITIAL_MAGIC or 24 + key_len > len(data):
-            continue
-        key_text = data[24 : 24 + key_len].decode("utf-8", errors="replace")
-        t61 = _extract_t61_from_cache_key(key_text)
-        if t61 is None or t61 not in wanted_paths or t61 in results:
             continue
         stream1 = _read_simple_cache_stream1(entry, data, key_len)
         if stream1 is None:
@@ -1643,7 +1700,8 @@ def _collect_normalized_entries(
             primary = canonicalize_jid(obj.get("id"))
             if primary is None:
                 continue
-            t61 = _extract_t61_path(obj)
+            t61_candidates = _extract_t61_candidates(obj)
+            t61 = t61_candidates[0] if t61_candidates else None
             thumb_ts = normalize_timestamp_ms(obj.get("timestamp"))
             if not t61 and thumb_ts is None:
                 continue
@@ -1652,6 +1710,7 @@ def _collect_normalized_entries(
                 primary,
                 {
                     "avatar_url_path": t61,
+                    "avatar_url_paths": t61_candidates,
                     "source_updated_at": thumb_ts or 0,
                 },
             )
@@ -1688,11 +1747,15 @@ def build_manifest_and_avatars(
         t61_to_filename[t61_path] = arc_name
 
     for entry in entries.values():
-        t61 = entry.get("avatar_url_path")
-        if isinstance(t61, str) and t61 in t61_to_filename:
-            entry["avatar_file"] = t61_to_filename[t61]
-        else:
-            entry["avatar_file"] = None
+        matched_file: str | None = None
+        candidates = entry.get("avatar_url_paths") or []
+        if not candidates and isinstance(entry.get("avatar_url_path"), str):
+            candidates = [entry["avatar_url_path"]]
+        for t61 in candidates:
+            if isinstance(t61, str) and t61 in t61_to_filename:
+                matched_file = t61_to_filename[t61]
+                break
+        entry["avatar_file"] = matched_file
 
     linked_lids = set(lid_to_phone.keys())
     linked_phones = set(lid_to_phone.values())
@@ -1790,11 +1853,13 @@ def export_profile_to_zip(
 
     records = read_leveldb_snapshot(profile.leveldb_dir)
     entries, _ = _collect_normalized_entries(records)
-    wanted_t61 = {
-        str(e["avatar_url_path"])
-        for e in entries.values()
-        if isinstance(e.get("avatar_url_path"), str)
-    }
+    wanted_t61: set[str] = set()
+    for e in entries.values():
+        for cand in e.get("avatar_url_paths") or ():
+            if isinstance(cand, str):
+                wanted_t61.add(cand)
+        if isinstance(e.get("avatar_url_path"), str):
+            wanted_t61.add(e["avatar_url_path"])
     cached_avatars = extract_cached_avatars(profile.cache_dirs, wanted_t61)
     manifest, avatar_blobs = build_manifest_and_avatars(
         records,

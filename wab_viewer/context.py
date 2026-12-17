@@ -239,6 +239,7 @@ class ViewerContext:
         self.stats_cache_lock = threading.Lock()
         self.cache_write_lock = threading.Lock()
         self.cache_dict_lock = threading.Lock()
+        self.web_import_lock = threading.Lock()
         self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()

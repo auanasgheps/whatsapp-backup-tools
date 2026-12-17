@@ -70,8 +70,10 @@ flowchart LR
 
 ## Step 1: Export Data from WhatsApp Web
 
-1. **Close your browser completely** (on Windows and macOS, check the system tray / menu bar to ensure background browser processes are not still running).
-2. Run the exporter from the repository root (or copy `tools/wa_web_export.py` to the machine where your browser is installed):
+1. Ensure you are signed in to [web.whatsapp.com](https://web.whatsapp.com/) in a supported Chromium-based desktop browser. 
+   - If you're doing this only for extraction purposes, use Whatsapp Web for a while, let it sync all info from your phone and scroll your chat / contact list to cache as many avatars as possible. Whatsapp Web does not load everything at once, and the script does only pull data that has been cached.
+2. **Close your browser completely** (on Windows and macOS, check the system tray / menu bar to ensure background browser processes are not still running).
+3. Run the exporter from the repository root (or copy `tools/wa_web_export.py` to the machine where your browser is installed):
 
 ```bash
 python tools/wa_web_export.py
@@ -109,7 +111,7 @@ python tools/wa_web_export.py --browser "Microsoft Edge" --profile "Default" -y 
 
 Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and avatars, along with the source browser, profile, and OS.
 
-> ⚠️ **Low Overlap Warning:** If fewer than half of the imported entries match contacts or groups in your archive, `wab-viewer` displays a warning so you can verify that you exported the WhatsApp Web profile belonging to the same WhatsApp account.
+> ⚠️ **Low Overlap Warning:** If fewer than 10% of the imported entries match contacts or groups in your archive, `wab-viewer` displays a warning so you can verify that you exported the WhatsApp Web profile belonging to the same WhatsApp account.
 
 ---
 
