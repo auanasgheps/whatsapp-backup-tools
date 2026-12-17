@@ -950,3 +950,92 @@ def test_preview_direct_path_fallback_when_full_uncached() -> None:
         {preview_path: (jpg, "jpg")},
     )
     assert manifest["contacts"][0]["avatar_file"] in blobs
+
+
+def test_discovery_enriches_wa_account_browser_email_and_activity(tmp_path: Path) -> None:
+    """Discovery extracts WhatsApp phone/pushname, browser email, and IndexedDB stats safely."""
+    home = tmp_path / "home"
+    prof_dir = home / ".config/google-chrome/Default"
+    idb_dir = prof_dir / "IndexedDB" / exporter.IDB_ORIGIN_PREFIX
+    ls_dir = prof_dir / "Local Storage" / "leveldb"
+    idb_dir.mkdir(parents=True)
+    ls_dir.mkdir(parents=True)
+
+    (prof_dir / "Preferences").write_text(
+        json.dumps(
+            {
+                "profile": {"name": "Work"},
+                "account_info": [{"email": "alice@example.com"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (idb_dir / "000005.ldb").write_bytes(b"x" * 2048)
+
+    # Build Local Storage LevelDB with last-wid-md (1-byte) and pushname (UTF-16LE).
+    ls_entries = [
+        (
+            b"_https://web.whatsapp.com\x00\x01last-wid-md",
+            1,
+            1,
+            b'\x01"15550101234:12@s.whatsapp.net"',
+        ),
+        (
+            b"_https://web.whatsapp.com\x00\x01pushname",
+            2,
+            1,
+            b"\x00" + '"Alice"'.encode("utf-16-le"),
+        ),
+        (
+            b"_https://example.com\x00\x01last-wid-md",
+            3,
+            1,
+            b'\x01"15550109999:1@s.whatsapp.net"',
+        ),
+    ]
+    (ls_dir / "000003.ldb").write_bytes(_build_sstable(ls_entries, compress_snappy=False))
+    (ls_dir / "MANIFEST-000001").write_bytes(
+        _build_log_file([_build_version_edit([(0, 3)], [], 4)])
+    )
+    (ls_dir / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
+
+    found = exporter.discover_profiles(home, "linux")
+    assert len(found) == 1
+    prof = found[0]
+    assert prof.profile_display_name == "Work"
+    assert prof.browser_account_email == "alice@example.com"
+    assert prof.wa_phone == "+15550101234"
+    assert prof.wa_pushname == "Alice"
+    assert prof.storage_size_bytes == 2048
+    assert prof.last_active_ts is not None
+
+    stdout = StringIO()
+    with patch.object(sys, "stdout", stdout):
+        exporter._print_discovery_summary(found)
+    rendered = stdout.getvalue()
+    assert "Account:   +15550101234 (Alice)" in rendered
+    assert "Browser:   alice@example.com" in rendered
+    assert "Activity:  " in rendered
+    assert "2.0 KB" in rendered
+
+
+def test_discovery_handles_corrupt_or_missing_local_storage_gracefully(tmp_path: Path) -> None:
+    """Discovery still succeeds when Local Storage is corrupt or lacks WhatsApp keys."""
+    home = tmp_path / "home"
+    prof_dir = home / ".config/google-chrome/Profile 1"
+    idb_dir = prof_dir / "IndexedDB" / exporter.IDB_ORIGIN_PREFIX
+    ls_dir = prof_dir / "Local Storage" / "leveldb"
+    idb_dir.mkdir(parents=True)
+    ls_dir.mkdir(parents=True)
+
+    (prof_dir / "Preferences").write_text(
+        json.dumps({"google": {"services": {"username": "bob@example.com"}}}),
+        encoding="utf-8",
+    )
+    (ls_dir / "CURRENT").write_text("MANIFEST-999999\n", encoding="utf-8")
+
+    found = exporter.discover_profiles(home, "linux")
+    assert len(found) == 1
+    assert found[0].wa_phone is None
+    assert found[0].wa_pushname is None
+    assert found[0].browser_account_email == "bob@example.com"
