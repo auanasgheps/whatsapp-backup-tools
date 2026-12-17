@@ -3,11 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Chat archive</title>
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/ui.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
-<div id="app"></div>
+<div id="app" class="app show-list">
+  <aside id="sidebar" class="sidebar" aria-label="Conversations">
+    <header class="side-head">
+      <h1>Chats</h1>
+      <span id="count" class="muted" aria-live="polite"></span>
+    </header>
+    <input id="filter" class="field" type="search" placeholder="Filter chats" aria-label="Filter conversations" autocomplete="off">
+    <form id="search-form" class="search-form" role="search">
+      <input id="q" class="field" type="search" placeholder="Search messages" aria-label="Search messages" autocomplete="off">
+      <button type="submit" class="btn">Search</button>
+      <fieldset class="scope">
+        <legend class="sr-only">Search scope</legend>
+        <label><input type="radio" name="scope" value="all" checked> All chats</label>
+        <label><input type="radio" name="scope" value="this" id="scope-this"> This chat</label>
+      </fieldset>
+    </form>
+    <div id="banner" class="banner" role="alert" hidden></div>
+    <div id="results-head" class="results-head" hidden>
+      <span id="results-title"></span>
+      <button type="button" id="results-close" class="btn btn-quiet">Close results</button>
+    </div>
+    <ul id="results" class="conv-list" hidden></ul>
+    <ul id="conv-list" class="conv-list" aria-label="Conversation list"></ul>
+    <p id="list-empty" class="empty" hidden></p>
+  </aside>
+  <main id="pane" class="pane" aria-label="Messages">
+    <header id="pane-head" class="pane-head" hidden>
+      <button type="button" id="back" class="btn btn-quiet back" aria-label="Back to conversations">&larr;</button>
+      <div class="pane-title">
+        <h2 id="title"></h2>
+        <span id="subtitle" class="muted"></span>
+      </div>
+      <form id="date-form" class="date-form">
+        <input id="date" class="field" type="date" aria-label="Jump to date">
+        <button type="submit" class="btn">Go</button>
+      </form>
+    </header>
+    <div id="pane-banner" class="banner" role="alert" hidden></div>
+    <div id="messages" class="messages" tabindex="0" aria-label="Message history" hidden>
+      <button type="button" id="older" class="btn btn-quiet load" hidden>Load older messages</button>
+      <div id="msg-list"></div>
+      <button type="button" id="newer" class="btn btn-quiet load" hidden>Load newer messages</button>
+    </div>
+    <p id="pane-empty" class="empty">Select a conversation to start reading.</p>
+  </main>
+</div>
+<div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="Image preview">
+  <button type="button" id="lightbox-close" class="btn lightbox-close" aria-label="Close preview">&times;</button>
+  <img id="lightbox-img" alt="">
+</div>
 </body>
 </html>

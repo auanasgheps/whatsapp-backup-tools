@@ -303,3 +303,70 @@ def test_tampered_variants_404(chat_db, tmp_path):
         conn.execute("UPDATE attachment SET rel_path=? WHERE id=?", (bad, aid))
         conn.commit()
         assert c.get(f"/media/{aid}").status_code == 404, bad
+
+
+# ---- static front end ----
+
+import re
+from pathlib import Path
+
+import wab_import.web as _web
+
+_WEB = Path(_web.__file__).parent
+_JS = ["app.js", "ui.js"]
+
+
+def _shipped_texts():
+    out = {f"static/{n}": (_WEB / "static" / n).read_text() for n in _JS}
+    out["static/app.css"] = (_WEB / "static" / "app.css").read_text()
+    out["templates/index.html"] = (_WEB / "templates" / "index.html").read_text()
+    return out
+
+
+def test_static_assets_served(client):
+    for name, ctype in [
+        ("app.js", "javascript"),
+        ("ui.js", "javascript"),
+        ("app.css", "text/css"),
+    ]:
+        r = client.get(f"/static/{name}")
+        assert r.status_code == 200 and ctype in r.content_type
+        assert len(r.data) > 100
+
+
+def test_index_references_assets(client):
+    html = client.get("/").get_data(as_text=True)
+    assert 'href="/static/app.css"' in html
+    for n in _JS:
+        assert re.search(rf'<script[^>]*\bsrc="/static/{n}"[^>]*\bdefer\b', html) or re.search(
+            rf'<script[^>]*\bdefer\b[^>]*\bsrc="/static/{n}"', html
+        )
+
+
+def test_js_never_assigns_data_to_innerhtml():
+    for name in _JS:
+        js = (_WEB / "static" / name).read_text()
+        assert not re.search(r"\.(innerHTML|outerHTML)\s*(\+?=)", js)
+        assert "insertAdjacentHTML" not in js
+
+
+def test_shipped_assets_respect_csp():
+    for name, text in _shipped_texts().items():
+        for bad in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "new Function",
+            'setAttribute("style"',
+            "setAttribute('style'",
+            "http://",
+            "https://",
+        ]:
+            assert bad not in text, (name, bad)
+        if name.endswith((".js", ".html")):
+            assert not re.search(r"\bstyle\s*=", text), name
+    html = _shipped_texts()["templates/index.html"]
+    assert not re.search(r"<script(?![^>]*\bsrc=)", html)
+    assert "<style" not in html
