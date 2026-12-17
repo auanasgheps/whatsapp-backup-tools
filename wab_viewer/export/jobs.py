@@ -191,6 +191,8 @@ class ExportJobManager:
                 job.finished_at = time.time()
             if job.temp_dir and job.temp_dir.exists():
                 shutil.rmtree(job.temp_dir, ignore_errors=True)
+        finally:
+            ctx.close_thread_conns()
 
     def get_job(self, job_id: str) -> ExportJob | None:
         """Return job by ID, or None if unknown."""

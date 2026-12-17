@@ -237,14 +237,15 @@ def api_messages():
                             ).fetchall()
                             if found_copies:
                                 copy_map = {r[0]: r[1] for r in found_copies}
-                                for r in rows:
-                                    if r["msg_id"] in copy_map:
-                                        r["archive_path"] = copy_map[r["msg_id"]]
-                                        arch_conn.execute(
-                                            "UPDATE recent_messages SET archive_path = ? WHERE msg_id = ?",
-                                            (copy_map[r["msg_id"]], r["msg_id"]),
-                                        )
-                                arch_conn.commit()
+                                with ctx.archive_lock:
+                                    for r in rows:
+                                        if r["msg_id"] in copy_map:
+                                            r["archive_path"] = copy_map[r["msg_id"]]
+                                            arch_conn.execute(
+                                                "UPDATE recent_messages SET archive_path = ? WHERE msg_id = ?",
+                                                (copy_map[r["msg_id"]], r["msg_id"]),
+                                            )
+                                    arch_conn.commit()
                         except sqlite3.OperationalError:
                             pass
                     missing_rx = [r["msg_id"] for r in rows if r.get("reactions") is None]
@@ -258,6 +259,7 @@ def api_messages():
                         ).fetchall()
                         rx_map = {r["msg_id"]: r["reactions"] for r in rx_cache}
                         still_missing = [mid for mid in missing_rx if mid not in rx_map]
+                        cache_inserts: list[tuple[str, int, str]] = []
                         if still_missing and wa_conn is not None and ctx.caps.has_reactions:
                             wa_rows = wa_conn.execute(
                                 f"""
@@ -271,7 +273,6 @@ def api_messages():
                                 still_missing,
                             ).fetchall()
                             found_ids = set()
-                            cache_inserts = []
                             for wr in wa_rows:
                                 rx_map[wr["msg_id"]] = wr["reactions"]
                                 found_ids.add(wr["msg_id"])
@@ -280,20 +281,26 @@ def api_messages():
                                 if mid not in found_ids:
                                     rx_map[mid] = ""
                                     cache_inserts.append((chat_id, mid, ""))
+                        with ctx.archive_lock:
                             if cache_inserts:
                                 arch_conn.executemany(
-                                    "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) VALUES (?, ?, ?)",
+                                    "INSERT INTO reactions_cache (chat_id, msg_id, reactions) "
+                                    "VALUES (?, ?, ?) "
+                                    "ON CONFLICT(chat_id, msg_id) DO UPDATE SET reactions = excluded.reactions",
                                     cache_inserts,
                                 )
-                        for row in rows:
-                            if row["msg_id"] in rx_map:
-                                val = rx_map[row["msg_id"]]
-                                row["reactions"] = val if val else None
-                                arch_conn.execute(
-                                    "UPDATE recent_messages SET reactions = ? WHERE chat_id = ? AND msg_id = ?",
-                                    (row["reactions"], chat_id, row["msg_id"]),
-                                )
-                        arch_conn.commit()
+                            updated_recent = False
+                            for row in rows:
+                                if row["msg_id"] in rx_map:
+                                    val = rx_map[row["msg_id"]]
+                                    row["reactions"] = val if val else None
+                                    arch_conn.execute(
+                                        "UPDATE recent_messages SET reactions = ? WHERE chat_id = ? AND msg_id = ?",
+                                        (row["reactions"], chat_id, row["msg_id"]),
+                                    )
+                                    updated_recent = True
+                            if cache_inserts or updated_recent:
+                                arch_conn.commit()
                     if wa_conn is not None:
                         _hydrate_poll_rows(rows, ctx.source_type, wa_conn)
                     _hydrate_quoted_rows(rows, ctx.source_type, wa_conn)
@@ -456,12 +463,14 @@ def api_messages():
             wa_map = {r["msg_id"]: r["reactions"] for r in from_wa}
             cache_inserts = [(chat_id, mid, wa_map.get(mid, "")) for mid in missing]
             if cache_inserts:
-                arch_conn.executemany(
-                    "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) "
-                    "VALUES (?, ?, ?)",
-                    cache_inserts,
-                )
-                arch_conn.commit()
+                with ctx.archive_lock:
+                    arch_conn.executemany(
+                        "INSERT INTO reactions_cache (chat_id, msg_id, reactions) "
+                        "VALUES (?, ?, ?) "
+                        "ON CONFLICT(chat_id, msg_id) DO UPDATE SET reactions = excluded.reactions",
+                        cache_inserts,
+                    )
+                    arch_conn.commit()
             cached_map.update({mid: wa_map.get(mid, "") for mid in missing})
         for row in rows:
             rx_val = cached_map.get(row["msg_id"])
@@ -510,6 +519,7 @@ def api_messages():
         threading.Thread(
             target=_backfill_recent_messages,
             args=(ctx.archive_db_path, [dict(r) for r in rows]),
+            kwargs={"archive_lock": ctx.archive_lock},
             daemon=True,
         ).start()
 
@@ -749,7 +759,13 @@ def api_messages_at():
         ctx.caps.has_jid_raw_string,
     )
     if ctx.source_type == "android" and combined and ctx.caps.has_reactions:
-        _resolve_and_cache_reactions(ctx.source_type, conn, ctx.get_archive(), combined)
+        _resolve_and_cache_reactions(
+            ctx.source_type,
+            conn,
+            ctx.get_archive(),
+            combined,
+            archive_lock=ctx.archive_lock,
+        )
     elif ctx.source_type == "ios" and combined and ctx.caps.has_ios_reactions:
         msg_ids = [r["msg_id"] for r in combined]
         ios_rx = _ios_reactions(conn, chat_id, msg_ids)

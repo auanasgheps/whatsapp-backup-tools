@@ -711,7 +711,11 @@ def _ios_reactions(wa_conn: sqlite3.Connection, chat_id: str, msg_ids: list) -> 
 
 
 def _resolve_and_cache_reactions(
-    source_type: str, wa_conn: sqlite3.Connection, archive_conn: sqlite3.Connection, rows: list
+    source_type: str,
+    wa_conn: sqlite3.Connection,
+    archive_conn: sqlite3.Connection,
+    rows: list,
+    archive_lock: Any = None,
 ) -> None:
     if source_type != "android" or not rows:
         return
@@ -740,18 +744,18 @@ def _resolve_and_cache_reactions(
         row["reactions"] = rx
 
     cache_sql = """
-        INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions)
+        INSERT INTO reactions_cache (chat_id, msg_id, reactions)
         VALUES (?, ?, ?)
+        ON CONFLICT(chat_id, msg_id) DO UPDATE SET reactions = excluded.reactions
     """
-    archive_conn.executemany(
-        cache_sql,
-        [
-            (row.get("chat_id", ""), row["msg_id"], reaction_map.get(row["msg_id"], ""))
-            for row in rows
-            if row.get("msg_id") is not None
-        ],
-    )
-    archive_conn.commit()
+    params = [
+        (row.get("chat_id", ""), row["msg_id"], reaction_map.get(row["msg_id"], ""))
+        for row in rows
+        if row.get("msg_id") is not None
+    ]
+    with archive_lock if archive_lock is not None else contextlib.nullcontext():
+        archive_conn.executemany(cache_sql, params)
+        archive_conn.commit()
 
 
 def _hydrate_poll_rows(rows: list, source_type: str, wa_conn: sqlite3.Connection) -> None:
@@ -1910,7 +1914,11 @@ def _hydrate_live_photos(
             pass
 
 
-def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: list) -> None:
+def _backfill_recent_messages(
+    archive_target: sqlite3.Connection | Path,
+    rows: list,
+    archive_lock: Any = None,
+) -> None:
     if not rows or not archive_target:
         return
     # Only cache live messages, never synthetic preserved or call-event entries
@@ -1926,148 +1934,159 @@ def _backfill_recent_messages(archive_target: sqlite3.Connection | Path, rows: l
         return
     conn = None
     should_close = False
-    try:
-        if isinstance(archive_target, (str, Path)):
-            p = Path(archive_target)
-            if not p.exists():
+    with archive_lock if archive_lock is not None else contextlib.nullcontext():
+        try:
+            if isinstance(archive_target, (str, Path)):
+                p = Path(archive_target)
+                if not p.exists():
+                    return
+                conn = sqlite3.connect(str(p), timeout=10.0)
+                conn.row_factory = sqlite3.Row
+                should_close = True
+            else:
+                conn = archive_target
+            has_recent = bool(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recent_messages'"
+                ).fetchone()
+            )
+            if not has_recent:
                 return
-            conn = sqlite3.connect(str(p), timeout=10.0)
-            conn.row_factory = sqlite3.Row
-            should_close = True
-        else:
-            conn = archive_target
-        has_recent = bool(
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recent_messages'"
-            ).fetchone()
-        )
-        if not has_recent:
-            return
-        cur_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
-        keys = rows[0].keys()
-        col_specs: list[tuple[str, Callable[[dict[str, Any]], Any]]] = [
-            ("chat_id", lambda r: r["chat_id"]),
-            ("chat_type", lambda r: r["chat_type"]),
-            ("msg_id", lambda r: r["msg_id"]),
-        ]
-        if "stanza_id" in cur_cols:
-            col_specs.append(("stanza_id", lambda r: r.get("stanza_id")))
-        col_specs.extend(
-            [
-                ("timestamp_ms", lambda r: r["timestamp_ms"]),
-                ("sender", lambda r: r["sender"]),
-                ("from_me", lambda r: r["from_me"]),
-                ("archive_path", lambda r: r["archive_path"] if "archive_path" in keys else None),
-                ("media_type", lambda r: r["media_type"]),
-                ("media_name", lambda r: r["media_name"] if "media_name" in keys else None),
-                ("text_body", lambda r: r["text_body"]),
-                ("quoted_text", lambda r: r["quoted_text"] if "quoted_text" in keys else None),
-                (
-                    "quoted_sender",
-                    lambda r: r["quoted_sender"] if "quoted_sender" in keys else None,
-                ),
-                ("quoted_ts", lambda r: r["quoted_ts"] if "quoted_ts" in keys else None),
+            cur_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
+            keys = rows[0].keys()
+            col_specs: list[tuple[str, Callable[[dict[str, Any]], Any]]] = [
+                ("chat_id", lambda r: r["chat_id"]),
+                ("chat_type", lambda r: r["chat_type"]),
+                ("msg_id", lambda r: r["msg_id"]),
             ]
-        )
-        has_qmid = "quoted_msg_id" in cur_cols
-        has_lp = "link_title" in cur_cols and "has_thumbnail" in cur_cols
-        if has_qmid or has_lp:
-            col_specs.append(
-                ("quoted_msg_id", lambda r: r["quoted_msg_id"] if "quoted_msg_id" in keys else None)
-            )
-            if "quoted_has_thumb" in cur_cols:
-                col_specs.append(("quoted_has_thumb", lambda r: r.get("quoted_has_thumb", 0) or 0))
-        col_specs.extend(
-            [
-                ("reactions", lambda r: r["reactions"] if "reactions" in keys else None),
-                ("is_edited", lambda r: r["is_edited"] if "is_edited" in keys else 0),
-                ("edited_ts", lambda r: r["edited_ts"] if "edited_ts" in keys else None),
-                ("is_view_once", lambda r: r["is_view_once"] if "is_view_once" in keys else 0),
-            ]
-        )
-        if has_lp:
+            if "stanza_id" in cur_cols:
+                col_specs.append(("stanza_id", lambda r: r.get("stanza_id")))
             col_specs.extend(
                 [
-                    ("link_title", lambda r: r["link_title"] if "link_title" in keys else None),
-                    ("link_desc", lambda r: r["link_desc"] if "link_desc" in keys else None),
-                    ("link_url", lambda r: r["link_url"] if "link_url" in keys else None),
+                    ("timestamp_ms", lambda r: r["timestamp_ms"]),
+                    ("sender", lambda r: r["sender"]),
+                    ("from_me", lambda r: r["from_me"]),
                     (
-                        "link_preview_type",
-                        lambda r: r["link_preview_type"] if "link_preview_type" in keys else 0,
+                        "archive_path",
+                        lambda r: r["archive_path"] if "archive_path" in keys else None,
                     ),
+                    ("media_type", lambda r: r["media_type"]),
+                    ("media_name", lambda r: r["media_name"] if "media_name" in keys else None),
+                    ("text_body", lambda r: r["text_body"]),
+                    ("quoted_text", lambda r: r["quoted_text"] if "quoted_text" in keys else None),
                     (
-                        "has_thumbnail",
-                        lambda r: r["has_thumbnail"] if "has_thumbnail" in keys else 0,
+                        "quoted_sender",
+                        lambda r: r["quoted_sender"] if "quoted_sender" in keys else None,
                     ),
+                    ("quoted_ts", lambda r: r["quoted_ts"] if "quoted_ts" in keys else None),
                 ]
             )
-        if "is_starred" in cur_cols and "is_pinned" in cur_cols:
+            has_qmid = "quoted_msg_id" in cur_cols
+            has_lp = "link_title" in cur_cols and "has_thumbnail" in cur_cols
+            if has_qmid or has_lp:
+                col_specs.append(
+                    (
+                        "quoted_msg_id",
+                        lambda r: r["quoted_msg_id"] if "quoted_msg_id" in keys else None,
+                    )
+                )
+                if "quoted_has_thumb" in cur_cols:
+                    col_specs.append(
+                        ("quoted_has_thumb", lambda r: r.get("quoted_has_thumb", 0) or 0)
+                    )
             col_specs.extend(
                 [
-                    ("is_starred", lambda r: r["is_starred"] if "is_starred" in keys else 0),
-                    ("is_pinned", lambda r: r["is_pinned"] if "is_pinned" in keys else 0),
+                    ("reactions", lambda r: r["reactions"] if "reactions" in keys else None),
+                    ("is_edited", lambda r: r["is_edited"] if "is_edited" in keys else 0),
+                    ("edited_ts", lambda r: r["edited_ts"] if "edited_ts" in keys else None),
+                    ("is_view_once", lambda r: r["is_view_once"] if "is_view_once" in keys else 0),
                 ]
             )
-        if "is_forwarded" in cur_cols:
-            col_specs.append(
-                (
-                    "is_forwarded",
-                    lambda r: int(r["is_forwarded"] or 0) if "is_forwarded" in keys else 0,
+            if has_lp:
+                col_specs.extend(
+                    [
+                        ("link_title", lambda r: r["link_title"] if "link_title" in keys else None),
+                        ("link_desc", lambda r: r["link_desc"] if "link_desc" in keys else None),
+                        ("link_url", lambda r: r["link_url"] if "link_url" in keys else None),
+                        (
+                            "link_preview_type",
+                            lambda r: r["link_preview_type"] if "link_preview_type" in keys else 0,
+                        ),
+                        (
+                            "has_thumbnail",
+                            lambda r: r["has_thumbnail"] if "has_thumbnail" in keys else 0,
+                        ),
+                    ]
                 )
-            )
-        if "is_frequently_forwarded" in cur_cols:
-            col_specs.append(
-                (
-                    "is_frequently_forwarded",
-                    lambda r: (
-                        int(r["is_frequently_forwarded"] or 0)
-                        if "is_frequently_forwarded" in keys
-                        else 0
-                    ),
+            if "is_starred" in cur_cols and "is_pinned" in cur_cols:
+                col_specs.extend(
+                    [
+                        ("is_starred", lambda r: r["is_starred"] if "is_starred" in keys else 0),
+                        ("is_pinned", lambda r: r["is_pinned"] if "is_pinned" in keys else 0),
+                    ]
                 )
-            )
-        if "mentions" in cur_cols:
-            col_specs.append(
-                (
-                    "mentions",
-                    lambda r: (
-                        json.dumps(r["mentions"], ensure_ascii=False) if r.get("mentions") else None
-                    ),
+            if "is_forwarded" in cur_cols:
+                col_specs.append(
+                    (
+                        "is_forwarded",
+                        lambda r: int(r["is_forwarded"] or 0) if "is_forwarded" in keys else 0,
+                    )
                 )
-            )
-        if "waveform" in cur_cols:
-            col_specs.append(
-                (
-                    "waveform",
-                    lambda r: (
-                        bytes(r["audio_waveform"])
-                        if isinstance(r.get("audio_waveform"), (bytes, bytearray, list))
-                        else (
-                            bytes(r["waveform"])
-                            if isinstance(r.get("waveform"), (bytes, bytearray, list))
+            if "is_frequently_forwarded" in cur_cols:
+                col_specs.append(
+                    (
+                        "is_frequently_forwarded",
+                        lambda r: (
+                            int(r["is_frequently_forwarded"] or 0)
+                            if "is_frequently_forwarded" in keys
+                            else 0
+                        ),
+                    )
+                )
+            if "mentions" in cur_cols:
+                col_specs.append(
+                    (
+                        "mentions",
+                        lambda r: (
+                            json.dumps(r["mentions"], ensure_ascii=False)
+                            if r.get("mentions")
                             else None
-                        )
-                    ),
+                        ),
+                    )
                 )
+            if "waveform" in cur_cols:
+                col_specs.append(
+                    (
+                        "waveform",
+                        lambda r: (
+                            bytes(r["audio_waveform"])
+                            if isinstance(r.get("audio_waveform"), (bytes, bytearray, list))
+                            else (
+                                bytes(r["waveform"])
+                                if isinstance(r.get("waveform"), (bytes, bytearray, list))
+                                else None
+                            )
+                        ),
+                    )
+                )
+            insert_cols = [c for c, _ in col_specs]
+            update_cols = [c for c in insert_cols if c not in ("chat_id", "chat_type", "msg_id")]
+            placeholders = ", ".join("?" for _ in insert_cols)
+            updates = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
+            sql = (
+                f"INSERT INTO recent_messages ({', '.join(insert_cols)}) "
+                f"VALUES ({placeholders}) "
+                f"ON CONFLICT(chat_id, chat_type, msg_id) DO UPDATE SET {updates}"
             )
-        insert_cols = [c for c, _ in col_specs]
-        update_cols = [c for c in insert_cols if c not in ("chat_id", "chat_type", "msg_id")]
-        placeholders = ", ".join("?" for _ in insert_cols)
-        updates = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
-        sql = (
-            f"INSERT INTO recent_messages ({', '.join(insert_cols)}) "
-            f"VALUES ({placeholders}) "
-            f"ON CONFLICT(chat_id, chat_type, msg_id) DO UPDATE SET {updates}"
-        )
-        params = [tuple(fn(r) for _, fn in col_specs) for r in rows]
-        with conn:
-            conn.executemany(sql, params)
-    finally:
-        if should_close and conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            params = [tuple(fn(r) for _, fn in col_specs) for r in rows]
+            with conn:
+                conn.executemany(sql, params)
+        finally:
+            if should_close and conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 def _media_type_from_path(path: str) -> str:
