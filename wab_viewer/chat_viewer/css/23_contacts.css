@@ -304,7 +304,7 @@
 .contacts-btn.is-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--bubble-out-text);
+  color: #fff;
 }
 
 .contacts-btn.is-primary:hover {
