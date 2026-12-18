@@ -129,11 +129,12 @@ def _stream_fts_rows(
 
 
 def effective_transcription_text(raw_text: str | None, cleaned_text: str | None) -> str:
-    """Return the normalized transcript text indexed into FTS5."""
+    """Return the normalized transcript text indexed into FTS5 (raw + distinct summary)."""
+    raw = (raw_text or "").strip()
     clean = (cleaned_text or "").strip()
-    if clean:
-        return clean
-    return (raw_text or "").strip()
+    if raw and clean and clean != raw:
+        return f"{raw}\n{clean}"
+    return raw or clean
 
 
 def resolve_old_transcription_fts_text(row: sqlite3.Row | None) -> str | None:
@@ -309,15 +310,14 @@ def _fts_voice_transcriptions_chat(
         cache_conn.execute("BEGIN IMMEDIATE")
     rows = cache_conn.execute(
         """
-        SELECT msg_id,
-               COALESCE(NULLIF(TRIM(cleaned_text), ''), NULLIF(TRIM(raw_text), '')) AS eff_text
+        SELECT msg_id, raw_text, cleaned_text
         FROM voice_transcriptions
         WHERE chat_id = ? AND chat_type = ? AND status = 'done' AND fts_indexed = 0
         """,
         (chat_id, chat_type),
     ).fetchall()
     for r in rows:
-        eff_text = r["eff_text"]
+        eff_text = effective_transcription_text(r["raw_text"], r["cleaned_text"])
         if not eff_text:
             continue
         mid = int(r["msg_id"])

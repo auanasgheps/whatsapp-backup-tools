@@ -24,6 +24,7 @@ from .cleanup import (
     apply_replacement_rules,
     call_llm_cleanup,
     is_hallucinated_repetition,
+    is_summarizable_transcript,
     parse_replacement_rules,
     strip_hallucinated_tail,
 )
@@ -149,6 +150,7 @@ __all__ = [
     "get_chat_vt_prefs",
     "get_vt_config",
     "is_hallucinated_repetition",
+    "is_summarizable_transcript",
     "normalize_words",
     "parse_replacement_rules",
     "parse_stt_response",

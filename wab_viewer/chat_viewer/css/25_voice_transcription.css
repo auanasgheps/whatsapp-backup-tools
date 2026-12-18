@@ -170,6 +170,7 @@
     }
     .vt-caption-text.is-cleaned {
       border-left-color: var(--accent);
+      white-space: pre-line;
     }
     .msg-row.sent .vt-caption-text.is-cleaned {
       border-left-color: var(--bubble-action-sent);

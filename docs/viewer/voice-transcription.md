@@ -1,8 +1,8 @@
 [← Back to Main Readme](../../README.md) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
 
-# Voice Note Transcription & De-Mumbling
+# Voice Note Transcription & AI Summary
 
-`wab-viewer` can transcribe WhatsApp voice notes, highlight words in sync with audio playback, index transcripts for full-text search, and optionally clean up filler words and stutters ("de-mumbling") using a local AI server.
+`wab-viewer` can transcribe WhatsApp voice notes, highlight words in sync with audio playback, index transcripts for full-text search, and optionally generate concise **AI summaries** using a local LLM server.
 
 > **100% Local** — `wab-viewer` does not bundle AI models or Python ML frameworks. Instead, it connects to any **OpenAI-compatible** server you host on your own machine or local network (such as **Speaches**, **`whisper.cpp`**, **`parakeet.cpp`**, **LocalAI**, **Ollama**, or **LM Studio**). Setting this up assumes basic familiarity with running local AI servers on your own hardware.
 
@@ -20,7 +20,7 @@
   - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc--integrated-gpus)
   - [Stage 1: `whisper.cpp` (Windows GPU, Apple Silicon & Native C++ Alternative)](#stage-1-whispercpp-windows-gpu-apple-silicon--native-c-alternative)
   - [Stage 1: `parakeet.cpp` (`parakeet-server` — Native Desktop Alternative)](#stage-1-parakeetcpp-parakeet-server--native-desktop-alternative)
-  - [Stage 2: Ollama (Optional De-Mumbling LLM)](#stage-2-ollama-optional-de-mumbling-llm)
+  - [Stage 2: Ollama (Optional AI Summary LLM)](#stage-2-ollama-optional-ai-summary-llm)
 - [Configuring `wab-viewer`](#configuring-wab-viewer)
 - [Using Voice Transcription in Chats](#using-voice-transcription-in-chats)
 - [Privacy, Storage & Deduplication](#privacy-storage--deduplication)
@@ -36,10 +36,10 @@ Voice transcription uses an optional **two-stage pipeline**:
 flowchart LR
     A["Voice Note (.opus / .m4a)"] --> B["Stage 1: STT Server<br/>/v1/audio/transcriptions"]
     B --> C["Raw Transcript<br/>+ Word Timestamps<br/>+ Replacement Rules"]
-    C --> D{"Stage 2 Cleanup<br/>Enabled?"}
+    C --> D{"Stage 2 AI Summary<br/>Enabled?"}
     D -- "No" --> E["Save & Index in<br/>.wa_viewer.db"]
-    D -- "Yes" --> F["Stage 2: Cleanup LLM<br/>/v1/chat/completions"]
-    F --> G["Cleaned Transcript<br/>+ Aligned Timestamps"]
+    D -- "Yes" --> F["Stage 2: Summary LLM<br/>/v1/chat/completions"]
+    F --> G["AI Summary<br/>(Original Kept)"]
     G --> E
 ```
 
@@ -48,13 +48,13 @@ flowchart LR
    - Requests `verbose_json` with **word-level timestamps** and **Voice Activity Detection** (`vad_filter`) to reduce silence hallucinations, and trims or rejects Whisper repetition loops.
    - Applies any configured **Transcript Replacements** while keeping word timestamps aligned.
    - Word timestamps power interactive "karaoke" highlighting during playback and let you click any word to jump directly to that moment.
-2. **Stage 2 — Cleanup / De-Mumbling** *(Optional)*:
-   - Sends the raw transcript to a local chat-completion LLM at low temperature (`0.1`).
-   - Removes filler words (*"um"*, *"uh"*), stutters, and false starts while preserving the original language, tone, names, and slang.
-   - Strips `<think>...</think>` blocks if a reasoning model emits them, splits transcripts over 1,200 words at sentence or pause boundaries (~900-word chunks), and rejects truncated or hallucinated outputs outside a `40%–150%` length-ratio guard.
-   - **Original is always kept**: You can switch between **Original** and **Cleaned** text on any voice note at any time.
+2. **Stage 2 — AI Summary** *(Optional)*:
+   - Sends longer raw transcripts (`>= 120` characters and `>= 20` words) to a local chat-completion LLM at low temperature (`0.2`).
+   - Produces a concise summary (1–3 sentences or brief bullet points) in the original language, capturing key points, decisions, and action items.
+   - Strips `<think>...</think>` blocks if a reasoning model emits them, splits transcripts over 1,200 words at sentence or pause boundaries (~900-word chunks) with a final synthesis pass, and rejects empty or runaway expanded outputs (`> 125%` of original length).
+   - **Original is always kept**: You can switch between **Summary** and **Original** (with word-level audio sync and click-to-seek) on any summarized voice note at any time.
 
-> **Note:** **Ollama** only serves text/chat LLM endpoints and does **not** natively run Whisper audio transcription. Use **Speaches**, **LocalAI**, **`whisper.cpp`**, or **`parakeet.cpp`** for Stage 1 transcription, and **Ollama** (or **LM Studio** / **LocalAI**) for Stage 2 de-mumbling.
+> **Note:** **Ollama** only serves text/chat LLM endpoints and does **not** natively run Whisper audio transcription. Use **Speaches**, **LocalAI**, **`whisper.cpp`**, or **`parakeet.cpp`** for Stage 1 transcription, and **Ollama** (or **LM Studio** / **LocalAI**) for Stage 2 AI summaries.
 
 ---
 
@@ -65,7 +65,7 @@ flowchart LR
   `ar` (Arabic), `de` (German), `en` (English), `es` (Spanish), `fr` (French), `it` (Italian), `ja` (Japanese), `ko` (Korean), `nl` (Dutch), `pl` (Polish), `pt` (Portuguese), `ru` (Russian), `tr` (Turkish), `uk` (Ukrainian), `zh` (Chinese).
   - Actual language coverage depends on the STT model you host.
 - **STT Servers (Stage 1)**: Any OpenAI-compatible `/v1/audio/transcriptions` endpoint, including **Speaches**, **LocalAI**, **`whisper.cpp` (`whisper-server`)**, and **`parakeet.cpp` (`parakeet-server`)**.
-- **Cleanup LLM Servers (Stage 2)**: Any OpenAI-compatible `/v1/chat/completions` endpoint, including **Ollama**, **LM Studio**, and **LocalAI**.
+- **Summary LLM Servers (Stage 2)**: Any OpenAI-compatible `/v1/chat/completions` endpoint, including **Ollama**, **LM Studio**, and **LocalAI**.
 - **Authentication & Security**: Optional Bearer API key (masked in the UI). Both `http://` and `https://` URLs are supported; HTTP redirects on transcription/cleanup requests as well as cloud metadata and link-local IPs are blocked.
 
 ---
@@ -104,7 +104,7 @@ These are quick-start examples. For full server options and model installation d
 | **Docker** | Stage 1 + Stage 2 | [LocalAI](#stage-1-localai-amd-intel-arc--integrated-gpus) | AMD, Intel Arc & integrated GPUs (Vulkan / SYCL / ROCm) |
 | **Native** | Stage 1 (STT) | [`whisper.cpp`](#stage-1-whispercpp-windows-gpu-apple-silicon--native-c-alternative) | Windows GPU & Apple Silicon (Metal) standalone binary |
 | **Native** | Stage 1 (STT) | [`parakeet.cpp`](#stage-1-parakeetcpp-parakeet-server--native-desktop-alternative) | Windows/Linux desktop & CPU-only speed (requires `ffmpeg`) |
-| **Native / Docker** | Stage 2 (Cleanup) | [Ollama](#stage-2-ollama-optional-de-mumbling-llm) *(or LM Studio)* | Optional de-mumbling cleanup LLM |
+| **Native / Docker** | Stage 2 (AI Summary) | [Ollama](#stage-2-ollama-optional-ai-summary-llm) *(or LM Studio)* | Optional AI summary LLM |
 
 ### Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)
 
@@ -132,7 +132,7 @@ In `wab-viewer` **Settings → Voice & AI**:
 
 ### Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)
 
-[LocalAI](https://localai.io/) provides pre-built Docker images with GPU acceleration for non-NVIDIA and mid-range hardware and can serve both Stage 1 (Parakeet / Whisper STT) and Stage 2 (Cleanup LLM) from a single container:
+[LocalAI](https://localai.io/) provides pre-built Docker images with GPU acceleration for non-NVIDIA and mid-range hardware and can serve both Stage 1 (Parakeet / Whisper STT) and Stage 2 (Summary LLM) from a single container:
 
 **Universal Vulkan (AMD Radeon, Intel Arc & Intel integrated GPUs):**
 ```bash
@@ -147,12 +147,12 @@ docker run -d --name localai -p 8080:8080 \
 1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a Stage 1 STT model:
    - **`parakeet-cpp-tdt-0.6b-v3-silero-vad`** *(Recommended)*: Best overall speed and accuracy on mid-range GPUs and integrated graphics (tested on Intel 8th-gen i3 iGPU).
    - **`ggml-large-v3-turbo-q8_0`**: Strong Whisper alternative if you need broader language coverage or prefer Whisper's output style (use `whisper-small` / `whisper-base` for very constrained VRAM).
-   - *(Optional Stage 2)* To run de-mumbling cleanup in the same container, install a compact quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct` or `gemma-3-4b-it` for 4–6 GB VRAM, `EuroLLM-1.7B-Instruct` for ~1.8 GB RAM on European-language CPU setups, or `EuroLLM-9B-Instruct` / `Qwen3-8B` for 8 GB+ VRAM).
+   - *(Optional Stage 2)* To run AI summaries in the same container, install a compact quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct` or `gemma-3-4b-it` for 4–6 GB VRAM, `EuroLLM-1.7B-Instruct` for ~1.8 GB RAM on European-language CPU setups, or `EuroLLM-9B-Instruct` / `Qwen3-8B` for 8 GB+ VRAM).
      - **Memory tip:** Because `wab-viewer` chunks long transcripts at 1,200 words (~1,800 tokens), cap `context_size: 4096` in your LocalAI model YAML (`parameters.context_size: 4096`) to avoid allocating gigabytes of unused KV-cache in shared system RAM. (Avoid `2048` or smaller, which can overflow a 1,200-word chunk plus output.)
 2. In `wab-viewer` **Settings → Voice & AI**:
    - **STT Server URL**: `http://localhost:8080`
    - **STT Model (optional)**: Enter the installed model name (e.g., `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0`), or leave blank if aliased to `whisper-1`.
-   - *(Optional Stage 2)* **LLM Server URL**: `http://localhost:8080`, **Cleanup Model**: your installed chat model name.
+   - *(Optional Stage 2)* **LLM Server URL**: `http://localhost:8080`, **Summary Model**: your installed chat model name.
 
 ---
 
@@ -203,9 +203,9 @@ To run NVIDIA Parakeet natively on desktop without Docker:
 
 ---
 
-### Stage 2: Ollama (Optional De-Mumbling LLM)
+### Stage 2: Ollama (Optional AI Summary LLM)
 
-[Ollama](https://ollama.com/) makes running a lightweight local LLM for Stage 2 cleanup straightforward:
+[Ollama](https://ollama.com/) makes running a lightweight local LLM for Stage 2 AI summaries straightforward:
 
 1. Install Ollama and pull a compact instruction-following model:
    ```bash
@@ -218,11 +218,11 @@ To run NVIDIA Parakeet natively on desktop without Docker:
    ```
    *(Tip: Set `OLLAMA_CONTEXT_LENGTH=4096` on the Ollama server so it does not allocate excessive KV-cache RAM for long contexts.)*
 2. Verify Ollama is running (by default it listens on `http://localhost:11434`).
-3. In `wab-viewer` **Settings → Voice & AI → Stage 2 — Cleanup / De-mumbling (Optional)**:
-   - Turn **Enable cleanup / de-mumbling** **On**.
+3. In `wab-viewer` **Settings → Voice & AI → Stage 2 — AI Summary (Optional)**:
+   - Turn **Enable AI summary** **On**.
    - **LLM Server URL**: `http://localhost:11434`
-   - **Cleanup Model**: `gemma3:4b` (or your pulled model name)
-   - Click **Test Cleanup LLM** to verify connectivity.
+   - **Summary Model**: `gemma3:4b` (or your pulled model name)
+   - Click **Test Summary LLM** to verify connectivity.
 
 *(Prefer **LM Studio**? Start its local server on `http://localhost:1234` and enter that URL with your loaded model's name.)*
 
@@ -251,9 +251,9 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
      - Regex: `re:\bk8s\b -> Kubernetes`.
    - **Stream live transcription**: **Off** by default. Toggle **On** to display partial text in real time while transcribing visible voice notes (requires a streaming-compatible STT server/model such as Speaches or OpenAI; keep **Off** for `parakeet.cpp`, LocalAI `parakeet-cpp`, or `whisper.cpp` models that do not support streaming).
    - Click **Test STT Connection** to verify the server responds and confirm the configured model is available.
-3. **Stage 2 — Cleanup / De-mumbling (Optional)**:
-   - Toggle **Enable cleanup / de-mumbling** to **On**.
-   - Configure **LLM Server URL**, **Cleanup Model**, and optional **API Key**, then click **Test Cleanup LLM**.
+3. **Stage 2 — AI Summary (Optional)**:
+   - Toggle **Enable AI summary** to **On**.
+   - Configure **LLM Server URL**, **Summary Model**, and optional **API Key**, then click **Test Summary LLM**.
 
 ### Settings → Schedule & Tasks
 
@@ -272,17 +272,17 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 - **Transcribe a Single Voice Note**: Click the captions icon beside any archived voice note player. *(If voice transcription is not configured yet, the icon appears muted; hovering or focusing it shows a quick **Open Settings →** link, and clicking it jumps directly to **Settings → Voice & AI**.)*
 - **Word-Synced Playback & Seeking**: While playing a transcribed voice note, spoken words highlight in real time. Click any word in the transcript to jump the audio player to that exact moment.
 - **Bubble Views & Actions**:
-  - Toggle **Original** / **Cleaned** when Stage 2 cleanup has been run.
-  - Use **Clean up** on an individual transcript, **Copy**, **Re-transcribe**, or **Delete**.
+  - Toggle **Summary** / **Original** when Stage 2 AI Summary has been run.
+  - Use **Summarize** on an individual transcript (for notes `>= 120` characters and `>= 20` words), **Copy**, **Re-transcribe**, or **Delete**.
 - **Per-Chat Drawer (`⋮` Menu → Voice transcription)** *(and Toolbar Progress Pill)*:
   - View **Transcribed / Pending / Not archived** counts and an archived-only coverage progress bar (counting only voice notes archived on disk).
-  - Batch-transcribe pending archived voice notes (**Transcribe pending**), retry failed notes (**Retry failed**), or batch-clean existing transcripts (**De-mumble existing transcripts**) in the background with a live progress bar, toolbar ring indicator, **Pause / Resume**, and **Cancel** controls.
+  - Batch-transcribe pending archived voice notes (**Transcribe pending**), retry failed notes (**Retry failed**), or batch-summarize existing transcripts (**Summarize existing transcripts**) in the background with a live progress bar, toolbar ring indicator, **Pause / Resume**, and **Cancel** controls.
   - Enable **Keep chat transcribed automatically** to transcribe new archived voice notes automatically when future archives update the chat (respecting the transcription schedule window when enabled).
-  - Enable **Auto de-mumble transcripts** so new transcriptions in that chat are cleaned automatically.
+  - Enable **Auto-summarize transcripts** so new eligible transcriptions in that chat are summarized automatically.
   - Set a per-chat **Language override** (`Inherit global`, `Auto detect`, or a specific language) and **Names / dialect / slang hint** (overrides global defaults for that chat).
   - Add **Chat-specific replacements** using the same `wrong -> right` / `re:pattern -> right` syntax (applied after global **Transcript Replacements**).
 - **Full-Text Search & Chat Export**:
-  - Transcribed voice notes are automatically indexed in `wab-viewer` search (using **Cleaned** text if available, otherwise **Original**). Clicking a voice-note search result jumps to the message and highlights the match.
+  - Transcribed voice notes are automatically indexed in `wab-viewer` search (indexing both **Original** and **Summary** text when available). Clicking a voice-note search result jumps to the message and highlights the match.
   - Static chat exports (Markdown and HTML) embed saved voice note transcripts inline.
 
 ---

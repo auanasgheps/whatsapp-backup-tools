@@ -14,6 +14,7 @@ from .cleanup import (
     _load_effective_replacement_rules,
     align_cleaned_words,
     call_llm_cleanup,
+    is_summarizable_transcript,
 )
 from .config import TranscriptionError, get_chat_vt_prefs, get_vt_config
 from .store import (
@@ -124,6 +125,7 @@ def _transcribe_single_core(
     if (
         raw_text
         and not cleaned_text
+        and is_summarizable_transcript(raw_text)
         and cfg["cleanup_enabled"]
         and chat_prefs["auto_cleanup"]
         and cfg["llm_url"]
@@ -142,8 +144,7 @@ def _transcribe_single_core(
             )
             if cleaned_text and eff_rules:
                 cleaned_text = _apply_rules_or_raise(cleaned_text, eff_rules)
-            aligned = align_cleaned_words(words, cleaned_text)
-            clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
+            clean_words_json = "[]"
             cleanup_model = cfg["llm_model"]
         except TranscriptionError:
             cleaned_text = None
@@ -251,6 +252,8 @@ def _cleanup_single_core(
     raw_text = existing["raw_text"] or ""
     if not raw_text.strip():
         raise TranscriptionError("Transcript is empty (no speech detected)")
+    if not is_summarizable_transcript(raw_text):
+        raise TranscriptionError("Transcript is too short to summarize")
 
     raw_words: list[dict[str, Any]] = []
     if existing["raw_words_json"]:
@@ -272,9 +275,9 @@ def _cleanup_single_core(
     )
     if cleaned_text and eff_rules:
         cleaned_text = _apply_rules_or_raise(cleaned_text, eff_rules)
-    aligned = align_cleaned_words(raw_words, cleaned_text)
-    clean_words_json = json.dumps(aligned, ensure_ascii=False, separators=(",", ":"))
+    clean_words_json = "[]"
 
+    effective_text = effective_transcription_text(raw_text, cleaned_text)
     with _locked_cache_tx(ctx, cache_conn):
         cur_row = cache_conn.execute(
             "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
@@ -289,7 +292,7 @@ def _cleanup_single_core(
             chat_id,
             chat_type,
             timestamp_ms,
-            cleaned_text,
+            effective_text,
             was_fts,
             old_fts_text,
         )

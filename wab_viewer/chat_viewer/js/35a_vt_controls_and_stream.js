@@ -459,7 +459,7 @@
       delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!res.ok || !data.ok) {
-        msg._vtInlineError = data.error || 'Cleanup failed';
+        msg._vtInlineError = data.error || 'Summary failed';
         _renderVoiceWrapAndAdjustScroll(liveWrap, false);
         return;
       }
@@ -470,7 +470,7 @@
       delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!liveWrap) return;
-      msg._vtInlineError = err?.message || 'Cleanup failed';
+      msg._vtInlineError = err?.message || 'Summary failed';
       _renderVoiceWrapAndAdjustScroll(liveWrap, false);
     } finally {
       delete msg._vtBusyStage;

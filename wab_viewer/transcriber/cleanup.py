@@ -24,7 +24,15 @@ _MAX_REPLACEMENT_RULES = 500
 _MAX_REPLACEMENT_CHARS = 32768
 _CHUNK_WORD_LIMIT = 1200
 _CHUNK_TARGET_WORDS = 900
+MIN_SUMMARY_CHARS = 120
+MIN_SUMMARY_WORDS = 20
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+
+
+def is_summarizable_transcript(text: str) -> bool:
+    """Return True if transcript is long enough to benefit from Stage 2 AI summary."""
+    stripped = (text or "").strip()
+    return len(stripped) >= MIN_SUMMARY_CHARS and len(stripped.split()) >= MIN_SUMMARY_WORDS
 
 
 def _validate_replacement_template(pat: re.Pattern[str], dst: str) -> None:
@@ -309,6 +317,64 @@ def _split_text_for_cleanup(raw_text: str, raw_words: list[dict[str, Any]] | Non
     return chunks
 
 
+def _request_llm_completion(
+    endpoint: str,
+    api_key: str,
+    model: str,
+    timeout: int,
+    system_prompt: str,
+    user_content: str,
+) -> str:
+    """Execute a single /v1/chat/completions request and return stripped assistant text."""
+    payload = json.dumps(
+        {
+            "model": model.strip(),
+            "temperature": 0.2,
+            "top_p": 0.85,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+        }
+    ).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
+    try:
+        with _open_no_redirect(req, timeout) as resp:
+            resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = e.read(65536).decode("utf-8", errors="replace")[:300]
+        except Exception:
+            pass
+        raise TranscriptionError(
+            f"Summary LLM returned HTTP {e.code}: {detail}",
+            is_connection_error=(e.code >= 500 or e.code in (401, 403, 404)),
+        ) from e
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as e:
+        raise TranscriptionError(
+            _format_connection_error(endpoint, e), is_connection_error=True
+        ) from e
+
+    try:
+        data = json.loads(resp_body)
+        raw_content = data["choices"][0]["message"]["content"]
+        if not isinstance(raw_content, str):
+            raise TypeError("message content is not a string")
+        content = raw_content.strip()
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
+        raise TranscriptionError(f"Unexpected response from summary LLM: {e}") from e
+
+    return _THINK_TAG_RE.sub("", content).strip()
+
+
 def call_llm_cleanup(
     raw_text: str,
     llm_url: str,
@@ -317,85 +383,52 @@ def call_llm_cleanup(
     timeout: int,
     raw_words: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Clean up filler words and stutters via OpenAI-compatible /v1/chat/completions."""
+    """Summarize a voice message transcript via OpenAI-compatible /v1/chat/completions."""
     if not raw_text.strip():
         return ""
     err = validate_endpoint_url(llm_url)
     if err:
         raise TranscriptionError(err)
     if not model.strip():
-        raise TranscriptionError("Cleanup LLM model name is required")
+        raise TranscriptionError("Summary LLM model name is required")
     endpoint = resolve_llm_endpoint(llm_url)
 
     system_prompt = (
-        "You clean up speech-to-text voice message transcripts. "
-        "Remove filler words, stutters, false starts, and obvious transcription artifacts while "
-        "preserving the exact meaning, tone, names, and slang. "
-        "Keep the output in the exact same language as the input. "
-        "Do NOT summarize, translate, add commentary, or include any preamble. "
-        "Return ONLY the cleaned transcript text."
+        "You summarize speech-to-text voice message transcripts. "
+        "Write a clear, concise summary in the exact same language as the input. "
+        "Capture the key points, decisions, questions, and action items. "
+        "Use 1-3 concise sentences, or brief '- ' bullet points when there are multiple distinct topics. "
+        "Preserve names, numbers, dates, and technical terms accurately. "
+        "Do NOT add any preamble, meta-commentary, or fabricated details. "
+        "Return ONLY the summary."
+    )
+    synthesis_prompt = (
+        "Combine these partial voice message summaries into one concise, cohesive summary "
+        "in the exact same language. Preserve key points, decisions, and action items "
+        "without repetition or preamble. Return ONLY the summary."
     )
 
     chunks = _split_text_for_cleanup(raw_text, raw_words)
-    cleaned_parts: list[str] = []
+    summary_parts = [
+        _request_llm_completion(endpoint, api_key, model, timeout, system_prompt, chunk)
+        for chunk in chunks
+    ]
+    non_empty_parts = [p for p in summary_parts if p]
 
-    for chunk in chunks:
-        payload = json.dumps(
-            {
-                "model": model.strip(),
-                "temperature": 0.1,
-                "top_p": 0.8,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": chunk},
-                ],
-            }
-        ).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        }
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+    if len(non_empty_parts) > 1:
+        combined = "\n\n".join(non_empty_parts)
+        cleaned = _request_llm_completion(
+            endpoint, api_key, model, timeout, synthesis_prompt, combined
+        )
+    else:
+        cleaned = non_empty_parts[0] if non_empty_parts else ""
 
-        req = urllib.request.Request(endpoint, data=payload, headers=headers, method="POST")
-        try:
-            with _open_no_redirect(req, timeout) as resp:
-                resp_body = resp.read(_MAX_HTTP_RESPONSE_BYTES).decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as e:
-            detail = ""
-            try:
-                detail = e.read(65536).decode("utf-8", errors="replace")[:300]
-            except Exception:
-                pass
-            raise TranscriptionError(
-                f"Cleanup LLM returned HTTP {e.code}: {detail}",
-                is_connection_error=(e.code >= 500 or e.code in (401, 403, 404)),
-            ) from e
-        except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as e:
-            raise TranscriptionError(
-                _format_connection_error(endpoint, e), is_connection_error=True
-            ) from e
-
-        try:
-            data = json.loads(resp_body)
-            raw_content = data["choices"][0]["message"]["content"]
-            if not isinstance(raw_content, str):
-                raise TypeError("message content is not a string")
-            content = raw_content.strip()
-        except (KeyError, IndexError, TypeError, json.JSONDecodeError) as e:
-            raise TranscriptionError(f"Unexpected response from cleanup LLM: {e}") from e
-
-        content = _THINK_TAG_RE.sub("", content).strip()
-        cleaned_parts.append(content)
-
-    cleaned = " ".join(p for p in cleaned_parts if p).strip()
     if not cleaned:
-        raise TranscriptionError("Cleanup LLM returned empty output")
-    if len(raw_text) >= 40:
+        raise TranscriptionError("Summary LLM returned empty output")
+    if len(raw_text) >= MIN_SUMMARY_CHARS:
         ratio = len(cleaned) / len(raw_text)
-        if ratio < 0.40 or ratio > 1.50:
+        if ratio > 1.25:
             raise TranscriptionError(
-                f"Cleanup output rejected by length-ratio guard ({ratio:.0%} of original)"
+                f"Summary output rejected by length-ratio guard ({ratio:.0%} of original)"
             )
     return cleaned

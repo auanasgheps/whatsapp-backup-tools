@@ -10,6 +10,7 @@ from flask import Blueprint, Response, jsonify, request
 
 from ...fts import delete_transcription_fts_entry, resolve_old_transcription_fts_text
 from ...queries.sql_builder import _ios_chat_filter, _resolve_android_chat_filter
+from ...transcriber import is_summarizable_transcript
 from ...transcription_scheduler import fetch_chat_voice_notes_with_conn
 
 bp = Blueprint("transcription", __name__)
@@ -60,7 +61,7 @@ def _collect_uncleaned_chat_items(ctx, cache, chat_id: str, chat_type: str) -> l
     ts_map = {int(it["msg_id"]): int(it["timestamp_ms"]) for it in all_items}
     uncleaned_rows = cache.execute(
         """
-        SELECT msg_id FROM voice_transcriptions
+        SELECT msg_id, raw_text FROM voice_transcriptions
         WHERE chat_id = ? AND chat_type = ?
           AND status = 'done'
           AND TRIM(raw_text) != ''
@@ -71,6 +72,7 @@ def _collect_uncleaned_chat_items(ctx, cache, chat_id: str, chat_type: str) -> l
     return [
         {"msg_id": int(r["msg_id"]), "timestamp_ms": ts_map.get(int(r["msg_id"]), 0)}
         for r in uncleaned_rows
+        if is_summarizable_transcript(r["raw_text"] or "")
     ]
 
 

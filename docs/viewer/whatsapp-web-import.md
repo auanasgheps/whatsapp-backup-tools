@@ -162,5 +162,5 @@ Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and
 ## Navigation
 
 - **Previous**: [Viewer Guide (`wab-viewer`)](index.md)
-- **Related**: [Voice Transcription & De-Mumbling](voice-transcription.md) • [Archiver Guide](../archiver/index.md)
+- **Related**: [Voice Transcription & AI Summary](voice-transcription.md) • [Archiver Guide](../archiver/index.md)
 - **Home**: [Main Project Readme](../../README.md)

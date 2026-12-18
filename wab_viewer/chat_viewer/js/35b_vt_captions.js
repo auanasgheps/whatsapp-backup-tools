@@ -248,7 +248,9 @@
           origBadge.textContent = t('vt.show_original');
           header.appendChild(origBadge);
 
-          if (isVtCleanupConfigured() && !isBusy) {
+          const trimmedText = text.trim();
+          const isSummarizable = trimmedText.length >= 120 && trimmedText.split(/\s+/).length >= 20;
+          if (isVtCleanupConfigured() && !isBusy && isSummarizable) {
             const cleanBtn = document.createElement('button');
             cleanBtn.type = 'button';
             cleanBtn.className = 'vt-cleanup-pill';
@@ -482,7 +484,14 @@
     }
     const qTokens = query.toLowerCase().split(/\s+/).map(s => s.replace(/^[^\p{L}\p{N}_]+|[^\p{L}\p{N}_]+$/gu, '')).filter(Boolean);
     if (!qTokens.length) return;
-    const spans = Array.from(player.querySelectorAll('.vt-word'));
+    let spans = Array.from(player.querySelectorAll('.vt-word'));
+    if (!spans.length && typeof player._vtRender === 'function') {
+      player._vtRender(false);
+      if (typeof player._vtExpandCaption === 'function') {
+        player._vtExpandCaption();
+      }
+      spans = Array.from(player.querySelectorAll('.vt-word'));
+    }
     spans.forEach(s => s.classList.remove('vt-search-hit'));
     let firstHit = null;
     for (const sp of spans) {

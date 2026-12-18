@@ -98,7 +98,7 @@
         if (!res.ok) {
           if (statusEl) {
             statusEl.classList.add('is-error');
-            statusEl.textContent = data.error || 'Batch cleanup failed';
+            statusEl.textContent = data.error || 'Batch summary failed';
           }
           vtBatchCleanBtn.disabled = false;
           return;
