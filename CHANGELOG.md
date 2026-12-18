@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### 💬 Chat Import (`wab-import`) - *New Tool*
+
+- **WhatsApp "Export chat" Zip Importer (`wab-import`)**: Added `wab_import` (`init`, `add`, `me list|add|remove`, `summary`) and a neutral, versioned SQLite chat store (`shared/chat_store.py`, default `<archive-root>/chats.db`) to import chats that only exist as exported zips. See the [Importer Guide](docs/importer/index.md).
+- **Date Order & 12/24h Detection**: Infers day-first, month-first or year-first dates and 12/24-hour clocks from the whole chat; refuses a zip on true ambiguity instead of guessing, with `--date-order {dmy,mdy,ymd}` to override.
+- **"Me" Identity Set**: Your names and phone numbers are stored per database (`--me`, `me add|remove|list`); phone numbers are matched digits-only.
+- **Idempotent Re-imports**: Deterministic per-message keys (minute-truncated timestamp, resolved sender, text, occurrence counter) so re-adding a zip or importing overlapping exports only adds new messages; `HH:mm` and `HH:mm:ss` exports dedupe, and your messages dedupe even if an export labels you by number instead of name. Each zip writes an `import_run` row with status `ok` or `failed` and the error.
+- **Media Handling**: Attachments are copied to `chats_media/` and recorded as `ok`, `omitted` or `missing`; a later export with the real file upgrades an earlier `<Media omitted>` message. Captions are kept as message text, iOS prefixed document lines are recognised, stored file names are Windows-safe, name collisions are resolved by content hash, and configurable `--extra-marker` / `--extra-attached` cover other languages.
+- **Safe Zip Extraction**: Rejects absolute, traversing and NUL-byte member paths; one transaction per zip, so a corrupt or refused zip is skipped without affecting the others (exit code 1).
+- **Parsing**: Multilingual zip-name title prefixes; iOS system lines (U+200E-prefixed, e.g. group events, location shares, deletions) become system events that keep their sender, except when iOS uses the chat name as sender, which creates no contact; a date at the start of a message line no longer splits the message unless it has a full header shape.
+- **Web Viewer (`wab-import serve`)**: Read-only local web viewer for imported chats (`--host`, `--port`, default `127.0.0.1:8080`) with conversation list, paging, search (all chats or the open one), media by id and `Host` header validation against DNS rebinding. Non-loopback hosts print a no-authentication warning. See the [Importer Guide](docs/importer/index.md#web-viewer-serve).
+- **Web Import Panel (`wab-import serve`)**: Upload WhatsApp export zips from the viewer's Import panel (same importer, per-zip results, one job at a time). Loopback-only unless `--allow-remote-import`; per-process token + `Origin` check, `--max-upload-mb` (default 512), temp uploads in `.import-tmp/`. See the [Importer Guide](docs/importer/index.md#importing-from-the-browser).
+- **Limits**: No `wab-viewer` integration yet (stage 2b) and no Telegram adapter; zips carry no reactions or edits; system lines containing `: ` may be misread as having a sender; no decompressed-size cap on zips.
+
+---
+
 ## [0.90]
 
 ### 📁 WhatsApp Backup Archiver (`wab-archiver`)
