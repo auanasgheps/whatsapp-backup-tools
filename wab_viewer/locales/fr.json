@@ -372,7 +372,10 @@
     "delivered": "Distribué",
     "read": "Lu",
     "backup_prefix": "Sauvegarde {date}",
-    "read_time_not_stored": "Lu (heure non enregistrée)"
+    "read_time_not_stored": "Lu (heure non enregistrée)",
+    "no_reaction_data": "Aucune donnée de réaction disponible.",
+    "reactions_one": "{count} réaction",
+    "reactions_other": "{count} réactions"
   },
   "settings": {
     "title": "Paramètres",

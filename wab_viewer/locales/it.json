@@ -372,7 +372,10 @@
     "delivered": "Consegnato",
     "read": "Letto",
     "backup_prefix": "Backup {date}",
-    "read_time_not_stored": "Letto (ora non salvata)"
+    "read_time_not_stored": "Letto (ora non salvata)",
+    "no_reaction_data": "Nessun dato sulle reazioni disponibile.",
+    "reactions_one": "{count} reazione",
+    "reactions_other": "{count} reazioni"
   },
   "settings": {
     "title": "Impostazioni",

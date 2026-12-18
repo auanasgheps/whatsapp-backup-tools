@@ -372,7 +372,10 @@
     "delivered": "Zugestellt",
     "read": "Gelesen",
     "backup_prefix": "Backup {date}",
-    "read_time_not_stored": "Gelesen (Uhrzeit nicht gespeichert)"
+    "read_time_not_stored": "Gelesen (Uhrzeit nicht gespeichert)",
+    "no_reaction_data": "Keine Reaktionsdaten verfügbar.",
+    "reactions_one": "{count} Reaktion",
+    "reactions_other": "{count} Reaktionen"
   },
   "settings": {
     "title": "Einstellungen",
