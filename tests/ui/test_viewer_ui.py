@@ -7174,7 +7174,8 @@ def test_export_modal_and_static_html_file_rendering(
     }
 
     # Generate a standalone static HTML export and open it directly via file://
-    from tests.viewer.conftest import _make_android_app
+    from tests.conftest import make_android_db, make_archive_db, seed_android_db
+    from wab_viewer import main as viewer
     from wab_viewer.context import get_app_viewer_context
     from wab_viewer.export import html_exporter
     from wab_viewer.export.fetcher import ExportOptions
@@ -7230,7 +7231,14 @@ def test_export_modal_and_static_html_file_rendering(
 
     app_dir = tmp_path / "static_app"
     app_dir.mkdir()
-    app = _make_android_app(app_dir, _seed)
+    wa_conn = make_android_db(app_dir / "msgstore.db")
+    archive_conn = make_archive_db(app_dir / ".wa_media_archiver.db")
+    seed_android_db(wa_conn, archive_conn)
+    _seed(wa_conn, archive_conn, app_dir)
+    wa_conn.close()
+    archive_conn.close()
+    app = viewer.create_app(app_dir, rescan=False)
+    app.config["TESTING"] = True
     ctx = get_app_viewer_context(app)
     monkeypatch.setattr(html_exporter, "EXPORT_PAGE_SIZE", 5)
     out_zip = tmp_path / "static_export.zip"

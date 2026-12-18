@@ -24,6 +24,18 @@ def logger() -> logging.Logger:
     return log
 
 
+def make_preserved_db(path: Path | str) -> sqlite3.Connection:
+    """Create a ground-truth preserved_messages.db using PRESERVED_SCHEMA (v4)."""
+    from wab_archiver.preservation import PRESERVED_SCHEMA
+
+    conn = sqlite3.connect(str(path))
+    conn.executescript(PRESERVED_SCHEMA)
+    conn.execute("PRAGMA user_version = 4")
+    conn.commit()
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def make_archive_db(path: Path | str) -> sqlite3.Connection:
     """Create a .wa_media_archiver.db with PRAGMA user_version = 7."""
     conn = sqlite3.connect(str(path))

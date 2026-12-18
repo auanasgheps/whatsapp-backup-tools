@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests.conftest import make_preserved_db
 from tests.viewer.conftest import _make_android_app
 from wab_viewer.context import get_app_viewer_context
 from wab_viewer.export.fetcher import ExportOptions
@@ -216,8 +217,6 @@ def test_export_markdown_formats_sender_quote_poll_call_location_vcard():
 
 
 def test_export_multibatch_and_window_dedups_preserved_and_calls(tmp_path: Path):
-    import sqlite3
-
     from wab_viewer.export.fetcher import iter_chat_messages_batched
 
     def _seed(wa_conn, archive_conn, root):
@@ -262,24 +261,58 @@ def test_export_multibatch_and_window_dedups_preserved_and_calls(tmp_path: Path)
         wa_conn.commit()
 
     pres_db = tmp_path / "preserved_messages.db"
-    pconn = sqlite3.connect(str(pres_db))
-    pconn.execute(
+    pconn = make_preserved_db(pres_db)
+    pconn.executemany(
         """
-        CREATE TABLE preserved_messages (
-            chat_id TEXT, chat_type TEXT, timestamp_ms INTEGER, from_me INTEGER,
-            sender TEXT, text_body TEXT, media_type TEXT, media_name TEXT,
-            archive_path TEXT, original_path TEXT, stanza_id TEXT
-        )
-        """
-    )
-    pconn.execute(
-        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000004000, 0, 'Alice', 'Pres early', 'text', NULL, NULL, NULL, 's-early')"
-    )
-    pconn.execute(
-        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000015000, 0, 'Alice', 'Pres mid', 'text', NULL, NULL, NULL, 's-mid')"
-    )
-    pconn.execute(
-        "INSERT INTO preserved_messages VALUES ('5550131', 'contact', 1700000095000, 0, 'Alice', 'Pres late', 'text', NULL, NULL, NULL, 's-late')"
+        INSERT INTO preserved_messages (
+            chat_id, chat_type, stanza_id, msg_id, timestamp_ms, sender, from_me,
+            text_body, media_type, preserved_at, preservation_reason, source_platform
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                "5550131",
+                "contact",
+                "s-early",
+                101,
+                1700000004000,
+                "Alice",
+                0,
+                "Pres early",
+                "text",
+                "2024-01-01T00:00:00Z",
+                "deleted_on_phone",
+                "android",
+            ),
+            (
+                "5550131",
+                "contact",
+                "s-mid",
+                102,
+                1700000015000,
+                "Alice",
+                0,
+                "Pres mid",
+                "text",
+                "2024-01-01T00:00:00Z",
+                "deleted_on_phone",
+                "android",
+            ),
+            (
+                "5550131",
+                "contact",
+                "s-late",
+                103,
+                1700000095000,
+                "Alice",
+                0,
+                "Pres late",
+                "text",
+                "2024-01-01T00:00:00Z",
+                "deleted_on_phone",
+                "android",
+            ),
+        ],
     )
     pconn.commit()
     pconn.close()
