@@ -440,7 +440,7 @@
     "page_desc_appearance": "Theme, chat wallpaper, display scaling, and chart palettes",
     "page_desc_language": "Interface language and date formatting",
     "page_desc_storage": "Full-text search index and database maintenance",
-    "page_desc_voice_ai": "Local Speech-to-Text (STT) and optional Cleanup LLM",
+    "page_desc_voice_ai": "Local Speech-to-Text (STT) and optional AI Summary LLM",
     "page_desc_vt_schedule": "Quiet-hours transcription schedule and task history",
     "page_desc_about": "Application info, repository, and keyboard shortcuts",
     "live_preview": "Live preview",

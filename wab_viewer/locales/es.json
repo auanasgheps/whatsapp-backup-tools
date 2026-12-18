@@ -440,7 +440,7 @@
     "page_desc_appearance": "Tema, fondo del chat, escala de pantalla y paletas",
     "page_desc_language": "Idioma de la interfaz y formato de fecha",
     "page_desc_storage": "Índice de búsqueda de texto completo y mantenimiento",
-    "page_desc_voice_ai": "Voz a texto local (STT) y LLM de limpieza opcional",
+    "page_desc_voice_ai": "Voz a texto local (STT) y LLM de resumen IA opcional",
     "page_desc_vt_schedule": "Horario de transcripción automática e historial de tareas",
     "page_desc_about": "Información de la aplicación, repositorio y atajos",
     "live_preview": "Vista previa",
