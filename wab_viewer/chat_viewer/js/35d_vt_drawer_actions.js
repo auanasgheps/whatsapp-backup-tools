@@ -187,7 +187,7 @@
       });
     }
     document.querySelectorAll('.voice-player').forEach(player => {
-      _renderVoiceWrapAndAdjustScroll(player, false);
+      _renderVoiceWrapAndAdjustScroll(player, true);
     });
   }
 

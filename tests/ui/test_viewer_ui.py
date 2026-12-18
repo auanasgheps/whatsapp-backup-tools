@@ -6830,8 +6830,14 @@ def test_voice_transcription_bubble_segmented_and_status(
                     status: 'done',
                     raw_text: 'Um hello Alice test transcript.',
                     cleaned_text: null,
-                    timing_kind: 'none',
-                    raw_words: [],
+                    timing_kind: 'word',
+                    raw_words: [
+                        { w: 'Um', s: 0.0, e: 0.2 },
+                        { w: 'hello', s: 0.2, e: 0.5 },
+                        { w: 'Alice', s: 0.5, e: 0.9 },
+                        { w: 'test', s: 0.9, e: 1.2 },
+                        { w: 'transcript.', s: 1.2, e: 1.8 },
+                    ],
                     clean_words: [],
                 };
                 delete msg._vtBusyStage;
@@ -6852,8 +6858,14 @@ def test_voice_transcription_bubble_segmented_and_status(
                     status: 'done',
                     raw_text: 'Um hello Alice test transcript.',
                     cleaned_text: 'Hello Alice, test transcript.',
-                    timing_kind: 'none',
-                    raw_words: [],
+                    timing_kind: 'word',
+                    raw_words: [
+                        { w: 'Um', s: 0.0, e: 0.2 },
+                        { w: 'hello', s: 0.2, e: 0.5 },
+                        { w: 'Alice', s: 0.5, e: 0.9 },
+                        { w: 'test', s: 0.9, e: 1.2 },
+                        { w: 'transcript.', s: 1.2, e: 1.8 },
+                    ],
                     clean_words: [],
                 };
                 wrap._vtRender(true);

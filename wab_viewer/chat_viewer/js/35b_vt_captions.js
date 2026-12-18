@@ -196,8 +196,8 @@
       const hasCleaned = Boolean(vt.cleaned_text && vt.cleaned_text.trim());
       const usingCleaned = hasCleaned && showCleaned;
       const text = usingCleaned ? vt.cleaned_text : (vt.raw_text || '');
-      const words = usingCleaned && Array.isArray(vt.clean_words) && vt.clean_words.length
-        ? vt.clean_words
+      const words = usingCleaned
+        ? (Array.isArray(vt.clean_words) ? vt.clean_words : [])
         : (Array.isArray(vt.raw_words) ? vt.raw_words : []);
 
       if (!text.trim()) {

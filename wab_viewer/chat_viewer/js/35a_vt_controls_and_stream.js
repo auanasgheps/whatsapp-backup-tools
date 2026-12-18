@@ -51,13 +51,17 @@
     return row ? (row.querySelector('.voice-player') || null) : null;
   }
 
-  function _renderVoiceWrapAndAdjustScroll(targetWrap, preserveExpand) {
+  function _renderVoiceWrapAndAdjustScroll(targetWrap, preferCleaned) {
     if (!targetWrap) return;
     const scroll = document.getElementById('message-scroll');
     const row = targetWrap.closest ? targetWrap.closest('.msg-row') : null;
     const oldHeight = row ? row.offsetHeight : 0;
     if (typeof targetWrap._vtRender === 'function') {
-      targetWrap._vtRender(Boolean(preserveExpand));
+      if (typeof preferCleaned === 'boolean') {
+        targetWrap._vtRender(preferCleaned);
+      } else {
+        targetWrap._vtRender();
+      }
     }
     if (scroll && row) {
       _adjustScrollForRowDelta(scroll, row, oldHeight);
@@ -344,7 +348,7 @@
       triggerBtn.innerHTML = VT_SPIN_SVG;
     }
     if (hasValidExisting && typeof wrap._vtRender === 'function') {
-      _renderVoiceWrapAndAdjustScroll(wrap, false);
+      _renderVoiceWrapAndAdjustScroll(wrap);
     } else if (showCaptionLoading && typeof wrap._vtSetLoading === 'function') {
       _setVoiceWrapLoadingAndAdjustScroll(wrap, 'vt.transcribing');
     }
@@ -418,7 +422,10 @@
       delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (liveWrap && typeof liveWrap._vtRender === 'function') {
-        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+        const hasSummary = Boolean(
+          msg.transcription && msg.transcription.cleaned_text && msg.transcription.cleaned_text.trim()
+        );
+        _renderVoiceWrapAndAdjustScroll(liveWrap, hasSummary ? true : undefined);
       } else if (liveWrap && typeof liveWrap._vtSetLoading === 'function') {
         _setVoiceWrapLoadingAndAdjustScroll(liveWrap, null);
       }
@@ -440,7 +447,7 @@
     msg._vtBusyStage = 'cleaning_up';
     _setWrapControlsDisabled(wrap, true);
     if (typeof wrap._vtRender === 'function') {
-      _renderVoiceWrapAndAdjustScroll(wrap, false);
+      _renderVoiceWrapAndAdjustScroll(wrap);
     } else if (typeof wrap._vtSetLoading === 'function') {
       _setVoiceWrapLoadingAndAdjustScroll(wrap, 'vt.cleaning_up');
     }
@@ -460,7 +467,7 @@
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!res.ok || !data.ok) {
         msg._vtInlineError = data.error || 'Summary failed';
-        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+        _renderVoiceWrapAndAdjustScroll(liveWrap);
         return;
       }
       msg._vtInlineError = null;
@@ -471,7 +478,7 @@
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!liveWrap) return;
       msg._vtInlineError = err?.message || 'Summary failed';
-      _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+      _renderVoiceWrapAndAdjustScroll(liveWrap);
     } finally {
       delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
@@ -499,17 +506,17 @@
       if (res.ok) {
         msg._vtInlineError = null;
         delete msg.transcription;
-        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+        _renderVoiceWrapAndAdjustScroll(liveWrap, true);
       } else {
         const data = await res.json().catch(() => ({}));
         msg._vtInlineError = data.error || 'Delete failed';
-        _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+        _renderVoiceWrapAndAdjustScroll(liveWrap);
       }
     } catch (err) {
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!liveWrap) return;
       msg._vtInlineError = err?.message || 'Delete failed';
-      _renderVoiceWrapAndAdjustScroll(liveWrap, false);
+      _renderVoiceWrapAndAdjustScroll(liveWrap);
     } finally {
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (liveWrap) _setWrapControlsDisabled(liveWrap, false);
