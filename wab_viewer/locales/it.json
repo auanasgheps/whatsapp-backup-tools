@@ -440,7 +440,7 @@
     "page_desc_appearance": "Tema, sfondo chat, scala di visualizzazione e colori grafici",
     "page_desc_language": "Lingua dell'interfaccia e formato della data",
     "page_desc_storage": "Indice di ricerca full-text e manutenzione database",
-    "page_desc_voice_ai": "Riconoscimento vocale locale (STT) e LLM di pulizia opzionale",
+    "page_desc_voice_ai": "Riconoscimento vocale locale (STT) e LLM di riepilogo IA opzionale",
     "page_desc_vt_schedule": "Finestra oraria di trascrizione e registro attività",
     "page_desc_about": "Informazioni sull'app, repository e scorciatoie da tastiera",
     "live_preview": "Anteprima dal vivo",

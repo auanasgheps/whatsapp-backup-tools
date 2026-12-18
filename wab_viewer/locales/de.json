@@ -440,7 +440,7 @@
     "page_desc_appearance": "Design, Chathintergrund, Skalierung und Diagrammfarben",
     "page_desc_language": "Oberflächensprache und Datumsformatierung",
     "page_desc_storage": "Volltextsuchindex und Datenbankwartung",
-    "page_desc_voice_ai": "Lokale Spracherkennung (STT) und optionales Bereinigungs-LLM",
+    "page_desc_voice_ai": "Lokale Spracherkennung (STT) und optionales KI-Zusammenfassungs-LLM",
     "page_desc_vt_schedule": "Zeitfenster für automatische Transkription und Aufgabenverlauf",
     "page_desc_about": "App-Informationen, Repository und Tastenkürzel",
     "live_preview": "Live-Vorschau",

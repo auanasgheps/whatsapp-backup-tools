@@ -440,7 +440,7 @@
     "page_desc_appearance": "Thème, fond de discussion, échelle d'affichage et palettes",
     "page_desc_language": "Langue de l'interface et format des dates",
     "page_desc_storage": "Index de recherche plein texte et maintenance",
-    "page_desc_voice_ai": "Transcription locale (STT) et LLM de nettoyage optionnel",
+    "page_desc_voice_ai": "Transcription locale (STT) et LLM de résumé IA optionnel",
     "page_desc_vt_schedule": "Fenêtre de transcription planifiée et journal des tâches",
     "page_desc_about": "Informations sur l'application, dépôt et raccourcis clavier",
     "live_preview": "Aperçu en direct",
