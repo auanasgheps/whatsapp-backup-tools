@@ -18,7 +18,7 @@ from .identity import (
     list_identities,
     remove_identity,
 )
-from .importer import import_zips
+from .importer import import_zip, reattribute_me
 from .web.app import create_app
 
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -141,15 +141,24 @@ def _cmd_add(args, conn, path: Path) -> int:
         return _err(str(exc))
     if not list_identities(conn, account):
         return _err("no identity stored yet: pass --me IDENTITY (your name or phone number)")
-    results = import_zips(
-        conn,
-        account,
-        args.zips,
-        path.parent / "chats_media",
-        forced_order=args.date_order,
-        extra_markers=args.extra_marker,
-        extra_attached=args.extra_attached,
-    )
+    media_dir = path.parent / "chats_media"
+    results = []
+    for zip_path in args.zips:
+        kw = {
+            "forced_order": args.date_order,
+            "extra_markers": args.extra_marker,
+            "extra_attached": args.extra_attached,
+        }
+        r = import_zip(conn, account, zip_path, media_dir, require_identity=True, **kw)
+        if r.needs_identity and sys.stdin.isatty():
+            choice = _ask_identity(zip_path.name, r.needs_identity)
+            if choice is not None:
+                if choice:
+                    add_identities(conn, account, [choice])
+                    moved = reattribute_me(conn, account)
+                    print(f"Added identity {choice!r} ({moved} earlier messages re-attributed).")
+                r = import_zip(conn, account, zip_path, media_dir, require_identity=False, **kw)
+        results.append(r)
     failed = 0
     for r in results:
         name = r.zip_path.name
@@ -161,6 +170,27 @@ def _cmd_add(args, conn, path: Path) -> int:
     return 1 if failed else 0
 
 
+def _ask_identity(name: str, senders: Sequence[str]) -> str | None:
+    """Ask which sender is the user. Returns the sender, "" (not in this chat) or None (skip)."""
+    print(f"\nNone of your identities appears in {name}. Who are you in this chat?")
+    for i, sender in enumerate(senders, 1):
+        print(f"  {i}) {sender}")
+    print("  n) none of these (I'm not in this chat)")
+    print("  s) skip this zip")
+    while True:
+        try:
+            answer = input("Choice [s]: ").strip().lower()
+        except EOFError:
+            return None
+        if answer in ("", "s"):
+            return None
+        if answer == "n":
+            return ""
+        if answer.isdigit() and 1 <= int(answer) <= len(senders):
+            return senders[int(answer) - 1]
+        print("Please enter a number from the list, n or s.")
+
+
 def _cmd_me(args, conn) -> int:
     account = ensure_account(conn)
     if args.me_command == "list":
@@ -170,7 +200,10 @@ def _cmd_me(args, conn) -> int:
     try:
         if args.me_command == "add":
             added = add_identities(conn, account, [args.identity])
+            moved = reattribute_me(conn, account)
             print("Added." if added else "Already present.")
+            if moved:
+                print(f"{moved} earlier messages re-attributed to you.")
             return 0
         if remove_identity(conn, account, args.identity):
             print("Removed.")

@@ -259,7 +259,7 @@ def create_app(
                 "reason": None,
                 "token": import_token,
                 "identities": importer.identities(),
-                "running": importer.job()["state"] == "running",
+                "running": importer.job()["state"] in ("running", "needs_input"),
             }
         )
 
@@ -268,8 +268,7 @@ def create_app(
         require_peer()
         return jsonify(importer.job())
 
-    @app.post("/api/import")
-    def api_import():
+    def require_import_auth() -> None:
         require_peer()
         origin = request.headers.get("Origin")
         if origin is not None and origin.rstrip("/") != request.host_url.rstrip("/"):
@@ -277,6 +276,25 @@ def create_app(
         sent = request.headers.get("X-Import-Token", "")
         if not secrets.compare_digest(sent.encode(), import_token.encode()):
             raise ApiError("invalid import token", 403)
+
+    @app.post("/api/import/identity")
+    def api_import_identity():
+        require_import_auth()
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            raise ApiError("invalid request", 400)
+        action, sender = body.get("action"), body.get("sender")
+        if not isinstance(action, str) or not (sender is None or isinstance(sender, str)):
+            raise ApiError("invalid request", 400)
+        try:
+            importer.answer(action, sender)
+        except ImportInputError as exc:
+            raise ApiError(str(exc), 400)
+        return jsonify({"ok": True})
+
+    @app.post("/api/import")
+    def api_import():
+        require_import_auth()
         order = request.form.get("date_order", "auto")
         if order not in _DATE_ORDERS:
             raise ApiError("invalid date order", 400)

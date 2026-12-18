@@ -35,6 +35,19 @@ class ZipResult:
     messages_added: int = 0
     messages_skipped: int = 0
     attachments_copied: int = 0
+    # Set instead of importing when none of the stored identities speaks in this chat:
+    # the senders the caller can ask the user to choose from.
+    needs_identity: tuple[str, ...] = ()
+
+
+class IdentityNeeded(Exception):
+    """No stored identity matches any speaker in the zip."""
+
+    def __init__(self, senders: Iterable[str]) -> None:
+        self.senders = tuple(sorted(senders))
+        super().__init__(
+            "none of your identities appears in this chat; senders: " + ", ".join(self.senders)
+        )
 
 
 def conversation_title(zip_path: Path) -> str:
@@ -171,6 +184,50 @@ def _contact_for(conn, platform_id: int, account_id: int, sender: str, me: froze
     return _ensure_contact(conn, platform_id, sender, sender, phone)
 
 
+def reattribute_me(conn: sqlite3.Connection, account_id: int) -> int:
+    """Move messages of contacts that match a stored identity onto the "Me" contact.
+
+    Fixes chats imported before an identity was added. Returns the messages moved. Existing
+    dedup keys stay valid: re-importing matches rows by their raw-sender key too.
+    """
+    me = identity_set(conn, account_id)
+    platform_id = conn.execute(
+        "SELECT platform_id FROM account WHERE id = ?", (account_id,)
+    ).fetchone()[0]
+    old = [
+        r[0]
+        for r in conn.execute(
+            "SELECT id, raw_sender FROM contact WHERE platform_id = ? AND raw_sender != ?",
+            (platform_id, _SELF_KEY),
+        ).fetchall()
+        if _is_me(r[1], me)
+    ]
+    if not old:
+        return 0
+    marks = ",".join("?" * len(old))
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN")
+    try:
+        self_id = _self_contact(conn, platform_id, account_id)
+        moved = conn.execute(
+            f"UPDATE message SET sender_contact_id = ? WHERE sender_contact_id IN ({marks})",
+            (self_id, *old),
+        ).rowcount
+        conn.execute(
+            "INSERT OR IGNORE INTO conversation_member(conversation_id, contact_id)"
+            f" SELECT conversation_id, ? FROM conversation_member WHERE contact_id IN ({marks})",
+            (self_id, *old),
+        )
+        conn.execute(f"DELETE FROM conversation_member WHERE contact_id IN ({marks})", old)
+        conn.execute(f"DELETE FROM contact WHERE id IN ({marks})", old)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return moved
+
+
 def _attachment_file(zf, names: set[str], filename: str | None, conv_dir: Path, created: list):
     """Return (rel name, size, sha) for an ok attachment, or None if unavailable."""
     if not filename:
@@ -214,7 +271,11 @@ def import_zip(
     forced_order: str | None = None,
     extra_markers: Sequence[str] = (),
     extra_attached: Sequence[str] = (),
+    require_identity: bool = False,
 ) -> ZipResult:
+    """Import one zip. With ``require_identity``, a chat in which none of the
+    stored identities speaks is not imported: the result has ``needs_identity`` set so the
+    caller can ask the user, add the identity and retry (or retry with it disabled)."""
     zip_path = Path(zip_path)
     me = identity_set(conn, account_id)  # reads only; keep it outside the transaction
     if conn.in_transaction:
@@ -232,6 +293,7 @@ def import_zip(
             extra_markers,
             extra_attached,
             created,
+            require_identity,
         )
         _record_run(
             conn,
@@ -242,6 +304,10 @@ def import_zip(
         )
         conn.commit()
         return result
+    except IdentityNeeded as exc:
+        conn.rollback()
+        _cleanup(created)
+        return ZipResult(zip_path, False, error=str(exc), needs_identity=exc.senders)
     except BaseException as exc:
         if isinstance(exc, Exception) and not isinstance(exc, sqlite3.Error):
             # Per-zip boundary: ValueError, BadZipFile, OSError, but also zlib.error (corrupt
@@ -267,7 +333,16 @@ def _cleanup(created: Iterable[Path]) -> None:
 
 
 def _import(
-    conn, account_id, zip_path, media_dir, me, forced_order, extra_markers, extra_attached, created
+    conn,
+    account_id,
+    zip_path,
+    media_dir,
+    me,
+    forced_order,
+    extra_markers,
+    extra_attached,
+    created,
+    require_identity=True,
 ):
     platform_id = conn.execute(
         "SELECT platform_id FROM account WHERE id = ?", (account_id,)
@@ -284,6 +359,9 @@ def _import(
 
         title = conversation_title(zip_path)
         key = _title_key(title)
+        speakers_raw = {m.sender for m in parsed.messages if m.sender and not m.is_system}
+        if require_identity and speakers_raw and not any(_is_me(s, me) for s in speakers_raw):
+            raise IdentityNeeded(speakers_raw)
         row = conn.execute(
             "SELECT id FROM conversation WHERE account_id = ? AND title_key = ?", (account_id, key)
         ).fetchone()

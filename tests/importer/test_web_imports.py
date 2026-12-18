@@ -161,3 +161,55 @@ def test_bad_date_order_rejected(mgr, db, zip_bytes):
     with pytest.raises(ImportInputError):
         mgr.start([("a.zip", io.BytesIO(zip_bytes()))], ["Anna"], "xyz")
     assert tmp_files(db) == []
+
+
+def _wait_for_state(mgr, state, timeout=10):
+    import time
+
+    end = time.time() + timeout
+    while time.time() < end:
+        if mgr.job()["state"] == state:
+            return
+        time.sleep(0.01)
+    raise AssertionError(f"state never became {state}: {mgr.job()}")
+
+
+def test_unmatched_identity_asks_then_adds_identity(mgr, db, zip_bytes):
+    mgr.start([("a.zip", io.BytesIO(zip_bytes()))], ["Nobody"], None)
+    _wait_for_state(mgr, "needs_input")
+    assert mgr.job()["pending"] == {"name": "a.zip", "senders": ["Anna", "Bob"]}
+    mgr.answer("me", "Bob")
+    mgr.wait(10)
+    job = mgr.job()
+    assert job["state"] == "done" and job["pending"] is None
+    assert job["results"][0]["ok"] and job["results"][0]["added"] == 3
+    assert "Bob" in mgr.identities()
+    assert tmp_files(db) == []
+
+
+def test_unmatched_identity_none_and_skip(mgr, db, zip_bytes):
+    mgr.start([("a.zip", io.BytesIO(zip_bytes()))], ["Nobody"], None)
+    _wait_for_state(mgr, "needs_input")
+    mgr.answer("none")
+    mgr.wait(10)
+    assert mgr.job()["results"][0]["ok"] and "Bob" not in mgr.identities()
+
+    mgr.start([("b.zip", io.BytesIO(zip_bytes(name="WhatsApp Chat with Cy.zip")))], [], None)
+    _wait_for_state(mgr, "needs_input")
+    mgr.answer("skip")
+    mgr.wait(10)
+    r = mgr.job()["results"][0]
+    assert not r["ok"] and "skipped" in r["error"]
+
+
+def test_answer_validation(mgr, zip_bytes):
+    with pytest.raises(ImportInputError):
+        mgr.answer("skip")
+    mgr.start([("a.zip", io.BytesIO(zip_bytes()))], ["Nobody"], None)
+    _wait_for_state(mgr, "needs_input")
+    with pytest.raises(ImportInputError):
+        mgr.answer("me", "Mallory")
+    with pytest.raises(ImportBusy):
+        mgr.start([("c.zip", io.BytesIO(zip_bytes()))], ["Anna"], None)
+    mgr.answer("skip")
+    mgr.wait(10)

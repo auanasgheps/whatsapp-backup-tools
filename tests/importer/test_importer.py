@@ -490,3 +490,33 @@ def test_readd_mixed_identities_with_new_message_adds_one(env, make_zip, plus_fi
     r = import_zip(conn, acc, make_zip({"_chat.txt": b}, "WhatsApp Chat with Anna (2).zip"), media)
     assert r.messages_added == 1
     assert len(q(conn, "SELECT 1 FROM message")) == 3
+
+
+def test_require_identity_reports_senders_and_writes_nothing(env, make_zip):
+    conn, acc, media = env
+    z = make_zip({"_chat.txt": line("10:00", "Anna", "hi") + line("10:01", "Bob", "yo")})
+    r = import_zip(conn, acc, z, media, require_identity=True)
+    assert not r.ok and r.needs_identity == ("Anna", "Bob")
+    assert q(conn, "SELECT COUNT(*) FROM message")[0][0] == 0
+    assert q(conn, "SELECT COUNT(*) FROM conversation")[0][0] == 0
+    assert q(conn, "SELECT COUNT(*) FROM import_run")[0][0] == 0
+    ok = import_zip(conn, acc, z, media, require_identity=False)
+    assert ok.ok and ok.messages_added == 2
+
+
+def test_reattribute_me_moves_old_messages(env, make_zip):
+    from wab_import.importer import reattribute_me
+
+    conn, acc, media = env
+    z = make_zip({"_chat.txt": line("10:00", "Anna", "hi") + line("10:01", "Bob", "yo")})
+    import_zip(conn, acc, z, media)
+    add_identities(conn, acc, ["Anna"])
+    assert reattribute_me(conn, acc) == 1
+    names = q(
+        conn,
+        "SELECT c.display_name FROM message m JOIN contact c ON c.id = m.sender_contact_id"
+        " ORDER BY m.sent_at",
+    )
+    assert [n[0] for n in names] == ["Me", "Bob"]
+    assert q(conn, "SELECT COUNT(*) FROM contact WHERE raw_sender = 'Anna'")[0][0] == 0
+    assert import_zip(conn, acc, z, media).messages_added == 0

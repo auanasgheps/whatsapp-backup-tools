@@ -1,3 +1,4 @@
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -112,8 +113,8 @@ def test_init_force_needs_confirmation(db, monkeypatch, capsys):
 def test_date_order_flag_resolves_ambiguous_zip(db, make_zip, capsys):
     z = make_zip({"_chat.txt": "01/02/2023, 10:00 - Anna: x\n"})
     main(["init", "--db", db])
-    assert main(["add", str(z), "--me", "Dora", "--db", db]) == 1
-    assert main(["add", str(z), "--me", "Dora", "--date-order", "mdy", "--db", db]) == 0
+    assert main(["add", str(z), "--me", "Anna", "--db", db]) == 1
+    assert main(["add", str(z), "--me", "Anna", "--date-order", "mdy", "--db", db]) == 0
     conn = sqlite3.connect(db)
     assert conn.execute("SELECT sent_at FROM message").fetchone()[0].startswith("2023-01-02")
 
@@ -334,3 +335,54 @@ def test_serve_passes_host_allowlist(db, served):
     hosts = served["allowed_hosts"]
     assert "mybox.lan" in hosts and socket.gethostname() in hosts
     assert socket.gethostname() + ".local" in hosts
+
+
+def _tty(monkeypatch, value):
+    monkeypatch.setattr("sys.stdin", type("S", (), {"isatty": lambda s: value})())
+
+
+def test_add_without_matching_identity_fails_non_interactive(db, make_zip, monkeypatch, capsys):
+    z = make_zip({"_chat.txt": "20/06/2023, 10:00 - Anna: x\n20/06/2023, 10:01 - Bob: y\n"})
+    main(["init", "--db", db])
+    _tty(monkeypatch, False)
+    assert main(["add", str(z), "--me", "Dora", "--db", db]) == 1
+    assert "senders: Anna, Bob" in capsys.readouterr().out
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM message").fetchone()[0] == 0
+
+
+def test_add_without_matching_identity_prompts_and_stores(db, make_zip, monkeypatch, capsys):
+    z = make_zip({"_chat.txt": "20/06/2023, 10:00 - Anna: x\n20/06/2023, 10:01 - Bob: y\n"})
+    main(["init", "--db", db])
+    _tty(monkeypatch, True)
+    monkeypatch.setattr("builtins.input", lambda *_: "2")
+    assert main(["add", str(z), "--me", "Dora", "--db", db]) == 0
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT raw FROM identity ORDER BY id").fetchall() == [("Dora",), ("Bob",)]
+    assert conn.execute("SELECT COUNT(*) FROM message").fetchone()[0] == 2
+
+
+def test_add_prompt_skip_and_none(db, make_zip, monkeypatch, capsys):
+    z = make_zip({"_chat.txt": "20/06/2023, 10:00 - Anna: x\n"})
+    main(["init", "--db", db])
+    _tty(monkeypatch, True)
+    monkeypatch.setattr("builtins.input", lambda *_: "s")
+    assert main(["add", str(z), "--me", "Dora", "--db", db]) == 1
+    monkeypatch.setattr("builtins.input", lambda *_: "n")
+    assert main(["add", str(z), "--me", "Dora", "--db", db]) == 0
+    assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM identity").fetchone()[0] == 1
+
+
+def test_me_add_reattributes_existing_messages(db, make_zip, capsys):
+    from shared.chat_store import open_db
+    from wab_import.identity import add_identities, ensure_account
+    from wab_import.importer import import_zip
+
+    z = make_zip({"_chat.txt": "20/06/2023, 10:00 - Anna: x\n20/06/2023, 10:01 - Bob: y\n"})
+    main(["init", "--db", db])
+    conn = open_db(db)
+    acc = ensure_account(conn)
+    add_identities(conn, acc, ["Dora"])
+    import_zip(conn, acc, z, Path(db).parent / "chats_media")
+    conn.close()
+    assert main(["me", "add", "Anna", "--db", db]) == 0
+    assert "1 earlier messages re-attributed" in capsys.readouterr().out

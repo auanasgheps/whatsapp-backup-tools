@@ -4,7 +4,7 @@
 (function (root) {
   var U = root.WabUI, el = U.el;
   var $ = function (id) { return document.getElementById(id); };
-  var S = { token: null, enabled: false, files: [], running: false, importReq: 0, timer: null, onDone: null };
+  var S = { token: null, enabled: false, files: [], running: false, importReq: 0, timer: null, onDone: null, askKey: null };
 
   function note(msg) {
     var n = $("import-note");
@@ -57,7 +57,42 @@
                       : "FAILED " + r.name + ": " + (r.error || "unknown error");
       ul.appendChild(el("li", r.ok ? "import-ok" : "import-fail", text));
     });
-    if (job.state === "running" && job.current) note("Importing " + job.current + "\u2026");
+    if ((job.state === "running" || job.state === "needs_input") && job.current) note("Importing " + job.current + "\u2026");
+  }
+
+  function renderAsk(job) {
+    var box = $("import-ask"), opts = $("import-ask-options");
+    var p = job.state === "needs_input" ? job.pending : null;
+    var key = p ? job.id + "|" + p.name : null;
+    if (key === S.askKey) return;  // already shown: keep focus on the buttons
+    S.askKey = key;
+    opts.replaceChildren();
+    box.hidden = !p;
+    if (!p) return;
+    $("import-ask-q").textContent = "None of your names or numbers appears in " + p.name + ". Which sender are you?";
+    function choice(label, body, quiet) {
+      var b = el("button", quiet ? "btn btn-quiet" : "btn", label);
+      b.type = "button";
+      b.addEventListener("click", function () { answer(body); });
+      opts.appendChild(b);
+    }
+    p.senders.forEach(function (s) { choice(s, { action: "me", sender: s }); });
+    choice("I'm not in this chat", { action: "none" }, true);
+    choice("Skip this file", { action: "skip" }, true);
+    var first = opts.querySelector("button");
+    if (first) first.focus();
+  }
+
+  async function answer(body) {
+    $("import-ask").hidden = true;
+    try {
+      await call("/api/import/identity", {
+        method: "POST",
+        headers: { "X-Import-Token": S.token, "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+    } catch (e) { note(e.message); }
+    poll();
   }
 
   function stopPolling() {
@@ -72,7 +107,8 @@
       var job = await call("/api/import/job", { headers: { Accept: "application/json" } });
       if (tok !== S.importReq) return;
       renderJob(job);
-      S.running = job.state === "running";
+      renderAsk(job);
+      S.running = job.state === "running" || job.state === "needs_input";
       if (S.running) {
         S.timer = setTimeout(poll, 1000);
       } else {

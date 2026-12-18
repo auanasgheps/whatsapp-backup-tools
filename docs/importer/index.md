@@ -115,12 +115,21 @@ wab-import me remove "Dora" --archive-root ./archive
 - Phone numbers are compared **digits only**, so `+39 333 123 4567` and `0039-333-1234567` match. A `+` is treated as `00`.
 - Names are compared case-insensitively and Unicode-normalised, ignoring extra whitespace.
 - `--me` on `add` is additive; later imports reuse the stored set. If no identity is stored, `add` fails with a usage error.
+- `me add` also **re-attributes** chats imported earlier: messages whose sender matches the new identity move to your "Me" contact, and the now-unused contact is removed. Re-importing the same zips still adds nothing.
+
+### When no identity matches a chat
+
+If none of your stored identities speaks in a zip (for example you used a different display name in that chat), the zip is **not imported** until you say who you are:
+
+- **CLI** (interactive terminal): `add` lists the senders and asks which one is you. Pick a number to store that sender as an identity (earlier chats are re-attributed too), `n` if you are not in the chat (imports it with no "Me"), or `s`/Enter to skip the zip.
+- **Without a terminal** (scripts, CI): the zip fails with `none of your identities appears in this chat; senders: ...`, nothing is written for it and other zips still import. Re-run with `--me NAME`.
+- **Web import panel**: the job pauses and shows the senders as buttons, plus *I'm not in this chat* and *Skip this file*. If nobody answers within 10 minutes the zip is skipped.
 
 ## Idempotency and Overlapping Exports
 
 Importing is safe to repeat. Each message gets a deterministic key built from the conversation, the sender, the timestamp **truncated to the minute**, the text, and a counter for identical messages within the same minute (so two identical messages in one minute are both kept). The sender is the resolved contact: all of your identities count as the same sender, so a message labelled `Dora` in one export and `+39 333 1234567` in a later one is not stored twice. Matching also works the other way round: a message first imported before you added a number to your identities (stored under its raw sender string) is still recognised after you add it, so re-importing the same zip adds nothing.
 
-- Messages imported before `me add` keep their original sender contact, so they display as the other person until the conversation is re-created; re-importing does not duplicate them.
+- Messages imported before `me add` are moved to your "Me" contact by `me add` itself (see above); re-importing does not duplicate them.
 - Re-adding the same zip adds nothing.
 - A later export that overlaps an earlier one adds only the new messages.
 - An `HH:mm` export and an `HH:mm:ss` export of the same chat dedupe against each other.

@@ -14,11 +14,13 @@ from wab_import.identity import (
     list_identities,
     normalize_identity,
 )
-from wab_import.importer import import_zip
+from wab_import.importer import import_zip, reattribute_me
 
 _CHUNK = 1024 * 1024
 _ORDERS = {None, "dmy", "mdy", "ymd"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_ANSWER_TIMEOUT = 600.0  # seconds to wait for the user to say who they are
+_BUSY = ("running", "needs_input")
 
 
 class ImportBusy(Exception):
@@ -49,6 +51,9 @@ class ImportManager:
         self._id: str | None = None
         self._current: str | None = None
         self._results: list[dict] = []
+        self._pending: dict | None = None  # zip waiting for "who are you?"
+        self._answer: tuple[str, str | None] | None = None
+        self._answered = threading.Event()
         self._thread: threading.Thread | None = None
 
     def _clear_tmp(self) -> None:
@@ -102,7 +107,7 @@ class ImportManager:
             raise ImportInputError("invalid date order")
         me = [m.strip() for m in me if m and m.strip()]
         with self._lock:
-            if self._state == "running":
+            if self._state in _BUSY:
                 raise ImportBusy("an import is already running")
             saved: list[tuple[str, Path]] = []
             try:
@@ -128,6 +133,61 @@ class ImportManager:
             self._thread.start()
             return self._id
 
+    def answer(self, action: str, sender: str | None = None) -> None:
+        """Answer the pending question: ``me`` (with a listed sender), ``none`` or ``skip``."""
+        with self._lock:
+            pending = self._pending
+            if self._state != "needs_input" or pending is None:
+                raise ImportInputError("nothing is waiting for an answer")
+            if action == "me":
+                if sender not in pending["senders"]:
+                    raise ImportInputError("unknown sender")
+            elif action not in ("none", "skip"):
+                raise ImportInputError("invalid answer")
+            self._answer = (action, sender)
+            self._answered.set()
+
+    def _ask(self, display: str, senders: tuple[str, ...]) -> tuple[str, str | None]:
+        with self._lock:
+            self._pending = {"name": display, "senders": list(senders)}
+            self._answer = None
+            self._answered.clear()
+            self._state = "needs_input"
+        got = self._answered.wait(_ANSWER_TIMEOUT)
+        with self._lock:
+            answer = self._answer if got else None
+            self._pending, self._answer, self._state = None, None, "running"
+        return answer or ("skip", None)
+
+    def _import_one(self, conn, account, path, display, media_dir, date_order) -> dict:
+        r = import_zip(
+            conn, account, path, media_dir, forced_order=date_order, require_identity=True
+        )
+        if r.needs_identity:
+            action, sender = self._ask(display, r.needs_identity)
+            if action == "skip":
+                return {
+                    "name": display,
+                    "ok": False,
+                    "added": 0,
+                    "skipped": 0,
+                    "error": "skipped: no identity chosen",
+                }
+            if action == "me" and sender:
+                add_identities(conn, account, [sender])
+                reattribute_me(conn, account)
+            r = import_zip(
+                conn, account, path, media_dir, forced_order=date_order, require_identity=False
+            )
+        err = r.error.replace(str(self.tmp_dir), "") if r.error else None
+        return {
+            "name": display,
+            "ok": r.ok,
+            "added": r.messages_added,
+            "skipped": r.messages_skipped,
+            "error": err,
+        }
+
     def _run(self, saved: list[tuple[str, Path]], me: list[str], date_order: str | None) -> None:
         conn = None
         try:
@@ -141,15 +201,7 @@ class ImportManager:
                     self._current = display
                 result: dict
                 try:
-                    r = import_zip(conn, account, path, media_dir, forced_order=date_order)
-                    err = r.error.replace(str(self.tmp_dir), "") if r.error else None
-                    result = {
-                        "name": display,
-                        "ok": r.ok,
-                        "added": r.messages_added,
-                        "skipped": r.messages_skipped,
-                        "error": err,
-                    }
+                    result = self._import_one(conn, account, path, display, media_dir, date_order)
                 except Exception as exc:  # per-zip boundary; never leak paths
                     msg = (str(exc) or type(exc).__name__).replace(str(self.tmp_dir), "")
                     result = {"name": display, "ok": False, "added": 0, "skipped": 0, "error": msg}
@@ -184,6 +236,7 @@ class ImportManager:
                 "state": self._state,
                 "current": self._current,
                 "results": [dict(r) for r in self._results],
+                "pending": dict(self._pending) if self._pending else None,
             }
 
     def wait(self, timeout: float | None = None) -> None:

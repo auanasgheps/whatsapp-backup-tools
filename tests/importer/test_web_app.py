@@ -453,7 +453,7 @@ def _token(app, environ=LOCAL):
     return app.test_client().get("/api/import/status", environ_base=environ).get_json()["token"]
 
 
-def _post(app, token, *, environ=LOCAL, headers=None, files=None, me=("Dora",), order="auto"):
+def _post(app, token, *, environ=LOCAL, headers=None, files=None, me=("Zed",), order="auto"):
     if files is None:
         files = [("files", (io.BytesIO(_zip_bytes()), "WhatsApp Chat with Yara.zip"))]
     data = {"me": list(me), "date_order": order}
