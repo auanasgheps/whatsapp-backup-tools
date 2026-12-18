@@ -105,7 +105,7 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 
 ### 🎙️ Media, Waveforms & Video Notes
 - **Voice Message Waveforms & Audio Player**: Interactive 64-bar sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x`, `1.2x`, `1.5x`, `2x`), and duration counters (Android amplitude extraction and iOS client-side Web Audio API).
-- **Voice Note Transcription & De-Mumbling**: Transcribe voice notes locally via external OpenAI-compatible servers (Speaches, `whisper.cpp`) with word-level playback highlighting, click-to-seek, full-text search indexing, per-chat language/vocabulary hints, and optional Stage 2 LLM de-mumbling (Ollama, LM Studio). See the **[Voice Transcription Guide](voice-transcription.md)** for setup and model recommendations.
+- **Voice Note Transcription & AI Summary**: Transcribe voice notes locally via external OpenAI-compatible servers (Speaches, `whisper.cpp`) with word-level playback highlighting, click-to-seek, full-text search indexing, per-chat language/vocabulary hints, and optional Stage 2 AI summaries (Ollama, LM Studio). See the **[Voice Transcription Guide](voice-transcription.md)** for setup and model recommendations.
 - **Circular Video Notes (Push-to-Video)**: Round video messages render in authentic circular bubbles with duration rings, play/pause controls, fullscreen viewing, and viewport-aware pausing.
 - **In-Browser Gallery & Lightbox**: Full-screen photo/video lightbox with smooth slide transitions, image pre-loading, pan, and zoom. Categorized media browsing across Photos, Videos, Voice notes, Audio, Documents, Links, Stickers, and Contact cards (.vcf).
 - **Dynamic Missing Media Placeholders**: When media is absent from disk, styled placeholder cards (`.media-missing-card`) display blurred thumbnail previews extracted from database blobs.
@@ -211,7 +211,7 @@ handle_path /whatsapp/* {
 
 ## Navigation
 
-- **Guides**: [Voice Transcription & De-Mumbling](voice-transcription.md) • [WhatsApp Web Data Import](whatsapp-web-import.md)
+- **Guides**: [Voice Transcription & AI Summary](voice-transcription.md) • [WhatsApp Web Data Import](whatsapp-web-import.md)
 - **Previous**: [Archiver Guide & Workflow](../archiver/index.md)
 - **Next**: [Sweeper Guide (`wab-sweeper`)](../sweeper/index.md)
 - **Home**: [Main Project Readme](../../README.md)

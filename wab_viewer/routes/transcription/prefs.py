@@ -9,6 +9,7 @@ from ...db_cache import MASKED_SECRET_PLACEHOLDER, VALID_PREF_VALUES
 from ...transcriber import (
     get_chat_vt_prefs,
     get_vt_config,
+    is_summarizable_transcript,
     parse_replacement_rules,
     resolve_audio_disk_path,
     test_endpoint_connection,
@@ -85,7 +86,7 @@ def api_transcribe_chat_prefs_get():
         1
         for r in vt_rows
         if r["status"] == "done"
-        and (r["raw_text"] or "").strip()
+        and is_summarizable_transcript(r["raw_text"] or "")
         and not (r["cleaned_text"] or "").strip()
     )
 

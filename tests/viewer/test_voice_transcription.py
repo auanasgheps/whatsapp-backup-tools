@@ -285,25 +285,44 @@ def test_llm_cleanup_chunked_and_length_ratio_guard(monkeypatch):
 
     def fake_urlopen(req, timeout=300):
         body = json.loads(req.data.decode("utf-8"))
-        assert body["temperature"] == 0.1
-        assert body["top_p"] == 0.8
+        assert body["temperature"] == 0.2
+        assert body["top_p"] == 0.85
         user_msg = body["messages"][1]["content"]
         calls.append(user_msg)
-        return _FakeResp(user_msg)
+        return _FakeResp(user_msg[:200])
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     out = call_llm_cleanup(long_text, "http://localhost:11434", "", "llama3.2", 30)
-    assert len(calls) >= 2
-    assert len(out) > 1000
+    assert len(calls) >= 3  # 2+ chunks plus final synthesis pass
+    assert out
 
-    # Length-ratio guard rejects overly short output
+    # Concise summary (< 40% of original) is accepted
     def fake_short_urlopen(req, timeout=300):
-        return _FakeResp("Too short")
+        return _FakeResp("Brief summary.")
 
     monkeypatch.setattr("urllib.request.urlopen", fake_short_urlopen)
+    short_out = call_llm_cleanup(
+        "This is a fairly long voice message with plenty of words that should be summarized concisely into a short digest.",
+        "http://localhost:11434",
+        "",
+        "llama3.2",
+        30,
+    )
+    assert short_out == "Brief summary."
+
+    # Length-ratio guard rejects runaway expansion (> 125% of original)
+    long_input = (
+        "This is a fairly long voice message with plenty of words that should be summarized concisely "
+        "without expanding into a much longer wall of text."
+    )
+
+    def fake_expanded_urlopen(req, timeout=300):
+        return _FakeResp(long_input * 2)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_expanded_urlopen)
     with pytest.raises(TranscriptionError, match="length-ratio guard"):
         call_llm_cleanup(
-            "This is a fairly long voice message with plenty of words that should not be summarized.",
+            long_input,
             "http://localhost:11434",
             "",
             "llama3.2",
@@ -429,23 +448,55 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
         assert r2.get_json()["transcription"]["raw_text"] == "Um hello Alice"
         assert mock_stt.call_count == 1
 
-    # Stage 2 cleanup
-    with patch("wab_viewer.transcriber.single.call_llm_cleanup", return_value="Hello Alice."):
+    # Stage 2 skips short transcripts (< 120 chars / < 20 words)
+    rc_short = client.post(
+        "/api/transcribe/cleanup",
+        json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
+    )
+    assert rc_short.status_code == 400
+    assert "too short" in rc_short.get_json()["error"].lower()
+
+    # Stage 2 summary on a longer transcript
+    long_raw = (
+        "Hey Alice, just wanted to let you know that the quarterly planning meeting "
+        "has been moved to Thursday afternoon at three o'clock in the main conference room."
+    )
+    long_stt_return = (
+        long_raw,
+        [{"w": tok, "s": float(i), "e": float(i) + 0.5} for i, tok in enumerate(long_raw.split())],
+        "word",
+    )
+    with patch("wab_viewer.transcriber.single.call_stt_api", return_value=long_stt_return):
+        ro = client.post(
+            "/api/transcribe/message",
+            json={
+                "msg_id": 100,
+                "chat_id": "123456789",
+                "chat_type": "contact",
+                "overwrite": True,
+            },
+        )
+        assert ro.status_code == 200
+
+    with patch(
+        "wab_viewer.transcriber.single.call_llm_cleanup",
+        return_value="Planning meeting moved to Thursday 3 PM.",
+    ):
         rc = client.post(
             "/api/transcribe/cleanup",
             json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
         )
         assert rc.status_code == 200
         tc = rc.get_json()["transcription"]
-        assert tc["cleaned_text"] == "Hello Alice."
-        assert len(tc["clean_words"]) == 2
+        assert tc["cleaned_text"] == "Planning meeting moved to Thursday 3 PM."
+        assert tc["clean_words"] == []
 
     # Hydration in /api/messages
     msgs = client.get("/api/messages?chat_id=123456789&chat_type=contact").get_json()
     m100 = next(m for m in msgs if m["msg_id"] == 100)
-    assert m100["transcription"]["cleaned_text"] == "Hello Alice."
+    assert m100["transcription"]["cleaned_text"] == "Planning meeting moved to Thursday 3 PM."
 
-    # FTS5 search & clear/rebuild preservation
+    # FTS5 search & clear/rebuild preservation (both raw and summary terms are indexed)
     ctx = app.extensions["viewer"]
     cache = ctx.get_cache()
     _clear_fts_index(cache)
@@ -463,10 +514,12 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
         == 1
     )
 
-    search_res = client.get("/api/search?q=Alice").get_json()
-    hit = next((r for r in search_res["results"] if r["msg_id"] == 100), None)
+    search_raw = client.get("/api/search?q=conference").get_json()
+    assert any(r["msg_id"] == 100 for r in search_raw["results"])
+    search_sum = client.get("/api/search?q=Thursday").get_json()
+    hit = next((r for r in search_sum["results"] if r["msg_id"] == 100), None)
     assert hit is not None
-    assert hit["text_body"] == "Hello Alice."
+    assert "Planning meeting moved to Thursday 3 PM." in hit["text_body"]
 
     # Chat prefs GET/POST
     cp_post = client.post(
@@ -766,10 +819,15 @@ def test_immediate_fts5_rebuild_on_update_and_delete(tmp_path: Path, monkeypatch
         def __exit__(self, *args):
             return False
 
+    long_alpha = (
+        "um alpha original phrase with enough words to exceed the minimum length "
+        "threshold for stage two summarization in this test case"
+    )
+
     def fake_urlopen(req, timeout=30):
         if req.full_url.endswith("/v1/audio/transcriptions"):
-            return _FakeResp({"text": "um alpha original phrase"})
-        return _FakeResp({"choices": [{"message": {"content": "beta cleaned phrase"}}]})
+            return _FakeResp({"text": long_alpha})
+        return _FakeResp({"choices": [{"message": {"content": "beta summary phrase"}}]})
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 
@@ -788,18 +846,16 @@ def test_immediate_fts5_rebuild_on_update_and_delete(tmp_path: Path, monkeypatch
         ).fetchall()
         assert [r[0] for r in hits_alpha] == [100]
 
-        # Cleanup updates text -> immediate rebuild replaces alpha with beta
+        # Summary updates FTS5 -> both alpha (raw) and beta (summary) are searchable
         res2 = client.post(
             "/api/transcribe/cleanup",
             json={"msg_id": 100, "chat_id": "123456789", "chat_type": "contact"},
         )
         assert res2.status_code == 200
-        assert (
-            cache.execute(
-                "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'alpha'"
-            ).fetchall()
-            == []
-        )
+        hits_alpha_after = cache.execute(
+            "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'alpha'"
+        ).fetchall()
+        assert [r[0] for r in hits_alpha_after] == [100]
         hits_beta = cache.execute(
             "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'beta'"
         ).fetchall()
@@ -946,7 +1002,11 @@ def test_dedup_triggers_auto_cleanup_and_cancel_route(tmp_path: Path, monkeypatc
     with app.app_context():
         ctx = get_viewer_context()
         cache = ctx.get_cache()
-        # Seed a completed dedup row without cleanup
+        # Seed a completed dedup row without summary (long enough to trigger Stage 2)
+        dedup_raw = (
+            "uh deduplicated raw text here with plenty of words so stage two summary "
+            "automatically runs when a matching dedup row is reused"
+        )
         cache.execute(
             """
             INSERT INTO voice_transcriptions
@@ -954,10 +1014,11 @@ def test_dedup_triggers_auto_cleanup_and_cancel_route(tmp_path: Path, monkeypatc
                  raw_words_json, clean_words_json, timing_kind, language, stt_model,
                  cleanup_model, status, fts_indexed, created_at, updated_at)
             VALUES
-                (99, 'other', 'contact', 'Contacts/Alice/Voice Notes/Sent/PTT-001.opus', 'uh deduplicated raw text here',
+                (99, 'other', 'contact', 'Contacts/Alice/Voice Notes/Sent/PTT-001.opus', ?,
                  NULL, '[{"w":"uh","s":0.0,"e":0.2}]', NULL, 'word', 'auto', 'whisper-1',
                  NULL, 'done', 0, 100, 100)
-            """
+            """,
+            (dedup_raw,),
         )
         cache.execute(
             "INSERT INTO chat_transcription_prefs (chat_id, chat_type, auto_cleanup) VALUES ('123456789', 'contact', 1)"
@@ -1434,23 +1495,25 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
         },
     )
 
+    long_stt = (
+        "um jon uses k8s for all the production workloads and we should check "
+        "whether the staging deployment needs to be updated before Friday afternoon"
+    )
     monkeypatch.setattr(
         "wab_viewer.transcriber.single.call_stt_api",
         lambda *args, **kwargs: (
-            "um jon uses k8s",
+            long_stt,
             [
-                {"w": "um", "s": 0.0, "e": 0.2},
-                {"w": "jon", "s": 0.2, "e": 0.5},
-                {"w": "uses", "s": 0.5, "e": 0.8},
-                {"w": "k8s", "s": 0.8, "e": 1.2},
+                {"w": tok, "s": float(i) * 0.3, "e": float(i) * 0.3 + 0.25}
+                for i, tok in enumerate(long_stt.split())
             ],
             "word",
         ),
     )
-    # Simulate an LLM that removes filler 'um' but accidentally reverts 'John' -> 'jon'
+    # Simulate an LLM summary that accidentally uses 'jon' and 'k8s'
     monkeypatch.setattr(
         "wab_viewer.transcriber.single.call_llm_cleanup",
-        lambda raw_text, *args, **kwargs: raw_text.replace("um ", "").replace("John", "jon"),
+        lambda raw_text, *args, **kwargs: "jon uses k8s for production.",
     )
 
     with app.app_context():
@@ -1465,14 +1528,14 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
             archive_path="Contacts/Alice/Voice Notes/Sent/PTT-001.opus",
             timestamp_ms=1700000100000,
         )
-        assert row["raw_text"] == "um John uses Kubernetes cluster"
-        assert row["cleaned_text"] == "John uses Kubernetes cluster"
+        assert row["raw_text"].startswith("um John uses Kubernetes cluster")
+        assert row["cleaned_text"] == "John uses Kubernetes cluster for production."
         raw_words = json.loads(row["raw_words_json"])
-        assert [w["w"] for w in raw_words] == ["um", "John", "uses", "Kubernetes", "cluster"]
+        assert [w["w"] for w in raw_words[:5]] == ["um", "John", "uses", "Kubernetes", "cluster"]
         clean_words = json.loads(row["clean_words_json"])
-        assert [w["w"] for w in clean_words] == ["John", "uses", "Kubernetes", "cluster"]
+        assert clean_words == []
 
-        # Re-running cleanup alone should also enforce the rules
+        # Re-running summary alone should also enforce the rules
         cleaned_row = cleanup_single_message(
             ctx,
             cache_conn,
@@ -1481,7 +1544,7 @@ def test_transcribe_and_cleanup_apply_replacement_rules(tmp_path: Path, monkeypa
             chat_type="contact",
             timestamp_ms=1700000100000,
         )
-        assert cleaned_row["cleaned_text"] == "John uses Kubernetes cluster"
+        assert cleaned_row["cleaned_text"] == "John uses Kubernetes cluster for production."
 
 
 def test_convert_audio_to_wav_missing_ffmpeg(tmp_path: Path, monkeypatch):
@@ -1885,10 +1948,16 @@ def test_route_transcribe_message_sse_stream_and_validation(tmp_path: Path, monk
         json={"chat_id": "123456789", "chat_type": "contact", "auto_cleanup": True},
     )
 
+    sse_full_text = (
+        "um hello Alice, I wanted to share a quick update about the project timeline "
+        "and confirm our meeting schedule for Thursday afternoon"
+    )
     sse_lines = [
         b'data: {"type":"transcript.text.delta","delta":"um hello"}\n\n',
         b'data: {"type":"transcript.text.delta","delta":" Alice"}\n\n',
-        b'data: {"type":"transcript.text.done","text":"um hello Alice"}\n\n',
+        (
+            f"data: {json.dumps({'type': 'transcript.text.done', 'text': sse_full_text})}\n\n"
+        ).encode(),
     ]
 
     class _CleanupResp:
@@ -1919,7 +1988,7 @@ def test_route_transcribe_message_sse_stream_and_validation(tmp_path: Path, monk
     raw_sse = res.get_data(as_text=True)
     assert "event: delta" in raw_sse
     assert '"um hello"' in raw_sse
-    assert '"um hello Alice"' in raw_sse
+    assert '"um hello Alice, I wanted to share' in raw_sse
     assert "event: status" in raw_sse
     assert '"cleaning_up"' in raw_sse
     assert "event: done" in raw_sse
@@ -1928,7 +1997,7 @@ def test_route_transcribe_message_sse_stream_and_validation(tmp_path: Path, monk
     # Verify DB persistence after SSE stream finished
     msgs = client.get("/api/messages?chat_id=123456789&chat_type=contact").get_json()
     vn = next(m for m in msgs if m["msg_id"] == 100)
-    assert vn["transcription"]["raw_text"] == "um hello Alice"
+    assert vn["transcription"]["raw_text"] == sse_full_text
     assert vn["transcription"]["cleaned_text"] == "Hello Alice"
 
 
@@ -2087,9 +2156,13 @@ def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path
     client.post("/api/preferences", json={"key": "vt_llm_url", "value": "http://localhost:11434"})
     client.post("/api/preferences", json={"key": "vt_llm_model", "value": "llama3"})
 
+    long_unique_raw = (
+        "uniquealpha transcript with enough words to exceed the minimum length "
+        "threshold for stage two AI summary generation in this test"
+    )
     with patch(
         "wab_viewer.transcriber.single.call_stt_api",
-        return_value=("uniquealpha transcript", [], "none"),
+        return_value=(long_unique_raw, [], "none"),
     ):
         res = client.post(
             "/api/transcribe/message",
@@ -2140,12 +2213,12 @@ def test_delete_and_update_transcription_do_not_rebuild_fts_index(tmp_path: Path
             )
             assert res_clean.status_code == 200
 
-        assert (
-            cache.execute(
+        assert [
+            r[0]
+            for r in cache.execute(
                 "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'uniquealpha'"
             ).fetchall()
-            == []
-        )
+        ] == [100]
         assert [
             r[0]
             for r in cache.execute(
@@ -2303,7 +2376,7 @@ def test_call_llm_cleanup_rejects_null_and_empty_short_output():
         "wab_viewer.transcriber.cleanup._open_no_redirect",
         return_value=_Resp({"choices": [{"message": {"content": None}}]}),
     ):
-        with pytest.raises(TranscriptionError, match="Unexpected response from cleanup LLM"):
+        with pytest.raises(TranscriptionError, match="Unexpected response from summary LLM"):
             call_llm_cleanup("hi", "http://127.0.0.1:8080", "", "test-model", 15)
 
     with patch(

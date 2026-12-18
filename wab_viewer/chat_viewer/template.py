@@ -447,7 +447,7 @@ HTML_TEMPLATE = (
             <div class="vt-drawer-actions">
               <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
               <button id="vt-retry-failed-chat-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.retry_failed">Retry failed</button>
-              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">De-mumble existing transcripts</button>
+              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">Summarize existing transcripts</button>
               <button id="vt-clear-chat-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_chat">Clear transcribed text</button>
             </div>
             <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
@@ -466,9 +466,9 @@ HTML_TEMPLATE = (
           <div class="vt-drawer-section" id="vt-chat-auto-cleanup-section">
             <label class="vt-toggle-row" id="vt-chat-auto-cleanup-row">
               <input type="checkbox" id="vt-chat-auto-cleanup">
-              <span data-i18n="vt.auto_cleanup_chat">Auto de-mumble transcripts</span>
+              <span data-i18n="vt.auto_cleanup_chat">Auto-summarize transcripts</span>
             </label>
-            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically polish new voice transcripts in this chat with the cleanup LLM</div>
+            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically summarize new voice transcripts in this chat with the AI Summary LLM</div>
           </div>
           <div class="vt-drawer-section">
             <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language override</label>
@@ -984,12 +984,12 @@ HTML_TEMPLATE = (
               </div>
             </div>
 
-            <div class="settings-group" id="settings-vt-llm-card" data-settings-item="voice-ai" data-search-keywords="cleanup de-mumble llm ollama server url api key model">
-              <div class="settings-group-title" data-i18n="vt.llm_group_title">Stage 2 — Cleanup / De-mumbling (Optional)</div>
+            <div class="settings-group" id="settings-vt-llm-card" data-settings-item="voice-ai" data-search-keywords="summary summarize ai llm ollama server url api key model">
+              <div class="settings-group-title" data-i18n="vt.llm_group_title">Stage 2 — AI Summary (Optional)</div>
               <div class="settings-setting-row" style="margin-bottom:12px;">
                 <div class="settings-setting-info">
-                  <div class="settings-label" data-i18n="vt.cleanup_toggle">Enable cleanup / de-mumbling</div>
-                  <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Removes filler words and stutters while keeping Original view</div>
+                  <div class="settings-label" data-i18n="vt.cleanup_toggle">Enable AI summary</div>
+                  <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Generates a concise summary while keeping Original view</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">
                   <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="0" data-i18n="vt.off">Off</button>
@@ -1002,7 +1002,7 @@ HTML_TEMPLATE = (
                   <input id="vt-llm-url" type="url" class="vt-input" placeholder="http://localhost:11434" autocomplete="off">
                 </div>
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Cleanup Model</label>
+                  <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Summary Model</label>
                   <input id="vt-llm-model" type="text" class="vt-input" placeholder="llama3.2" autocomplete="off">
                 </div>
                 <div class="settings-field is-full">
@@ -1011,7 +1011,7 @@ HTML_TEMPLATE = (
                 </div>
               </div>
               <div class="vt-master-footer">
-                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test Cleanup LLM</button>
+                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test Summary LLM</button>
                 <div id="vt-test-llm-status" class="index-progress-label" style="display:none;"></div>
               </div>
             </div>
