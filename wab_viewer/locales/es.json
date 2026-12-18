@@ -372,7 +372,10 @@
     "delivered": "Entregado",
     "read": "Leído",
     "backup_prefix": "Copia {date}",
-    "read_time_not_stored": "Leído (hora no guardada)"
+    "read_time_not_stored": "Leído (hora no guardada)",
+    "no_reaction_data": "No hay datos de reacciones disponibles.",
+    "reactions_one": "{count} reacción",
+    "reactions_other": "{count} reacciones"
   },
   "settings": {
     "title": "Ajustes",
