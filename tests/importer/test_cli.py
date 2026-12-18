@@ -150,10 +150,11 @@ def served(db, monkeypatch):
     monkeypatch.setattr(m, "bind_server", fake_bind)
     real = m.create_app
 
-    def spy(path, allowed_hosts=()):
+    def spy(path, allowed_hosts=(), **kw):
         calls["db"] = path
         calls["allowed_hosts"] = list(allowed_hosts)
-        return real(path, allowed_hosts=allowed_hosts)
+        calls["import_opts"] = kw
+        return real(path, allowed_hosts=allowed_hosts, **kw)
 
     monkeypatch.setattr(m, "create_app", spy)
     return calls
@@ -200,6 +201,34 @@ def test_serve_nonloopback_warns(db, served, capsys):
     )
     assert "http://<this-pc-ip>:9001" in cap.out
     assert served["host"] == "0.0.0.0"
+
+
+_REMOTE_WARNING = (
+    "WARNING: remote import enabled; anyone on this network can add data to your chat database"
+)
+
+
+def test_serve_passes_import_options_to_create_app(db, served):
+    assert main(["serve", "--db", db]) == 0
+    assert served["import_opts"] == {"allow_remote_import": False, "max_upload_mb": 512}
+    assert main(["serve", "--db", db, "--allow-remote-import", "--max-upload-mb", "7"]) == 0
+    assert served["import_opts"] == {"allow_remote_import": True, "max_upload_mb": 7}
+
+
+def test_serve_remote_import_warning_only_when_remote_and_flagged(db, served, capsys):
+    assert main(["serve", "--db", db, "--allow-remote-import"]) == 0
+    assert _REMOTE_WARNING not in capsys.readouterr().err
+    assert main(["serve", "--db", db, "--host", "0.0.0.0"]) == 0
+    assert _REMOTE_WARNING not in capsys.readouterr().err
+    assert main(["serve", "--db", db, "--host", "0.0.0.0", "--allow-remote-import"]) == 0
+    assert _REMOTE_WARNING in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_serve_max_upload_mb_rejects_zero_and_text(db, value, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["serve", "--db", db, "--max-upload-mb", value])
+    assert exc.value.code == 2
 
 
 def test_serve_specific_host_url(db, served, capsys):

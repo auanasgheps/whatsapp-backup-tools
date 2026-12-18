@@ -32,6 +32,16 @@ def _add_location(p: argparse.ArgumentParser) -> None:
     )
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid number: {value!r}") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
+
+
 def _port(value: str) -> int:
     try:
         port = int(value)
@@ -77,6 +87,17 @@ def build_parser() -> argparse.ArgumentParser:
     _add_location(p)
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     p.add_argument("--port", type=_port, default=8080, help="port to listen on (default 8080)")
+    p.add_argument(
+        "--allow-remote-import",
+        action="store_true",
+        help="let other machines upload and import zips (default: this machine only)",
+    )
+    p.add_argument(
+        "--max-upload-mb",
+        type=_positive_int,
+        default=512,
+        help="largest accepted upload in MB (default 512)",
+    )
     return parser
 
 
@@ -210,7 +231,12 @@ def _allowed_hosts(host: str) -> list[str]:
 
 def _cmd_serve(args, path: Path) -> int:
     try:
-        app = create_app(path, allowed_hosts=_allowed_hosts(args.host))
+        app = create_app(
+            path,
+            allowed_hosts=_allowed_hosts(args.host),
+            allow_remote_import=args.allow_remote_import,
+            max_upload_mb=args.max_upload_mb,
+        )
     except FileNotFoundError:
         return _err(f"{path} does not exist; run 'wab-import init' first")
     except ValueError as exc:
@@ -220,6 +246,12 @@ def _cmd_serve(args, path: Path) -> int:
         print(
             f"WARNING: serving on {host} without authentication; "
             "anyone on this network can read your chats",
+            file=sys.stderr,
+        )
+    if args.allow_remote_import and host not in _LOOPBACK:
+        print(
+            "WARNING: remote import enabled; anyone on this network can add data to your "
+            "chat database",
             file=sys.stderr,
         )
     try:

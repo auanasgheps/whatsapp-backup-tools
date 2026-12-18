@@ -39,7 +39,7 @@ Consists of four complementary programs:
 - **wab-archiver** (WhatsApp Backup Archiver) organises your WhatsApp media into a structured folder hierarchy using metadata from the WhatsApp database. Instead of an unstructured dump, you get a browsable archive sorted by contact or group, year, and direction (Sent/Received), with original message timestamps preserved.
 - **wab-viewer** (WhatsApp Backup Viewer) lets you browse and search your archived chats through a local web UI, replicating WhatsApp Web.
 - **wab-sweeper** (WhatsApp Backup Sweeper) safely reclaims storage on your phone by removing media that is already verified in your archive, with precision `restore` and `undo` support. _Android only_.
-- **wab-import** (WhatsApp Chat Importer) imports chats from WhatsApp "Export chat" zips into a neutral SQLite chat database, idempotently. See the [Importer Guide](docs/importer/index.md). Browse them with `wab-import serve` (local web viewer, read-only); `wab-viewer` integration comes later.
+- **wab-import** (WhatsApp Chat Importer) imports chats from WhatsApp "Export chat" zips into a neutral SQLite chat database, idempotently. See the [Importer Guide](docs/importer/index.md). Browse them with `wab-import serve` (local web viewer; its Import panel can add zips from the browser, this machine only by default); `wab-viewer` integration comes later.
 
 All tools run locally — **no data leaves your machine**. Windows, Linux, and macOS are supported. Python 3.11 required.
 

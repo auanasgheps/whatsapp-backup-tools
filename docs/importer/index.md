@@ -43,7 +43,7 @@ Every subcommand takes `--db PATH` (the database file) or `--archive-root PATH` 
 | `add ZIP... --me IDENTITY ...` | Import one or more export zips. |
 | `me list` / `me add IDENTITY` / `me remove IDENTITY` | Show or edit your stored identities. |
 | `summary` | One line per conversation: title, direct/group, message count, attachment counts by status, date range. |
-| `serve [--host H] [--port P]` | Browse the imported chats in a web viewer (see [Web Viewer](#web-viewer-serve)). |
+| `serve [--host H] [--port P] [--allow-remote-import] [--max-upload-mb N]` | Browse the imported chats in a web viewer (see [Web Viewer](#web-viewer-serve)). |
 
 `add` options:
 
@@ -64,17 +64,26 @@ wab-import serve --db ./chats.db --port 9000
 wab-import serve --archive-root ./archive --host 0.0.0.0   # reachable from your LAN
 ```
 
-Open the printed URL in a browser. The viewer lists your conversations, shows a conversation's messages with its images, video, audio and files (from `chats_media/`), pages through long chats in both directions, and searches message text (all chats or the open one). It opens the database read-only and never writes to it.
+Open the printed URL in a browser. The viewer lists your conversations, shows a conversation's messages with its images, video, audio and files (from `chats_media/`), pages through long chats in both directions, and searches message text (all chats or the open one). Browsing opens the database read-only; the only write path is the optional [import panel](#importing-from-the-browser).
 
 By default it listens on `127.0.0.1` (this PC only), port `8080` (`--port` accepts 1-65535). To read your chats from a phone or another PC on the same network, use `--host 0.0.0.0` and open `http://<this-pc-ip>:<port>` from that device. **There is no authentication:** for any host other than `127.0.0.1`, `localhost` or `::1` the command prints `WARNING: serving on <host> without authentication; anyone on this network can read your chats` to stderr. Only do this on a network you trust. Stop it with Ctrl+C.
 
-Security notes: media is served only by database id (never by a path from the URL), pages carry a strict Content-Security-Policy, and the server is read-only. A missing or invalid database exits with code 2 and a hint to run `init`; a port already in use exits with code 1. The server also checks the `Host` header (protection against DNS rebinding): only IP addresses, `localhost`, the `--host` name and this machine's hostname (`<name>`, `<name>.local`, FQDN) are accepted; any other `Host` gets `400 invalid host`. Verified with a real server: `curl -H 'Host: attacker.example' http://127.0.0.1:PORT/api/conversations` returns 400, a normal request returns 200.
+Security notes: media is served only by database id (never by a path from the URL), pages carry a strict Content-Security-Policy, and all read endpoints are read-only (imports are separate, see below). A missing or invalid database exits with code 2 and a hint to run `init`; a port already in use exits with code 1. The server also checks the `Host` header (protection against DNS rebinding): only IP addresses, `localhost`, the `--host` name and this machine's hostname (`<name>`, `<name>.local`, FQDN) are accepted; any other `Host` gets `400 invalid host`. Verified with a real server: `curl -H 'Host: attacker.example' http://127.0.0.1:PORT/api/conversations` returns 400, a normal request returns 200.
+
+### Importing from the browser
+
+The **Import** button in the sidebar opens a panel where you pick (or drop) one or more WhatsApp export `.zip` files, list your own names/numbers (prefilled from the stored identities), optionally choose a date order (`auto`, `dmy`, `mdy`, `ymd`) and press **Start**. It uses the same importer as `wab-import add`, so the results are the same: per zip `OK name: N added, M skipped` or `FAILED name: reason`, and re-uploading a zip adds nothing. The conversation list refreshes when the job finishes.
+
+- **This machine only by default.** Uploads are accepted only from a loopback peer (`127.0.0.1`, `::1`). Other machines see the panel disabled and never receive the import token. `--allow-remote-import` lifts that; with a non-loopback `--host` it prints `WARNING: remote import enabled; anyone on this network can add data to your chat database`. There is still no authentication, so only use it on a network you trust.
+- **CSRF protection.** Every upload needs the per-process `X-Import-Token` header, and a present `Origin` header must match the server's own origin; otherwise `403` and nothing is written.
+- **Limits.** `--max-upload-mb N` (default 512) caps each upload (`413` beyond it); only `.zip` names are accepted. One import job runs at a time (a second upload gets `409`).
+- **Temp files.** Uploads are stored under `.import-tmp/` next to the database, deleted after each zip is processed (also on failure), and any leftovers are removed at the next start.
 
 Limits:
 
 - **Search is a plain `LIKE`**: case-insensitive for ASCII only, so searching non-ASCII text (for example accented or Cyrillic letters) is case-sensitive.
 - **Search is an unindexed `LIKE` scan**, so it can be slow on huge databases, and it is not rate-limited.
-- **Read-only:** no editing, deleting or renaming.
+- **No editing, deleting or renaming** of chats or messages (the import panel only adds).
 - It is a separate viewer for now; stage 2b merges the imported chats into `wab-viewer`.
 
 ## Date Order and Clock Format
