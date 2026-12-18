@@ -12,6 +12,7 @@ from wab_import.identity import (
     add_identities,
     ensure_account,
     list_identities,
+    normalize_identity,
 )
 from wab_import.importer import import_zip
 
