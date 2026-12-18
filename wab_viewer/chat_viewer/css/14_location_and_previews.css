@@ -317,6 +317,7 @@
 
     /* ---- link preview cards ---- */
     .msg-link-preview {
+      max-width: 100%;
       margin-top: 6px;
       margin-bottom: 2px;
       border-radius: 8px;
@@ -387,6 +388,7 @@
       display: block;
     }
     .msg-link-preview.banner .link-preview-body {
+      min-width: 0;
       padding: 8px 10px;
       display: flex;
       flex-direction: column;

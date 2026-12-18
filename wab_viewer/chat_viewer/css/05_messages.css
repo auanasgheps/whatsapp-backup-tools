@@ -31,6 +31,12 @@
       width: fit-content;
       max-width: min(calc(var(--media-w-land) + 20px), 70%);
     }
+    .msg-bubble.has-link-preview {
+      max-width: min(calc(var(--media-w-land) + 20px), 70%);
+    }
+    .msg-bubble.has-link-preview .msg-text {
+      overflow-wrap: anywhere;
+    }
     .msg-bubble.has-media .msg-caption,
     .msg-bubble.has-media .msg-quote,
     .msg-bubble.has-media .msg-sender,
@@ -46,6 +52,9 @@
         max-width: 85%;
       }
       .msg-bubble.has-media {
+        max-width: min(calc(var(--media-w-land) + 20px), 85%);
+      }
+      .msg-bubble.has-link-preview {
         max-width: min(calc(var(--media-w-land) + 20px), 85%);
       }
     }

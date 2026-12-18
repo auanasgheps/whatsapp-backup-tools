@@ -195,6 +195,16 @@ class TestHtmlTemplate:
             "clampPan must use stage bounding dimensions rather than pure window dimensions"
         )
 
+    def test_link_preview_bubble_width_limit(self):
+        """Bubbles with link previews must tag .has-link-preview and cap width."""
+        script = _get_app_js()
+        css = _get_app_css()
+
+        assert "bubble.classList.add('has-link-preview')" in script
+        assert ".msg-bubble.has-link-preview" in css
+        assert "min(calc(var(--media-w-land) + 20px), 70%)" in css
+        assert "min(calc(var(--media-w-land) + 20px), 85%)" in css
+
 
 class TestReactionsFrontendLayout:
     def test_reactions_css_corner_alignment(self):

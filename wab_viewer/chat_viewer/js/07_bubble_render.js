@@ -341,6 +341,7 @@ function renderBubble(unit) {
         renderCollapsibleMessageText(txt, msg.text_body, msg.msg_id, msg.mentions, isGroupChat);
         bubble.appendChild(txt);
         if (msg.link_title || msg.link_url || msg.link_desc) {
+          bubble.classList.add('has-link-preview');
           bubble.appendChild(renderLinkPreview(msg));
         }
       }
