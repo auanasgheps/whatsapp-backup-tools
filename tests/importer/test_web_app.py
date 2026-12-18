@@ -315,7 +315,7 @@ from pathlib import Path
 import wab_import.web as _web
 
 _WEB = Path(_web.__file__).parent
-_JS = ["app.js", "ui.js"]
+_JS = ["app.js", "ui.js", "import.js"]
 
 
 def _shipped_texts():
@@ -329,6 +329,7 @@ def test_static_assets_served(client):
     for name, ctype in [
         ("app.js", "javascript"),
         ("ui.js", "javascript"),
+        ("import.js", "javascript"),
         ("app.css", "text/css"),
     ]:
         r = client.get(f"/static/{name}")
@@ -652,3 +653,31 @@ def test_error_bodies_contain_no_server_paths(imp):
     assert str(db.parent) not in str(job)
     r = _post(app, token, files=[("files", (io.BytesIO(b"x"), "n.txt"))])
     assert str(db.parent) not in r.get_data(as_text=True)
+
+
+def test_index_has_import_panel_markup(client):
+    html = client.get("/").get_data(as_text=True)
+    assert 'id="import-panel"' in html
+    assert re.search(r'<input[^>]*type="file"[^>]*accept="\.zip"', html) or re.search(
+        r'<input[^>]*accept="\.zip"[^>]*type="file"', html
+    )
+    select = html.split('id="import-order"')[1].split("</select>")[0]
+    for value in ("auto", "dmy", "mdy", "ymd"):
+        assert f'value="{value}"' in select
+    assert re.search(r'<button[^>]*id="import-open"[^>]*aria-label=', html)
+
+
+def test_js_import_uses_token_header_and_no_innerhtml():
+    js = (_WEB / "static" / "import.js").read_text()
+    assert "X-Import-Token" in js and "/api/import" in js
+    assert "S.importReq" in js or "importReq" in js
+    for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert bad not in js
+    assert len((_WEB / "static" / "app.js").read_text().splitlines()) < 600
+
+
+def test_css_has_import_panel_rules():
+    css = (_WEB / "static" / "app.css").read_text()
+    for needle in ("#import-panel", ".drop", ".drop.over", "import-"):
+        assert needle in css
+    assert "focus-visible" in css

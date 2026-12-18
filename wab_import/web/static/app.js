@@ -275,6 +275,7 @@
       if (this.scrollTop < 40 && S.hasMore) loadOlder();
     });
     $("app").classList.add("show-list");
+    if (window.WabImport) window.WabImport.init(loadConversations);
     loadConversations();
   }
 

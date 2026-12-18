@@ -82,6 +82,19 @@ mark { background: var(--hl); color: inherit; border-radius: 2px; }
 .lightbox[hidden] { display: none; }
 .lightbox img { max-width: 94vw; max-height: 92vh; }
 .lightbox-close { position: absolute; top: 12px; right: 14px; font-size: 22px; line-height: 1; }
+#import-panel { padding: 8px 14px 10px; border-bottom: 1px solid var(--line); overflow-y: auto; max-height: 60vh; }
+.import-form { display: grid; gap: 6px; }
+.import-label { font-size: 13px; color: var(--muted); }
+.drop { padding: 16px 10px; border: 2px dashed var(--line); border-radius: 8px; text-align: center; color: var(--muted); cursor: pointer; }
+.drop:hover, .drop.over { border-color: var(--accent); color: var(--text); }
+.drop.over { background: var(--bg); }
+.drop.disabled { opacity: .5; cursor: default; }
+#import-me { resize: vertical; font-family: inherit; }
+.import-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.import-note { margin: 8px 0 0; padding: 8px 12px; border-radius: 8px; background: var(--bg); color: var(--text); font-size: 13px; }
+.import-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; overflow-wrap: anywhere; }
+.import-ok { color: var(--accent); }
+.import-fail { color: var(--err); }
 [hidden] { display: none !important; }
 .lightbox[hidden] { display: none !important; }
 @media (max-width: 700px) {

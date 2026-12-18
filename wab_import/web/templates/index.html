@@ -7,6 +7,7 @@
 <title>Chat archive</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/ui.js" defer></script>
+<script src="/static/import.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -15,7 +16,32 @@
     <header class="side-head">
       <h1>Chats</h1>
       <span id="count" class="muted" aria-live="polite"></span>
+      <button type="button" id="import-open" class="btn btn-quiet" aria-label="Import chats from zip files" aria-controls="import-panel">Import</button>
     </header>
+    <section id="import-panel" class="import-panel" aria-label="Import chats" hidden>
+      <form id="import-form" class="import-form">
+        <div id="import-drop" class="drop" role="button" tabindex="0" aria-label="Choose or drop WhatsApp export zip files">
+          Drop export .zip files here or press to choose
+        </div>
+        <input id="import-files" class="sr-only" type="file" accept=".zip" multiple tabindex="-1" aria-label="Export zip files">
+        <ul id="import-selected" class="import-list" aria-label="Selected files"></ul>
+        <label for="import-me" class="import-label">My names/numbers (one per line)</label>
+        <textarea id="import-me" class="field" rows="3" autocomplete="off"></textarea>
+        <label for="import-order" class="import-label">Date order</label>
+        <select id="import-order" class="field">
+          <option value="auto">Auto-detect</option>
+          <option value="dmy">Day / month / year</option>
+          <option value="mdy">Month / day / year</option>
+          <option value="ymd">Year / month / day</option>
+        </select>
+        <div class="import-actions">
+          <button type="submit" id="import-start" class="btn" disabled>Start import</button>
+          <button type="button" id="import-close" class="btn btn-quiet">Close</button>
+        </div>
+      </form>
+      <p id="import-note" class="import-note" role="status" hidden></p>
+      <ul id="import-results" class="import-list" aria-live="polite" aria-label="Import results"></ul>
+    </section>
     <input id="filter" class="field" type="search" placeholder="Filter chats" aria-label="Filter conversations" autocomplete="off">
     <form id="search-form" class="search-form" role="search">
       <input id="q" class="field" type="search" placeholder="Search messages" aria-label="Search messages" autocomplete="off">
