@@ -269,7 +269,7 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 
 ## Using Voice Transcription in Chats
 
-- **Transcribe a Single Voice Note**: Click the microphone icon beside any voice note player. *(If voice transcription is not configured yet, playing a voice note shows a muted microphone icon with a quick **Open Settings →** link.)*
+- **Transcribe a Single Voice Note**: Click the captions icon beside any archived voice note player. *(If voice transcription is not configured yet, the icon appears muted; hovering or focusing it shows a quick **Open Settings →** link, and clicking it jumps directly to **Settings → Voice & AI**.)*
 - **Word-Synced Playback & Seeking**: While playing a transcribed voice note, spoken words highlight in real time. Click any word in the transcript to jump the audio player to that exact moment.
 - **Bubble Views & Actions**:
   - Toggle **Original** / **Cleaned** when Stage 2 cleanup has been run.
@@ -290,7 +290,7 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 ## Privacy, Storage & Deduplication
 
 - **Local Persistence**: All transcripts, task logs, and per-chat preferences are stored locally in `.wa_viewer.db`. Running `wab-viewer --rescan` or clearing the FTS search index preserves your saved transcriptions and marks them for re-indexing.
-- **Content-Addressed Deduplication**: If the exact same audio file (`archive_path`) appears in another message and matches the same STT model and language, `wab-viewer` reuses the existing transcription instead of re-running the AI model (skipped when using **Re-transcribe** or when chat-specific replacement rules are set).
+- **Shared-File Deduplication**: If the exact same archived audio path (`archive_path`) appears in another message and matches the same STT model and language, `wab-viewer` reuses the existing transcription instead of re-running the AI model (skipped when using **Re-transcribe** or when chat-specific replacement rules are set).
 - **Batch Reliability**: If a batch job hits 3 consecutive server/connection errors, a circuit breaker stops the remaining queue early so you can fix the server and resume with **Retry failed**.
 - **Deleting Transcripts**: Delete individual transcripts from the message bubble, clear all transcripts in a single chat via **Clear transcribed text** in the chat drawer, or wipe every saved transcript from **Settings → Voice & AI → Clear all transcribed text**.
 

@@ -14,6 +14,7 @@ from unittest.mock import patch
 import wab_archiver.archive_db as arc
 import wab_archiver.main as archiver_main
 import wab_archiver.orphan_archiver as orphan_archiver
+from tests.conftest import make_ios_db
 
 
 def _make_logger(name: str) -> logging.Logger:
@@ -514,27 +515,9 @@ class TestCliAndConfigWiring:
         output = tmp_path / "Archive"
         output.mkdir()
         ios_db = tmp_path / "ChatStorage.sqlite"
-        conn = sqlite3.connect(str(ios_db))
-        conn.execute(
-            "CREATE TABLE ZWAMESSAGE (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, "
-            "ZMESSAGEDATE REAL, ZISFROMME INTEGER, ZMEDIAITEM INTEGER, ZTEXT TEXT, "
-            "ZMESSAGETYPE INTEGER, ZGROUPMEMBER INTEGER, ZFROMJID TEXT, ZTOJID TEXT, ZPUSHNAME TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, "
-            "ZPARTNERNAME TEXT, ZSESSIONTYPE INTEGER, ZGROUPINFO INTEGER, "
-            "ZCONTACTABID INTEGER, ZLASTMESSAGEDATE REAL)"
-        )
-        conn.execute(
-            "CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZMESSAGE INTEGER, "
-            "ZMEDIALOCALPATH TEXT, ZTITLE TEXT, ZVCARDSTRING TEXT, ZVCARDNAME TEXT, "
-            "ZXMPPTHUMBPATH TEXT, ZMETADATA BLOB, ZMEDIAURL TEXT)"
-        )
-        conn.execute(
-            "CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, "
-            "ZMEMBERJID TEXT, ZCONTACTNAME TEXT, ZISACTIVE INTEGER)"
-        )
-        conn.execute("CREATE TABLE ZWAGROUPINFO (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER)")
+        conn = make_ios_db(ios_db)
+        conn.execute("ALTER TABLE ZWAMEDIAITEM ADD COLUMN ZMESSAGE INTEGER")
+        conn.execute("ALTER TABLE ZWAGROUPINFO ADD COLUMN ZCHATSESSION INTEGER")
         conn.commit()
         conn.close()
 

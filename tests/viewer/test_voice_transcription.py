@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from tests.conftest import make_preserved_db
 from tests.viewer.conftest import _make_android_app
 from wab_viewer import db_cache as viewer_db_cache
 from wab_viewer.fts import _build_fts_chat, _clear_fts_index
@@ -494,26 +495,7 @@ def test_db_v3_migration_and_api_end_to_end(tmp_path: Path):
 
 def test_negative_preserved_msg_id_transcription(tmp_path: Path):
     pres_path = tmp_path / "preserved_messages.db"
-    pres_conn = sqlite3.connect(str(pres_path))
-    pres_conn.execute(
-        """
-        CREATE TABLE preserved_messages (
-            chat_id TEXT NOT NULL,
-            chat_type TEXT NOT NULL,
-            chat_display_name TEXT,
-            sender_name TEXT,
-            from_me INTEGER NOT NULL DEFAULT 0,
-            timestamp_ms INTEGER NOT NULL,
-            message_type INTEGER,
-            media_type TEXT,
-            text_body TEXT,
-            archive_path TEXT,
-            original_path TEXT,
-            source_platform TEXT,
-            deleted_detected_at INTEGER
-        )
-        """
-    )
+    pres_conn = make_preserved_db(pres_path)
     rel = "Contacts/Alice/Voice Notes/Received/PTT-PRES.opus"
     p = tmp_path / rel
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -522,25 +504,26 @@ def test_negative_preserved_msg_id_transcription(tmp_path: Path):
     pres_conn.execute(
         """
         INSERT INTO preserved_messages (
-            chat_id, chat_type, chat_display_name, sender_name, from_me,
-            timestamp_ms, message_type, media_type, text_body, archive_path,
-            original_path, source_platform, deleted_detected_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            chat_id, chat_type, stanza_id, msg_id, timestamp_ms, sender,
+            from_me, text_body, media_type, archive_path, original_path,
+            preserved_at, preservation_reason, source_platform
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             "123456789",
             "contact",
-            "Alice",
+            "st-pres-1",
+            901,
+            1700000300000,
             "Alice",
             0,
-            1700000300000,
-            2,
+            "",
             "audio",
-            None,
             rel,
             rel,
+            "2024-01-01T00:00:00Z",
+            "deleted_on_phone",
             "android",
-            1700000400000,
         ),
     )
     pres_conn.commit()
