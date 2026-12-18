@@ -15,16 +15,25 @@ _Development note: I have implemented the functionalities I have planned. Aside 
 #### **Release highlights:**
 
 > 🎙️ **Local Voice Note Transcription & De-Mumbling**:
-> Transcribe WhatsApp voice notes locally using your own OpenAI-compatible speech-to-text server (such as Speaches, LocalAI, `whisper.cpp`, or `parakeet.cpp`) with optional LLM cleanup ("de-mumbling" via Ollama or LM Studio). Watch live streaming transcripts appear as you read, follow along with word-by-word playback highlighting, click any word to seek, search spoken audio across your archive, and automate new voice notes on a quiet-hours schedule. See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
+> Transcribe WhatsApp voice notes locally using your own OpenAI-compatible speech-to-text server (such as Speaches, LocalAI, `whisper.cpp`, or `parakeet.cpp`) with optional LLM Summary (via Ollama or LM Studio). Watch live streaming transcripts appear as you read, follow along with word-by-word playback highlighting, click any word to seek, search spoken audio across your archive, and automate new voice notes on a quiet-hours schedule. See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
+
+<img src="docs/images/release-notes-v0.100/voice-note-transcript.png" alt="Voice Note Transcript" width="30%" />
 
 > 🖼️ **WhatsApp Web Data Import (Avatars, Push Names & Bios)**:
 > Your regular WhatsApp backups are missing some data. You can now get it back, by enriching your offline archive with contact and group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles extracted locally from a WhatsApp Web session on a browser. Bundle your browser's cached data with `tools/wa_web_export.py` and upload it in **Settings → Search & Database**. See the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 
+<img src="docs/images/release-notes-v0.100/chat-list-avatars.png" alt="Chat List Avatars" height="49%" />
+<img src="docs/images/release-notes-v0.100/web-data-import.png" alt="Web Data Import" width="49%" />
+
 > 📤 **Per-Chat Static Export (Markdown & Offline HTML/ZIP)**:
 > Export any 1-to-1 or group chat—full history or a custom date range—from the chat menu (`⋮` → **Export Chat**). Save a clean, token-efficient **Markdown (`.md`)** transcript ready for reading or AI analysis, or generate a standalone **Static HTML** archive (`.html` without media, or `.zip` with media and an optional video toggle) that opens directly in any browser without running `wab-viewer`.
 
+<img src="docs/images/release-notes-v0.100/chat-export.png" alt="Chat Export" height="49%" />
+
 > ⚙️ **Redesigned Settings with Cross-Tab Search & Live Previews**:
 > Navigate a new two-pane Settings layout organized into clear categories (**Appearance**, **Language & Format**, **Search & Database**, **Voice & AI**, **Schedule & Tasks**, and **About & Shortcuts**). Search across every setting in real time, preview chat backgrounds and chart color palettes live, and browse comfortably on mobile screens.
+
+<img src="docs/images/release-notes-v0.100/settings.png" alt="Settings" width="49%" />
 
 > 🗂️ **Orphaned Android Media Recovery & Voice Note Timestamps**:
 > Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.opus` and `.ogg` voice note headers for chronological sorting in photo and media libraries.
