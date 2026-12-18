@@ -4,13 +4,15 @@ import datetime
 import ipaddress
 import logging
 import mimetypes
+import secrets
 import sqlite3
 from pathlib import Path
 
 from flask import Flask, g, jsonify, render_template, request, send_file
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from . import queries
+from .imports import ImportBusy, ImportInputError, ImportManager
 
 _CSP = (
     "default-src 'self'; img-src 'self' data:; media-src 'self'; object-src 'none'; "
@@ -79,7 +81,28 @@ def _host_allowed(host: str, allowed: set[str]) -> bool:
     return True
 
 
-def create_app(db_path: Path, allowed_hosts=()) -> Flask:
+_LOCAL_ONLY = "import is only allowed from this machine"
+_DATE_ORDERS = {"auto": None, "dmy": "dmy", "mdy": "mdy", "ymd": "ymd"}
+
+
+def _is_loopback(addr: str | None) -> bool:
+    if not addr or "%" in addr:  # scoped addresses are never a plain loopback peer
+        return False
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def create_app(
+    db_path: Path,
+    allowed_hosts=(),
+    allow_remote_import: bool = False,
+    max_upload_mb: int = 512,
+) -> Flask:
     allowed = {_hostname(h) for h in allowed_hosts if h}
     db_path = Path(db_path)
     try:
@@ -90,6 +113,17 @@ def create_app(db_path: Path, allowed_hosts=()) -> Flask:
     logging.getLogger("werkzeug").setLevel(logging.ERROR)  # no query strings / search text in logs
 
     app = Flask(__name__)
+    max_upload = max_upload_mb * 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = max_upload + 1024 * 1024  # multipart framing slack
+    importer = ImportManager(db_path, max_upload)
+    import_token = secrets.token_urlsafe(32)
+
+    def peer_allowed() -> bool:
+        return allow_remote_import or _is_loopback(request.remote_addr)
+
+    def require_peer() -> None:
+        if not peer_allowed():
+            raise ApiError(_LOCAL_ONLY, 403)
 
     def db() -> sqlite3.Connection:
         if "db" not in g:
@@ -125,6 +159,10 @@ def create_app(db_path: Path, allowed_hosts=()) -> Flask:
             return exc
         app.logger.error("unhandled %s", type(exc).__name__)  # never log message text or paths
         return _error("internal error", 500)
+
+    @app.errorhandler(RequestEntityTooLarge)
+    def too_large(_exc):
+        return _error("upload too large", 413)
 
     @app.errorhandler(ApiError)
     def api_error(exc):
@@ -202,5 +240,53 @@ def create_app(db_path: Path, allowed_hosts=()) -> Flask:
             resp.headers["Content-Disposition"] = "inline"
         resp.headers["Cache-Control"] = "private, max-age=3600"
         return resp
+
+    @app.get("/api/import/status")
+    def api_import_status():
+        if not peer_allowed():
+            return jsonify(
+                {
+                    "enabled": False,
+                    "reason": _LOCAL_ONLY,
+                    "token": None,
+                    "identities": [],
+                    "running": False,
+                }
+            )
+        return jsonify(
+            {
+                "enabled": True,
+                "reason": None,
+                "token": import_token,
+                "identities": importer.identities(),
+                "running": importer.job()["state"] == "running",
+            }
+        )
+
+    @app.get("/api/import/job")
+    def api_import_job():
+        require_peer()
+        return jsonify(importer.job())
+
+    @app.post("/api/import")
+    def api_import():
+        require_peer()
+        origin = request.headers.get("Origin")
+        if origin is not None and origin.rstrip("/") != request.host_url.rstrip("/"):
+            raise ApiError("forbidden origin", 403)
+        sent = request.headers.get("X-Import-Token", "")
+        if not secrets.compare_digest(sent.encode(), import_token.encode()):
+            raise ApiError("invalid import token", 403)
+        order = request.form.get("date_order", "auto")
+        if order not in _DATE_ORDERS:
+            raise ApiError("invalid date order", 400)
+        files = [(f.filename or "", f.stream) for f in request.files.getlist("files")]
+        try:
+            job_id = importer.start(files, request.form.getlist("me"), _DATE_ORDERS[order])
+        except ImportBusy as exc:
+            raise ApiError(str(exc), 409)
+        except ImportInputError as exc:
+            raise ApiError(str(exc), 400)
+        return jsonify({"job": job_id}), 202
 
     return app

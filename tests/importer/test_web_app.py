@@ -423,3 +423,232 @@ def test_attachment_downloads_are_octet_stream(chat_db, name):
     r = create_app(db).test_client().get(f"/media/{aid}")
     assert r.headers["Content-Type"].startswith("application/octet-stream")
     assert r.headers["Content-Disposition"].startswith("attachment")
+
+
+# ---- import routes -------------------------------------------------------------------------
+
+import io  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+LOCAL = {"REMOTE_ADDR": "127.0.0.1"}
+REMOTE = {"REMOTE_ADDR": "192.168.1.50"}
+IMPORT_CHAT = "20/06/2023, 10:00 - Zed: hello\n20/06/2023, 10:01 - Yara: hi\n"
+
+
+@pytest.fixture
+def imp(chat_db):
+    db, conn = chat_db
+    conn.commit()
+
+    def build(**kw):
+        app = create_app(db, **kw)
+        return app, db
+
+    return build
+
+
+def _token(app, environ=LOCAL):
+    return app.test_client().get("/api/import/status", environ_base=environ).get_json()["token"]
+
+
+def _post(app, token, *, environ=LOCAL, headers=None, files=None, me=("Dora",), order="auto"):
+    if files is None:
+        files = [("files", (io.BytesIO(_zip_bytes()), "WhatsApp Chat with Yara.zip"))]
+    data = {"me": list(me), "date_order": order}
+    for field, (stream, name) in files:
+        data.setdefault(field, []).append((stream, name))
+    h = dict(headers or {})
+    if token is not None:
+        h["X-Import-Token"] = token
+    return app.test_client().post(
+        "/api/import",
+        data=data,
+        headers=h,
+        environ_base=environ,
+        content_type="multipart/form-data",
+    )
+
+
+def _zip_bytes(chat=IMPORT_CHAT):
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("_chat.txt", chat)
+    return buf.getvalue()
+
+
+def _wait_done(app, environ=LOCAL, timeout=15):
+    c = app.test_client()
+    end = time.time() + timeout
+    while time.time() < end:
+        job = c.get("/api/import/job", environ_base=environ).get_json()
+        if job["state"] == "done":
+            return job
+        time.sleep(0.05)
+    raise AssertionError("job did not finish")
+
+
+def _tmp_empty(db):
+    d = db.parent / ".import-tmp"
+    return not d.exists() or not any(d.iterdir())
+
+
+def test_status_loopback_returns_token_and_identities(imp):
+    app, _ = imp()
+    body = app.test_client().get("/api/import/status", environ_base=LOCAL).get_json()
+    assert body["enabled"] is True and body["token"] and body["running"] is False
+    assert "Dora" in body["identities"]
+
+
+@pytest.mark.parametrize("addr", ["10.0.0.5", "::1%x", "", "fe80::1"])
+def test_status_remote_has_no_token_and_is_disabled(imp, addr):
+    app, _ = imp()
+    body = (
+        app.test_client().get("/api/import/status", environ_base={"REMOTE_ADDR": addr}).get_json()
+    )
+    assert body["enabled"] is False and body["token"] is None and body["identities"] == []
+    assert body["reason"] == "import is only allowed from this machine"
+
+
+def test_status_ipv6_loopback_and_mapped_are_allowed(imp):
+    app, _ = imp()
+    for addr in ("::1", "::ffff:127.0.0.1"):
+        body = app.test_client().get("/api/import/status", environ_base={"REMOTE_ADDR": addr})
+        assert body.get_json()["enabled"] is True
+
+
+def test_post_remote_without_flag_is_403(imp):
+    app, db = imp()
+    r = _post(app, _token(app), environ=REMOTE)
+    assert r.status_code == 403
+    assert r.get_json() == {"error": "import is only allowed from this machine"}
+    assert _tmp_empty(db)
+
+
+def test_post_remote_with_flag_works(imp):
+    app, _ = imp(allow_remote_import=True)
+    token = _token(app, REMOTE)
+    assert token
+    r = _post(app, token, environ=REMOTE)
+    assert r.status_code == 202
+    assert _wait_done(app, REMOTE)["results"][0]["ok"]
+
+
+@pytest.mark.parametrize("token", [None, "wrong", ""])
+def test_post_without_or_with_wrong_token_is_403(imp, token):
+    app, db = imp()
+    assert _post(app, token).status_code == 403
+    assert _tmp_empty(db)
+
+
+def test_post_foreign_origin_is_403(imp):
+    app, db = imp()
+    r = _post(app, _token(app), headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+    assert _tmp_empty(db)
+
+
+def test_post_same_origin_ok(imp):
+    app, _ = imp()
+    r = _post(app, _token(app), headers={"Origin": "http://localhost"})
+    assert r.status_code == 202
+    _wait_done(app)
+
+
+def test_post_imports_then_conversations_visible(imp):
+    app, db = imp()
+    assert _post(app, _token(app)).status_code == 202
+    job = _wait_done(app)
+    assert job["results"][0]["added"] > 0
+    titles = [
+        c["title"] for c in app.test_client().get("/api/conversations").get_json()["conversations"]
+    ]
+    assert "Yara" in titles
+    assert _tmp_empty(db)
+
+
+def test_post_twice_second_is_409_while_running(imp, monkeypatch):
+    from wab_import.web import imports
+
+    gate = threading.Event()
+    real = imports.import_zip
+    monkeypatch.setattr(imports, "import_zip", lambda *a, **k: (gate.wait(10), real(*a, **k))[1])
+    app, _ = imp()
+    token = _token(app)
+    assert _post(app, token).status_code == 202
+    r = _post(app, token)
+    assert r.status_code == 409 and r.get_json() == {"error": "an import is already running"}
+    gate.set()
+    _wait_done(app)
+
+
+def test_post_non_zip_400(imp):
+    app, db = imp()
+    r = _post(app, _token(app), files=[("files", (io.BytesIO(b"x"), "notes.txt"))])
+    assert r.status_code == 400 and "zip" in r.get_json()["error"]
+    assert _tmp_empty(db)
+
+
+def test_post_oversize_413(imp):
+    app, db = imp(max_upload_mb=1)
+    big = io.BytesIO(b"\0" * (2 * 1024 * 1024))
+    r = _post(app, _token(app), files=[("files", (big, "big.zip"))])
+    assert r.status_code == 413 and r.get_json() == {"error": "upload too large"}
+    assert _tmp_empty(db)
+
+
+def test_post_no_files_400(imp):
+    app, _ = imp()
+    assert _post(app, _token(app), files=[]).status_code == 400
+
+
+def test_post_requires_identity_400(tmp_path):
+    from shared.chat_store import init_db
+
+    db = tmp_path / "e" / "chats.db"
+    db.parent.mkdir()
+    init_db(db).close()
+    app = create_app(db)
+    r = _post(app, _token(app), me=())
+    assert r.status_code == 400
+    assert _tmp_empty(db)
+
+
+def test_job_endpoint_403_for_remote(imp):
+    app, _ = imp()
+    assert app.test_client().get("/api/import/job", environ_base=REMOTE).status_code == 403
+
+
+def test_invalid_host_still_400_on_import_routes(imp):
+    app, _ = imp()
+    c = app.test_client()
+    for path in ("/api/import/status", "/api/import/job"):
+        assert c.get(path, headers={"Host": "evil.example"}, environ_base=LOCAL).status_code == 400
+    r = c.post("/api/import", headers={"Host": "evil.example"}, environ_base=LOCAL)
+    assert r.status_code == 400
+
+
+def test_import_tmp_empty_after_failures(imp):
+    app, db = imp()
+    token = _token(app)
+    _post(app, token, files=[("files", (io.BytesIO(b"junk"), "bad.zip"))])
+    job = _wait_done(app)
+    assert job["results"][0]["ok"] is False
+    assert _tmp_empty(db)
+
+
+def test_get_on_post_route_405(imp):
+    app, _ = imp()
+    assert app.test_client().get("/api/import", environ_base=LOCAL).status_code == 405
+
+
+def test_error_bodies_contain_no_server_paths(imp):
+    app, db = imp()
+    token = _token(app)
+    _post(app, token, files=[("files", (io.BytesIO(b"junk"), "../../bad.zip"))])
+    job = _wait_done(app)
+    assert str(db.parent) not in str(job)
+    r = _post(app, token, files=[("files", (io.BytesIO(b"x"), "n.txt"))])
+    assert str(db.parent) not in r.get_data(as_text=True)
