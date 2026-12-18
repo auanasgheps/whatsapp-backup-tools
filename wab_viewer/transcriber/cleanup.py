@@ -396,6 +396,7 @@ def call_llm_cleanup(
     system_prompt = (
         "You summarize speech-to-text voice message transcripts. "
         "Write a clear, concise summary in the exact same language as the input. "
+        "Condense and paraphrase rather than repeating the transcript verbatim. "
         "Capture the key points, decisions, questions, and action items. "
         "Use 1-3 concise sentences, or brief '- ' bullet points when there are multiple distinct topics. "
         "Preserve names, numbers, dates, and technical terms accurately. "
