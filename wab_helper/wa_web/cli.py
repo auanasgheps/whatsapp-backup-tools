@@ -1,4 +1,4 @@
-"""CLI argument parsing, interactive profile selection, and entrypoint for wa_web_export."""
+"""CLI argument parsing, interactive profile selection, and entrypoint for ``wab_helper.wa_web``."""
 
 from __future__ import annotations
 
@@ -121,11 +121,8 @@ def _default_output_path(profile: DiscoveredProfile) -> Path:
     return Path.cwd() / f"wa_web_{safe_browser}_{safe_prof}_{stamp}.zip"
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    """Create CLI argument parser for wa_web_export."""
-    parser = argparse.ArgumentParser(
-        description="Extract offline WhatsApp Web metadata from local Chromium browsers."
-    )
+def _add_arguments(parser: argparse.ArgumentParser) -> None:
+    """Attach WhatsApp Web exporter flags to an argparse parser."""
     parser.add_argument(
         "-o",
         "--output",
@@ -162,14 +159,33 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print additional progress and extraction statistics",
     )
+
+
+def register_subparser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> argparse.ArgumentParser:
+    """Register the ``web-export`` subcommand on the unified helper CLI."""
+    parser = subparsers.add_parser(
+        "web-export",
+        help="Extract offline WhatsApp Web metadata from local Chromium browsers",
+        description="Extract offline WhatsApp Web metadata from local Chromium browsers.",
+    )
+    _add_arguments(parser)
     return parser
 
 
-def main(argv: Sequence[str]) -> int:
-    """Run CLI discovery, interactive selection/confirmation, and extraction."""
-    parser = build_arg_parser()
-    args = parser.parse_args(list(argv))
+def build_arg_parser() -> argparse.ArgumentParser:
+    """Create standalone CLI argument parser for ``wab_helper.wa_web``."""
+    parser = argparse.ArgumentParser(
+        prog="wab-helper web-export",
+        description="Extract offline WhatsApp Web metadata from local Chromium browsers.",
+    )
+    _add_arguments(parser)
+    return parser
 
+
+def run_from_args(args: argparse.Namespace) -> int:
+    """Execute discovery, interactive selection/confirmation, and extraction."""
     os_name = normalize_os_name(sys.platform)
     profiles = discover_profiles(Path.home(), os_name)
     matched = _filter_profiles(profiles, args.browser, args.profile)
@@ -211,3 +227,10 @@ def main(argv: Sequence[str]) -> int:
     print(f"  @lid mappings:      {len(manifest['lid_mappings'])}")
     print(f"  Avatars bundled:    {avatars_count}")
     return 0
+
+
+def main(argv: Sequence[str]) -> int:
+    """Run CLI discovery, interactive selection/confirmation, and extraction."""
+    parser = build_arg_parser()
+    args = parser.parse_args(list(argv))
+    return run_from_args(args)

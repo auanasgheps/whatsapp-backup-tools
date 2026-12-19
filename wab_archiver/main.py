@@ -2500,7 +2500,7 @@ def parse_args() -> argparse.Namespace:
         if e2e_state == "placeholder":
             archive_p.error(
                 f"'{args.wa_roots[0]}' contains unmaterialized iCloud (.icloud) placeholders.\n"
-                "  Run `python3 -m wab_archiver.ios_icloud_helper` on your Mac first to download and collect the backup."
+                "  Run `wab-helper icloud-backup` (or standalone `python3 wab-helper.pyz icloud-backup`) on your Mac first to download and collect the backup."
             )
     args._is_e2e_mode = e2e_state == "e2e"
 

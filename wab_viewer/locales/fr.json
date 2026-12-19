@@ -473,7 +473,7 @@
     "web_import_clear": "Effacer les données importées",
     "web_import_clear_confirm": "Supprimer toutes les métadonnées WhatsApp Web importées et les avatars en cache ? Vos discussions et contacts archivés ne seront pas modifiés.",
     "web_import_cleared": "Données WhatsApp Web importées effacées.",
-    "web_import_invalid_ext": "Veuillez sélectionner un fichier .zip valide exporté par wa_web_export.",
+    "web_import_invalid_ext": "Veuillez sélectionner un fichier .zip valide exporté par wab-helper web-export.",
     "web_import_failed": "Échec de l'importation : {error}"
   },
   "maps": {

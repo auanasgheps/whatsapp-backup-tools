@@ -2,6 +2,8 @@ INTERNAL-CHANGELOG.md
 .env
 .test_artifacts/
 dist/
+dist-helper/
+wab_helper/_version.py
 build/
 *.egg-info/
 

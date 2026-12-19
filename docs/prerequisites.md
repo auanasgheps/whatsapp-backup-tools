@@ -71,7 +71,7 @@ When using manual execution, you must manually install required packages (`pip i
 
 - **iOS Users**:
   - **Local Device Backup (Recommended)**: In-app WhatsApp E2E backup must be **disabled** before making a local computer backup via **Apple Devices / iTunes / Finder** (`--ios-backup`).
-  - **E2E iCloud Backup**: Longer, multi-step workflow requiring a Mac signed into iCloud (`python3 -m wab_archiver.ios_icloud_helper`), your 64-digit E2E key, and optionally a local device backup (`--ios-backup`) for saved contact names.
+  - **E2E iCloud Backup**: Longer, multi-step workflow requiring a Mac signed into iCloud (`wab-helper icloud-backup` or standalone `python3 wab-helper.pyz icloud-backup`), your 64-digit E2E key, and optionally a local device backup (`--ios-backup`) for saved contact names.
   - Review the [iOS Setup Guide](archiver/setup-ios.md).
 
 ---

@@ -79,7 +79,7 @@ wab-viewer /path/to/archive
 
 See the **[WhatsApp Backup Viewer Guide](../viewer/index.md)** for browsing, search, and media playback.
 
-> 💡 **Optional — Enrich Avatars, Bios & Push Names:** Mobile backups omit profile pictures (and Android backups omit push names, bios, and Business profiles without root). After archiving, you can run `python tools/wa_web_export.py` on a closed Chromium browser with WhatsApp Web and import the `.zip` in `wab-viewer` (**Settings → Search & Database**) — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
+> 💡 **Optional — Enrich Avatars, Bios & Push Names:** Mobile backups omit profile pictures (and Android backups omit push names, bios, and Business profiles without root). After archiving, you can run `wab-helper web-export` (or standalone `python3 wab-helper.pyz web-export`) on a closed Chromium browser with WhatsApp Web and import the `.zip` in `wab-viewer` (**Settings → Search & Database**) — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
 
 > 🧹 **Optional (Android): Reclaim Phone Storage**  
 > Once your archive is verified, you can safely remove older archived media from your Android device via ADB (with `restore` and `undo` support). See the **[Sweeper Guide](../sweeper/index.md)**.

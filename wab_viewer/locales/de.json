@@ -473,7 +473,7 @@
     "web_import_clear": "Importierte Daten löschen",
     "web_import_clear_confirm": "Alle importierten WhatsApp-Web-Metadaten und zwischengespeicherten Profilbilder entfernen? Archivierte Chats und Kontakte bleiben unverändert.",
     "web_import_cleared": "Importierte WhatsApp-Web-Daten gelöscht.",
-    "web_import_invalid_ext": "Bitte wähle eine gültige .zip-Datei von wa_web_export aus.",
+    "web_import_invalid_ext": "Bitte wähle eine gültige .zip-Datei von wab-helper web-export aus.",
     "web_import_failed": "Import fehlgeschlagen: {error}"
   },
   "maps": {

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from tools import wa_web_export as exporter
+from wab_helper import wa_web as exporter
 
 
 def _encode_uvarint(value: int) -> bytes:
@@ -191,10 +191,9 @@ def _build_version_edit(
 
 
 def test_stdlib_only_imports() -> None:
-    """tools/wa_web_export.py and tools/_wa_web_export/ must use strictly Python stdlib modules."""
-    script_path = Path(exporter.__file__).resolve()
-    pkg_dir = script_path.parent / "_wa_web_export"
-    files = [script_path, *sorted(pkg_dir.glob("*.py"))]
+    """wab_helper/wa_web/ must use strictly Python stdlib modules."""
+    pkg_dir = Path(exporter.__file__).resolve().parent
+    files = sorted(pkg_dir.glob("*.py"))
     stdlib_names = sys.stdlib_module_names
     for src_file in files:
         tree = ast.parse(src_file.read_text(encoding="utf-8"))
@@ -205,7 +204,7 @@ def test_stdlib_only_imports() -> None:
                     assert root in stdlib_names, f"Non-stdlib import in {src_file.name}: {root}"
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
                 root = node.module.split(".", 1)[0]
-                if root == "_wa_web_export":
+                if root == "wab_helper":
                     continue
                 assert root in stdlib_names, f"Non-stdlib import in {src_file.name}: {root}"
 
@@ -545,7 +544,7 @@ def test_lock_detection_blocks_export_and_cli_selection(tmp_path: Path) -> None:
         is_locked=True,
         lock_reason="active",
     )
-    from tools._wa_web_export import exporter as exporter_mod
+    from wab_helper.wa_web import exporter as exporter_mod
 
     out_zip = tmp_path / "out.zip"
     with patch.object(exporter_mod, "probe_profile_lock", return_value=(True, "held by pid 1")):
@@ -605,7 +604,7 @@ def test_write_export_zip_and_cli_list_profiles(tmp_path: Path) -> None:
         loaded = json.loads(zf.read("manifest.json").decode("utf-8"))
         assert loaded["contacts"][0]["pushname"] == "Alice"
 
-    from tools._wa_web_export import cli as cli_mod
+    from wab_helper.wa_web import cli as cli_mod
 
     stdout = StringIO()
     with (

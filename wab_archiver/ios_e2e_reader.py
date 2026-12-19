@@ -581,7 +581,7 @@ def stage_e2e_backup(
     if source_state == "placeholder":
         raise E2EBackupError(
             f"'{wa_root}' contains iCloud placeholder (.icloud) files that have not been downloaded.\n"
-            "  Run `python3 -m wab_archiver.ios_icloud_helper` on your Mac first to materialize and collect the backup."
+            "  Run `wab-helper icloud-backup` (or standalone `python3 wab-helper.pyz icloud-backup`) on your Mac first to materialize and collect the backup."
         )
     if source_state != "e2e":
         raise E2EBackupError(

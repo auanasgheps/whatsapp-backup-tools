@@ -1,4 +1,4 @@
-"""Constants, exceptions, dataclasses, and text/JID normalization for wa_web_export."""
+"""Constants, exceptions, dataclasses, and text/JID normalization for ``wab_helper.wa_web``."""
 
 from __future__ import annotations
 
