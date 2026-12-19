@@ -42,4 +42,14 @@ def get_version() -> str | None:
     return None
 
 
-__all__ = ["get_version"]
+def format_bytes(num_bytes: int) -> str:
+    """Format a byte count into a human-readable IEC-style string."""
+    value = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024.0 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024.0
+    return f"{num_bytes} B"
+
+
+__all__ = ["format_bytes", "get_version"]

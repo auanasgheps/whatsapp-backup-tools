@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from wab_helper import get_version
+from wab_helper import format_bytes, get_version
 
 _COPY_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 _POLL_INTERVAL_SECONDS = 2.0
@@ -85,16 +85,6 @@ def format_header() -> str:
     if version:
         return f"=== WhatsApp Backup Tools - iOS iCloud Helper v{version} ==="
     return "=== WhatsApp Backup Tools - iOS iCloud Helper ==="
-
-
-def format_bytes(num_bytes: int) -> str:
-    """Format a byte count into a human-readable IEC-style string."""
-    value = float(num_bytes)
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if value < 1024.0 or unit == "TB":
-            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
-        value /= 1024.0
-    return f"{num_bytes} B"
 
 
 def ensure_macos(platform: str) -> None:

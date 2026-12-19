@@ -1,4 +1,4 @@
-"""Single-message transcription and Stage 2 LLM cleanup orchestrators."""
+"""Single-message transcription and Stage 2 AI summary orchestrators."""
 
 from __future__ import annotations
 
@@ -211,7 +211,7 @@ def transcribe_single_message(
     on_stage1_text: Callable[[str], None] | None = None,
     on_stage2_start: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """Transcribe a single message (Stage 1 STT + optional per-chat auto-cleanup)."""
+    """Transcribe a single message (Stage 1 STT + optional per-chat auto-summary)."""
     return _transcribe_single_core(
         ctx,
         cache_conn,
@@ -236,12 +236,12 @@ def _cleanup_single_core(
     chat_type: str,
     timestamp_ms: int,
 ) -> dict[str, Any]:
-    """Run Stage 2 LLM cleanup on a single message and return the persisted row dict."""
+    """Run Stage 2 AI summary on a single message and return the persisted row dict."""
     cfg = get_vt_config(cache_conn)
     if not cfg["cleanup_enabled"]:
-        raise TranscriptionError("Transcript cleanup is disabled in Settings")
+        raise TranscriptionError("AI summary is disabled in Settings")
     if not cfg["llm_url"] or not cfg["llm_model"]:
-        raise TranscriptionError("Cleanup LLM URL and model must be configured in Settings")
+        raise TranscriptionError("Summary LLM URL and model must be configured in Settings")
 
     existing = cache_conn.execute(
         "SELECT * FROM voice_transcriptions WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
@@ -332,7 +332,7 @@ def cleanup_single_message(
     chat_type: str,
     timestamp_ms: int,
 ) -> dict[str, Any]:
-    """Run Stage 2 LLM cleanup on an existing voice transcription."""
+    """Run Stage 2 AI summary on an existing voice transcription."""
     return _cleanup_single_core(
         ctx,
         cache_conn,

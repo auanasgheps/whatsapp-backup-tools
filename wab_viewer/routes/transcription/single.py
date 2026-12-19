@@ -1,4 +1,4 @@
-"""Single-message transcription, cleanup, and deletion endpoints."""
+"""Single-message transcription, AI summary, and deletion endpoints."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def api_transcribe_message():
 
 @bp.route("/api/transcribe/cleanup", methods=["POST"])
 def api_transcribe_cleanup():
-    """Run Stage 2 LLM cleanup on an existing raw transcription."""
+    """Run Stage 2 AI summary on an existing raw transcription."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:

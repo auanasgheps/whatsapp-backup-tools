@@ -9,6 +9,8 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from wab_helper import format_bytes
+
 from .browsers import discover_profiles
 from .exporter import export_profile_to_zip
 from .models import DiscoveredProfile, ExporterError, normalize_os_name
@@ -32,17 +34,6 @@ def _filter_profiles(
             if p.profile_folder.lower() == want_prof or p.profile_display_name.lower() == want_prof
         ]
     return filtered
-
-
-def _format_size(num_bytes: int) -> str:
-    """Format byte count into a human-readable size string."""
-    if num_bytes < 1024:
-        return f"{num_bytes} B"
-    if num_bytes < 1024 * 1024:
-        return f"{num_bytes / 1024:.1f} KB"
-    if num_bytes < 1024 * 1024 * 1024:
-        return f"{num_bytes / (1024 * 1024):.1f} MB"
-    return f"{num_bytes / (1024 * 1024 * 1024):.2f} GB"
 
 
 def _format_timestamp(ts: float) -> str:
@@ -73,7 +64,7 @@ def _print_discovery_summary(profiles: list[DiscoveredProfile]) -> None:
         if prof.last_active_ts is not None:
             activity_parts.append(_format_timestamp(prof.last_active_ts))
         if prof.storage_size_bytes is not None:
-            activity_parts.append(_format_size(prof.storage_size_bytes))
+            activity_parts.append(format_bytes(prof.storage_size_bytes))
         if activity_parts:
             print(f"      Activity:  {' | '.join(activity_parts)}")
         print(f"      IndexedDB: {prof.leveldb_dir}")

@@ -1,4 +1,4 @@
-"""Voice message transcription, LLM cleanup, and per-chat preferences routes."""
+"""Voice message transcription, AI summary, and per-chat preferences routes."""
 
 from __future__ import annotations
 

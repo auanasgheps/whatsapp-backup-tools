@@ -17,7 +17,7 @@ _MAX_HTTP_RESPONSE_BYTES = 16 * 1024 * 1024
 
 
 class TranscriptionError(RuntimeError):
-    """Actionable error raised during STT or LLM cleanup."""
+    """Actionable error raised during STT or AI summary."""
 
     def __init__(self, message: str, *, is_connection_error: bool = False) -> None:
         super().__init__(message)
@@ -49,11 +49,11 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Reject HTTP redirects on sensitive POST endpoints."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        """Block all HTTP redirects on sensitive transcription/cleanup POST endpoints."""
+        """Block all HTTP redirects on sensitive transcription/summary POST endpoints."""
         raise urllib.error.HTTPError(
             newurl,
             code,
-            "Redirects are not permitted on transcription/cleanup endpoints",
+            "Redirects are not permitted on transcription/summary endpoints",
             headers,
             fp,
         )

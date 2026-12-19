@@ -1,4 +1,4 @@
-"""Background batch workers for per-chat voice transcription and Stage 2 LLM cleanup."""
+"""Background batch workers for per-chat voice transcription and Stage 2 AI summary."""
 
 from __future__ import annotations
 
@@ -334,7 +334,7 @@ def run_chat_cleanup_batch(
     *,
     task_id: int | None = None,
 ) -> None:
-    """Background daemon worker for per-chat Stage 2 LLM cleanup."""
+    """Background daemon worker for per-chat Stage 2 AI summary."""
     cache_conn = sqlite3.connect(str(ctx.cache_db_path))
     cache_conn.row_factory = sqlite3.Row
     cache_conn.execute("PRAGMA busy_timeout = 5000")
@@ -415,7 +415,7 @@ def run_chat_cleanup_batch(
                     break
     except Exception as e:
         crashed = True
-        print(f"[wab_viewer] Cleanup batch worker crashed:\n{traceback.format_exc()}")
+        print(f"[wab_viewer] AI summary batch worker crashed:\n{traceback.format_exc()}")
         with ctx.vt_lock:
             ctx.vt_state["aborted_reason"] = f"Unexpected worker error: {e}"
     finally:
@@ -435,7 +435,7 @@ def run_chat_cleanup_batch(
                 final_status = "completed"
             err_summary = aborted
             if not err_summary and fail > 0:
-                err_summary = f"{fail} transcript(s) failed cleanup"
+                err_summary = f"{fail} transcript(s) failed summarization"
             finalize_task_entry(
                 ctx,
                 cache_conn,
