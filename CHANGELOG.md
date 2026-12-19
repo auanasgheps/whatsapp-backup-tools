@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.100]
+
+### 📁 WhatsApp Backup Archiver (`wab-archiver`)
+
+- **Pure-Python Ogg Opus Voice Note Timestamp Tagging**:
+  - Added `shared/ogg_metadata.py` (re-exported by `shared/metadata_writer.py`) implementing RFC 3533 `ogg_crc32()` (`0x04C11DB7`) and atomic `OpusTags` timestamp injection (`DATE`, `CREATION_TIME`) for `.opus` and `.ogg` voice notes without re-encoding, preserving vendor strings and non-date comments, skipping multi-page/muxed streams and existing date tags, and excluding Android shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`).
+  - Bumped `.wa_media_archiver.db` to `PRAGMA user_version = 5` with `archiver_meta` (`opus_metadata_backfill_done`) so `wab-archiver update-metadata` automatically backfills previously skipped legacy `.opus`/`.ogg` voice notes on the next run without `--force`, deferring completion marking until a clean error-free finish and keeping `--dry-run` non-mutating.
+- **Android Orphaned Media Archiving (`--archive-orphans`)**:
+  - Added `wab_archiver/orphan_archiver.py` and `--archive-orphans` / `archive_orphans` to scan Android `WhatsApp/Media` against the full unfiltered `msgstore.db` (`message_media`, `extended_media_data`) and disk-verified `archive_copies`, copying unreferenced files into `<output>/_Orphaned/` with subfolder layout and `mtime` preserved (no EXIF stamping, `.wa_media_archiver.db` untouched) and writing `orphaned_media_report.csv`.
+  - Enforces symlink skipping, `_Orphaned/` containment checks, Windows long-path support, `--link-duplicates`, `--dry-run`, and clean skipping on iOS.
+- **iOS Non-E2E iCloud Backup Diagnostics & Shim Migration**:
+  - Updated `decrypt_standalone_file()` in `wab_archiver/ios_e2e_reader.py` to detect regular server-keyed iCloud backups (`0x01`/`0x81`) and raise an actionable `E2EBackupError`.
+  - Migrated `wab_archiver/ios_icloud_helper.py` implementation to `wab_helper/icloud/`, leaving a backwards-compatible deprecation shim.
+
+### 🛠️ WhatsApp Helper (`wab-helper`) - *New Tool*
+
+- **Unified Standalone Desktop Helper (`wab-helper` & `wab-helper.pyz`)**:
+  - Added zero-dependency Python stdlib `wab_helper` package (`wab-helper` console script in `pyproject.toml`) and `tools/build_helper_zipapp.py` to build a single-file `wab-helper.pyz` zipapp attached to GitHub Releases.
+  - **`wab-helper web-export`** (`wab_helper/wa_web/`): Read-only Chromium IndexedDB and HTTP cache extractor across Windows, macOS, and Linux (including Flatpak, Snap, UWP, and Opera) implementing LevelDB `CURRENT`/`MANIFEST-*` + SSTable + 32 KB WAL + Snappy parsing, Blink `0xFE` / V8 SSV deserialization with recursion/cycle guards, Windows Blockfile and macOS/Linux SimpleCache `/v/t61` avatar extraction, profile discovery displaying WhatsApp phone, push name, browser account email, and activity stats, and SHA-256 deduplicated `.zip` export (`manifest.json` + `avatars/*`).
+  - **`wab-helper icloud-backup`** (`wab_helper/icloud/`): Consolidated the interactive macOS iCloud E2E backup collector with `brctl download` materialization and `collection_inventory.json` SHA-256 manifests.
+
+### 🧹 WhatsApp Backup Sweeper (`wab-sweeper`)
+
+- **Dry-Run Report Cleanup**: Removed `write_dry_run_skipped_report()` from the dry-run path in `wab_sweeper/main.py` so `unprotected_skipped_report_<timestamp>.csv` is generated only on executed sweeps.
+
+### 🌐 WhatsApp Backup Viewer (`wab-viewer`)
+
+- **Local Voice Note Transcription, Stage 2 AI Summary, Scheduler & SSE Streaming**:
+  - Added `wab_viewer/transcriber/` (`config.py`, `tokens.py`, `cleanup.py`, `sse.py`, `stt_client.py`, `store.py`, `single.py`, `batch.py`), `wab_viewer/transcription_scheduler/` (`schedule.py`, `tasks.py`, `runner.py`), and `wab_viewer/routes/transcription/` (`single.py`, `batch.py`, `prefs.py`, `tasks.py`), migrating `.wa_viewer.db` to `PRAGMA user_version = 5` (`voice_transcriptions` with `fts_text`, `chat_transcription_prefs` with `auto_transcribe` and `replacements`, and `transcription_tasks` with crash recovery).
+  - Supports OpenAI-compatible STT servers (`Speaches`, `LocalAI`, `whisper.cpp`, `parakeet.cpp`) with BPE subword-to-word timestamp reconstruction, repetition-loop hallucination errors, optional `ffmpeg` WAV conversion (`vt_convert_wav`: `auto`/`always`/`off`), content-addressed `archive_path` deduplication, deterministic dictionary/regex replacement rules (`wrong -> right`, `re:pattern -> right`), opt-in SSE live streaming (`vt_stream_enabled`, off by default), and optional Stage 2 AI Summary (`/v1/chat/completions`, skipping short transcripts `< 120` chars / `< 20` words, with multi-chunk synthesis and `<think>` stripping).
+  - Added surgical O(1) contentless FTS5 updates and deletes (`wab_viewer/fts.py`) indexing both raw transcripts and distinct summaries without rebuilding the archive search index, SSRF/origin-checked endpoint validation (`validate_endpoint_url()`), quiet-hours auto-transcribe scheduler + Task Log, and modularized frontend captions/controls (`35a`–`35e` JS modules) with word-synced karaoke playback, click-to-seek, segmented **Summary / Original** switcher, unified `.vt-status-bar`, compact `#vt-toolbar-pill`, and per-chat/global clear controls.
+- **Offline WhatsApp Web Data Enrichment**:
+  - Added `wab_viewer/web_enrichment/` (`index.py`, `enrichers.py`, `importer.py`, `validation.py`) and `wab_viewer/routes/web_import.py` with `web_enrichment` / `web_lid_mappings` tables, content-addressed `Whatsapp Databases/.avatars/` storage, `WebViewerRequest` (`256 MiB` limit scoped strictly to `/api/web-import/upload`), Zip Slip / zip-bomb / magic-byte validation, atomic DB staging with rollback blob cleanup and orphan GC, and account-overlap warnings.
+  - Enriches chat lists, headers, Chat Info, starred/pinned views, calls (including `@lid`/phone-less 1:1 calls), communities, contacts, and global search with cached avatars (`applyAvatarMedia()`), fallback-only `~pushname` / `verified_name` labels, "About" bios, and Business profiles without modifying saved contacts or `.wa_media_archiver.db`.
+- **Per-Chat Static Export (Markdown & Offline HTML/ZIP)**:
+  - Added `wab_viewer/export/` (`fetcher.py`, `markdown.py`, `html_exporter.py`, `jobs.py`), `wab_viewer/routes/export.py`, `wab_viewer/chat_viewer/static_export/`, and `#chat-export-drawer` (`36_export.js`, `27_export_modal.css`) with live pre-flight message/word/media size estimates and bounded concurrent background jobs (`ExportJobManager`).
+  - Supports token-efficient **Markdown (`.md`)** exports (WhatsApp→Markdown formatting, inline voice transcripts, reply blockquotes) and self-contained **Static HTML** (`.html` or `.zip` with media + optional video toggle, 500-message pagination, `data/page_NNN.js` chunking for `file://` CORS safety, month jump, offline search, lightbox, and normalized chat-scoped media paths `media/<YYYY>/<Sent|Received>/...` to prevent cross-chat hardlink leaks).
+- **Master-Detail Settings Pane & UI/UX Polish**:
+  - Redesigned `#settings-modal` into a two-pane master-detail dialog with grouped navigation rail, live cross-tab search (`/`), live Appearance & Date previews, ARIA tablist/focus trapping, shortcut isolation, and `<= 640px` mobile push navigation.
+  - Enhanced sidebar chat/group search results with circular avatars, inline phone numbers, and last message previews; trimmed global search snippets to a single match-centered line; capped width of message bubbles containing link previews (`.has-link-preview`); fixed light-theme contrast on primary Contacts buttons; and localized message reaction details popups across all 5 locales (`en`, `de`, `es`, `fr`, `it`).
+- **Waitress Server, Pagination, Query Performance & Thread Safety**:
+  - Replaced Flask's Werkzeug dev server with Waitress (`waitress.serve(..., threads=16, ident=None)`).
+  - Hardened `ViewerContext` concurrency with `cache_dict_lock`, `archive_lock`, `cache_write_lock`, `web_import_lock`, `close_thread_conns()`, centralized allowed-root path containment (`resolve_contained_path()`), and `PRAGMA auto_vacuum = INCREMENTAL` before WAL mode.
+  - Fixed upward pagination and scroll stability with Android composite `(timestamp, _id)` cursor pagination, `recent_messages` call clamping, `fillInitialViewport()`, and `#scroll-to-bottom` abort/state resets; accelerated Chat Info and Business detection via partial index `idx_zwamessage_biz_event`, cached business-state loaders (`queries/chats/_business.py`), and single-pass iOS chat stat aggregation.
+
+### 🐳 Docker, CI & Packaging
+
+- **Packaging & Workflows**: Added `waitress` dependency, `wab-helper` console script and package discovery, and `wab_viewer.chat_viewer` `static_export/*` package data in `pyproject.toml`; added `docker/config.toml.example`; updated `.github/workflows/release.yml` to build, smoke-test (`python -I`), and attach `dist-helper/wab-helper.pyz` to GitHub Releases; and added `--cov=wab_helper` to `.github/workflows/tests.yml`.
+
+### 🧪 Test Suite & Architecture
+
+- Added comprehensive synthetic unit, integration, helper, and headless CDP UI test coverage across `tests/helper/` (`test_helper_cli_and_zipapp.py`, `test_wa_web_export.py`, `test_icloud_backup.py`), `tests/viewer/test_voice_transcription.py`, `tests/viewer/test_web_import.py`, `tests/viewer/test_export_{markdown,html,routes}.py`, `tests/archiver/test_orphan_archiver.py`, `tests/common/test_metadata_writer.py`, and `tests/ui/test_viewer_ui.py` (2,066+ non-UI tests), plus schema-faithful `make_preserved_db()` fixtures in `tests/conftest.py`.
+
+---
+
 ## [0.90]
 
 ### 📁 WhatsApp Backup Archiver (`wab-archiver`)
