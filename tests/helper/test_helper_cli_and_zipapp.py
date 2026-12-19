@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import ast
+import importlib
+import importlib.metadata
 import subprocess
 import sys
+import types
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from tools import build_helper_zipapp
 from wab_helper import cli as helper_cli
-from wab_helper import get_version
+from wab_helper import format_bytes, get_version
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _HELPER_DIR = _REPO_ROOT / "wab_helper"
@@ -47,6 +50,55 @@ def test_get_version_returns_string() -> None:
     version = get_version()
     assert isinstance(version, str)
     assert version
+
+
+def test_get_version_resolution_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify zipapp embedded version, metadata fallback, and malformed pyproject fallback."""
+    fake_ver_mod = types.SimpleNamespace(__version__="9.9.9-zipapp")
+    real_import = importlib.import_module
+
+    def _with_embedded(name: str, package: str | None = None):
+        if name == "wab_helper._version":
+            return fake_ver_mod
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _with_embedded)
+    assert get_version() == "9.9.9-zipapp"
+
+    def _no_embedded(name: str, package: str | None = None):
+        if name == "wab_helper._version":
+            raise ImportError("no embedded version")
+        return real_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", _no_embedded)
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda _name: (_ for _ in ()).throw(importlib.metadata.PackageNotFoundError()),
+    )
+    with patch.object(Path, "read_text", return_value="[invalid toml"):
+        assert get_version() is None
+
+    with patch.object(Path, "is_file", return_value=False):
+        assert get_version() is None
+
+
+@pytest.mark.parametrize(
+    ("num_bytes", "expected"),
+    [
+        (0, "0 B"),
+        (512, "512 B"),
+        (1023, "1023 B"),
+        (1024, "1.0 KB"),
+        (1536, "1.5 KB"),
+        (1024**2, "1.0 MB"),
+        (1024**3, "1.0 GB"),
+        (1024**4, "1.0 TB"),
+        (2048 * 1024**4, "2048.0 TB"),
+    ],
+)
+def test_format_bytes_iec_units(num_bytes: int, expected: str) -> None:
+    assert format_bytes(num_bytes) == expected
 
 
 def test_cli_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
