@@ -68,7 +68,7 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 
 #### Standalone Desktop Helper (Optional)
 
-If you run `whatsapp-backup-tools` on a server, NAS, or Docker host and want to collect WhatsApp Web data or macOS iCloud backups from your desktop without installing the full package, download **`wab-helper.pyz`** from the release assets below and run it with Python 3.11+:
+If you want to collect WhatsApp Web data or macOS iCloud backups from your desktop without installing the full package, download **`wab-helper.pyz`** from the release assets below and run it with Python 3.11+:
 
 ```bash
 python3 wab-helper.pyz web-export
