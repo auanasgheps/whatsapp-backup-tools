@@ -204,15 +204,15 @@ def _probe_windows_lock(leveldb_dir: Path) -> tuple[bool, str]:
     if not lock_file.is_file():
         return False, ""
     try:
-        msvcrt = importlib.import_module("msvcrt")
+        msvcrt_mod: Any = importlib.import_module("msvcrt")
     except ImportError:
-        msvcrt = None
+        msvcrt_mod = None
     try:
         with open(lock_file, "r+b") as handle:
-            if msvcrt is not None:
+            if msvcrt_mod is not None:
                 try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_NBLCK, 1)
+                    msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_UNLCK, 1)
                 except OSError as exc:
                     return True, f"LOCK held by another process ({exc})"
     except PermissionError as exc:
