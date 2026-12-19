@@ -14,13 +14,13 @@ _Development note: I have implemented the functionalities I have planned. Aside 
 
 #### **Release highlights:**
 
-> 🎙️ **Local Voice Note Transcription & De-Mumbling**:
-> Transcribe WhatsApp voice notes locally using your own OpenAI-compatible speech-to-text server (such as Speaches, LocalAI, `whisper.cpp`, or `parakeet.cpp`) with optional LLM Summary (via Ollama or LM Studio). Watch live streaming transcripts appear as you read, follow along with word-by-word playback highlighting, click any word to seek, search spoken audio across your archive, and automate new voice notes on a quiet-hours schedule. See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
+> 🎙️ **Local Voice Note Transcription & AI Summary**:
+> Transcribe WhatsApp voice notes locally using your own OpenAI-compatible speech-to-text server (such as Speaches, LocalAI, `whisper.cpp`, or `parakeet.cpp`) with optional AI Summary (via Ollama or LM Studio). Follow along with word-by-word playback highlighting, optionally stream live transcripts as they generate, click any word to seek, search spoken audio across your archive, and automate new voice notes on a quiet-hours schedule. See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
 
 <img src="docs/images/release-notes-v0.100/voice-note-transcript.png" alt="Voice Note Transcript" width="30%" />
 
 > 🖼️ **WhatsApp Web Data Import (Avatars, Push Names & Bios)**:
-> Your regular WhatsApp backups are missing some data. You can now get it back, by enriching your offline archive with contact and group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles extracted locally from a WhatsApp Web session on a browser. Bundle your browser's cached data with `tools/wa_web_export.py` and upload it in **Settings → Search & Database**. See the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
+> Your regular WhatsApp backups are missing some data. You can now get it back, by enriching your offline archive with contact and group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles extracted locally from a WhatsApp Web session on a browser. Bundle your browser's cached data with `wab-helper web-export` (or the standalone `wab-helper.pyz` download) and upload it in **Settings → Search & Database**. See the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 
 <img src="docs/images/release-notes-v0.100/chat-list-avatars.png" alt="Chat List Avatars" height="49%" />
 <img src="docs/images/release-notes-v0.100/web-data-import.png" alt="Web Data Import" width="49%" />
@@ -66,6 +66,17 @@ docker compose pull && docker compose up -d
 
 See the [Docker Guide](docs/docker.md) for full setup instructions.
 
+#### Standalone Desktop Helper (Optional)
+
+If you run `whatsapp-backup-tools` on a server, NAS, or Docker host and want to collect WhatsApp Web data or macOS iCloud backups from your desktop without installing the full package, download **`wab-helper.pyz`** from the release assets below and run it with Python 3.11+:
+
+```bash
+python3 wab-helper.pyz web-export
+python3 wab-helper.pyz icloud-backup
+```
+
+See the [Helper Guide](docs/helper/index.md) for details.
+
 ---
 
 ### 📁 WhatsApp Archiver
@@ -82,6 +93,14 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 
 ---
 
+### 🛠️ WhatsApp Helper
+
+#### ✨ New Features
+- **Rich Browser Profile Identification**: `wab-helper web-export` displays each browser profile's linked WhatsApp phone number, push name, signed-in browser account email, and recent activity to make choosing the right profile effortless.
+- **Unified Desktop Helper (`wab-helper` & Standalone `wab-helper.pyz`)**: Consolidates desktop-side data collection into one zero-dependency CLI (`wab-helper web-export` for extracting WhatsApp Web avatars and metadata, and `wab-helper icloud-backup` for collecting encrypted iOS iCloud backups on macOS). Included with `pip install` and attached as a standalone `wab-helper.pyz` file on GitHub Releases. See the [Helper Guide](docs/helper/index.md).
+
+---
+
 ### 🧹 WhatsApp Sweeper
 
 #### 🐛 Bug Fixes
@@ -92,23 +111,25 @@ See the [Docker Guide](docs/docker.md) for full setup instructions.
 ### 🌐 WhatsApp Viewer
 
 #### ✨ New Features
-- **Offline Voice Note Transcription & De-Mumbling**: Transcribe voice notes locally with your own OpenAI-compatible server (**Speaches**, **LocalAI**, **`whisper.cpp`**, or **`parakeet.cpp`**) and optional LLM cleanup (**Ollama** or **LM Studio**), complete with live streaming captions for visible messages, segmented **Cleaned / Original** switching, word-synced playback highlighting and click-to-seek, full-text search indexing, per-chat batch controls (**Pause / Resume**, **Cancel**, **Retry failed**) with a compact toolbar progress pill, **Keep chat transcribed automatically** with a configurable quiet-hours **Transcription Schedule** and **Task Log**, vocabulary hints and deterministic word/regex **Transcript Replacements**, optional automatic WAV conversion via `ffmpeg` for WAV-only servers, and per-chat or global transcript clearing.
+- **Offline Voice Note Transcription & AI Summary**: Transcribe voice notes locally with your own OpenAI-compatible server (**Speaches**, **LocalAI**, **`whisper.cpp`**, or **`parakeet.cpp`**) and optional AI Summary (**Ollama** or **LM Studio**), complete with optional live streaming captions for visible messages, segmented **Summary / Original** switching, word-synced playback highlighting and click-to-seek, full-text search indexing, per-chat batch controls (**Pause / Resume**, **Cancel**, **Retry failed**) with a compact toolbar progress pill, **Keep chat transcribed automatically** with a configurable quiet-hours **Transcription Schedule** and **Task Log**, vocabulary hints and deterministic word/regex **Transcript Replacements**, optional automatic WAV conversion via `ffmpeg` for WAV-only servers, and per-chat or global transcript clearing.
 - **Per-Chat Static Export (Markdown & Offline HTML/ZIP)**: Export any conversation from `⋮` → **Export Chat** in a slide-over drawer showing live message, word, and media size estimates across your full history or a custom date range. Choose **Markdown (`.md`)** for clean, token-efficient transcripts with inline voice transcriptions and reply blockquotes, or **Static HTML** (single `.html` without media, or `.zip` with media and an **Include videos** option) featuring 500-message pagination, a month jumper, offline search, light/dark themes, media lightbox, polls, and call cards.
 - **Redesigned Settings Modal with Search & Live Previews**: Reorganized **Settings** into a two-pane master-detail dialog with grouped tabs, live cross-tab search (`/` shortcut), instant previews for chat backgrounds, chart palettes, and date formats, and a two-level navigation layout on mobile screens.
 - **Richer Chat & Group Search Results**: Chat and group matches in sidebar search now show circular avatars (or announcement icons), formatted phone numbers inline next to contact names, and last message previews.
-- **WhatsApp Web Data Import (Avatars, Push Names, Bios & Business Profiles)**: Extract cached contact/group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles locally from a closed Chromium browser profile using `tools/wa_web_export.py`, and import the resulting `.zip` bundle in **Settings → Search & Database** (with account-overlap warnings and one-click clearing) without ever overwriting your saved or manually renamed contacts.
+- **WhatsApp Web Data Import (Avatars, Push Names, Bios & Business Profiles)**: Extract cached contact/group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles locally from a closed Chromium browser profile using `wab-helper web-export` (or the standalone `wab-helper.pyz`), and import the resulting `.zip` bundle in **Settings → Search & Database** (with account-overlap warnings and one-click clearing) without ever overwriting your saved or manually renamed contacts.
 
 #### ⚡ Improvements
 - **Faster Chat Info & Business Status Loading**: Accelerated Chat Info drawer opening and Business status detection across large archives.
 - **Faster Concurrent Local Server**: Switched the built-in web server to Waitress for smoother multi-threaded media streaming and better responsiveness across tabs.
 - **Single-Line Global Search Snippets**: Multi-line messages and long voice note transcripts in global search results now collapse onto a single compact line centered around the matched search term.
-- **Streamlined Voice Transcription Controls**: Added a unified status bar during transcription and cleanup, updated the inline transcribe button to a captions icon that disables once transcribed to prevent accidental re-runs, and improved error messages when a configured STT model is missing on the server.
+- **Streamlined Voice Transcription Controls**: Added a unified status bar during transcription and AI summarization, updated the inline transcribe button to a captions icon that disables once transcribed to prevent accidental re-runs, and improved error messages when a configured STT model is missing on the server.
 
 #### 🐛 Bug Fixes
 - **Archived Chat Navigation & Pane Restoration**: Fixed opening archived chats from global search (with an **Archived** badge on results), **Communities**, **Groups in Common**, **Contacts**, and **Calls**/**Starred** jumps, and ensured closing Statistics or Contacts restores the active archived conversation cleanly.
 - **Contact Button Contrast & Modal Accessibility**: Fixed light-theme text readability on primary buttons in **Contacts Management**, and added proper keyboard focus trapping and shortcut isolation (`/` and `Ctrl+K` / `Cmd+K`) inside open Settings and map dialogs.
+- **Link Preview Bubble Width**: Capped the width of message bubbles containing link previews so wide preview banners stay aligned with media bubbles instead of stretching across the conversation pane.
 - **Preserved Search Index Across Transcription Edits**: Deleting or updating voice note transcriptions now updates the search index incrementally without wiping and rebuilding the full archive search index.
+- **Reaction Details Localization**: Translated remaining untranslated labels and reaction counts in the message reaction details popup across all supported languages.
 - **Static Export Layout & Media Folder Privacy**: Fixed `You` sender badge spacing, date separators, and media size estimates (`KB`/`MB`/`GB`) in static HTML exports, and organized exported `.zip` media folders by year and direction (`Sent`/`Received`) so internal hardlinked paths from other chats are never exposed.
 - **Upward Pagination & Scroll Stability**: Fixed edge cases where incomplete recent caches, older call logs, or multiple messages sharing the exact same timestamp could prevent upward scrolling or cause unexpected scroll jumps.
-- **Voice Transcription Accuracy & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
+- **Voice Transcription Accuracy & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
 - **WhatsApp Web Import Reliability**: Fixed an issue where WhatsApp Web exports could return zero contacts on newer Chromium profiles or updated business stores, and ensured imported avatars display properly on phone-less 1-to-1 calls.
