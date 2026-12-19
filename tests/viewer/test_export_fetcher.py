@@ -219,7 +219,7 @@ def test_iter_chat_messages_batched_preserved_only_fallback(tmp_path: Path) -> N
         )
     assert [len(b) for b in batches] == [2, 1]
     texts = [m["text_body"] for b in batches for m in b]
-    assert set(texts) == {"Preserved 0", "Preserved 1", "Preserved 2"}
+    assert texts == ["Preserved 0", "Preserved 1", "Preserved 2"]
 
 
 def test_ios_export_estimate_reactions_and_pagination(tmp_path: Path) -> None:
