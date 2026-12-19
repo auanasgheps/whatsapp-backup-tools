@@ -78,16 +78,16 @@ Not every hardware/model combination below has been tested directly; feedback is
 
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
-| **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen3:8b` *(non-thinking / `Qwen3-4B-Instruct`)* or `eurollm:9b` *(European languages)* | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
-| **Mid-Range (AMD, Intel Arc & Intel iGPU)** | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` (`q8_0` for iGPU, `f16` for small dedicated GPU) or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, with 8-bit quantized Whisper Turbo as a strong fallback. |
-| **CPU-only / Mini-PC / NAS** | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | **Ollama**<br>`EuroLLM-1.7B-Instruct` *(European languages, ~1.8 GB RAM)* or `Qwen3-4B-Instruct` *(~3.5 GB RAM)*, or skip Stage 2 | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
+| **NVIDIA GPU** *(Best speed & accuracy)* | **Speaches** (`latest-cuda`)<br>`nvidia/parakeet-tdt-0.6b-v3` or `Systran/faster-whisper-large-v3-turbo` | **Ollama**<br>`qwen3.5:9b` or `gemma4:12b` *(12–16 GB VRAM; disable thinking if enabled)*, `qwen3:8b` *(8 GB VRAM)*, or `eurollm:9b` *(European languages)* | Fast GPU inference, native `.opus` decoding, and automatic idle model unloading. |
+| **Mid-Range (AMD, Intel Arc & Intel iGPU)** | **LocalAI** (`latest-gpu-vulkan`, `latest-gpu-intel`, or `latest-gpu-hipblas`)<br>`parakeet-cpp-tdt-0.6b-v3-silero-vad` (`q8_0` for iGPU, `f16` for small dedicated GPU) or `ggml-large-v3-turbo-q8_0` *(Whisper alternative)* | **LocalAI** (same container) or **Ollama**<br>`Qwen3-4B-Instruct-2507` *(recommended for integrated / low-end GPUs, non-thinking)* or `gemma-3-4b-it` (4–6 GB VRAM); `qwen3.5:9b` / `EuroLLM-9B-Instruct` (8–12 GB+ VRAM)<br>*Context size: `2048` or `4096`* | Tested on mid-range hardware (e.g., Intel 8th-gen i3 iGPU): Parakeet TDT + Silero VAD leads in speed and accuracy, and `Qwen3-4B-Instruct-2507` gives strong direct summaries without reasoning overhead. |
+| **CPU-only / Mini-PC / NAS** | **Speaches** (`latest-cpu`)<br>`Systran/faster-whisper-small` (or `base` / `tiny` in `int8`) | Skip Stage 2 *(too slow on CPU)* | Runs smoothly on modern CPUs without a GPU and frees RAM when idle. |
 
 ### Native Desktop (No Docker)
 
 | Environment | Stage 1 (STT Server & Model) | Stage 2 (Cleanup LLM & Model) | Why |
 | :--- | :--- | :--- | :--- |
-| **Windows / Desktop GPU & iGPU** *(Recommended)* | **`parakeet.cpp` (`parakeet-server`)**<br>`tdt-0.6b-v3-f16.gguf` *(dedicated GPU)* or `tdt-0.6b-v3-q8_0.gguf` *(iGPU)*<br>*or* **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server.exe`)**<br>`ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio**<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` (4–6 GB VRAM) or `Qwen3-8B` / `EuroLLM-9B-Instruct` (8 GB+ VRAM) | Fast native C++ inference with no Docker or Python required; `tdt-0.6b-v3-f16.gguf` needs only a small GPU, while `q8_0` runs smoothly on iGPUs. |
-| **Apple Silicon** *(macOS — Native Metal)* | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct` / `gemma-3-4b-it` or `EuroLLM-9B-Instruct` | Pre-built Apple Metal GPU acceleration via Homebrew. |
+| **Windows / Desktop GPU & iGPU** *(Recommended)* | **`parakeet.cpp` (`parakeet-server`)**<br>`tdt-0.6b-v3-f16.gguf` *(dedicated GPU)* or `tdt-0.6b-v3-q8_0.gguf` *(iGPU)*<br>*or* **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server.exe`)**<br>`ggml-large-v3-turbo-q8_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio**<br>`Qwen3-4B-Instruct-2507` *(integrated / low-end GPUs, 4–6 GB VRAM)* or `qwen3.5:9b` / `gemma4:12b` / `EuroLLM-9B-Instruct` *(8–16 GB+ VRAM)* | Fast native C++ inference with no Docker or Python required; `tdt-0.6b-v3-f16.gguf` needs only a small GPU, while `q8_0` runs smoothly on iGPUs. |
+| **Apple Silicon** *(macOS — Native Metal)* | **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)** (`brew install whisper-cpp`)<br>`ggml-large-v3-turbo-q5_0.bin` or `ggml-small-q5_0.bin` | **Ollama** or **LM Studio** (native macOS)<br>`Qwen3-4B-Instruct-2507` *(8 GB unified memory)* or `gemma4:12b` / `qwen3.5:9b` / `EuroLLM-9B-Instruct` *(16 GB+ unified memory)* | Pre-built Apple Metal GPU acceleration via Homebrew. |
 | **Low-End / CPU-only / Old Hardware** | **`parakeet.cpp` (`parakeet-server`)**<br>`tdt-0.6b-v3-q8_0.gguf` *(recommended)*<br>*or* **[`whisper.cpp`](https://github.com/ggml-org/whisper.cpp) (`whisper-server`)**<br>`ggml-small-q5_0.bin` or `ggml-base.bin` | Skip Stage 2 | `tdt-0.6b-v3-q8_0.gguf` is exceptionally fast and accurate even on CPU-only systems (tested on a 4-CPU VM with no GPU: 35s audio transcribed in ~10–15s). |
 
 > **Parakeet vs. Whisper:** `parakeet-tdt-0.6b-v3` (`f16` uses ~1.2–1.5 GB VRAM on dedicated GPUs) is faster than Whisper Large and excels on **25 European languages** (`en`, `de`, `fr`, `it`, `es`, `pt`, `nl`, `pl`, `ru`, `uk`, etc.). For **Arabic (`ar`), Turkish (`tr`), Chinese (`zh`), Japanese (`ja`), Korean (`ko`)**, or Whisper-style **Vocabulary Hint** biasing, use **`whisper-large-v3-turbo`** (`Systran/faster-whisper-large-v3-turbo` or `ggml-large-v3-turbo-q8_0.bin`).
@@ -147,8 +147,8 @@ docker run -d --name localai -p 8080:8080 \
 1. Open `http://localhost:8080` in your browser, go to the **Model Gallery**, and install a Stage 1 STT model:
    - **`parakeet-cpp-tdt-0.6b-v3-silero-vad`** *(Recommended)*: Best overall speed and accuracy on mid-range GPUs and integrated graphics (tested on Intel 8th-gen i3 iGPU).
    - **`ggml-large-v3-turbo-q8_0`**: Strong Whisper alternative if you need broader language coverage or prefer Whisper's output style (use `whisper-small` / `whisper-base` for very constrained VRAM).
-   - *(Optional Stage 2)* To run AI summaries in the same container, install a compact quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct` or `gemma-3-4b-it` for 4–6 GB VRAM, `EuroLLM-1.7B-Instruct` for ~1.8 GB RAM on European-language CPU setups, or `EuroLLM-9B-Instruct` / `Qwen3-8B` for 8 GB+ VRAM).
-     - **Memory tip:** Because `wab-viewer` chunks long transcripts at 1,200 words (~1,800 tokens), cap `context_size: 4096` in your LocalAI model YAML (`parameters.context_size: 4096`) to avoid allocating gigabytes of unused KV-cache in shared system RAM. (Avoid `2048` or smaller, which can overflow a 1,200-word chunk plus output.)
+   - *(Optional Stage 2)* To run AI summaries in the same container, install a compact quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct-2507` or `gemma-3-4b-it` for integrated / low-end GPUs with 4–6 GB VRAM, or `Qwen3.5-9B` / `Gemma-4-12B` / `EuroLLM-9B-Instruct` for 8–16 GB+ VRAM).
+     - **Memory tip:** On mid-range hardware, set `parameters.context_size` to **`2048` or `4096`** in your LocalAI model YAML to avoid allocating gigabytes of unused KV-cache in shared system RAM (`2048` keeps memory minimal for typical voice notes; `4096` gives extra headroom for longer transcripts up to the 1,200-word chunk ceiling).
 2. In `wab-viewer` **Settings → Voice & AI**:
    - **STT Server URL**: `http://localhost:8080`
    - **STT Model (optional)**: Enter the installed model name (e.g., `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0`), or leave blank if aliased to `whisper-1`.
@@ -209,14 +209,17 @@ To run NVIDIA Parakeet natively on desktop without Docker:
 
 1. Install Ollama and pull a compact instruction-following model:
    ```bash
-   # Lightweight / European-language CPU-friendly (~1.8 GB RAM)
-   ollama pull hf.co/utter-project/EuroLLM-1.7B-Instruct-GGUF:Q4_K_M
+   # Integrated / low-end GPU (recommended non-thinking Instruct variant)
+   ollama pull qwen3:4b-instruct-2507-q4_K_M
 
    # Balanced general / multilingual (~3.5–3.7 GB RAM)
    ollama pull gemma3:4b
-   # Or Qwen3-4B-Instruct (prefer non-thinking Instruct variants to avoid reasoning latency)
+
+   # High-end / dedicated GPU (8–16 GB+ VRAM; disable thinking if enabled by default)
+   # ollama pull qwen3.5:9b
+   # ollama pull gemma4:12b   # 12–16 GB VRAM
    ```
-   *(Tip: Set `OLLAMA_CONTEXT_LENGTH=4096` on the Ollama server so it does not allocate excessive KV-cache RAM for long contexts.)*
+   *(Tip: On mid-range GPUs/iGPUs, set `OLLAMA_CONTEXT_LENGTH=2048` or `4096` on the Ollama server so it does not allocate excessive KV-cache RAM for long contexts.)*
 2. Verify Ollama is running (by default it listens on `http://localhost:11434`).
 3. In `wab-viewer` **Settings → Voice & AI → Stage 2 — AI Summary (Optional)**:
    - Turn **Enable AI summary** **On**.
@@ -311,7 +314,7 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 - **`STT server streaming error: ... streaming transcription unsupported`**
   - Your STT server or loaded model (for example LocalAI with `parakeet-cpp`) does not support streaming transcription. Keep **Stream live transcription** set to **Off** in **Settings → Voice & AI** (the default).
 - **`Cleanup output rejected by length-ratio guard`**
-  - Stage 2 rejects cleaned text shorter than `40%` or longer than `150%` of the original transcript to protect against truncation or hallucination. Switch to a non-thinking Instruct model (e.g., `gemma3:4b` or `Qwen3-4B-Instruct`) and make sure your LLM server context is at least `4096` tokens (`OLLAMA_CONTEXT_LENGTH=4096` or `context_size: 4096`).
+  - Stage 2 rejects cleaned text shorter than `40%` or longer than `150%` of the original transcript to protect against truncation or hallucination. Switch to a non-thinking Instruct model (e.g., `Qwen3-4B-Instruct-2507` or `gemma3:4b`) and make sure your LLM server context is at least `4096` tokens (`OLLAMA_CONTEXT_LENGTH=4096` or `context_size: 4096`).
 
 ---
 
