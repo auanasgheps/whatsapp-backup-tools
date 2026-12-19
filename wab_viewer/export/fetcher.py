@@ -406,6 +406,7 @@ def iter_chat_messages_batched(
             pres_rows = _query_preserved_messages(
                 pres_conn, chat_id, chat_type, end_ms, start_ms, True, True, 1_000_000
             )
+            pres_rows.sort(key=lambda r: (r["timestamp_ms"], r.get("msg_id") or 0))
             _resolve_quoted_msg_ids(pres_rows, src_type, None, pres_conn)
         _, pres_calls = _fetch_chat_calls_for_window(
             src_type,
