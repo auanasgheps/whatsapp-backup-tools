@@ -1,3 +1,5 @@
+[← Back to Main Readme](../../README.md) • [Archiver Guide](../archiver/index.md) • [Viewer Guide](../viewer/index.md) • [Sweeper Guide](../sweeper/index.md)
+
 # `wab-helper` — Standalone Desktop Helper Tools
 
 `wab-helper` groups the desktop-side data collection utilities into one zero-dependency (Python standard library only) CLI tool:
@@ -48,3 +50,10 @@ wab-helper icloud-backup
 ```
 
 > **Note:** The legacy `python3 -m wab_archiver.ios_icloud_helper` invocation still works as a deprecated shim for backwards compatibility, and delegates to `wab-helper icloud-backup`.
+
+---
+
+## Navigation
+
+- **Previous**: [Sweeper Guide (`wab-sweeper`)](../sweeper/index.md)
+- **Home**: [Main Project Readme](../../README.md)
