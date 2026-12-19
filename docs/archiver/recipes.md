@@ -135,7 +135,7 @@ For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#
 
 1. On a Mac signed into your Apple Account, collect the iCloud backup:
    ```bash
-   python3 -m wab_archiver.ios_icloud_helper
+   wab-helper icloud-backup
    ```
 2. Archive the collected folder using your 64-character hex `--e2e-key` (pair `--ios-backup` to load saved contact names from your iPhone Contacts):
    ```bash

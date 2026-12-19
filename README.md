@@ -34,11 +34,12 @@
 ## Overview
 
 WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp data.
-Consists of three complementary programs:
+Consists of four complementary programs:
 
 - **wab-archiver** (WhatsApp Backup Archiver) organises your WhatsApp media into a structured folder hierarchy using metadata from the WhatsApp database. Instead of an unstructured dump, you get a browsable archive sorted by contact or group, year, and direction (Sent/Received), with original message timestamps preserved.
 - **wab-viewer** (WhatsApp Backup Viewer) lets you browse and search your archived chats through a local web UI, replicating WhatsApp Web.
 - **wab-sweeper** (WhatsApp Backup Sweeper) safely reclaims storage on your phone by removing media that is already verified in your archive, with precision `restore` and `undo` support. _Android only_.
+- **wab-helper** (WhatsApp Backup Helper) collects desktop-side data with zero third-party dependencies — WhatsApp Web avatars/metadata (`web-export`) and macOS iOS E2E iCloud backups (`icloud-backup`). Also available as a standalone `wab-helper.pyz` download on GitHub Releases ([guide](docs/helper/index.md)).
 
 All tools run locally — **no data leaves your machine**. Windows, Linux, and macOS are supported. Python 3.11 required.
 
@@ -365,7 +366,7 @@ See [docs/prerequisites.md](docs/prerequisites.md) for full setup instructions: 
 
 ### Viewer
 
-- **Profile pictures are not included in mobile backups**: Local WhatsApp backups do not store contact avatars, **but you can import them offline from a local WhatsApp Web browser session** via `tools/wa_web_export.py` (see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md)).
+- **Profile pictures are not included in mobile backups**: Local WhatsApp backups do not store contact avatars, **but you can import them offline from a local WhatsApp Web browser session** via `wab-helper web-export` (or standalone `python3 wab-helper.pyz web-export`; see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md)).
 - **About/Bio text, full Business profiles and unsaved contact push names on Android require root (or WhatsApp Web Import)**: Contact "About" / bio text, friendly push names, and full WhatsApp Business profile details reside in private application storage (`wa.db`), which is excluded from local Android backups. Without enrichment, unsaved numbers display their international phone number and Android contact bios are omitted; importing a local WhatsApp Web bundle restores these fields offline without root (see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md)).
 - **Recent Android link previews and media thumbnails may be missing until the next full backup**: To save space and mobile data, WhatsApp's daily incremental backups only save message text and details, leaving out image previews. Once WhatsApp completes its next full base backup on your phone (typically every 5 to 7 days, or when manually triggering a backup in WhatsApp settings), those missing previews will appear after updating your archive. Because this tool runs 100% locally and offline, it never connects to WhatsApp servers to download missing previews.
 - See [viewer known limitations](docs/viewer/index.md#known-limitations) for full technical details on receipts and incremental preview caches.

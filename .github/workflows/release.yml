@@ -97,11 +97,22 @@ jobs:
       - name: Build sdist and wheel
         run: python -m build
 
+      - name: Build standalone wab-helper zipapp
+        run: |
+          python tools/build_helper_zipapp.py --output dist-helper/wab-helper.pyz
+          python -I dist-helper/wab-helper.pyz --version
+
       - name: Store distribution packages
         uses: actions/upload-artifact@v4
         with:
           name: python-package-distributions
           path: dist/
+
+      - name: Store standalone helper zipapp
+        uses: actions/upload-artifact@v4
+        with:
+          name: helper-zipapp
+          path: dist-helper/
 
   publish-testpypi:
     name: Publish to TestPyPI
@@ -155,6 +166,12 @@ jobs:
           name: python-package-distributions
           path: dist/
 
+      - name: Download standalone helper zipapp
+        uses: actions/download-artifact@v4
+        with:
+          name: helper-zipapp
+          path: dist-helper/
+
       - name: Validate release tag
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -203,7 +220,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: dist/*
+          files: |
+            dist/*
+            dist-helper/wab-helper.pyz
           body_path: ${{ steps.notes.outputs.body_path }}
           draft: ${{ inputs.draft || false }}
           prerelease: ${{ needs.build.outputs.is_prerelease == 'true' || inputs.prerelease == true }}
@@ -213,7 +232,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
-          files: dist/*
+          files: |
+            dist/*
+            dist-helper/wab-helper.pyz
           body_path: ${{ steps.notes.outputs.body_path }}
           generate_release_notes: true
           draft: ${{ inputs.draft || false }}

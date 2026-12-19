@@ -106,10 +106,10 @@ If you have WhatsApp **End-to-end Encrypted Backup** enabled on your iPhone usin
 
 ### Step 1 — Collect the iCloud Backup on macOS
 
-On your Mac, run the interactive iCloud collection helper:
+On your Mac, run the interactive iCloud collection helper (or download the standalone `wab-helper.pyz` from GitHub Releases and run `python3 wab-helper.pyz icloud-backup` — see the [`wab-helper` guide](../helper/index.md)):
 
 ```bash
-python3 -m wab_archiver.ios_icloud_helper
+wab-helper icloud-backup
 ```
 
 The helper guides you through 4 steps:
@@ -188,9 +188,9 @@ ios_backup = "/path/to/Backup/<UDID>"
 - If you use WhatsApp Business, the archiver automatically detects `WhatsAppSMB.shared`. Ensure the app had chats present when the backup ran.
 
 ### "Unmaterialized iCloud (.icloud) placeholders" (E2E iCloud Backup)
-- You pointed `--wa-root` directly at `~/Library/Mobile Documents/...` while files were still only stored in iCloud. Run `python3 -m wab_archiver.ios_icloud_helper` on macOS first to download and collect the complete backup.
+- You pointed `--wa-root` directly at `~/Library/Mobile Documents/...` while files were still only stored in iCloud. Run `wab-helper icloud-backup` on macOS first to download and collect the complete backup.
 - Ensure Terminal has **Full Disk Access** in `System Settings → Privacy & Security → Full Disk Access` so the helper can read `~/Library/Mobile Documents`.
 
 ### "HMAC authentication failed" or "Invalid PKCS#7 padding" (E2E iCloud Backup)
 - Double-check that your 64-character hex `--e2e-key` matches the key used when the iCloud backup was created (64 hexadecimal characters `0-9`, `a-f`).
-- If the backup was interrupted during collection, delete the incomplete collected folder and re-run `python3 -m wab_archiver.ios_icloud_helper`.
+- If the backup was interrupted during collection, delete the incomplete collected folder and re-run `wab-helper icloud-backup`.

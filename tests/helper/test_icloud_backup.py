@@ -1,9 +1,8 @@
-"""Unit tests for wab_archiver.ios_icloud_helper."""
+"""Unit tests for wab_helper.icloud."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.metadata
 import json
 import os
 import plistlib
@@ -12,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from wab_archiver import ios_icloud_helper as helper
+from wab_helper.icloud import collector as helper
 
 
 def _write_icloud_placeholder(path: Path, logical_name: str, expected_size: int) -> None:
@@ -50,13 +49,24 @@ def test_ensure_macos_allows_darwin_and_rejects_others() -> None:
 
 
 def test_format_header_with_and_without_version() -> None:
-    with patch("importlib.metadata.version", return_value="0.90"):
+    with patch("wab_helper.icloud.collector.get_version", return_value="0.90"):
         assert helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper v0.90 ==="
-    with patch(
-        "importlib.metadata.version",
-        side_effect=importlib.metadata.PackageNotFoundError("whatsapp-backup-tools"),
-    ):
+    with patch("wab_helper.icloud.collector.get_version", return_value=None):
         assert helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper ==="
+
+
+def test_deprecated_archiver_shim_warns_and_delegates(capsys: pytest.CaptureFixture[str]) -> None:
+    from wab_archiver import ios_icloud_helper as shim
+
+    assert shim.HelperError is helper.HelperError
+    assert shim.discover_backups is helper.discover_backups
+    with patch("wab_archiver.ios_icloud_helper._icloud_main", return_value=0) as mock_main:
+        exit_code = shim.main()
+    assert exit_code == 0
+    mock_main.assert_called_once_with()
+    stderr = capsys.readouterr().err
+    assert "deprecated" in stderr.lower()
+    assert "wab-helper icloud-backup" in stderr
 
 
 def test_parse_icloud_placeholder_reads_plist_and_handles_corrupt(tmp_path: Path) -> None:
@@ -440,7 +450,7 @@ def test_materialize_backup_tracks_partial_file_growth_without_false_stall(
     outputs: list[str] = []
     with (
         patch.object(helper, "trigger_brctl_download"),
-        patch("wab_archiver.ios_icloud_helper.time.sleep", side_effect=fake_sleep),
+        patch("wab_helper.icloud.collector.time.sleep", side_effect=fake_sleep),
     ):
         snapshots = helper.materialize_backup(
             cand,

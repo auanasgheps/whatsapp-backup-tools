@@ -40,6 +40,8 @@ from .cli import (
     _select_profile_interactive,
     build_arg_parser,
     main,
+    register_subparser,
+    run_from_args,
 )
 from .exporter import (
     _collect_normalized_entries,
@@ -190,6 +192,8 @@ __all__ = [
     "parse_v8_ssv",
     "probe_profile_lock",
     "read_leveldb_snapshot",
+    "register_subparser",
+    "run_from_args",
     "write_export_bundle",
     "write_export_zip",
 ]
