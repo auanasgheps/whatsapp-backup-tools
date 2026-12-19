@@ -56,7 +56,7 @@ def _fetch_chat_voice_notes(ctx, chat_id: str, chat_type: str) -> list[dict[str,
 
 
 def _collect_uncleaned_chat_items(ctx, cache, chat_id: str, chat_type: str) -> list[dict[str, Any]]:
-    """Return pending Stage 2 cleanup items [{msg_id, timestamp_ms}] for a chat."""
+    """Return pending Stage 2 AI summary items [{msg_id, timestamp_ms}] for a chat."""
     all_items = _fetch_chat_voice_notes(ctx, chat_id, chat_type)
     ts_map = {int(it["msg_id"]): int(it["timestamp_ms"]) for it in all_items}
     uncleaned_rows = cache.execute(

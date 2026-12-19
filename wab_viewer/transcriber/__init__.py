@@ -1,4 +1,4 @@
-"""External OpenAI-compatible voice note transcription & cleanup engine."""
+"""External OpenAI-compatible voice note transcription & AI summary engine."""
 
 from __future__ import annotations
 

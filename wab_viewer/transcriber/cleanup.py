@@ -1,4 +1,4 @@
-"""Replacement rules, hallucination detection, word alignment, and Stage 2 LLM cleanup."""
+"""Replacement rules, hallucination detection, word alignment, and Stage 2 AI summary."""
 
 from __future__ import annotations
 

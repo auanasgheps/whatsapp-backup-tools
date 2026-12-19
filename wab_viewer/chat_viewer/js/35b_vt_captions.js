@@ -486,11 +486,18 @@
     if (!qTokens.length) return;
     let spans = Array.from(player.querySelectorAll('.vt-word'));
     if (!spans.length && typeof player._vtRender === 'function') {
-      player._vtRender(false);
-      if (typeof player._vtExpandCaption === 'function') {
-        player._vtExpandCaption();
+      const captionEl = player.querySelector('.vt-caption-text');
+      const captionText = captionEl ? captionEl.textContent.toLowerCase() : '';
+      const matchesSummary = captionEl
+        && captionEl.classList.contains('is-cleaned')
+        && qTokens.some(qt => captionText.includes(qt));
+      if (!matchesSummary) {
+        player._vtRender(false);
+        if (typeof player._vtExpandCaption === 'function') {
+          player._vtExpandCaption();
+        }
+        spans = Array.from(player.querySelectorAll('.vt-word'));
       }
-      spans = Array.from(player.querySelectorAll('.vt-word'));
     }
     spans.forEach(s => s.classList.remove('vt-search-hit'));
     let firstHit = null;

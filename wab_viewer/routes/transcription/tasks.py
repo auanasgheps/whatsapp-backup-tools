@@ -83,7 +83,7 @@ def api_transcribe_tasks_clear():
 
 @bp.route("/api/transcribe/tasks/<int:task_id>/retry", methods=["POST"])
 def api_transcribe_task_retry(task_id: int):
-    """Retry remaining or failed items from a previous transcription/cleanup task."""
+    """Retry remaining or failed items from a previous transcription/summary task."""
     ctx = get_viewer_context()
     with ctx.vt_lock:
         if ctx.vt_state["running"] or ctx.vt_state.get("sweep_active"):
@@ -104,9 +104,9 @@ def api_transcribe_task_retry(task_id: int):
 
     if mode == "cleanup":
         if not cfg["cleanup_enabled"]:
-            return jsonify({"error": "Transcript cleanup is disabled in Settings"}), 400
+            return jsonify({"error": "AI summary is disabled in Settings"}), 400
         if not cfg["llm_url"] or not cfg["llm_model"]:
-            return jsonify({"error": "Cleanup LLM URL and model must be configured"}), 400
+            return jsonify({"error": "Summary LLM URL and model must be configured"}), 400
         pending = _collect_uncleaned_chat_items(ctx, cache, chat_id, chat_type)
         if not pending:
             return jsonify({"ok": True, "total": 0})

@@ -34,7 +34,6 @@ from .cache_store import (
 from .cli import (
     _default_output_path,
     _filter_profiles,
-    _format_size,
     _format_timestamp,
     _print_discovery_summary,
     _select_profile_interactive,
@@ -148,7 +147,6 @@ __all__ = [
     "_extract_t61_path",
     "_filter_profiles",
     "_find_model_storage_stores",
-    "_format_size",
     "_format_timestamp",
     "_has_profile_marker",
     "_has_useful_metadata",

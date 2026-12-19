@@ -1,4 +1,4 @@
-"""Per-chat batch transcription, batch cleanup, and live progress/control routes."""
+"""Per-chat batch transcription, batch AI summary, and live progress/control routes."""
 
 from __future__ import annotations
 
@@ -112,7 +112,7 @@ def api_transcribe_chat():
 
 @bp.route("/api/transcribe/chat/cleanup", methods=["POST"])
 def api_transcribe_chat_cleanup():
-    """Start a background Stage 2 cleanup batch for uncleaned transcripts in a chat."""
+    """Start a background Stage 2 AI summary batch for unsummarized transcripts in a chat."""
     ctx = get_viewer_context()
     data, err_resp = _parse_json_body()
     if err_resp is not None or data is None:
@@ -129,9 +129,9 @@ def api_transcribe_chat_cleanup():
     cache = ctx.get_cache()
     cfg = get_vt_config(cache)
     if not cfg["cleanup_enabled"]:
-        return jsonify({"error": "Transcript cleanup is disabled in Settings"}), 400
+        return jsonify({"error": "AI summary is disabled in Settings"}), 400
     if not cfg["llm_url"] or not cfg["llm_model"]:
-        return jsonify({"error": "Cleanup LLM URL and model must be configured"}), 400
+        return jsonify({"error": "Summary LLM URL and model must be configured"}), 400
 
     pending = _collect_uncleaned_chat_items(ctx, cache, chat_id, chat_type)
 
