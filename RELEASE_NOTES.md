@@ -38,6 +38,9 @@ _Development note: I have implemented the functionalities I have planned. Aside 
 > 🗂️ **Orphaned Android Media Recovery & Voice Note Timestamps**:
 > Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.opus` and `.ogg` voice note headers for chronological sorting in photo and media libraries.
 
+> 📝 **Platform-Specific Config Templates**:
+> Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone. Run `wab-archiver config generate` without a platform to keep getting the full template.
+
 ---
 
 ### 🚀 How to Upgrade
@@ -82,6 +85,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 ### 📁 WhatsApp Archiver
 
 #### ✨ New Features
+- **Platform-Specific Config Templates (`config generate android|ios`)**: Generate a focused starter `example-config.toml` tailored to either Android or iOS instead of sorting through unrelated settings. Omit the platform (`wab-archiver config generate`) to continue generating the full template.
 - **Voice Note Timestamp Tagging (`.opus` / `.ogg`)**: `wab-archiver --exif-timestamps` and `wab-archiver update-metadata` now write original WhatsApp message timestamps directly into `.opus` and `.ogg` voice note headers without re-encoding audio, while preserving existing metadata tags, respecting hardlinks, and skipping Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`).
 - **Android Orphaned Media Archiving (`--archive-orphans`)**: Scans `WhatsApp/Media/` after archiving active chats to copy unreferenced media files (such as media from deleted chats) into `<output>/_Orphaned/` with subfolder structure preserved and a summary written to `orphaned_media_report.csv`, automatically skipping cache folders, stickers, profile photos, temp files, and 0-byte files.
 
