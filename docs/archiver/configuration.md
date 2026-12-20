@@ -11,7 +11,9 @@ Using a configuration file is the easiest way to run and re-run `wab-archiver`. 
 Generate a ready-to-edit configuration template directly from the CLI:
 
 ```bash
-wab-archiver config generate
+wab-archiver config generate           # Full config (Android + iOS)
+wab-archiver config generate android   # Android-only config
+wab-archiver config generate ios       # iOS-only config
 ```
 
 This writes `example-config.toml` in your current working folder. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.

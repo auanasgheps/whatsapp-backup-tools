@@ -59,22 +59,84 @@ class TestLoadToml:
 
 
 class TestGenerateConfig:
+    @staticmethod
+    def _config_keys(content: str) -> set[str]:
+        import re
+
+        return set(re.findall(r"^#?\s*([a-z_0-9]+)\s*=", content, re.MULTILINE))
+
     def test_writes_example_config(self, tmp_path):
         with pytest.raises(SystemExit):
-            wa._generate_config(str(tmp_path))
+            wa._generate_config(str(tmp_path), None)
         dest = tmp_path / "example-config.toml"
         assert dest.exists()
         content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
         assert "config.toml" in content
-        assert "output" in content
-        assert "from_adb" in content
-        assert "link_duplicates" in content
+        for key in (
+            "output",
+            "from_adb",
+            "link_duplicates",
+            "archive_orphans",
+            "ios_backup",
+            "ios_contacts",
+        ):
+            assert key in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
+
+    def test_writes_android_config(self, tmp_path):
+        with pytest.raises(SystemExit):
+            wa._generate_config(str(tmp_path), "android")
+        dest = tmp_path / "example-config.toml"
+        assert dest.exists()
+        content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
+        assert "wab-archiver config (Android)" in content
+        for key in (
+            "output",
+            "msgstore",
+            "e2e_key",
+            "contacts",
+            "wa_root",
+            "from_adb",
+            "pull_media",
+            "staging",
+            "archive_orphans",
+        ):
+            assert key in keys
+        for ios_key in ("ios_backup", "ios_password", "ios_contacts"):
+            assert ios_key not in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
+
+    def test_writes_ios_config(self, tmp_path):
+        with pytest.raises(SystemExit):
+            wa._generate_config(str(tmp_path), "ios")
+        dest = tmp_path / "example-config.toml"
+        assert dest.exists()
+        content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
+        assert "wab-archiver config (iOS)" in content
+        for key in ("output", "ios_backup", "ios_password", "ios_contacts", "wa_root", "e2e_key"):
+            assert key in keys
+        for android_key in (
+            "msgstore",
+            "contacts",
+            "from_adb",
+            "pull_media",
+            "staging",
+            "archive_orphans",
+        ):
+            assert android_key not in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
 
     def test_overwrites_existing_file(self, tmp_path):
         dest = tmp_path / "example-config.toml"
         dest.write_text("old content", encoding="utf-8")
         with pytest.raises(SystemExit):
-            wa._generate_config(str(tmp_path))
+            wa._generate_config(str(tmp_path), None)
         assert "old content" not in dest.read_text(encoding="utf-8")
 
 
@@ -312,12 +374,26 @@ link_duplicates = true
             with pytest.raises(SystemExit):
                 wa.parse_args()
 
-    def test_config_command_exits(self):
+    @pytest.mark.parametrize(
+        ("argv", "expected_platform"),
+        [
+            (["wa", "config", "generate"], None),
+            (["wa", "config", "generate", "android"], "android"),
+            (["wa", "config", "generate", "ios"], "ios"),
+        ],
+    )
+    def test_config_command_exits(self, argv, expected_platform):
         with patch("wab_archiver.main._generate_config", side_effect=SystemExit(0)) as mock_gen:
-            with patch("sys.argv", ["wa", "config", "generate"]):
+            with patch("sys.argv", argv):
                 with pytest.raises(SystemExit):
                     wa.parse_args()
-            mock_gen.assert_called_once_with(os.getcwd())
+            mock_gen.assert_called_once_with(os.getcwd(), expected_platform)
+
+    def test_config_command_rejects_invalid_platform(self):
+        with patch("sys.argv", ["wa", "config", "generate", "windows"]):
+            with pytest.raises(SystemExit) as exc:
+                wa.parse_args()
+            assert exc.value.code == 2
 
     def test_restore_without_output_exits(self):
         with patch("sys.argv", ["wa", "restore"]):

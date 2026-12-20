@@ -1916,9 +1916,9 @@ _VALID_CONFIG_KEYS = {
     "ping_format",
 }
 
-_EXAMPLE_CONFIG = """\
+_CONFIG_HEADER = """\
 # =============================================================================
-# wab-archiver config
+# wab-archiver config{title_suffix}
 #
 # Rename this file to config.toml to activate it.
 # All paths can be absolute or relative to where you run the command.
@@ -1927,7 +1927,9 @@ _EXAMPLE_CONFIG = """\
 # Windows tip: You can paste Windows paths as-is (e.g. C:\\Users\\...);
 # backslashes are automatically converted to forward slashes.
 # =============================================================================
+"""
 
+_CONFIG_GENERAL = """\
 # -----------------------------------------------------------------------------
 # Archive Destination & General Settings
 # -----------------------------------------------------------------------------
@@ -1938,20 +1940,30 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # business = false                      # Target WhatsApp Business instead of regular WhatsApp
 # ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
 # ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
+"""
 
+_CONFIG_FEATURES_BASE = """\
 # -----------------------------------------------------------------------------
 # Archiving Features & Filtering
 # -----------------------------------------------------------------------------
 # preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
 # link_duplicates  = true               # Save disk space by hardlinking duplicate media across chats
 # exif_timestamps  = true               # Write WhatsApp message timestamps to media EXIF/metadata headers
-# archive_orphans  = false              # Copy unreferenced Android WhatsApp/Media files into _Orphaned/
-# since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
+"""
 
+_CONFIG_FEATURES_ARCHIVE_ORPHANS = """\
+# archive_orphans  = false              # Copy unreferenced Android WhatsApp/Media files into _Orphaned/
+"""
+
+_CONFIG_FEATURES_SINCE = """\
+# since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
+"""
+
+_CONFIG_SOURCE_ANDROID_LOCAL = """\
 # -----------------------------------------------------------------------------
 # Source: Android (Local Files & Folders)
 # -----------------------------------------------------------------------------
-# msgstore = "msgstore.db"              # Path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
+# msgstore = "msgstore.db"              # Path to msgstore.db[.crypt15] or folder (auto-detected from wa_root if omitted)
 # e2e_key  = ""                         # 64-char hex key for encrypted .crypt15 backups
 # contacts = ""                         # Path to contacts CSV or exported wa_contacts
 
@@ -1960,7 +1972,9 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 
 # Multiple source folders — searched in order, best copy wins
 # wa_root  = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]
+"""
 
+_CONFIG_SOURCE_ANDROID_ADB = """\
 # -----------------------------------------------------------------------------
 # Source: Android (ADB Mode — Automatic USB Pull)
 # See docs/archiver/setup-android.md
@@ -1968,7 +1982,9 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # from_adb   = false                    # Pull msgstore and contacts automatically via ADB
 # pull_media = false                    # Also pull media files from phone storage via ADB
 # staging    = ""                       # Permanent local phone backup folder (copied to output)
+"""
 
+_CONFIG_SOURCE_IOS = """\
 # -----------------------------------------------------------------------------
 # Source: iOS (iPhone Backup or E2E iCloud Backup)
 # See docs/archiver/setup-ios.md
@@ -1978,6 +1994,57 @@ output     = "/path/to/archive"         # Destination folder for the archive (re
 # ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
 # For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
 """
+
+_CONFIG_SOURCE_IOS_DEDICATED = """\
+# -----------------------------------------------------------------------------
+# Source: iOS (iPhone Backup — Manifest.db)
+# See docs/archiver/setup-ios.md
+# -----------------------------------------------------------------------------
+# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for AddressBook
+# ios_password = ""                     # Password for encrypted iPhone backup
+# ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
+
+# -----------------------------------------------------------------------------
+# Source: iOS (E2E iCloud Backup)
+# See docs/archiver/setup-ios.md
+# -----------------------------------------------------------------------------
+# wa_root  = "/path/to/WhatsApp-iOS-E2E-Backup"  # Collected iCloud E2E backup folder
+# e2e_key  = ""                                  # 64-char hex E2E decryption key
+"""
+
+
+def _build_example_config(platform: str | None) -> str:
+    """Build an annotated example-config.toml template for all, android, or ios."""
+    if platform == "android":
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=" (Android)"),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_ARCHIVE_ORPHANS + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_ANDROID_LOCAL,
+            _CONFIG_SOURCE_ANDROID_ADB,
+        ]
+    elif platform == "ios":
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=" (iOS)"),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_IOS_DEDICATED,
+        ]
+    elif platform is None:
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=""),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_ARCHIVE_ORPHANS + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_ANDROID_LOCAL,
+            _CONFIG_SOURCE_ANDROID_ADB,
+            _CONFIG_SOURCE_IOS,
+        ]
+    else:
+        raise ValueError(f"Unsupported config platform: {platform!r}")
+    return "\n".join(sections)
+
+
+_EXAMPLE_CONFIG = _build_example_config(None)
 
 
 def _flatten_config(data: dict) -> dict:
@@ -2018,10 +2085,10 @@ def _load_toml(path: str) -> dict:
         sys.exit(1)
 
 
-def _generate_config(output_dir: str):
+def _generate_config(output_dir: str, platform: str | None):
     dest = os.path.join(output_dir, "example-config.toml")
     with open(dest, "w", encoding="utf-8") as f:
-        f.write(_EXAMPLE_CONFIG)
+        f.write(_build_example_config(platform))
     print(f"Written: {dest}")
     print("Rename it to config.toml and edit the values to activate it.")
     sys.exit(0)
@@ -2461,6 +2528,13 @@ def parse_args() -> argparse.Namespace:
         choices=["generate"],
         help="generate: write example-config.toml to the current working folder.",
     )
+    config_p.add_argument(
+        "platform",
+        nargs="?",
+        choices=["android", "ios"],
+        default=None,
+        help="Optional platform template: 'android' or 'ios' (omit for the full config).",
+    )
 
     # -------------------------------------------------------------------------
     # Parse
@@ -2468,7 +2542,7 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
 
     if args.command == "config":
-        _generate_config(_cwd)
+        _generate_config(_cwd, args.platform)
         return args  # _generate_config calls sys.exit(0); unreachable
 
     if args.command == "restore":
