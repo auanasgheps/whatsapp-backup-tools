@@ -94,6 +94,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 
 #### 🐛 Bug Fixes
 - **Legacy Voice Note Metadata Backfill (`update-metadata`)**: Automatically picks up legacy `.opus` and `.ogg` voice notes that were previously skipped on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted.
+- **Android End-to-End Encrypted Backup Transition Crash**: Fixed a crash when running an archive shortly after enabling End-to-End Encrypted Backup on Android while older backup files from before the switch were still on the device. Outdated incremental backup files from the previous backup format or date are now safely ignored with a clear warning advising you to re-run once WhatsApp finishes creating the new backup.
 
 ---
 
