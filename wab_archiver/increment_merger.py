@@ -1684,7 +1684,9 @@ def decrypt_increment_archive(
 
     if not payload.startswith(b"PK\x03\x04"):
         raise ValueError(
-            f"Decrypted payload for '{encrypted_path}' is not a valid ZIP archive (magic bytes mismatch)."
+            f"Decrypted payload for '{encrypted_path}' is not a valid ZIP archive (magic bytes mismatch). "
+            "This usually means the encryption key or backup format (.crypt14 vs .crypt15) does not match "
+            "this increment, or the file was still being written during backup."
         )
 
     os.makedirs(os.path.dirname(os.path.abspath(dest_zip_path)), exist_ok=True)
@@ -1728,11 +1730,30 @@ _INCREMENT_REGEX = re.compile(r"msgstore-increment-(\d+)(?:-([\d\.\-]+))?")
 def filter_active_increments(paths: list[str], base_filename: str | None) -> list[str]:
     """Filter and sort increment paths belonging to the active backup generation.
 
-    If multiple backup cycles exist (e.g. duplicate increment IDs across different tags),
-    selects the generation that matches the base database or the latest active generation.
+    When base_filename is provided, enforces strict matching on both encryption
+    format (.crypt14 vs .crypt15) and generation tag: an undated base only owns
+    undated increments, and a dated base only owns increments with that exact tag.
+    When base_filename is None, selects the undated generation if present or the
+    latest dated generation when multiple generations exist.
     """
-    pattern = re.compile(r"msgstore-increment-(\d+)(?:-([a-zA-Z0-9_\-\.]+?))?(?:\.db)?\.crypt\d+$")
+    pattern = re.compile(
+        r"msgstore-increment-(\d+)(?:-([a-zA-Z0-9_\-\.]+?))?(?:\.db)?\.(crypt\d+)$"
+    )
     fallback_pattern = re.compile(r"msgstore-increment-(\d+)")
+
+    base_crypt: str | None = None
+    target_tag: str | None = None
+    if base_filename:
+        base_entry = os.path.basename(base_filename.replace("\\", "/"))
+        base_crypt_match = re.search(r"\.(crypt\d+)$", base_entry)
+        if base_crypt_match:
+            base_crypt = base_crypt_match.group(1)
+
+        base_match = re.search(r"msgstore-([a-zA-Z0-9_\-\.]+?)(?:\.db)?\.crypt\d+$", base_entry)
+        if base_match:
+            target_tag = base_match.group(1)
+        elif re.fullmatch(r"msgstore(?:\.db)?(?:\.crypt\d+)?", base_entry):
+            target_tag = ""
 
     candidates: list[tuple[int, str, str]] = []
     for path in paths:
@@ -1741,10 +1762,13 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
             continue
         m = pattern.search(entry)
         if m:
+            inc_crypt = m.group(3)
+            if base_crypt is not None and inc_crypt != base_crypt:
+                continue
             candidates.append((int(m.group(1)), m.group(2) or "", path))
         else:
             m_fb = fallback_pattern.search(entry)
-            if m_fb:
+            if m_fb and base_crypt is None:
                 candidates.append((int(m_fb.group(1)), "", path))
 
     if not candidates:
@@ -1762,22 +1786,8 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
     for inc_id, tag, path in candidates:
         by_tag.setdefault(tag, []).append((inc_id, path))
 
-    matched_base_tag: str | None = None
-    if base_filename:
-        base_entry = os.path.basename(base_filename.replace("\\", "/"))
-        base_match = re.search(r"msgstore-([a-zA-Z0-9_\-\.]+?)(?:\.db)?\.crypt\d+$", base_entry)
-        if base_match:
-            candidate_base_tag = base_match.group(1)
-            if candidate_base_tag in by_tag:
-                matched_base_tag = candidate_base_tag
-        else:
-            # Base filename has no date tag (e.g. msgstore.db.crypt15, msgstore.db)
-            # In WhatsApp's lifecycle, untagged increments ('') belong to the active untagged base.
-            if "" in by_tag:
-                matched_base_tag = ""
-
-    if matched_base_tag is not None:
-        selected = by_tag[matched_base_tag]
+    if target_tag is not None:
+        selected = by_tag.get(target_tag, [])
     elif "" in by_tag and len(by_tag) > 1:
         # Active undated cycle ('') supersedes historical dated cycles
         selected = by_tag[""]
@@ -1794,6 +1804,9 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
         selected = by_tag[latest_tag]
     else:
         selected = [(inc_id, path) for inc_id, _, path in candidates]
+
+    if not selected:
+        return []
 
     # Deduplicate by inc_id if any duplicates remain in selected
     seen: dict[int, str] = {}

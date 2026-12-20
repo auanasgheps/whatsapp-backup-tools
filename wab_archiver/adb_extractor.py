@@ -134,7 +134,8 @@ def enumerate_remote_backup_files(
         return None, []
 
     lines = result.stdout.decode(errors="replace").splitlines()
-    base_file = None
+    base_crypt15 = None
+    base_crypt14 = None
     rotated_base_candidates: list[tuple[str, int, str]] = []
     remote_inc_candidates = []
     inc_pattern = re.compile(r"msgstore-increment-(\d+)")
@@ -146,8 +147,10 @@ def enumerate_remote_backup_files(
         line = raw_line.strip()
         if not line:
             continue
-        if line in ("msgstore.db.crypt15", "msgstore.db.crypt14"):
-            base_file = f"{remote_dir}/{line}"
+        if line == "msgstore.db.crypt15":
+            base_crypt15 = f"{remote_dir}/{line}"
+        elif line == "msgstore.db.crypt14":
+            base_crypt14 = f"{remote_dir}/{line}"
         else:
             rot_match = rotated_base_pattern.match(line)
             if rot_match:
@@ -159,6 +162,7 @@ def enumerate_remote_backup_files(
             ):
                 remote_inc_candidates.append(f"{remote_dir}/{line}")
 
+    base_file = base_crypt15 or base_crypt14
     if base_file is None and rotated_base_candidates:
         rotated_base_candidates.sort(key=lambda item: (item[0], item[1]))
         base_file = rotated_base_candidates[-1][2]
@@ -169,6 +173,18 @@ def enumerate_remote_backup_files(
         logger.info(
             f"Filtered {len(remote_inc_candidates)} remote increments down to "
             f"{len(sorted_inc_paths)} active generation increment(s)."
+        )
+
+    if (
+        base_file is not None
+        and base_file.endswith(".crypt15")
+        and any(p.endswith(".crypt14") for p in remote_inc_candidates)
+    ):
+        skipped_c14 = sum(1 for p in remote_inc_candidates if p.endswith(".crypt14"))
+        logger.warning(
+            f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
+            "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
+            "encrypting the backup; re-run once WhatsApp reports the backup finished."
         )
 
     if base_file is None:
