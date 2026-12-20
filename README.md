@@ -20,9 +20,7 @@
 
 <p align="center">
   <a href="#features">Features</a> •
-  <a href="#installation--quick-start">Quick Start</a> •
-  <a href="#archive-structure">How It Works</a> •
-  <a href="#known-limitations">Limitations</a>
+  <a href="#installation--quick-start">Quick Start</a>
 </p>
 
 <p align="center">
@@ -42,7 +40,7 @@ WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp da
 | **`wab-sweeper`** | Safely reclaims phone storage by removing media already verified in your archive | Android only | [Sweeper Guide →](docs/sweeper/index.md) |
 | **`wab-helper`** | Standalone desktop utilities for WhatsApp Web avatars/metadata export and macOS iCloud backup collection (`wab-helper.pyz`) | Desktop (all / macOS) | [Helper Guide →](docs/helper/index.md) |
 
-> ⚠️ **These tools are designed to run on a backup copy of your WhatsApp data — never on live device files.** The archiver always makes a copy of your data.
+> ⚠️ **Your original backup stays untouched.** `wab-archiver` only copies from your backup source and `wab-viewer` reads your archive — neither modifies live WhatsApp data on your phone. The only tool that deletes files on a device is **`wab-sweeper`** (Android only, dry-run by default, and only after verifying each file matches your archive).
 
 ---
 
@@ -55,7 +53,6 @@ WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp da
   - [WhatsApp Backup Viewer](#whatsapp-backup-viewer)
   - [WhatsApp Backup Sweeper](#whatsapp-backup-sweeper)
   - [WhatsApp Backup Helper](#whatsapp-backup-helper)
-- [Archive Structure](#archive-structure)
 - [Installation & Quick Start](#installation--quick-start)
   - [Step 1: Install the Tool](#step-1-install-the-tool)
   - [Step 2: Get the Files from Your Phone](#step-2-get-the-files-from-your-phone)
@@ -75,6 +72,45 @@ WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp da
 
 ### WhatsApp Backup Archiver
 Organise and preserve your WhatsApp media in a clean, human-readable structure.
+
+<p align="center">
+  <img src="docs/images/archive-structure.png" alt="WhatsApp Backup Archiver Output Structure" width="100%" />
+</p>
+
+<details>
+<summary><b>View as plain-text tree</b></summary>
+
+```text
+<output>/
+├── Contacts/
+│   ├── Alice (0015550142)/         # Uses 00 prefix instead of +
+│   │   ├── 2023/
+│   │   │   ├── Received/
+│   │   │   └── Sent/
+│   │   └── 2024/
+│   │       ├── Received/
+│   │       └── Sent/
+│   └── Unknown (0015550199)/       # Unsaved contact
+│       └── 2022/Received/
+├── Groups/                         # Sender name appended to filenames
+│   ├── Family Chat/
+│   │   ├── 2023/
+│   │   │   └── IMG-20230115-WA0001_Alice.jpg
+│   │   └── 2024/
+│   │       └── VID-20240115-WA0002_Me.mp4
+│   └── Work Team/2024/
+├── _Orphaned/                      # Unreferenced Android media (--archive-orphans)
+├── WhatsApp Databases/             # Decrypted msgstore.db, ChatStorage.sqlite, etc.
+├── preserved_messages.db           # Deleted messages, polls & edits (-P)
+├── .wa_media_archiver.db           # Archive cache & state tracking
+├── wab-archiver.log                # Execution audit log
+├── missing_media_report.csv        # Missing media report
+├── duplicate_media_report.csv      # Deduplicated media audit
+├── source_conflicts_report.csv     # Conflicting copies across backup roots (--wa-root)
+└── orphaned_media_report.csv       # Orphaned media audit (--archive-orphans)
+```
+
+</details>
 
 - **Clean, chronological archives**: Sorts media into `Contacts/` and `Groups/` by year and direction (`Sent/` & `Received/`), preserving original message timestamps and optionally embedding EXIF/video dates for Google Photos, Immich, and Apple Photos.
 - **Cross-platform & incremental backups**: Supports Android (including automatic incremental backup merging) and iOS (local device backups & E2E iCloud), with smart tracking for contact renames and phone number changes.
@@ -114,55 +150,6 @@ Lightweight, zero-dependency desktop utilities (also available as a standalone `
 - **macOS iCloud backup collector**: Downloads and verifies end-to-end encrypted WhatsApp iOS backups from iCloud Drive with SHA-256 checks.
 
 → **[Full Helper Guide](docs/helper/index.md)**
-
----
-
-## Archive Structure
-
-After a successful run, the archive is organised into a clean, human-readable hierarchy:
-
-```text
-📁 <output>/
-├── 👤 Contacts/
-│   ├── John Doe (0039123456789)/
-│   │   ├── 2023/
-│   │   │   ├── 📥 Received/
-│   │   │   └── 📤 Sent/
-│   │   └── 2024/
-│   │       ├── 📥 Received/
-│   │       └── 📤 Sent/
-│   └── Unknown (0044987654321)/
-│       └── 2022/
-│           └── 📥 Received/
-├── 👥 Groups/
-│   ├── Family Chat/
-│   │   ├── 2023/
-│   │   │   └── 🖼️ IMG-20230115-WA0001_JohnDoe.jpg
-│   │   └── 2024/
-│   │       └── 🎥 VID-20240115-WA0002_Me.mp4
-│   └── Work Team/
-│       └── 2024/
-├── 🗂️ _Orphaned/                   # Unreferenced Android media (when using --archive-orphans)
-│   ├── WhatsApp Images/
-│   │   └── Sent/
-│   └── WhatsApp Documents/
-├── 🗄️ WhatsApp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
-├── 🛡️ preserved_messages.db        # Deleted messages, polls & edits (when using -P)
-├── ⚙️ .wa_media_archiver.db        # Archive cache & state tracking
-├── 📝 wab-archiver.log             # Execution audit log
-├── 📊 missing_media_report.csv     # Missing media report
-├── 📊 duplicate_media_report.csv   # Deduplicated media audit
-├── 📊 source_conflicts_report.csv  # Conflicting copies across backup roots (--wa-root)
-└── 📊 orphaned_media_report.csv    # Orphaned media audit (when using --archive-orphans)
-```
-*Please note: the actual output does not contain these emojis, they have been added here only for readability purposes.*
-
-
-- Files in **Contacts** folders retain their original filename
-- Files in **Groups** folders have the sender name appended: `IMG-20230115-WA0001_JohnDoe.jpg`
-- Your own sent media in groups is appended with `_Me`
-- All copied files have their **modified date set to the original WhatsApp timestamp** (optionally, embedded EXIF `DateTimeOriginal` and MP4 container metadata can also be written using `--exif-timestamps`)
-- Contact folder names use the `00` prefix for phone numbers (e.g. `0039...`), not `+`
 
 ---
 
