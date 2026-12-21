@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Utilities",
     "Topic :: Database"
 ]
-keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whatsapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database"]
+keywords = ["whatsapp", "backup", "archiver", "viewer", "chat", "media", "ios", "android", "history", "whatsapp-export", "whatsapp-archiving", "whatsapp-conversations", "whatsapp-media", "whatsapp-database", "whatsapp-web"]
 dependencies = [
     "flask",
     "waitress",
