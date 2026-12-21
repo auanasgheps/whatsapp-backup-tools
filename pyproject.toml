@@ -1,6 +1,6 @@
 [project]
 name = "whatsapp-backup-tools"
-version = "0.100dev1"
+version = "0.100.dev1"
 description = "Own your WhatsApp data. Extract media from Android and iOS backups into clean, timestamp-preserved folders, and browse your chats offline in a local WebUI that replicates WhatsApp Web."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -20,7 +20,6 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Communications :: Chat",
     "Topic :: System :: Archiving :: Backup",
-    "Topic :: Communications :: Chat",
     "Topic :: Utilities",
     "Topic :: Database"
 ]
@@ -65,7 +64,7 @@ wab-sweeper = "wab_sweeper.__main__:main"
 wab-helper = "wab_helper.__main__:main"
 
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
