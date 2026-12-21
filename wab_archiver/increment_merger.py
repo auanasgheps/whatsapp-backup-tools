@@ -6277,6 +6277,8 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
     has_hidden = "hidden" in chat_cols
 
     # Step A: Link phone chats to their LID in account_jid_row_id
+    # Guard against UNIQUE(chat.account_jid_row_id) conflicts when another chat
+    # already holds the target LID or multiple chats map to the same LID.
     if has_account_jid:
         cur.execute(
             """
@@ -6285,10 +6287,28 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
                 SELECT jm.lid_row_id
                 FROM jid_map jm
                 WHERE jm.jid_row_id = chat.jid_row_id
+                LIMIT 1
             )
             WHERE (account_jid_row_id IS NULL OR account_jid_row_id = 0)
               AND EXISTS (
-                  SELECT 1 FROM jid_map jm WHERE jm.jid_row_id = chat.jid_row_id
+                  SELECT 1 FROM jid_map jm
+                  WHERE jm.jid_row_id = chat.jid_row_id
+                    AND NOT EXISTS (
+                        SELECT 1 FROM chat c_existing
+                        WHERE c_existing.account_jid_row_id = jm.lid_row_id
+                          AND c_existing._id != chat._id
+                    )
+              )
+              AND chat._id = (
+                  SELECT MIN(c2._id)
+                  FROM chat c2
+                  JOIN jid_map jm2 ON jm2.jid_row_id = c2.jid_row_id
+                  WHERE jm2.lid_row_id = (
+                      SELECT jm3.lid_row_id
+                      FROM jid_map jm3
+                      WHERE jm3.jid_row_id = chat.jid_row_id
+                      LIMIT 1
+                  )
               )
             """
         )
@@ -6350,10 +6370,26 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
                 cur.execute("UPDATE chat SET hidden = 0 WHERE _id = ?", (phone_chat_id,))
                 cur.execute("UPDATE chat SET hidden = 1 WHERE _id = ?", (lid_chat_id,))
             if has_account_jid:
+                # Release lid_row_id from the shadow LID chat if it held it, then link
+                # phone_chat_id only if no other chat already owns account_jid_row_id.
                 cur.execute(
-                    "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
-                    (lid_row_id, phone_chat_id),
+                    "UPDATE chat SET account_jid_row_id = NULL WHERE _id = ? AND account_jid_row_id = ?",
+                    (lid_chat_id, lid_row_id),
                 )
+                holder = cur.execute(
+                    "SELECT _id FROM chat WHERE account_jid_row_id = ? AND _id != ? LIMIT 1",
+                    (lid_row_id, phone_chat_id),
+                ).fetchone()
+                if holder is None:
+                    cur.execute(
+                        "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
+                        (lid_row_id, phone_chat_id),
+                    )
+                else:
+                    logger.debug(
+                        f"Skipping account_jid_row_id={lid_row_id} update on chat {phone_chat_id}: "
+                        f"already assigned to chat {holder[0]}."
+                    )
 
             if "sort_timestamp" in chat_cols:
                 cur.execute(
