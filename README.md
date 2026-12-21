@@ -123,7 +123,9 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 Explore and search your archived chats through a local web UI replicating WhatsApp Web.
 
 <p align="center">
-  <img src="docs/images/group-demo-1.gif" alt="WhatsApp Backup Viewer Demo" width="100%" />
+  <a href="docs/images/group-demo-1.mp4">
+    <img src="docs/images/viewer_clean.png" alt="Watch WhatsApp Backup Viewer Demo" width="100%" />
+  </a>
 </p>
 
 - **Authentic WhatsApp Web experience**: Responsive desktop and mobile layout with light/dark themes, 5 languages, Communities, Call History, Starred bookmarks, Archived chats, and keyboard shortcuts.
