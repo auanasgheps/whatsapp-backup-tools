@@ -111,6 +111,7 @@ def _register_media_file(
     timestamp_ms: Any,
     from_me: Any,
     media_map: dict[Path, str],
+    used_arc_paths: set[str],
 ) -> tuple[str | None, bool]:
     """Resolve and register a media file for ZIP inclusion.
 
@@ -130,16 +131,16 @@ def _register_media_file(
     if resolved not in media_map:
         arc_path = _build_export_media_arc_path(raw_path, chat_type, timestamp_ms, from_me)
         # Ensure uniqueness if two distinct resolved files map to the same ZIP path
-        existing_arcs = set(media_map.values())
-        if arc_path in existing_arcs:
+        if arc_path in used_arc_paths:
             stem = Path(arc_path).stem
             suffix = Path(arc_path).suffix
             parent = Path(arc_path).parent.as_posix()
             idx = 2
-            while f"{parent}/{stem}_{idx}{suffix}" in existing_arcs:
+            while f"{parent}/{stem}_{idx}{suffix}" in used_arc_paths:
                 idx += 1
             arc_path = f"{parent}/{stem}_{idx}{suffix}"
         media_map[resolved] = arc_path
+        used_arc_paths.add(arc_path)
 
     return media_map[resolved], False
 
@@ -149,6 +150,7 @@ def _prepare_row_for_export(
     row: dict[str, Any],
     options: ExportOptions,
     media_map: dict[Path, str],
+    used_arc_paths: set[str],
 ) -> dict[str, Any]:
     """Rewrite media paths on a normalized message row for static offline rendering."""
     out = dict(row)
@@ -170,6 +172,7 @@ def _prepare_row_for_export(
             ts_ms,
             from_me,
             media_map,
+            used_arc_paths,
         )
         out["archive_path"] = new_ap
         if omitted:
@@ -187,6 +190,7 @@ def _prepare_row_for_export(
             ts_ms,
             from_me,
             media_map,
+            used_arc_paths,
         )
         out["live_photo_path"] = new_lp
     if "live_photo_video_path" in out:
@@ -204,6 +208,7 @@ def _prepare_row_for_export(
             ts_ms,
             from_me,
             media_map,
+            used_arc_paths,
         )
         out["quoted_archive_path"] = new_qap
 
@@ -339,6 +344,7 @@ def export_chat_html(
     participants = meta["participants"]
 
     media_map: dict[Path, str] = {}
+    used_arc_paths: set[str] = set()
     all_pages_meta: list[dict[str, Any]] = []
     msg_id_to_page: dict[str, int] = {}
     quoted_ids_needed: set[str] = set()
@@ -350,7 +356,9 @@ def export_chat_html(
     page_num = 0
     chunk_files: list[tuple[str, Path]] = []
 
-    with tempfile.TemporaryDirectory(prefix="wab_html_export_") as tmp_dir_str:
+    with tempfile.TemporaryDirectory(
+        prefix="wab_html_export_", dir=str(dest_path.parent)
+    ) as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
 
         def _flush_page() -> None:
@@ -398,7 +406,7 @@ def export_chat_html(
                 raise InterruptedError("Export cancelled")
 
             for row in batch:
-                prepared = _prepare_row_for_export(ctx, row, options, media_map)
+                prepared = _prepare_row_for_export(ctx, row, options, media_map, used_arc_paths)
                 ts_ms = int(prepared.get("timestamp_ms") or 0)
                 if first_ts_ms is None:
                     first_ts_ms = ts_ms

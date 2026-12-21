@@ -56,6 +56,7 @@ def test_export_estimate_and_markdown_job_flow(tmp_path: Path):
 
     dl = client.get(f"/api/export/download/{job_id}")
     assert dl.status_code == 200
+    assert dl.headers.get("X-Accel-Buffering") == "no"
     body = dl.data.decode("utf-8")
     assert "Route test one" in body
     assert "Route test two" in body
@@ -129,3 +130,70 @@ def test_export_concurrency_limit_and_late_cancel_cleanup(tmp_path: Path, monkey
             break
         time.sleep(0.05)
     assert not temp_dir.exists()
+
+
+def test_export_custom_tmp_dir_download_lease_and_reaper(tmp_path: Path, monkeypatch):
+    from wab_viewer.context import get_app_viewer_context
+    from wab_viewer.export import jobs as export_jobs_mod
+
+    custom_tmp = tmp_path / "export_staging"
+    monkeypatch.setenv("WAB_EXPORT_TMP_DIR", str(custom_tmp))
+    monkeypatch.setattr(export_jobs_mod, "_JOB_TTL_SECONDS", 0.15)
+    monkeypatch.setattr(export_jobs_mod, "_REAPER_RETRY_SECONDS", 0.05)
+
+    app = _make_android_app(tmp_path, _seed_export_route_chat)
+    ctx = get_app_viewer_context(app)
+    client = app.test_client()
+
+    start = client.post(
+        "/api/export/start",
+        json={"chat_id": "5", "chat_type": "contact", "format": "md"},
+    )
+    assert start.status_code == 200
+    job_id = start.get_json()["job_id"]
+
+    for _ in range(50):
+        st = client.get(f"/api/export/status/{job_id}").get_json()
+        if st["status"] == "ready":
+            break
+        time.sleep(0.02)
+
+    job = ctx.export_jobs.get_job(job_id)
+    assert job is not None and job.temp_dir is not None
+    assert job.temp_dir.parent == custom_tmp.resolve()
+    temp_dir = job.temp_dir
+
+    # Acquire a download lease and let TTL elapse: file must remain protected while leased.
+    leased = ctx.export_jobs.acquire_download(job_id)
+    assert leased is not None and leased[0] == "ready"
+    time.sleep(0.3)
+    ctx.export_jobs.cleanup_expired()
+    assert temp_dir.exists()
+    assert ctx.export_jobs.get_job(job_id) is not None
+
+    # Releasing the lease after TTL immediately reaps the expired artifact.
+    ctx.export_jobs.release_download(job_id)
+    assert not temp_dir.exists()
+    assert ctx.export_jobs.get_job(job_id) is None
+
+    # A second job with no download lease is reaped automatically by the background timer.
+    start2 = client.post(
+        "/api/export/start",
+        json={"chat_id": "5", "chat_type": "contact", "format": "md"},
+    )
+    assert start2.status_code == 200
+    job_id2 = start2.get_json()["job_id"]
+    for _ in range(50):
+        st2 = client.get(f"/api/export/status/{job_id2}").get_json()
+        if st2["status"] == "ready":
+            break
+        time.sleep(0.02)
+
+    job2 = ctx.export_jobs.get_job(job_id2)
+    assert job2 is not None and job2.temp_dir is not None
+    temp_dir2 = job2.temp_dir
+    for _ in range(60):
+        if not temp_dir2.exists():
+            break
+        time.sleep(0.05)
+    assert not temp_dir2.exists()

@@ -28,6 +28,7 @@ defaults to `viewer`):
 | `WAB_PORT` | `5000` | Port `wab-viewer` listens on (useful with `network_mode: host`). |
 | `WAB_ARCHIVE_DIR` | `/archive` | Archive directory passed to `wab-viewer`. |
 | `WAB_BASE_PATH` | `""` | URL prefix when served behind a reverse proxy (e.g. `/whatsapp`). |
+| `WAB_EXPORT_TMP_DIR` | *(unset; uses system `/tmp`)* | Optional directory for staging per-chat static HTML/ZIP exports. Set to a disk-backed path (e.g. `/archive/.export_tmp` or a dedicated volume) when exporting multi-GB chats with media on hosts where `/tmp` is small or RAM-backed. |
 | `PUID` | `1000` | User ID the container drops privileges to at startup. |
 | `PGID` | `1000` | Group ID the container drops privileges to at startup. |
 | `ANDROID_USER_HOME` | *(unset; uses `$HOME/.android`)* | Optional directory where `adb` stores its RSA keypair (`adbkey`/`adbkey.pub`). Set to a mounted writable path (e.g. `/config/.android`) to persist device authorization across container recreates. |

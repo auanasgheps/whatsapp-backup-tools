@@ -177,6 +177,7 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
     live_vid.write_bytes(b"\x00\x00\x00\x18ftypmp42LIVE")
 
     media_map: dict[Path, str] = {}
+    used_arc_paths: set[str] = set()
     opts = ExportOptions(
         chat_id="4",
         chat_type="contact",
@@ -201,6 +202,7 @@ def test_export_html_registers_live_photo_path_and_map_modal(tmp_path: Path):
         },
         opts,
         media_map,
+        used_arc_paths,
     )
     assert prepared["live_photo_path"] == "media/2023/Sent/live_1.mp4"
     assert prepared["live_photo_video_path"] == "media/2023/Sent/live_1.mp4"

@@ -91,7 +91,7 @@ def api_export_status(job_id: str):
 def api_export_download(job_id: str):
     """Stream the completed export file as an attachment."""
     ctx = get_viewer_context()
-    info = ctx.export_jobs.get_download_info(job_id)
+    info = ctx.export_jobs.acquire_download(job_id)
     if info is None:
         return jsonify({"error": "Export job not found"}), 404
     status, file_path, filename = info
@@ -105,12 +105,20 @@ def api_export_download(job_id: str):
     else:
         mimetype = "text/markdown; charset=utf-8"
 
-    return send_file(
-        file_path,
-        mimetype=mimetype,
-        as_attachment=True,
-        download_name=filename,
-    )
+    try:
+        resp = send_file(
+            file_path,
+            mimetype=mimetype,
+            as_attachment=True,
+            download_name=filename,
+        )
+    except Exception:
+        ctx.export_jobs.release_download(job_id)
+        raise
+
+    resp.headers["X-Accel-Buffering"] = "no"
+    resp.call_on_close(lambda: ctx.export_jobs.release_download(job_id))
+    return resp
 
 
 @bp.route("/api/export/cancel/<job_id>", methods=["POST"])
