@@ -42,9 +42,16 @@ wa_root    = "/source/WhatsApp"         # Source folder inside the container (ma
 # wa_root  = ["/source/old-archive", "/source/WhatsApp"]
 
 # -----------------------------------------------------------------------------
+# Source: Android (ADB Mode — Wi-Fi or USB Pull)
+# Requires pairing/connecting via `docker-entrypoint.sh adb` — see docs/docker.md
+# -----------------------------------------------------------------------------
+# from_adb   = false                    # Pull msgstore and contacts automatically via ADB
+# pull_media = false                    # Also pull media files from phone storage via ADB
+# staging    = ""                       # Permanent local phone backup folder (copied to output)
+
+# -----------------------------------------------------------------------------
 # Source: iOS (iPhone Backup or E2E iCloud Backup)
 # Mount your iPhone backup folder into the container if using iOS backups.
-# Note: ADB mode (from_adb / pull_media) is not supported inside Docker.
 # -----------------------------------------------------------------------------
 # ios_backup   = ""                     # Path to iPhone backup folder inside container (containing Manifest.db)
 # ios_password = ""                     # Password for encrypted iPhone backup

@@ -25,6 +25,11 @@ services:
       PGID: ${PGID:-1000}
       WAB_MODE: archiver
       WAB_CONFIG: ${WAB_CONFIG:-/config/config.toml}
+      # Optional: persist ADB keys (adbkey/adbkey.pub) across container recreates
+      # ANDROID_USER_HOME: /config/.android
+    # Optional: USB ADB passthrough on Linux hosts
+    # devices:
+    #   - /dev/bus/usb:/dev/bus/usb
     volumes:
       - "${WAB_SOURCE_HOST_PATH:-./WhatsApp}:/source/WhatsApp:ro"
       - "${WAB_ARCHIVE_HOST_PATH:-./archive}:/archive"

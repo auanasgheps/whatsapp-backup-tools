@@ -18,6 +18,9 @@ if [ "$(id -u)" -eq 0 ] && [ "${_WAB_PRIV_DROPPED:-0}" != "1" ]; then
             exit 1
             ;;
     esac
+    if [ -z "${HOME:-}" ] || [ "${HOME:-}" = "/root" ]; then
+        export HOME="/home/wab"
+    fi
     export _WAB_PRIV_DROPPED=1
     exec setpriv --reuid="$puid" --regid="$pgid" --clear-groups "$0" "$@"
 fi
