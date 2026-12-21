@@ -152,3 +152,28 @@ def test_zipapp_builds_and_runs_isolated(tmp_path: Path) -> None:
     assert help_proc.returncode == 0, help_proc.stderr
     assert "web-export" in help_proc.stdout
     assert "icloud-backup" in help_proc.stdout
+
+
+def test_wab_helper_main_module_entrypoint() -> None:
+    import runpy
+
+    with (
+        patch("wab_helper.cli.main", return_value=0) as mock_main,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        runpy.run_module("wab_helper", run_name="__main__")
+    assert exc_info.value.code == 0
+    mock_main.assert_called_once()
+
+
+def test_wab_helper_main_script_path_entrypoint() -> None:
+    import runpy
+
+    main_file = _HELPER_DIR / "__main__.py"
+    with (
+        patch("wab_helper.cli.main", return_value=42) as mock_main,
+        pytest.raises(SystemExit) as exc_info,
+    ):
+        runpy.run_path(str(main_file), run_name="__main__")
+    assert exc_info.value.code == 42
+    mock_main.assert_called_once()

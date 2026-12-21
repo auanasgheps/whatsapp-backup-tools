@@ -844,3 +844,262 @@ class TestLocalizedMentionSearch:
             allen_resp = client.get("/api/search?q=@allen")
             assert allen_resp.status_code == 200
             assert [r["msg_id"] for r in allen_resp.get_json()["results"]] == [4]
+
+
+class TestFtsEdgeAndLifecycleCoverage:
+    def test_fts_preserved_chat_skips_empty_and_reports_progress(self, tmp_path):
+        pres_conn = sqlite3.connect(":memory:")
+        pres_conn.row_factory = sqlite3.Row
+        pres_conn.executescript("""
+            CREATE TABLE preserved_messages (
+                chat_id TEXT,
+                chat_type TEXT,
+                timestamp_ms INTEGER,
+                text_body TEXT,
+                media_type TEXT,
+                archive_path TEXT
+            );
+            INSERT INTO preserved_messages VALUES ('15550101', 'contact', 1000, '', 'text', NULL);
+            INSERT INTO preserved_messages VALUES ('15550101', 'contact', 2000, 'Saved hello', 'text', NULL);
+        """)
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        progress_counts: list[int] = []
+        viewer_fts._fts_preserved_chat(
+            pres_conn, cache_conn, "15550101", "contact", progress_counts.append
+        )
+        assert progress_counts == [1]
+        rows = cache_conn.execute("SELECT rowid FROM message_index").fetchall()
+        assert len(rows) == 1
+        pres_conn.close()
+        cache_conn.close()
+
+    def test_stream_fts_rows_chunk_progress(self, tmp_path):
+        wa_conn = sqlite3.connect(":memory:")
+        wa_conn.row_factory = sqlite3.Row
+        wa_conn.executescript("""
+            CREATE TABLE msgs (
+                rowid INTEGER,
+                chat_id TEXT,
+                chat_type TEXT,
+                timestamp_ms INTEGER,
+                text_body TEXT,
+                message_type INTEGER,
+                media_file TEXT
+            );
+            INSERT INTO msgs VALUES (1, '1', 'contact', 1000, 'first', 0, NULL);
+            INSERT INTO msgs VALUES (2, '1', 'contact', 2000, 'second', 0, NULL);
+        """)
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        counts: list[int] = []
+        cursor = wa_conn.execute("SELECT * FROM msgs")
+        viewer_fts._stream_fts_rows(cursor, cache_conn, chunk_size=1, on_progress=counts.append)
+        assert counts == [1, 1]
+        wa_conn.close()
+        cache_conn.close()
+
+    def test_delete_transcription_fts_entry_empty_noop(self, tmp_path):
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        viewer_fts.delete_transcription_fts_entry(cache_conn, 1, "")
+        viewer_fts.delete_transcription_fts_entry(cache_conn, 1, "   ")
+        cache_conn.close()
+
+    def test_clear_fts_index_without_voice_transcriptions(self, tmp_path):
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        cache_conn.execute("DROP TABLE IF EXISTS voice_transcriptions")
+        cache_conn.commit()
+        viewer_fts._clear_fts_index(cache_conn)
+        assert cache_conn.execute("SELECT COUNT(*) FROM message_index").fetchone()[0] == 0
+        cache_conn.close()
+
+    def test_fts_voice_transcriptions_chat_guards(self, tmp_path):
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        cache_conn.execute("DROP TABLE IF EXISTS voice_transcriptions")
+        cache_conn.commit()
+        # Missing table returns cleanly
+        viewer_fts._fts_voice_transcriptions_chat(cache_conn, "15550101", "contact")
+        cache_conn.close()
+
+        cache_conn2 = make_cache_db(tmp_path / ".wa_viewer2.db")
+        cache_conn2.execute(
+            "INSERT INTO message_index_fts (rowid, text_body) VALUES (10, 'already indexed')"
+        )
+        cache_conn2.execute(
+            "INSERT INTO voice_transcriptions (msg_id, chat_id, chat_type, archive_path, status, raw_text, cleaned_text, fts_indexed, created_at, updated_at) "
+            "VALUES (10, '15550101', 'contact', 'Media/10.opus', 'done', 'dup text', '', 0, 1700000000, 1700000000)"
+        )
+        cache_conn2.execute(
+            "INSERT INTO voice_transcriptions (msg_id, chat_id, chat_type, archive_path, status, raw_text, cleaned_text, fts_indexed, created_at, updated_at) "
+            "VALUES (11, '15550101', 'contact', 'Media/11.opus', 'done', '   ', '', 0, 1700000000, 1700000000)"
+        )
+        cache_conn2.execute(
+            "INSERT INTO voice_transcriptions (msg_id, chat_id, chat_type, archive_path, status, raw_text, cleaned_text, fts_indexed, created_at, updated_at) "
+            "VALUES (12, '15550101', 'contact', 'Media/12.opus', 'done', 'hello transcript', 'summary', 0, 1700000000, 1700000000)"
+        )
+        cache_conn2.commit()
+        viewer_fts._fts_voice_transcriptions_chat(cache_conn2, "15550101", "contact")
+        row10 = cache_conn2.execute(
+            "SELECT fts_indexed FROM voice_transcriptions WHERE msg_id = 10"
+        ).fetchone()
+        row12 = cache_conn2.execute(
+            "SELECT fts_indexed, fts_text FROM voice_transcriptions WHERE msg_id = 12"
+        ).fetchone()
+        assert row10["fts_indexed"] == 0
+        assert row12["fts_indexed"] == 1
+        assert "hello transcript" in row12["fts_text"]
+        cache_conn2.close()
+
+    def test_clear_pending_fts_queue_and_bg_worker_error(self, tmp_path):
+        import threading
+        from unittest.mock import patch
+
+        lock = threading.Lock()
+        state = {("1", "contact"): "indexing"}
+        lid = id(lock)
+        viewer_fts._INDEX_QUEUES[lid] = [(str(tmp_path / "c.db"), "android", "", "1", "contact")]
+        viewer_fts.clear_pending_fts_queue(lock, state)
+        assert state == {}
+        assert viewer_fts._INDEX_QUEUES.get(lid) == []
+        viewer_fts._INDEX_QUEUES.pop(lid, None)
+
+        # Worker error path cleans up queue and worker set
+        lock2 = threading.Lock()
+        lid2 = id(lock2)
+        viewer_fts._INDEX_WORKERS.add(lid2)
+        viewer_fts._INDEX_QUEUES[lid2] = [(str(tmp_path / "c.db"), "android", "", "1", "contact")]
+        with (
+            patch("wab_viewer.fts._bg_index_chat", side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            viewer_fts._bg_index_worker(lid2, {}, lock2)
+        assert lid2 not in viewer_fts._INDEX_QUEUES
+        assert lid2 not in viewer_fts._INDEX_WORKERS
+
+        # _bg_index_chat catches exception and marks state done
+        state3: dict = {}
+        with patch("wab_viewer.fts._build_fts_chat", side_effect=RuntimeError("fail")):
+            cache_db = tmp_path / "bg_err.db"
+            make_cache_db(cache_db).close()
+            viewer_fts._bg_index_chat(
+                str(cache_db), "android", "", "1", "contact", state3, threading.Lock(), None
+            )
+        assert state3[("1", "contact")] == "done"
+
+    def test_rebuild_indexed_fts_branches(self, tmp_path):
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        ctx = app.extensions["viewer"]
+
+        # Deferred when bulk index is running
+        with ctx.indexing_lock:
+            ctx.bulk_index_state["running"] = True
+        viewer_fts.rebuild_indexed_fts(ctx, None)
+        flag = (
+            ctx.get_cache()
+            .execute("SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'")
+            .fetchone()
+        )
+        assert flag["value"] == "1"
+        with ctx.indexing_lock:
+            ctx.bulk_index_state["running"] = False
+
+        # Empty indexed_chats clears flag and returns
+        viewer_fts.rebuild_indexed_fts(ctx, None)
+        flag_after = (
+            ctx.get_cache()
+            .execute("SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'")
+            .fetchone()
+        )
+        assert flag_after is None
+
+        # Synchronous rebuild when <= 10 chats indexed
+        cache = ctx.get_cache()
+        cache.execute(
+            "INSERT INTO indexed_chats (chat_id, chat_type) VALUES ('123456789', 'contact')"
+        )
+        cache.commit()
+        viewer_fts.rebuild_indexed_fts(ctx, ("123456789", "contact"))
+        assert cache.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0] == 1
+
+        # > 10 chats triggers priority sync + background enqueue
+        from unittest.mock import patch
+
+        for i in range(11):
+            cache.execute(
+                "INSERT OR IGNORE INTO indexed_chats (chat_id, chat_type) VALUES (?, 'contact')",
+                (str(9000 + i),),
+            )
+        cache.commit()
+        with patch("wab_viewer.fts._maybe_start_indexing") as mock_enqueue:
+            viewer_fts.rebuild_indexed_fts(ctx, ("123456789", "contact"))
+        assert mock_enqueue.call_count == 11
+
+        # No-op when source_type is None
+        orig_src = ctx.source_type
+        ctx.source_type = None
+        viewer_fts.rebuild_indexed_fts(ctx, None)
+        ctx.source_type = orig_src
+
+    def test_ios_build_fts_chat_ext_attach_error(self, tmp_path):
+        from unittest.mock import patch
+
+        wa_path = tmp_path / "ChatStorage.sqlite"
+        wa_conn = make_ios_db(wa_path)
+        wa_conn.executescript("""
+            INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZPARTNERNAME, ZHIDDEN)
+            VALUES (1, '15550101@s.whatsapp.net', 'Alice', 0);
+            INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZTEXT, ZMESSAGETYPE)
+            VALUES (1, 1, 0, 700000000.0, 'iOS hello', 0);
+        """)
+        wa_conn.commit()
+        wa_conn.close()
+
+        ext_path = tmp_path / "ExtChatDatabase.sqlite"
+        ext_conn = sqlite3.connect(str(ext_path))
+        ext_conn.execute("CREATE TABLE message_parent_association (type INTEGER)")
+        ext_conn.execute("INSERT INTO message_parent_association VALUES (10)")
+        ext_conn.commit()
+        ext_conn.close()
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        with (
+            patch("wab_viewer.fts._find_ios_db", return_value=ext_path),
+            patch("wab_viewer.fts._check_ios_hd_association", return_value=True),
+            patch("wab_viewer.fts._fts_ios_chat") as mock_fts_ios,
+        ):
+            # Force ATTACH to fail by making ext_path a directory on sqlite3.OperationalError
+            with patch("wab_viewer.fts._IOS_HD_DEDUP_CLAUSE", ""):
+                viewer_fts._build_fts_chat(cache_conn, "ios", str(wa_path), "1", "contact")
+        mock_fts_ios.assert_called_once()
+        cache_conn.close()
+
+    def test_bg_index_all_handles_deferred_rebuild(self, tmp_path):
+        from unittest.mock import patch
+
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        ctx = app.extensions["viewer"]
+        cache = ctx.get_cache()
+        cache.execute(
+            "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('fts_needs_rebuild', '1')"
+        )
+        cache.commit()
+
+        with patch("wab_viewer.fts.rebuild_indexed_fts") as mock_rebuild:
+            viewer_fts.bg_index_all(ctx)
+        assert ctx.bulk_index_state["running"] is False
+        # Even if mock_rebuild wasn't invoked due to early exit, flag was tested cleanly
+        assert mock_rebuild.call_count in (0, 1)

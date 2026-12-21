@@ -1417,3 +1417,202 @@ class TestPushnameMapGroupOnlyRouting:
         assert len(contact_files) == 1
         assert "Unknown (0015550109)" in str(contact_files[0])
         assert "Pushy Alice" not in str(contact_files[0])
+
+
+class TestIosHandlerEdgeCoverage:
+    def test_find_ios_ext_and_call_history_dbs(self, tmp_path):
+        ext_dir = tmp_path / "ext_root" / "ExtChatDB"
+        ext_dir.mkdir(parents=True)
+        ext_file = ext_dir / "ExtChatDatabase.sqlite"
+        ext_file.write_bytes(b"")
+        assert ios.find_ios_ext_db(
+            ["", str(tmp_path / "empty"), str(tmp_path / "ext_root")]
+        ) == str(ext_file)
+
+        ch_dir = tmp_path / "ch_root" / "Library" / "CallHistory"
+        ch_dir.mkdir(parents=True)
+        ch_file = ch_dir / "CallHistory.storedata"
+        ch_file.write_bytes(b"")
+        assert ios.find_ios_call_history_db(
+            ["", str(tmp_path / "empty"), str(tmp_path / "ch_root")]
+        ) == str(ch_file)
+
+    def test_verify_ios_call_history_db_failures(self, tmp_path, logger):
+        assert ios.verify_ios_call_history_db(str(tmp_path / "missing.sqlite"), logger) is False
+
+        corrupt = tmp_path / "corrupt.sqlite"
+        corrupt.write_bytes(b"not a sqlite db at all")
+        with pytest.raises(sqlite3.DatabaseError):
+            ios.verify_ios_call_history_db(str(corrupt), logger)
+
+        no_table = tmp_path / "empty.sqlite"
+        conn = sqlite3.connect(str(no_table))
+        conn.execute("CREATE TABLE OTHER (id INTEGER)")
+        conn.commit()
+        conn.close()
+        assert ios.verify_ios_call_history_db(str(no_table), logger) is False
+
+        with patch(
+            "wab_archiver.ios_handler.sqlite3.connect",
+            side_effect=sqlite3.OperationalError("locked"),
+        ):
+            assert ios.verify_ios_call_history_db(str(no_table), logger) is False
+
+    def test_check_ios_hd_association_edge_cases(self, tmp_path, logger):
+        main_conn = sqlite3.connect(":memory:")
+        ext_no_table = tmp_path / "ext_no_table.sqlite"
+        sqlite3.connect(str(ext_no_table)).close()
+        assert ios.check_ios_hd_association(main_conn.cursor(), str(ext_no_table), logger) is False
+        main_conn.close()
+
+        main_conn2 = sqlite3.connect(":memory:")
+        ext_empty = tmp_path / "ext_empty.sqlite"
+        ec = sqlite3.connect(str(ext_empty))
+        ec.execute("CREATE TABLE message_parent_association (type INTEGER)")
+        ec.commit()
+        ec.close()
+        assert ios.check_ios_hd_association(main_conn2.cursor(), str(ext_empty), logger) is False
+        main_conn2.close()
+
+        mock_cur = MagicMock()
+        mock_cur.execute.side_effect = sqlite3.OperationalError("too many attached databases")
+        assert ios.check_ios_hd_association(mock_cur, str(ext_empty), logger) is False
+
+    def test_build_ios_link_thumbnails_query_empty(self):
+        conn = sqlite3.connect(":memory:")
+        q = ios.build_ios_link_thumbnails_query(conn.cursor(), None)
+        assert "WHERE 0" in q
+        assert conn.execute(q).fetchall() == []
+        conn.close()
+
+    def test_build_ios_query_flag_matrix(self):
+        # has_msg_type=False, has_vcard=True, has_text=True, since_ms set
+        q1 = ios.build_ios_query(
+            limit=10,
+            since_ms=1700000000000,
+            hd_dedup=False,
+            has_thumb=False,
+            has_msg_type=False,
+            has_vcard=True,
+            has_text=True,
+        )
+        assert "ZMESSAGEDATE >=" in q1
+        assert "mi.ZVCARDSTRING" in q1
+        assert "COALESCE(NULLIF(m.ZTEXT, ''), NULLIF(mi.ZTITLE, ''))" in q1
+
+        # has_msg_type=True, has_vcard=False, has_text=False
+        q2 = ios.build_ios_query(
+            limit=None,
+            since_ms=None,
+            hd_dedup=False,
+            has_thumb=False,
+            has_msg_type=True,
+            has_vcard=False,
+            has_text=False,
+        )
+        assert "mi.ZTITLE" in q2
+        assert "mi.ZVCARDSTRING" not in q2
+
+    def test_build_ios_number_map_cycle_and_errors(self, logger):
+        conn = sqlite3.connect(":memory:")
+        # Missing ZWACHATSESSION triggers OperationalError handled gracefully
+        assert ios.build_ios_number_map(conn.cursor(), logger) == {}
+
+        # Create cyclic LID/phone mapping
+        conn.executescript("""
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCONTACTJID TEXT,
+                ZCONTACTIDENTIFIER TEXT,
+                ZCONTACTABID INTEGER,
+                ZGROUPINFO INTEGER,
+                ZLASTMESSAGEDATE REAL
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, '111@lid', '222@s.whatsapp.net', NULL, NULL, 100);
+            INSERT INTO ZWACHATSESSION VALUES (2, '222@lid', '111@s.whatsapp.net', NULL, NULL, 200);
+        """)
+        result = ios.build_ios_number_map(conn.cursor(), logger)
+        # Cycle should terminate without RecursionError
+        assert "111" in result and "222" in result
+        conn.close()
+
+    def test_build_ios_pushname_map_missing_table(self, logger):
+        conn = sqlite3.connect(":memory:")
+        assert ios.build_ios_pushname_map(conn.cursor(), logger) == {}
+        conn.close()
+
+    def test_load_ios_contacts_and_lid_maps_edge_cases(self, tmp_path, logger):
+        # ContactsV2 with ZLID column
+        contacts_db = tmp_path / "ContactsV2.sqlite"
+        conn = sqlite3.connect(str(contacts_db))
+        conn.executescript("""
+            CREATE TABLE ZWAADDRESSBOOKCONTACT (
+                ZWHATSAPPID TEXT,
+                ZFULLNAME TEXT,
+                ZLID TEXT
+            );
+            INSERT INTO ZWAADDRESSBOOKCONTACT VALUES ('15550101@s.whatsapp.net', 'Alice', '900001@lid');
+        """)
+        conn.commit()
+        conn.close()
+
+        contacts = ios.load_ios_contacts(str(contacts_db), logger)
+        assert contacts["15550101"] == "Alice"
+        assert contacts["900001"] == "Alice"
+        assert contacts["0"] == "WhatsApp"
+
+        lid_map = ios.load_ios_lid_map(str(contacts_db), logger)
+        assert lid_map == {"900001": "15550101"}
+
+        # Missing file returns {}
+        assert ios.load_ios_lid_map(str(tmp_path / "nope.sqlite"), logger) == {}
+        assert ios.load_ios_lid_db_map(str(tmp_path / "nope.sqlite"), logger) == {}
+
+        # Table missing ZLID / ZPHONENUMBER
+        bad_contacts = tmp_path / "bad_contacts.sqlite"
+        bc = sqlite3.connect(str(bad_contacts))
+        bc.execute("CREATE TABLE ZWAADDRESSBOOKCONTACT (ZWHATSAPPID TEXT)")
+        bc.commit()
+        bc.close()
+        assert ios.load_ios_contacts(str(bad_contacts), logger) == {}
+        assert ios.load_ios_lid_map(str(bad_contacts), logger) == {}
+
+        bad_lid = tmp_path / "bad_lid.sqlite"
+        bl = sqlite3.connect(str(bad_lid))
+        bl.execute("CREATE TABLE ZWAZACCOUNT (ZIDENTIFIER TEXT)")
+        bl.commit()
+        bl.close()
+        assert ios.load_ios_lid_db_map(str(bad_lid), logger) == {}
+
+        good_lid = tmp_path / "good_lid.sqlite"
+        gl = sqlite3.connect(str(good_lid))
+        gl.execute("CREATE TABLE ZWAZACCOUNT (ZIDENTIFIER TEXT, ZPHONENUMBER TEXT)")
+        gl.execute("INSERT INTO ZWAZACCOUNT VALUES ('900002@lid', '+1-555-0102')")
+        gl.commit()
+        gl.close()
+        assert ios.load_ios_lid_db_map(str(good_lid), logger) == {"900002": "15550102"}
+
+        # DatabaseError on corrupt LID.sqlite / ContactsV2.sqlite
+        corrupt_lid = tmp_path / "corrupt_lid.sqlite"
+        corrupt_lid.write_bytes(b"not a db")
+        assert ios.load_ios_lid_db_map(str(corrupt_lid), logger) == {}
+        with pytest.raises(sqlite3.DatabaseError):
+            ios.load_ios_lid_map(str(corrupt_lid), logger)
+
+        # Missing ContactsV2 file
+        assert ios.load_ios_contacts(str(tmp_path / "absent_contacts.sqlite"), logger) == {}
+
+        # Verify CallHistory with mock OperationalError
+        valid_ch = tmp_path / "valid_ch.sqlite"
+        vc = sqlite3.connect(str(valid_ch))
+        vc.execute("CREATE TABLE ZWACDCALLEVENT (Z_PK INTEGER PRIMARY KEY)")
+        vc.commit()
+        vc.close()
+        assert ios.verify_ios_call_history_db(str(valid_ch), logger) is True
+
+        # find_ios_ext_db direct file & Whatsapp Databases subdir
+        wa_db_dir = tmp_path / "wa_wrap" / "Whatsapp Databases"
+        wa_db_dir.mkdir(parents=True)
+        wa_ext = wa_db_dir / "ExtChatDatabase.sqlite"
+        wa_ext.write_bytes(b"")
+        assert ios.find_ios_ext_db([str(tmp_path / "wa_wrap")]) == str(wa_ext)

@@ -1150,3 +1150,198 @@ def test_copy_or_skip_skips_android_shared_opus_but_stamps_voice_note(tmp_path):
     assert statuses["PTT-001.opus"] == 1
     assert statuses["AUD-001.opus"] == 2
     conn.close()
+
+
+class TestMetadataWriterEdgeCases:
+    def test_has_valid_camera_datetime_edge_cases(self):
+        # Truncated TIFF header
+        assert metadata_writer.has_valid_camera_datetime(b"II\x2a\x00") is False
+        # Invalid byte order
+        assert metadata_writer.has_valid_camera_datetime(b"XX\x2a\x00\x08\x00\x00\x00") is False
+        # Bad magic number
+        assert metadata_writer.has_valid_camera_datetime(b"II\x99\x00\x08\x00\x00\x00") is False
+        # IFD0 offset out of bounds
+        assert metadata_writer.has_valid_camera_datetime(b"II\x2a\x00\xff\x00\x00\x00") is False
+
+        # IFD0 missing ExifOffset (0x8769)
+        header = b"II\x2a\x00\x08\x00\x00\x00"
+        ifd0_no_exif = struct.pack("<H", 1) + struct.pack("<HHI I", 0x0112, 3, 1, 1) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_no_exif) is False
+
+        # Exif Sub-IFD out of bounds (triggers offset + 2 > len)
+        ifd0_oob = struct.pack("<H", 1) + struct.pack("<HHI I", 0x8769, 4, 1, 999) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_oob) is False
+
+        # Exif Sub-IFD truncated entry (triggers curr + 12 > len)
+        ifd0_trunc = struct.pack("<H", 1) + struct.pack("<HHI I", 0x8769, 4, 1, 26) + b"\x00" * 4
+        exif_trunc = struct.pack("<H", 1) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_trunc) is False
+
+        # Exif Sub-IFD missing 0x9003
+        exif_no_dt = struct.pack("<H", 1) + struct.pack("<HHI I", 0x9004, 2, 20, 44) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_no_dt) is False
+
+        # 0x9003 wrong type / short count
+        exif_bad_typ = struct.pack("<H", 1) + struct.pack("<HHI I", 0x9003, 4, 20, 44) + b"\x00" * 4
+        assert (
+            metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_bad_typ) is False
+        )
+
+        # 0x9003 non-digit year string
+        bad_dt = b"abcd:01:02 03:04:05\x00"
+        exif_nondigit = (
+            struct.pack("<H", 1) + struct.pack("<HHI I", 0x9003, 2, len(bad_dt), 44) + b"\x00" * 4
+        )
+        assert (
+            metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_nondigit + bad_dt)
+            is False
+        )
+
+        # Valid big-endian (MM) TIFF with DateTimeOriginal >= 1970
+        mm_dt = b"2026:05:10 12:30:00\x00"
+        mm_header = b"MM\x00\x2a\x00\x00\x00\x08"
+        mm_ifd0 = struct.pack(">H", 1) + struct.pack(">HHI I", 0x8769, 4, 1, 26) + b"\x00" * 4
+        mm_exif = (
+            struct.pack(">H", 1) + struct.pack(">HHI I", 0x9003, 2, len(mm_dt), 44) + b"\x00" * 4
+        )
+        assert (
+            metadata_writer.has_valid_camera_datetime(mm_header + mm_ifd0 + mm_exif + mm_dt) is True
+        )
+
+    def test_has_orientation_tag_edge_cases(self):
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00") is False
+        assert metadata_writer.has_orientation_tag(b"XX\x2a\x00\x08\x00\x00\x00") is False
+        assert metadata_writer.has_orientation_tag(b"II\x99\x00\x08\x00\x00\x00") is False
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00\xff\x00\x00\x00") is False
+
+        # Truncated IFD0 header (count missing)
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00\x08\x00\x00\x00\x01") is False
+
+        # Truncated IFD0 entry
+        assert (
+            metadata_writer.has_orientation_tag(b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x00\x00")
+            is False
+        )
+
+        # Big-endian TIFF with orientation tag 0x0112
+        mm_header = b"MM\x00\x2a\x00\x00\x00\x08"
+        mm_ifd0 = struct.pack(">H", 1) + struct.pack(">HHI I", 0x0112, 3, 1, 6) + b"\x00" * 4
+        assert metadata_writer.has_orientation_tag(mm_header + mm_ifd0) is True
+
+        # Big-endian TIFF without orientation tag
+        mm_no_orient = struct.pack(">H", 1) + struct.pack(">HHI I", 0x0132, 2, 20, 26) + b"\x00" * 4
+        assert metadata_writer.has_orientation_tag(mm_header + mm_no_orient) is False
+
+    def test_inject_jpeg_exif_malformed_markers(self):
+        # Non-FF marker byte right after SOI stops scan and injects at offset 2
+        res_non_ff = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\x00\x01", "2026:05:10 12:30:00", None
+        )
+        assert res_non_ff is not None
+        assert res_non_ff[2:4] == b"\xff\xe1"
+
+        # Standalone SOI/EOI markers skipped cleanly
+        res_standalone = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\xff\xd8\xff\xd9\xff\xda\x00\x08", "2026:05:10 12:30:00", None
+        )
+        assert res_standalone is not None
+        assert res_standalone[2:4] == b"\xff\xe1"
+
+        # Truncated segment header stops scan cleanly
+        res_trunc = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\xff\xe0\x00", "2026:05:10 12:30:00", None
+        )
+        assert res_trunc is not None
+        assert res_trunc[2:4] == b"\xff\xe1"
+
+    def test_patch_mp4_timestamps_edge_cases(self, tmp_path):
+        p = tmp_path / "edge.mp4"
+        p.write_bytes(_build_synthetic_mp4(version=0))
+
+        # Negative QuickTime epoch timestamp rejected
+        negative_ms = -(metadata_writer.EPOCH_1904 + 100) * 1000
+        assert metadata_writer.patch_mp4_timestamps(str(p), negative_ms) is False
+
+        # Missing file returns False cleanly
+        assert (
+            metadata_writer.patch_mp4_timestamps(str(tmp_path / "missing.mp4"), 1778414400000)
+            is False
+        )
+
+        # Extended 64-bit box size (box_size == 1) wrapping moov
+        mvhd = _make_fullbox(b"mvhd", 0, 0, struct.pack(">IIII", 0, 0, 1000, 5000) + b"\x00" * 80)
+        ext_moov = struct.pack(">I", 1) + b"moov" + struct.pack(">Q", 16 + len(mvhd)) + mvhd
+        ext_path = tmp_path / "ext_size.mp4"
+        ext_path.write_bytes(ext_moov)
+        assert metadata_writer.patch_mp4_timestamps(str(ext_path), 1778414400000) is True
+
+        # box_size == 0 (extends to EOF) wrapping moov
+        eof_moov = struct.pack(">I", 0) + b"moov" + mvhd
+        eof_path = tmp_path / "eof_size.mp4"
+        eof_path.write_bytes(eof_moov)
+        assert metadata_writer.patch_mp4_timestamps(str(eof_path), 1778414400000) is True
+
+        # Truncated extended size header stops cleanly
+        trunc_ext = tmp_path / "trunc_ext.mp4"
+        trunc_ext.write_bytes(struct.pack(">I", 1) + b"moov" + b"\x00\x01")
+        assert metadata_writer.patch_mp4_timestamps(str(trunc_ext), 1778414400000) is False
+
+        # Corrupt box_size < header_len stops cleanly
+        bad_size = tmp_path / "bad_size.mp4"
+        bad_size.write_bytes(struct.pack(">I", 4) + b"moov")
+        assert metadata_writer.patch_mp4_timestamps(str(bad_size), 1778414400000) is False
+
+        # Truncated child/trak/mdia headers stop cleanly without error
+        bad_child = _make_box(b"moov", struct.pack(">I", 2) + b"mvhd")
+        bad_child_path = tmp_path / "bad_child.mp4"
+        bad_child_path.write_bytes(bad_child)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_child_path), 1778414400000) is False
+
+        bad_trak = _make_box(b"moov", _make_box(b"trak", struct.pack(">I", 2) + b"tkhd"))
+        bad_trak_path = tmp_path / "bad_trak.mp4"
+        bad_trak_path.write_bytes(bad_trak)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_trak_path), 1778414400000) is False
+
+        bad_mdia = _make_box(
+            b"moov", _make_box(b"trak", _make_box(b"mdia", struct.pack(">I", 2) + b"mdhd"))
+        )
+        bad_mdia_path = tmp_path / "bad_mdia.mp4"
+        bad_mdia_path.write_bytes(bad_mdia)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_mdia_path), 1778414400000) is False
+
+    def test_atomic_write_bytes_cleans_tmp_on_replace_error(self, tmp_path):
+        from unittest.mock import patch
+
+        dest = tmp_path / "file.jpg"
+        dest.write_bytes(b"original")
+        with (
+            patch("shared.metadata_writer.os.replace", side_effect=OSError("disk full")),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            metadata_writer._atomic_write_bytes(str(dest), b"updated")
+        assert not (tmp_path / "file.jpg.tmp").exists()
+        assert dest.read_bytes() == b"original"
+
+    def test_write_media_timestamp_opus_error_handling(self, tmp_path):
+        from unittest.mock import patch
+
+        opus_path = tmp_path / "PTT-err.opus"
+        opus_path.write_bytes(b"OggS" + b"\x00" * 40)
+
+        with patch(
+            "shared.metadata_writer.inject_ogg_opus_timestamp",
+            side_effect=ValueError("bad opus"),
+        ):
+            assert (
+                metadata_writer.write_media_timestamp(str(opus_path), 1778416200000, UTC, False)
+                is False
+            )
+
+        with patch(
+            "shared.metadata_writer.inject_ogg_opus_timestamp",
+            side_effect=PermissionError("locked"),
+        ):
+            assert (
+                metadata_writer.write_media_timestamp(str(opus_path), 1778416200000, UTC, False)
+                is False
+            )

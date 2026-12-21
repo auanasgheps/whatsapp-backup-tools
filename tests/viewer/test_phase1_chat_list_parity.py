@@ -500,3 +500,174 @@ def test_android_business_cross_join_plan_and_multi_chat_resolution(tmp_path):
         assert info_after["business_name"] is None
         ctx.invalidate_contacts_cache()
         assert ctx.android_business_cache is None
+
+
+def test_load_android_pinned_chats_edge_cases(tmp_path):
+    from types import SimpleNamespace
+
+    from wab_viewer.queries.chats import list_queries
+
+    # Non-Android returns empty dict
+    ctx_ios = SimpleNamespace(source_type="ios", output_root=tmp_path, wa_db_path=None)
+    assert list_queries._load_android_pinned_chats(ctx_ios) == {}
+
+    # Fallback to wa_db_path.parent / chatsettingsbackup.db
+    alt_dir = tmp_path / "alt"
+    alt_dir.mkdir()
+    cs_path = alt_dir / "chatsettingsbackup.db"
+    cs_conn = sqlite3.connect(str(cs_path))
+    cs_conn.execute("CREATE TABLE settings (jid TEXT, pinned INTEGER, pinned_time INTEGER)")
+    cs_conn.execute("INSERT INTO settings VALUES ('15550199@s.whatsapp.net', 1, 1234)")
+    cs_conn.commit()
+    cs_conn.close()
+    ctx_alt = SimpleNamespace(
+        source_type="android",
+        output_root=tmp_path / "out",
+        wa_db_path=str(alt_dir / "msgstore.db"),
+    )
+    pinned = list_queries._load_android_pinned_chats(ctx_alt)
+    assert pinned["15550199"] == 1234
+    assert pinned["15550199@s.whatsapp.net"] == 1234
+
+    # Missing required columns returns {}
+    bad_schema_dir = tmp_path / "bad_schema"
+    bad_schema_dir.mkdir()
+    bs_conn = sqlite3.connect(str(bad_schema_dir / "chatsettingsbackup.db"))
+    bs_conn.execute("CREATE TABLE settings (foo TEXT)")
+    bs_conn.commit()
+    bs_conn.close()
+    ctx_bad = SimpleNamespace(
+        source_type="android",
+        output_root=tmp_path / "out2",
+        wa_db_path=str(bad_schema_dir / "msgstore.db"),
+    )
+    assert list_queries._load_android_pinned_chats(ctx_bad) == {}
+
+    # Corrupt SQLite file returns {}
+    corrupt_dir = tmp_path / "corrupt"
+    corrupt_dir.mkdir()
+    (corrupt_dir / "chatsettingsbackup.db").write_bytes(b"not sqlite")
+    ctx_corrupt = SimpleNamespace(
+        source_type="android",
+        output_root=tmp_path / "out3",
+        wa_db_path=str(corrupt_dir / "msgstore.db"),
+    )
+    assert list_queries._load_android_pinned_chats(ctx_corrupt) == {}
+
+
+def test_load_ios_system_contacts_resolution_sources():
+    from wab_viewer.queries.chats import list_queries
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE _ios_contacts (jid TEXT, full_name TEXT, phone_number TEXT);
+        INSERT INTO _ios_contacts VALUES ('15550111@s.whatsapp.net', 'Alice', '15550111');
+        CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
+        INSERT INTO ZWAPROFILEPUSHNAME VALUES ('15550112@s.whatsapp.net', 'Bob Push');
+        CREATE TABLE ZWAMESSAGE (ZFROMJID TEXT, ZTOJID TEXT, ZISFROMME INTEGER);
+        INSERT INTO ZWAMESSAGE VALUES ('1203630001@g.us', '15550199@s.whatsapp.net', 0);
+        ATTACH DATABASE ':memory:' AS arch;
+        CREATE TABLE arch.contacts (number TEXT, display_name TEXT);
+        INSERT INTO arch.contacts VALUES ('15550113', 'Carol Arch');
+    """)
+    conn.execute(
+        "CREATE TEMP TABLE test_rows (last_msg_type INTEGER, last_msg_sender_jid TEXT, last_msg_member_jid TEXT, last_msg_preview TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO test_rows VALUES (6, '15550111@s.whatsapp.net', '15550112@s.whatsapp.net', '{\"author\": \"15550113\"}')"
+    )
+    conn.execute("INSERT INTO test_rows VALUES (10, NULL, NULL, '15550111,15550112;15550113')")
+    rows = conn.execute("SELECT * FROM test_rows").fetchall()
+    resolved = list_queries._load_ios_system_contacts(conn, rows)
+    assert resolved["15550111@s.whatsapp.net"][0] == "Alice"
+    assert resolved["15550112@s.whatsapp.net"][0] == "Bob Push"
+    assert resolved["15550113"][0] == "Carol Arch"
+    assert resolved["15550199@s.whatsapp.net"][0] == "You"
+    conn.close()
+
+
+def test_list_chats_preserved_only_when_wa_conn_is_none(tmp_path):
+    from unittest.mock import patch
+
+    from wab_viewer.queries.chats import list_queries
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+    make_android_db(wa_path).close()
+    make_archive_db(arch_path).close()
+
+    pres_path = tmp_path / "preserved_messages.db"
+    pres_conn = sqlite3.connect(str(pres_path))
+    pres_conn.executescript("""
+        CREATE TABLE preserved_messages (
+            platform TEXT,
+            chat_id TEXT,
+            chat_type TEXT,
+            msg_id TEXT,
+            timestamp_ms INTEGER,
+            sender TEXT,
+            from_me INTEGER,
+            media_type TEXT,
+            text_body TEXT,
+            status TEXT
+        );
+        INSERT INTO preserved_messages VALUES (
+            'android', '15550155', 'contact', 'PK1', 1700000000000,
+            'Alice', 0, 'text', 'Preserved hi', 'deleted'
+        );
+    """)
+    pres_conn.commit()
+    pres_conn.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    ctx = app.extensions["viewer"]
+    with (
+        patch.object(ctx, "get_wa", return_value=None),
+        patch(
+            "wab_viewer.queries.chats.list_queries._merge_preserved_chats",
+            return_value=[{"id": "15550155", "type": "contact", "is_preserved_only": True}],
+        ),
+    ):
+        chats = list_queries.list_chats(ctx)
+    assert len(chats) == 1
+    assert chats[0]["id"] == "15550155"
+    assert chats[0]["has_preservation"] is True
+
+
+def test_fetch_android_chat_extras_missing_aux_tables_and_arch_desc():
+    from types import SimpleNamespace
+
+    from wab_viewer.queries.chats import list_queries
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript("""
+        CREATE TABLE message_add_on (_id INTEGER PRIMARY KEY);
+        ATTACH DATABASE ':memory:' AS arch;
+        CREATE TABLE arch.groups (chat_row_id TEXT, description TEXT);
+        INSERT INTO arch.groups VALUES ('77', 'Archive Group Desc');
+    """)
+    ctx = SimpleNamespace(
+        caps=SimpleNamespace(
+            has_message_view_once_media=True,
+            has_message_revoked=True,
+            has_mcp=False,
+            has_message_system=True,
+        )
+    )
+    rows = [
+        {
+            "last_msg_id": 1,
+            "last_msg_type": 0,
+            "last_msg_action_type": None,
+            "type": "group",
+            "chat_row_id": 77,
+        }
+    ]
+    _pmap, polls, voms, revokes, descs = list_queries._fetch_android_chat_extras(conn, ctx, rows)
+    assert polls == set()
+    assert voms == set()
+    assert revokes == set()
+    assert descs[77] == "Archive Group Desc"
+    conn.close()
