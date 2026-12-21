@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **iOS Non-E2E iCloud Backup Diagnostics & Shim Migration**:
   - Updated `decrypt_standalone_file()` in `wab_archiver/ios_e2e_reader.py` to detect regular server-keyed iCloud backups (`0x01`/`0x81`) and raise an actionable `E2EBackupError`.
   - Migrated `wab_archiver/ios_icloud_helper.py` implementation to `wab_helper/icloud/`, leaving a backwards-compatible deprecation shim.
+- **Config-First Android & iOS Setup Guides (`docs/archiver/setup-android.md`, `docs/archiver/setup-ios.md`)**:
+  - Redesigned both platform setup guides around `config.toml` (`wab-archiver config generate android|ios`) as the primary workflow, placing equivalent CLI flag invocations inside collapsible `<details>` blocks.
+  - Restructured `docs/archiver/setup-android.md` with a 3-method comparison table (USB via ADB, Syncthing Wi-Fi Sync, Manual / Local Folder), upfront E2E and ADB prerequisites, a dedicated shared manual contact export section for Methods 2 & 3, and unified troubleshooting; aligned `docs/archiver/setup-ios.md` for full structural parity.
 
 ### 🛠️ WhatsApp Helper (`wab-helper`) - *New Tool*
 

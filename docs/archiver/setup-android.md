@@ -1,64 +1,119 @@
-[← Back to Archiver Overview](index.md) • [CLI Reference](command-reference.md) • [Configuration](configuration.md) • [Recipes](recipes.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [CLI Reference](command-reference.md) • [Recipes](recipes.md) • [Main Readme](../../README.md)
 
 # Android Setup
 
-## WhatsApp E2E Encrypted Backup
+WhatsApp Backup Tools supports three ways to archive WhatsApp data from an Android device — **no root required**:
 
-Before pulling the database from a non-rooted device, **End-to-end encrypted backup must be enabled** in WhatsApp. This generates the cryptographic key required for decryption.
+| Method | Media | Database | Contacts | Complexity |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Automatic USB via ADB *(Easiest)*** | Automatic over USB (`staging`) | Automatic over USB (`from_adb = true`) | **Automatic** over USB | **Simple** (single config) |
+| **2. Syncthing *(Wi-Fi Sync)*** | Synced over Wi-Fi (`wa_root`) | Synced (`Databases/`) or USB (`from_adb = true`) | **Manual** export *(unless using `from_adb = true`)* | **Moderate** (one-time Syncthing setup) |
+| **3. Local Folder / Manual Pull** | Existing local copy / MTP (`wa_root`) | Auto-detected from `wa_root`, custom `msgstore`, or rooted pull | **Manual** export (`contacts`) | **Manual** |
 
-On your phone, navigate to:
-
-```
-Settings → Chats → Chat Backup → End-to-end Encrypted Backup → Turn On → Use 64-digit encryption key instead
-```
-
-Enable it and note the **cryptographic key** — a long alphanumeric string.
-**Store it somewhere safe**; you will need it every time you pull a fresh backup. If you lose this key, you will lose access to all your backups.
-
-When asked, create the end-to-end encrypted backup.
-
-> If this step is skipped, the `.crypt15` backup file cannot be decrypted and the archiver will not work on a non-rooted device.
-
-> 💡 **Automatic Incremental Backups Replay**: In E2E encrypted backups, WhatsApp generates daily delta snapshots (`msgstore-increment-*.db.crypt15`) between full backups (`msgstore.db.crypt15`). When running `--from-adb` or placing increments in your `Databases/` folder, the archiver automatically discovers, decrypts, and replays all daily message deltas, reactions, polls, pins, locations, and edits into a consolidated database.
+> 💡 **Which should I choose?**
+> - Choose **Method 1 (Automatic USB via ADB)** if you want the fastest setup with zero extra apps — just plug in your phone and run.
+> - Choose **Method 2 (Syncthing)** if you want your phone's media synced automatically in the background over Wi-Fi.
+> - Choose **Method 3 (Local Folder / Manual Pull)** if you already copied your `WhatsApp/` folder manually or use a rooted device.
 
 ---
 
-## Your WhatsApp Media Folder
+## Prerequisites
 
-You need a local copy of your `WhatsApp/` folder (the one **containing** the `Media` subfolder) to run the archiver. There are two ways to get it:
+### 1. Enable WhatsApp E2E Encrypted Backup *(Non-Rooted Devices)*
 
-- **ADB Pull Media** (Method 1): Use this if you don't already have a backup on your computer. It pulls files directly over USB and is easier for beginners.
-- **Syncthing** (Method 2): Use this if you want the extra features Syncthing provides (like automatic background syncing over Wi-Fi), but it is harder to set up.
+Before pulling the database from a non-rooted device, **End-to-end encrypted backup must be enabled** in WhatsApp. This generates the 64-digit cryptographic key required to decrypt your database.
+
+On your phone, navigate to:
+
+```text
+Settings → Chats → Chat Backup → End-to-end Encrypted Backup → Turn On → Use 64-digit encryption key instead
+```
+
+Enable it, note the **64-character hexadecimal key**, and create the backup when prompted.
+
+> ⚠️ **Store your 64-digit key somewhere safe.** You will need it whenever you decrypt a fresh backup — if you lose it, you will lose access to your encrypted backups. If this step is skipped, `.crypt15` files cannot be decrypted on a non-rooted device.
+
+> 💡 **Automatic Incremental Backups Replay:** With E2E encrypted backups enabled, WhatsApp generates daily delta snapshots (`msgstore-increment-*.db.crypt15`) between full backups (`msgstore.db.crypt15`). Whether you pull via ADB or read from a local `Databases/` folder, `wab-archiver` automatically discovers, decrypts, and replays all daily message deltas, reactions, polls, pins, locations, and edits into a consolidated database.
+
+---
+
+### 2. Install ADB *(Required for Method 1; Optional for Methods 2 & 3)*
+
+ADB (Android Debug Bridge) lets `wab-archiver` pull encrypted databases, contacts, and media directly from your phone over USB. Make sure **USB Debugging** is enabled in your phone's Developer Options.
+
+- **Linux**: `sudo apt install adb` (Debian/Ubuntu) or `sudo dnf install android-tools` (Fedora)
+- **macOS**: `brew install android-platform-tools` (requires [Homebrew](https://brew.sh))
+- **Windows**:
+  - Winget: `winget install Google.PlatformTools`
+  - Scoop: `scoop install main/adb`
+  - Manual: Download [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) and add the extracted folder to your `PATH`
+
+---
+
+### 3. Generate Your `config.toml`
+
+Using a `config.toml` file is the recommended way to run and re-run `wab-archiver` without retyping paths or your 64-digit key. Generate an Android-specific starter template in your working folder:
+
+```bash
+wab-archiver config generate android
+```
+
+Rename `example-config.toml` to `config.toml`, then fill in the settings for your chosen method below.
+
+> 💡 **Windows Users:** You can paste Windows paths directly into `config.toml` (e.g. `C:\Users\Alex\WhatsApp`). `wab-archiver` automatically normalizes backslashes to forward slashes on run.
+>
+> 💡 **Recommended Optional Settings:** Inside `config.toml`, you can also enable `preserve_deleted = true` (keep deleted/revoked messages across runs), `link_duplicates = true` (save space via hardlinks), `exif_timestamps = true` (embed original dates for Google Photos / Immich / Apple Photos), and `timezone = "Europe/Rome"`. See the **[Configuration Guide](configuration.md)** for all options.
+
+---
 
 <a id="adb-pull-media"></a>
 <a id="adb-pull-media-optional"></a>
-### Method 1: ADB Pull Media
+## Method 1 — Automatic USB Pull via ADB *(Easiest)*
 
-The archiver can pull your media files directly from the device over USB.
+Connect your phone over USB and let `wab-archiver` automatically pull your encrypted database, daily increments, contacts, and media files.
 
-**How it works:** The archiver tracks every file it pulls in a state table inside the archive's `.wa_media_archiver.db`. On subsequent runs:
+### How Incremental ADB Pulling Works
 
-- Files already in the archive are **skipped without re-transferring** — detected via filename and file size, with remote MD5 verification for matching sizes
-- When combined with `--since <DATE>`, only media referenced by messages on or after that date is transferred, significantly speeding up partial or catch-up transfers
-- Interrupted transfers are **resumed automatically** — partial files are cleaned up at the start of each run and re-pulled
-- Files with the same name but different content on device vs archive are **logged to `adb_conflicts_report.csv`** and skipped — resolve these manually
+The archiver tracks every file it pulls in `.wa_media_archiver.db` inside your archive:
 
-#### Understanding the Staging Folder (`--staging`)
+- **Skips already-archived files** without re-transferring — matched via filename and file size, with remote MD5 verification for matching sizes.
+- **Fast catch-up with `since`**: Setting `since = "YYYY-MM-DD"` transfers only media referenced by messages on or after that date.
+- **Resumes interrupted transfers automatically**: Partial files are cleaned up at the start of the next run and re-pulled.
+- **Conflict protection**: Files with the same name but different content on device vs archive are logged to `adb_conflicts_report.csv` and skipped for manual review.
 
-When you run with `--pull-media`, the `--staging <path>` argument is required. It is important to understand how this folder operates:
+### Understanding the `staging` Folder
 
-- **Permanent phone backup:** The staging folder replicates the phone's native WhatsApp structure (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.). It is a permanent 1:1 copy of your phone storage — effectively serving as your phone's media backup on your computer.
-- **Treated as `--wa-root`:** After pulling media from the device, the archiver treats the staging folder as its media source root (`wa_root`).
-- **Files are not deleted:** Because the staging folder is the media source root, files inside it are **never deleted, purged, or moved** after archiving finishes. **Do not use a temporary folder** (like `/tmp`) and do not delete this folder between runs.
-- **Media is copied to the output folder:** The archiver reads files from the staging folder and **copies** them into the `--output` folder, organizing them into the structured archive (`Contacts/`, `Groups/`, chronological year folders, `Sent/` and `Received/`).
-- **Storage requirements (2× disk space):** Because media is stored in `--staging` as a raw 1:1 phone copy and then copied into `--output` in the organized archive structure, you need at least **double the free disk space** of your phone's media collection during an ADB pull run (unless `--link-duplicates` is used or staging resides on an external drive).
-- **Efficient future runs:** Keeping the staging folder intact allows subsequent runs to retain previously pulled media. The archiver only needs to pull newly added files from your phone, avoiding long re-downloads.
+When `pull_media = true`, `staging` is required. Keep these rules in mind:
 
-**Requirements:**
-- USB debugging enabled on the device
-- `--staging <path>` — a persistent local folder for pulled files (phone backup)
+- **Permanent phone backup**: `staging` mirrors your phone's native structure (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.) and serves as a permanent 1:1 local backup of your phone's WhatsApp media.
+- **Never deleted**: After pulling media, `wab-archiver` treats `staging` as its media source root (`wa_root`) and **copies** organized files into `output`. Files inside `staging` are never deleted or moved — **do not point `staging` at a temporary folder** (like `/tmp`) and do not delete it between runs.
+- **Storage requirements (2× disk space)**: Because media is stored raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free (unless `link_duplicates = true` is enabled or `staging` lives on a separate drive).
+- **Fast future runs**: Keeping `staging` intact means future runs only pull newly added media from your phone.
 
-**Example:**
+### Configure & Run
+
+Edit your `config.toml`:
+
+```toml
+output     = "/path/to/output"
+from_adb   = true
+pull_media = true
+staging    = "/path/to/wa-staging"
+e2e_key    = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+# business = false                      # Set to true for WhatsApp Business
+```
+
+Preview with a dry run, then run the live archive:
+
+```bash
+wab-archiver archive --dry-run
+wab-archiver archive
+```
+
+> ⚠️ **First-run duration:** On the very first run, every file is pulled over USB. If you have many gigabytes of media (especially thousands of small voice notes), expect this to take a while because ADB spawns a transfer per file. Subsequent runs only transfer new files.
+
+<details>
+<summary>Prefer CLI flags instead of config.toml?</summary>
 
 ```bash
 wab-archiver archive \
@@ -66,41 +121,61 @@ wab-archiver archive \
   --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
   --pull-media \
   --staging "/path/to/wa-staging" \
-  --output "/path/to/output"
+  --output "/path/to/output" \
+  --dry-run
 ```
 
-> 💡 In this command, media is pulled from the device into `/path/to/wa-staging` (the permanent phone backup). The archiver treats that staging folder as `--wa-root` and copies the organized media into `/path/to/output`.
+> Remove `--dry-run` for the live run. On Windows, replace `\` with `` ` `` (PowerShell) or `^` (cmd.exe).
 
-> ⚠️ On first run, every file is transferred — if you have many gigabytes of media, expect this to take hours. Voice messages and other small files are the bottleneck: ADB spawns a new subprocess per file, making transfers very slow per unit of data.
+</details>
 
-**Hybrid workflow:** If you already have a manual copy of your media (via MTP/cable), archive it first using `--wa-root` — without `--from-adb`:
+### Hybrid Workflow *(Starting from an Existing MTP / Manual Copy)*
+
+If you already copied your `WhatsApp/` folder over cable (MTP), archive that copy **first** using `wa_root` (with `from_adb = false` and `pull_media = false`) to populate `.wa_media_archiver.db`:
+
+```toml
+output  = "/path/to/output"
+wa_root = "/path/to/existing-WhatsApp"
+e2e_key = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+```
+
+From the next run onward, remove `wa_root` and switch to `from_adb = true`, `pull_media = true`, and `staging` — `wab-archiver` will skip everything already archived and only pull new files.
+
+> Note: `pull_media` and `wa_root` are mutually exclusive and cannot be enabled together.
+
+<details>
+<summary>Prefer CLI flags for the initial hybrid run?</summary>
 
 ```bash
 wab-archiver archive \
-  --wa-root /path/to/existing-WhatsApp \
-  --output /path/to/output
+  --wa-root "/path/to/existing-WhatsApp" \
+  --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+  --output "/path/to/output"
 ```
 
-This populates the archive DB with all your existing files. From the next run onward, switch to `--from-adb --pull-media` — the archiver will skip everything already archived and only pull new files.
+</details>
 
-> Note: `--pull-media` and `--wa-root` are mutually exclusive and cannot be combined in a single invocation.
+---
 
-### Method 2: Syncthing
+## Method 2 — Syncthing *(Automatic Wi-Fi Sync)*
 
-[Syncthing](https://syncthing.net/) is a free, open-source tool that continuously syncs your WhatsApp media from your phone to your computer over your local Wi-Fi. Once set up, it keeps your media backup up to date automatically in the background.
+[Syncthing](https://syncthing.net/) is a free, open-source tool that continuously syncs your WhatsApp folder from your phone to your computer over local Wi-Fi.
 
-1. **Install Syncthing on your computer**: Download it from [syncthing.net](https://syncthing.net/).
-2. **Install Syncthing on your Android phone**: Install [Syncthing for Android (Google Play)](https://play.google.com/store/apps/details?id=com.github.catfriend1.syncthingandroid).
-3. **Connect your devices**: Open Syncthing on both devices and pair them (e.g. by scanning the computer's pairing QR code from the phone app).
-4. **Share your WhatsApp folder**: In the phone app, add a new folder, browse to:
-   ```
+### Step 1 — Set Up Syncthing
+
+1. **Install Syncthing on your computer** from [syncthing.net](https://syncthing.net/).
+2. **Install Syncthing on your Android phone**: [Syncthing for Android (Google Play)](https://play.google.com/store/apps/details?id=com.github.catfriend1.syncthingandroid).
+3. **Pair both devices** (for example, by scanning the computer's pairing QR code from the phone app).
+4. **Share your WhatsApp folder** from the phone app:
+   ```text
    Android/media/com.whatsapp/WhatsApp
    ```
-   and share it with your computer.
-5. **Accept on your computer**: Accept the shared folder on your computer.
+   *(For WhatsApp Business: `Android/media/com.whatsapp.w4b/WhatsApp Business`)*
+5. **Accept the shared folder** on your computer.
 
-The synchronized folder on your computer will look like this:
-```
+Your synced folder on disk will look like:
+
+```text
 /path/to/WhatsApp/
 ├── Databases/
 └── Media/
@@ -109,54 +184,109 @@ The synchronized folder on your computer will look like this:
     └── WhatsApp Audio/
 ```
 
-Pass this synced `WhatsApp/` path (the folder containing `Media/`) to the archiver using `--wa-root`.
+### Step 2 — Configure & Run
 
-### Multiple Source Folders
+Choose whether to pull fresh databases & contacts over USB (recommended so contact names stay up to date) or run 100% cable-free using the synced `Databases/` folder.
 
-If your media is spread across multiple locations (e.g. an old backup folder plus your current phone's `WhatsApp/` folder), repeat `--wa-root` for each source. The archiver searches all roots and selects the best available copy of each file automatically.
+#### Option A — Syncthing Media + Automatic USB Database & Contacts *(Recommended)*
 
-> ⚠️ **Run the archiver on the same machine where the media files are physically stored.** Processing files over a network share (NFS, SMB, etc.) will be significantly slower — the archiver hashes and copies every file.
+```toml
+output   = "/path/to/output"
+wa_root  = "/path/to/WhatsApp"
+from_adb = true
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+```
 
----
+```bash
+wab-archiver archive --dry-run
+wab-archiver archive
+```
 
-## Obtaining the Database
-
-### Recommended — Automatic Retrieval (`--from-adb`)
-
-This is the simplest approach for most users. Connect your phone via USB with USB Debugging enabled, then let the archiver handle the pull and decryption automatically.
-
-**ADB is required.** Install it before running this mode:
-
-- **Linux**: `sudo apt install adb` (Debian/Ubuntu) or `sudo dnf install android-tools` (Fedora)
-- **macOS**: `brew install android-platform-tools` (requires [Homebrew](https://brew.sh))
-- **Windows**: Install via:
-    - Winget (`winget install Google.PlatformTools`)
-    - Scoop (`scoop install main/adb`)
-    - Manual install [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools), then add the folder to your PATH
-
-Run the archiver:
+<details>
+<summary>Prefer CLI flags instead of config.toml?</summary>
 
 ```bash
 wab-archiver archive \
   --from-adb \
-  --wa-root /path/to/WhatsApp \
+  --wa-root "/path/to/WhatsApp" \
   --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
-  --output /path/to/output
+  --output "/path/to/output" \
+  --dry-run
 ```
 
-The archiver pulls the encrypted backup and contacts directly from the device and decrypts on the fly. No separate steps needed.
+> Remove `--dry-run` for the live run. On Windows, replace `\` with `` ` `` (PowerShell) or `^` (cmd.exe).
 
-> 💡 **Connection Troubleshooting & Authorization Recovery:** If your phone is unauthorized, offline, or multiple devices are connected, the archiver diagnoses the exact connection state. For unauthorized devices, it offers to restart the ADB server on the spot to re-prompt the "Allow USB debugging" dialog on your phone.
+</details>
 
-> 💡 On Windows, replace `\` with `` ` `` (PowerShell) or `^` (cmd.exe).
+#### Option B — Syncthing Only *(No USB Cable — Manual Contacts)*
+
+If `Databases/` is inside your synced `wa_root` folder, omit `from_adb` and `msgstore` — `wab-archiver` automatically detects `msgstore.db.crypt15`, `msgstore.db.crypt14`, `msgstore.db`, or the latest rotated backup plus any co-located `msgstore-increment-*` files.
+
+> ⚠️ **Contacts must be exported manually:** Syncthing only syncs your `WhatsApp/` folder — Android's Contacts database is not stored inside it. Without `from_adb = true`, export your contacts using [Exporting Contacts Manually](#exporting-contacts-manually-methods-2--3) and set `contacts` in `config.toml`; otherwise, archive folders will show raw phone numbers instead of saved names.
+
+```toml
+output   = "/path/to/output"
+wa_root  = "/path/to/WhatsApp"
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+contacts = "/path/to/wa_contacts"       # Optional, recommended — see Exporting Contacts Manually
+```
+
+```bash
+wab-archiver archive --dry-run
+wab-archiver archive
+```
+
+<details>
+<summary>Prefer CLI flags instead of config.toml?</summary>
+
+```bash
+wab-archiver archive \
+  --wa-root "/path/to/WhatsApp" \
+  --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+  --contacts "/path/to/wa_contacts" \
+  --output "/path/to/output" \
+  --dry-run
+```
+
+</details>
+
+### Multiple Source Folders
+
+If your media is split across multiple folders (e.g. an older backup plus your current synced `WhatsApp/` folder), pass a TOML list to `wa_root`. The archiver searches all roots and automatically picks the best copy of each file:
+
+```toml
+wa_root = [
+  "/path/to/old-archive/WhatsApp",
+  "/path/to/current-phone/WhatsApp",
+]
+```
+
+> ⚠️ **Run the archiver on the same machine where the media files are physically stored.** Processing files over a network share (NFS, SMB, etc.) is significantly slower because the archiver hashes and copies every file.
+
+<details>
+<summary>Prefer CLI flags for multiple source folders?</summary>
+
+Repeat `--wa-root` for each source folder:
+
+```bash
+wab-archiver archive \
+  --wa-root "/path/to/old-archive/WhatsApp" \
+  --wa-root "/path/to/current-phone/WhatsApp" \
+  --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
+  --output "/path/to/output"
+```
+
+</details>
 
 ---
 
-### Alternative — Manual Pull
+## Method 3 — Manual Pull / Local Backup Folder
 
-Use this if you prefer to extract and decrypt the database yourself, or if automatic retrieval is not an option.
+Use this method if you already have a local backup folder, use a rooted device, or store your database outside `wa_root`.
 
-**Rooted device** — pull the unencrypted database directly:
+### Step 1 — Obtain the Database
+
+**Rooted device** — pull the unencrypted database directly (no decryption or `e2e_key` needed):
 
 ```bash
 # Regular WhatsApp
@@ -166,11 +296,7 @@ adb pull /data/data/com.whatsapp/databases/msgstore.db
 adb pull /data/data/com.whatsapp.w4b/databases/msgstore.db
 ```
 
-No decryption needed.
-
-**Non-rooted device** — pull and decrypt manually:
-
-**Step 1 — Pull the encrypted backup:**
+**Non-rooted device** — pull the encrypted backup (or copy it from your phone's storage manually):
 
 ```bash
 # Regular WhatsApp
@@ -180,48 +306,85 @@ adb pull /storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Databases/msgst
 adb pull /storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp\ Business/Databases/msgstore.db.crypt15
 ```
 
-Or browse to the respective folder manually.
+You can let `wab-archiver` decrypt `.crypt15`/`.crypt14` automatically by setting `e2e_key` in `config.toml`, or decrypt manually beforehand with `wadecrypt your_key msgstore.db.crypt15 msgstore.db`.
 
-**Step 2 — Decrypt:**
+> ⚠️ If you pull manually, repeat the pull whenever you want to update your archive with newer messages.
 
-```bash
-wadecrypt your_key msgstore.db.crypt15 msgstore.db
+### Step 2 — Export Contacts *(Manual, Recommended)*
+
+Without a contacts file, archive folders display raw phone numbers instead of saved contact names. Follow [Exporting Contacts Manually](#exporting-contacts-manually-methods-2--3) below to generate `wa_contacts` (or a CSV file) and set `contacts` in `config.toml`.
+
+### Step 3 — Configure & Run
+
+**If `Databases/` is inside your `wa_root` folder**, omit `msgstore` — `wab-archiver` auto-detects the database inside `<wa_root>/Databases/` (or `<wa_root>/`, falling back to `./msgstore.db` in the current folder):
+
+```toml
+output   = "/path/to/output"
+wa_root  = "/path/to/WhatsApp"
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
+contacts = "/path/to/wa_contacts"                                             # Optional
 ```
 
-> ⚠️ Repeat these two steps every time you want to update your archive with new media.
+**If your database is stored in a separate location**, set `msgstore` to either the database file **or** the folder containing it (`msgstore` always takes precedence over `wa_root` auto-detection):
 
-Alternatively, skip the manual decrypt and let the archiver handle it.
+```toml
+output   = "/path/to/output"
+msgstore = "/path/to/Databases"                                               # File or folder
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
+wa_root  = "/path/to/WhatsApp/storage"
+contacts = "/path/to/wa_contacts"                                             # Optional
+```
 
-- **If `Databases/` is inside your `--wa-root` folder**, you can omit `--msgstore`—the archiver automatically detects `msgstore.db.crypt15`, `msgstore.db.crypt14`, `msgstore.db`, or the latest rotated backup inside `<wa_root>/Databases/` (or `<wa_root>/`), along with any co-located `msgstore-increment-*` files (falling back to `./msgstore.db` in the current directory if none is found in `--wa-root`):
+Preview and run:
+
+```bash
+wab-archiver archive --dry-run
+wab-archiver archive
+```
+
+> ⚠️ If the resolved database is `.crypt15`/`.crypt14` and `e2e_key` is not provided, `wab-archiver` will exit with an error.
+
+<details>
+<summary>Prefer CLI flags instead of config.toml?</summary>
+
+Auto-detected database inside `--wa-root`:
 
 ```bash
 wab-archiver archive \
-  --wa-root /path/to/WhatsApp \
+  --wa-root "/path/to/WhatsApp" \
   --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
-  --output /path/to/output
+  --contacts "/path/to/wa_contacts" \
+  --output "/path/to/output" \
+  --dry-run
 ```
 
-- **If your database is stored in a different location**, pass `--msgstore` pointing to either the database file **or** the folder containing it (`--msgstore` always takes precedence over `--wa-root` auto-detection):
+Custom database location with `--msgstore`:
 
 ```bash
 wab-archiver archive \
-  --msgstore /path/to/Databases \
+  --msgstore "/path/to/Databases" \
   --e2e-key 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b \
-  --wa-root /path/to/WhatsApp/storage \
-  --output /path/to/output
+  --wa-root "/path/to/WhatsApp/storage" \
+  --contacts "/path/to/wa_contacts" \
+  --output "/path/to/output" \
+  --dry-run
 ```
 
-> ⚠️ If the resolved database is `.crypt15`/`.crypt14` and `--e2e-key` is not provided, the archiver will exit with an error.
+> Remove `--dry-run` for the live run. On Windows, replace `\` with `` ` `` (PowerShell) or `^` (cmd.exe).
+
+</details>
 
 ---
 
-## Obtaining WhatsApp Contacts
+## Exporting Contacts Manually *(Methods 2 & 3)*
 
-> This step is only required for manual pull — when using `--from-adb`, contacts are pulled automatically.
+> Only needed when `from_adb` is **not** enabled (Method 2 Option B and Method 3). When `from_adb = true`, contacts are pulled automatically over USB.
 
-Contacts are optional but strongly recommended — without them, folder names will show raw phone numbers instead of contact names.
+Android does not store your address book inside the `WhatsApp/` folder, so without a contacts file, archive folders will show raw phone numbers instead of saved contact names.
 
-For manual pull, query the Android contacts provider via ADB:
+### Option 1 — Export via ADB
+
+Connect your phone via USB and run:
 
 ```bash
 adb shell content query \
@@ -230,32 +393,52 @@ adb shell content query \
   > wa_contacts
 ```
 
-Pass the file to the archiver with `--contacts`.
+Then set `contacts = "/path/to/wa_contacts"` in `config.toml` (or pass `--contacts /path/to/wa_contacts` on the CLI).
 
 > 💡 This command runs directly on Linux, macOS, and Windows **Command Prompt (`cmd.exe`)** without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
 >
-> ⚠️ **Windows users:** Use **Command Prompt (`cmd.exe`)** rather than **Windows PowerShell**. Windows PowerShell 5.1 intercepts `adb` output using the legacy console codepage and writes the redirected file as UTF-16 LE, which corrupts emojis and non-ASCII contact names. (If you must use PowerShell, run `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` first, or use `cmd /c "adb shell content query ... > wa_contacts"`.)
->
-> Alternatively, `--contacts` also accepts a plain text or CSV file with lines formatted as `phone_number,contact_name` (e.g. `+15551234567, Alice` or `15551234567, Alice`).
+> ⚠️ **Windows users:** Use **Command Prompt (`cmd.exe`)** rather than **Windows PowerShell**. Windows PowerShell 5.1 intercepts `adb` output using the legacy console codepage and writes the redirected file as UTF-16 LE, which corrupts emojis and non-ASCII contact names. (If you must use PowerShell, run `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` first, or run `cmd /c "adb shell content query ... > wa_contacts"`.)
 
-### Troubleshooting Contact Names on Android
+### Option 2 — Plain Text / CSV File
 
-If your exported contacts do not match your chats, or WhatsApp contacts appear to be missing:
+Alternatively, point `contacts` to a plain text or CSV file with one contact per line formatted as `phone_number,contact_name`:
+
+```csv
++15551234567, Alice
+15557654321, Bob
+```
+
+> 💡 You only need to re-export contacts when your address book changes significantly.
+
+---
+
+## Troubleshooting
+
+### ADB Device Unauthorized, Offline, or Multiple Devices Connected
+- `wab-archiver` automatically diagnoses the exact ADB connection state. For unauthorized devices, it offers to restart the ADB server on the spot to re-prompt the **"Allow USB debugging"** dialog on your phone.
+- Unlock your phone screen, accept the prompt (check *"Always allow from this computer"*), and confirm `adb devices` shows `device`.
+
+### "E2E key required" or Decryption Failed
+- Verify that `e2e_key` in `config.toml` (or `--e2e-key`) is the exact 64-character hexadecimal key (`0-9`, `a-f`) generated when enabling End-to-end Encrypted Backup in WhatsApp.
+- If you created the backup with a password instead of the 64-digit key, switch to the 64-digit key in WhatsApp's E2E backup settings and trigger a fresh backup.
+
+### Contact Names Missing or Out of Sync
+If exported contacts do not match your chats or WhatsApp contacts appear missing:
 
 1. **Refresh WhatsApp contacts**: Open WhatsApp on your phone → tap **New Chat** (chat bubble/pencil icon) → tap **⋮ (three dots)** in the top right → select **Refresh**.
-2. **Ensure WhatsApp Contact Sync is enabled**: Go to Android **Settings** → **Passwords & accounts** (or **Accounts and backup → Manage accounts** on Samsung) → select **WhatsApp** → tap **Account sync** → make sure **Contacts** is toggled ON and tap **Sync now**.
-3. Re-run the contact export command.
+2. **Ensure WhatsApp Contact Sync is enabled**: Go to Android **Settings** → **Passwords & accounts** (or **Accounts and backup → Manage accounts** on Samsung) → select **WhatsApp** → tap **Account sync** → toggle **Contacts** ON and tap **Sync now**.
+3. Re-run `wab-archiver` (or re-run the manual contact export command).
 
-> 💡 You only need to repeat this if your contacts have changed significantly since the last run.
+> 💡 You only need to repeat manual contact exports when your contacts have changed significantly since the last run.
 
 ---
 
 ## Next Steps
 
-Now that you have your Android backup, media folder, and contacts ready:
+Now that your Android backup is configured:
 
-1. 📖 Review the **[Command Reference](command-reference.md)** or **[Configuration Guide](configuration.md)** to configure your run.
-2. 🧪 Run your command with `--dry-run` to preview the archive before copying files.
-3. 🌐 Once archived, launch the **[WhatsApp Backup Viewer](../viewer/index.md)** to browse your chats.
+1. 📖 Explore all `config.toml` options in the **[Configuration Guide](configuration.md)** or CLI flags in the **[Command Reference](command-reference.md)**.
+2. 🧪 Run `wab-archiver archive --dry-run` to preview your archive, then run `wab-archiver archive`.
+3. 🌐 Launch the **[WhatsApp Backup Viewer](../viewer/index.md)** (`wab-viewer /path/to/output`) to browse and search your chats.
 4. 🖼️ *(Optional)* Want profile pictures, unsaved push names (`~Name`), About bios, and Business profiles without root? Extract them offline from a local WhatsApp Web browser session and import into `wab-viewer` — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
-
+5. 🧹 *(Optional)* Once verified, reclaim phone storage safely with the **[WhatsApp Sweeper](../sweeper/index.md)**.

@@ -91,6 +91,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Android Wi-Fi & USB ADB Support in Docker**: The official Docker image now includes ADB, so you can pull backups directly with `wab-archiver --from-adb` and run `wab-sweeper` over Wi-Fi (Wireless Debugging) or Linux USB passthrough without needing a separate sync tool. Set `ANDROID_USER_HOME` to a writable mounted folder (such as `/config/.android`) to keep your phone paired across container updates—see the [Docker Guide](docs/docker.md#using-adb-wi-fi--usb).
 
 #### ⚡ Improvements
+- **Redesigned Android & iOS Setup Guides**: Both setup guides now walk you through archiving with a reusable `config.toml` file (starting from `wab-archiver config generate android` or `ios`) instead of long terminal commands, keeping equivalent CLI commands in expandable sections, adding a side-by-side method comparison table for Android, and clarifying manual contact exports.
 - **iOS Clearer Non-Encrypted iCloud Backup Errors**: When pointed at a regular (non-End-to-End Encrypted) iCloud backup, `wab-archiver` now fails with a clear message explaining why it cannot be decrypted and guiding you to enable End-to-End Encrypted Backup or use a local iTunes/Finder backup (`--ios-backup`).
 
 #### 🐛 Bug Fixes
