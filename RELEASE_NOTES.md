@@ -8,7 +8,7 @@ Connect **your own local** speech-to-text server to transcribe and search voice 
 
 On the archiving side, `wab-archiver` adds orphaned Android media recovery and voice note timestamp tagging, while `wab-viewer` introduces a redesigned Settings experience, richer search results, and a faster multi-threaded local server.
 
-_Development note: I have implemented the functionalities I have planned. Aside from minor improvements, the next release will focus on stability, in preparation for the first major release! You are welcome to provide feedback and ideas!_
+As usual, your feedback is highly appreciated!
 
 ---
 
