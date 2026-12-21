@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐳 Docker, CI & Packaging
 
+- **ADB Support in Docker Image (`#27`)**: Installed Debian `adb` (`--no-install-recommends`) in `Dockerfile` before `COPY . /src` for BuildKit layer caching across `linux/amd64` and `linux/arm64`; updated `docker-entrypoint.sh` to reset `HOME` to `/home/wab` during `setpriv` privilege drop when unset or `/root` (leaving explicit `HOME` and `ANDROID_USER_HOME` untouched); and updated `docker/docker-compose.yml`, `docker/config.toml.example`, and `docs/docker.md` with Wi-Fi/USB ADB usage and `ANDROID_USER_HOME` key persistence.
 - **Packaging & Workflows**: Added `waitress` dependency, `wab-helper` console script and package discovery, and `wab_viewer.chat_viewer` `static_export/*` package data in `pyproject.toml`; added `docker/config.toml.example`; updated `.github/workflows/release.yml` to build, smoke-test (`python -I`), and attach `dist-helper/wab-helper.pyz` to GitHub Releases; and added `--cov=wab_helper` to `.github/workflows/tests.yml`.
 
 ### 🧪 Test Suite & Architecture
