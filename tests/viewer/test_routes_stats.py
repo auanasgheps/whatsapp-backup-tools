@@ -109,7 +109,7 @@ class TestStatsRoutes:
         cached_rows = ctx.cache_conn.execute("SELECT cache_key FROM stats_cache").fetchall()
         keys = {r["cache_key"] for r in cached_rows}
         assert "global:overview:arch=1" in keys
-        assert "global:storage_v3:arch=1" in keys
+        assert "global:storage_v4:arch=1" in keys
 
     def test_per_chat_stats_direct_and_group(self, tmp_path):
         _seed_stats_android_db(tmp_path)
@@ -814,3 +814,43 @@ class TestStatsRoutes:
             assert data["available"] is True
             assert data["total_chats"] == 1
             assert data["chats"][0]["name"] == "Deleted Group"
+
+    def test_media_distribution_returns_all_chats_not_capped_at_20(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        wa_conn = sqlite3.connect(str(tmp_path / "msgstore.db"))
+        for i in range(1, 26):
+            jid_id = 100 + i
+            chat_id = 100 + i
+            msg_id = 1000 + i
+            phone = f"1555010{i:04d}"
+            wa_conn.execute(
+                "INSERT INTO jid (_id, user, raw_string) VALUES (?, ?, ?)",
+                (jid_id, phone, f"{phone}@s.whatsapp.net"),
+            )
+            wa_conn.execute(
+                "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp) "
+                "VALUES (?, ?, ?, 0, ?)",
+                (chat_id, jid_id, f"Chat {i}", 1700000000000 + i),
+            )
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+                "VALUES (?, ?, 0, ?, ?, '', 1)",
+                (msg_id, chat_id, jid_id, 1700000000000 + i),
+            )
+            wa_conn.execute(
+                "INSERT INTO message_media (message_row_id, file_path, file_size, media_name) "
+                "VALUES (?, ?, ?, ?)",
+                (msg_id, f"Media/IMG_{i}.jpg", i * 1000, f"IMG_{i}.jpg"),
+            )
+        wa_conn.commit()
+        wa_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            stg = client.get("/api/global-stats/storage").get_json()
+            dist = stg["media_distribution"]
+            assert dist["chat_count"] >= 25
+            assert len(dist["by_size"]) >= 25
+            assert len(dist["by_count"]) >= 25
+            assert len(stg["heaviest_chats"]) == 10

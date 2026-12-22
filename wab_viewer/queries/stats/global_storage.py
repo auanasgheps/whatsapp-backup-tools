@@ -122,7 +122,6 @@ def _query_android_global_storage(
                   {extra_pred}
                 GROUP BY m.chat_row_id
                 ORDER BY {order_col} DESC
-                LIMIT 20
             )
             SELECT
                 {android_chat_id_expr(is_grp_expr)} AS chat_id,
@@ -285,7 +284,6 @@ def _query_ios_global_storage(
               {extra_pred}
             GROUP BY cs.Z_PK
             ORDER BY {order_col} DESC
-            LIMIT 20
             """
         ).fetchall()
 
