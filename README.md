@@ -58,7 +58,7 @@ WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp da
   - [Step 2: Get the Files from Your Phone](#step-2-get-the-files-from-your-phone)
   - [Step 3: Archive & View](#step-3-archive--view)
   - [Step 4: Reclaim Phone Storage (Optional, Android)](#step-4-reclaim-phone-storage-optional-android)
-- [Re-running the Archiver](#re-running-the-archiver)
+- [Keeping Your Archive Up to Date](#keeping-your-archive-up-to-date)
 - [Prerequisites](#prerequisites)
 - [Known Limitations](#known-limitations)
 - [Star History](#star-history)
@@ -269,16 +269,16 @@ See the **[Sweeper Guide](docs/sweeper/index.md)** for single-chat targeting, `r
 
 ---
 
-## Re-running the Archiver
+## Keeping Your Archive Up to Date
 
-`wab-archiver` is **safe to re-run** on an existing archive: identical files are skipped, conflicting names are preserved with a numeric suffix, new media is added, and renamed contacts are updated automatically.
+The whole suite is built for **safe, repeatable runs** on an existing archive:
 
-- **Android (USB / ADB):** Plug in your phone and run `wab-archiver archive`.
-- **Android (Syncthing):** Let Syncthing finish syncing, then run `wab-archiver archive`.
-- **iOS (Local backup):** Plug in your iPhone, click **Back Up Now** in Finder / Apple Devices, then run `wab-archiver archive`.
-- **Viewer:** Just launch `wab-viewer` again (or restart it if it was already running)—it automatically detects the updated database.
+1. **Archive new chats & media (`wab-archiver`):** Update your phone backup (plug in over USB, let Syncthing finish, click **Back Up Now** in Finder / Apple Devices, or download from iCloud with `wab-helper`), then run `wab-archiver archive`. New files are added, existing ones are skipped, and renamed contacts update automatically.
+2. **View your latest history (`wab-viewer`):** Open `wab-viewer` again (or restart it if it's already running) to see your latest chats and media automatically.
+3. **Free up phone space (`wab-sweeper`, Android, optional):** Run `wab-sweeper sweep` after archiving to safely clear backed-up media from your phone.
+4. **Refresh profile pictures & bios (`wab-helper`, optional):** Re-run the WhatsApp Web export whenever you want updated avatars or contact details in the viewer.
 
-See **[Re-running the Archiver](docs/archiver/index.md#re-running-the-archiver)** for details.
+See **[Re-running the Archiver](docs/archiver/index.md#re-running-the-archiver)** for more details on how updates work.
 
 ---
 
