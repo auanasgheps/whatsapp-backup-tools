@@ -41,10 +41,28 @@
     return !_getHiddenGlobalStats().has(id);
   }
 
+  function _positionGlobalSectionsMenu() {
+    const menu = document.getElementById('global-stats-sections-menu');
+    const btn = document.getElementById('global-stats-sections-btn');
+    const pane = document.getElementById('pane-global-stats');
+    if (!menu || !btn || !pane) return;
+    menu.classList.remove('is-align-left');
+    if (window.innerWidth <= 600) return;
+    const btnRect = btn.getBoundingClientRect();
+    const paneRect = pane.getBoundingClientRect();
+    const menuWidth = menu.offsetWidth || 280;
+    if (btnRect.right - menuWidth < paneRect.left + 8) {
+      menu.classList.add('is-align-left');
+    }
+  }
+
   function _setGlobalSectionsMenuOpen(open) {
     const menu = document.getElementById('global-stats-sections-menu');
     const btn = document.getElementById('global-stats-sections-btn');
-    if (menu) menu.style.display = open ? 'flex' : 'none';
+    if (menu) {
+      menu.style.display = open ? 'flex' : 'none';
+      if (open) _positionGlobalSectionsMenu();
+    }
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
@@ -1319,6 +1337,10 @@
       _setGlobalSectionsMenuOpen(false);
       document.getElementById('global-stats-sections-btn')?.focus();
     }
+  });
+  window.addEventListener('resize', () => {
+    const menu = document.getElementById('global-stats-sections-menu');
+    if (menu && menu.style.display === 'flex') _positionGlobalSectionsMenu();
   });
   document.getElementById('chat-stats-btn')?.addEventListener('click', openChatStats);
   document.getElementById('chat-stats-close-btn')?.addEventListener('click', closeChatStats);
