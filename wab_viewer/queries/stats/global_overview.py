@@ -13,6 +13,7 @@ from ._dialects import (
     android_archived_predicate,
     android_chat_id_expr,
     android_chat_name_expr,
+    android_is_group_expr,
     android_sender_name_expr,
     ios_archived_col_name,
     ios_archived_predicate,
@@ -30,19 +31,22 @@ def query_global_overview(
     if ctx.source_type == "android":
         arch_pred = android_archived_predicate(conn, include_archived)
         chat_cols = table_columns(conn, "chat")
+        jid_cols = table_columns(conn, "jid")
+        is_grp_expr = android_is_group_expr(jid_cols, "c", "j_chat")
         arch_col = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
         hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
         msg_row = conn.execute(
             f"""
             SELECT
                 COUNT(*) AS total_messages,
-                COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_messages,
-                COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_messages,
+                COALESCE(SUM(CASE WHEN NOT {is_grp_expr} THEN 1 ELSE 0 END), 0) AS dm_messages,
+                COALESCE(SUM(CASE WHEN {is_grp_expr} THEN 1 ELSE 0 END), 0) AS group_messages,
                 COALESCE(SUM(CASE WHEN m.message_type IN {ANDROID_MEDIA_TYPES} THEN 1 ELSE 0 END), 0) AS media_files,
                 MIN(CASE WHEN m.timestamp > 0 THEN m.timestamp END) AS min_ts_ms,
                 MAX(m.timestamp) AS max_ts_ms
             FROM message m
             JOIN chat c ON c._id = m.chat_row_id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             WHERE {hidden_pred} AND {arch_pred} AND m.message_type != 7
             """
         ).fetchone()
@@ -50,10 +54,11 @@ def query_global_overview(
             f"""
             SELECT
                 COUNT(*) AS total_chats,
-                COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_chats,
-                COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_chats,
+                COALESCE(SUM(CASE WHEN NOT {is_grp_expr} THEN 1 ELSE 0 END), 0) AS dm_chats,
+                COALESCE(SUM(CASE WHEN {is_grp_expr} THEN 1 ELSE 0 END), 0) AS group_chats,
                 COALESCE(SUM(CASE WHEN {arch_col} != 0 THEN 1 ELSE 0 END), 0) AS archived_chats
             FROM chat c
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             WHERE {hidden_pred} AND {arch_pred}
             """
         ).fetchone()
@@ -125,6 +130,8 @@ def query_global_users(
     if ctx.source_type == "android":
         arch_pred = android_archived_predicate(conn, include_archived)
         chat_cols = table_columns(conn, "chat")
+        jid_cols = table_columns(conn, "jid")
+        is_grp_expr = android_is_group_expr(jid_cols, "c", "j_chat")
         hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
         sender_expr = android_sender_name_expr()
 
@@ -137,7 +144,8 @@ def query_global_users(
                     COUNT(*) AS cnt
                 FROM message m
                 JOIN chat c ON c._id = m.chat_row_id
-                WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+                LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+                WHERE {is_grp_expr} AND {hidden_pred} AND {arch_pred}
                   AND m.message_type != 7 AND COALESCE(m.from_me, 0) = 0
                   AND m.sender_jid_row_id IS NOT NULL
                 GROUP BY m.sender_jid_row_id, m.chat_row_id
@@ -168,11 +176,12 @@ def query_global_users(
                     COALESCE(SUM(CASE WHEN m.from_me = 0 THEN 1 ELSE 0 END), 0) AS recv_cnt
                 FROM message m
                 JOIN chat c ON c._id = m.chat_row_id
-                WHERE c.subject IS NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
+                LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+                WHERE NOT {is_grp_expr} AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
                 GROUP BY m.chat_row_id
             )
             SELECT
-                {android_chat_id_expr()} AS chat_id,
+                {android_chat_id_expr(is_grp_expr)} AS chat_id,
                 MAX({android_chat_name_expr()}) AS name,
                 SUM(da.cnt) AS message_count,
                 SUM(da.sent_cnt) AS sent_count,

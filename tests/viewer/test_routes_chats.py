@@ -2907,3 +2907,73 @@ class TestLidAndContactResolution:
             resp_none = client.get("/api/chat-info/common-groups?chat_id=999")
             assert resp_none.status_code == 200
             assert resp_none.get_json()["groups"] == []
+
+    def test_android_hidden_gus_stubs_excluded_and_unnamed_group_resolved(self, tmp_path):
+        """Hidden zero-message @g.us stubs must not leak into /api/chats; active unnamed groups resolve."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+        wa_conn.execute(
+            "CREATE TABLE message_system (message_row_id INTEGER PRIMARY KEY, action_type INTEGER)"
+        )
+        wa_conn.execute(
+            "CREATE TABLE group_participant_user ("
+            "group_jid_row_id INTEGER NOT NULL, user_jid_row_id INTEGER NOT NULL, rank INTEGER)"
+        )
+        wa_conn.executemany(
+            "INSERT INTO jid (_id, user, server, raw_string) VALUES (?, ?, ?, ?)",
+            [
+                (10, "120363000000000010", "g.us", "120363000000000010@g.us"),
+                (11, "120363000000000011", "g.us", "120363000000000011@g.us"),
+                (12, "120363000000000012", "g.us", "120363000000000012@g.us"),
+                (20, "15550100020", "s.whatsapp.net", "15550100020@s.whatsapp.net"),
+                (21, "15550100021", "s.whatsapp.net", "15550100021@s.whatsapp.net"),
+            ],
+        )
+        wa_conn.executemany(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp) VALUES (?, ?, ?, ?, ?)",
+            [
+                (100, 10, None, 1, 0),  # hidden stub, 0 msgs -> MUST be excluded
+                (101, 11, None, 0, 1700000001000),  # active unnamed, has action_type=11 subject
+                (102, 12, None, 0, 1700000002000),  # active unnamed, participants fallback
+            ],
+        )
+        wa_conn.executemany(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, message_type, text_data) "
+            "VALUES (?, ?, 1, 0, ?, ?, ?)",
+            [
+                (50, 101, 1700000000500, 7, "Recovered Group Name"),
+                (51, 101, 1700000001000, 0, "Hello"),
+                (52, 102, 1700000002000, 0, "Hey all"),
+            ],
+        )
+        wa_conn.execute("INSERT INTO message_system VALUES (50, 11)")
+        wa_conn.executemany(
+            "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id, rank) VALUES (?, ?, 0)",
+            [(12, 20), (12, 21)],
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        archive_conn.executemany(
+            "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+            [
+                ("15550100020", "Alice", "Alice"),
+                ("15550100021", "Bob", "Bob"),
+            ],
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            chats = client.get("/api/chats").get_json()
+        by_id = {c["id"]: c for c in chats}
+
+        assert "100" not in by_id
+        assert by_id["101"]["display_name"] == "Recovered Group Name"
+        assert by_id["102"]["display_name"] == "Alice, Bob"

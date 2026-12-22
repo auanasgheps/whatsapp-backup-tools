@@ -3700,17 +3700,26 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                     contacts = android_handler.bridge_local_contacts(contacts, cursor, logger)
 
                 hd_dedup = android_handler._check_hd_association(cursor, logger)
-                query = android_handler.build_query(args.limit, since_ms, hd_dedup)
+                has_jid_server, has_jid_raw = android_handler.get_jid_group_caps(cursor)
+                query = android_handler.build_query(
+                    args.limit, since_ms, hd_dedup, has_jid_server, has_jid_raw
+                )
                 vcard_query = (
-                    android_handler.build_vcard_query(args.limit, since_ms)
+                    android_handler.build_vcard_query(
+                        args.limit, since_ms, has_jid_server, has_jid_raw
+                    )
                     if android_handler.has_vcard_support(cursor)
                     else None
                 )
                 if android_handler.has_extended_media_support(cursor):
-                    ext_query = android_handler.build_extended_media_query(args.limit, since_ms)
+                    ext_query = android_handler.build_extended_media_query(
+                        args.limit, since_ms, has_jid_server, has_jid_raw
+                    )
                     query = f"SELECT * FROM ({query}) UNION ALL SELECT * FROM ({ext_query})"
                 group_subjects = dict(
-                    cursor.execute(android_handler.build_group_subjects_query()).fetchall()
+                    cursor.execute(
+                        android_handler.build_group_subjects_query(has_jid_server, has_jid_raw)
+                    ).fetchall()
                 )
 
             total_rows = cursor.execute(f"SELECT COUNT(*) FROM ({query})").fetchone()[0]

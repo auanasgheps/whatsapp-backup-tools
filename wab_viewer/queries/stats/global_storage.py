@@ -22,6 +22,7 @@ from ._dialects import (
     android_archived_predicate,
     android_chat_id_expr,
     android_chat_name_expr,
+    android_is_group_expr,
     ios_archived_predicate,
     ios_chat_name_expr,
     ios_is_group_expr,
@@ -82,6 +83,8 @@ def _query_android_global_storage(
 ]:
     arch_pred = android_archived_predicate(conn, include_archived)
     chat_cols = table_columns(conn, "chat")
+    jid_cols = table_columns(conn, "jid")
+    is_grp_expr = android_is_group_expr(jid_cols, "c", "j_chat")
     hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
     mm_cols = table_columns(conn, "message_media") if table_exists(conn, "message_media") else set()
     size_expr = "COALESCE(mm.file_size, 0)" if "file_size" in mm_cols else "0"
@@ -122,8 +125,8 @@ def _query_android_global_storage(
                 LIMIT 20
             )
             SELECT
-                {android_chat_id_expr()} AS chat_id,
-                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {android_chat_id_expr(is_grp_expr)} AS chat_id,
+                CASE WHEN {is_grp_expr} THEN 'group' ELSE 'contact' END AS chat_type,
                 {name_expr} AS name,
                 ca.file_count,
                 ca.bytes
@@ -171,8 +174,8 @@ def _query_android_global_storage(
             LIMIT 15
         )
         SELECT
-            {android_chat_id_expr()} AS chat_id,
-            CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+            {android_chat_id_expr(is_grp_expr)} AS chat_id,
+            CASE WHEN {is_grp_expr} THEN 'group' ELSE 'contact' END AS chat_type,
             {name_expr} AS chat_name,
             tf.msg_id,
             tf.timestamp_ms,

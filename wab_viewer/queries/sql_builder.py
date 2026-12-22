@@ -15,6 +15,21 @@ if TYPE_CHECKING:
 _APPLE_EPOCH_OFFSET = 978307200.0
 
 
+def android_is_group_pred(
+    has_jid_server: bool,
+    has_jid_raw_string: bool,
+    chat_alias: str,
+    jid_alias: str,
+) -> str:
+    """Return parenthesized non-NULL SQL predicate matching an Android group chat."""
+    parts = [f"{chat_alias}.subject IS NOT NULL"]
+    if has_jid_server:
+        parts.append(f"COALESCE({jid_alias}.server, '') = 'g.us'")
+    if has_jid_raw_string:
+        parts.append(f"COALESCE({jid_alias}.raw_string, '') LIKE '%@g.us'")
+    return f"({' OR '.join(parts)})"
+
+
 def ios_apple_lower_bound(ms_val: int, inclusive: bool) -> tuple[str, float]:
     """Return ``(SQLite operator, Apple CoreData timestamp)`` for a Unix-ms lower bound."""
     adj_ms = ms_val if inclusive else ms_val + 1
@@ -1668,14 +1683,9 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     else:
         quoted_text_expr = f"COALESCE(NULLIF(mq.text_data, ''), {orig_text_arm}'')"
 
-    group_cond_parts = ["c.subject IS NOT NULL"]
-    if caps.has_jid_server:
-        group_cond_parts.append("(j_chat.server IS NOT NULL AND j_chat.server = 'g.us')")
-    if caps.has_jid_raw_string:
-        group_cond_parts.append(
-            "(j_chat.raw_string IS NOT NULL AND j_chat.raw_string LIKE '%@g.us')"
-        )
-    is_group_chat_select = " OR ".join(group_cond_parts)
+    is_group_chat_select = android_is_group_pred(
+        caps.has_jid_server, caps.has_jid_raw_string, "c", "j_chat"
+    )
 
     android_chat_id = f"""
         CASE

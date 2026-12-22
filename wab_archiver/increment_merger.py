@@ -2125,7 +2125,12 @@ def apply_entity_modifications(
                     if c not in ("_id", "jid_row_id") and c not in chat_pointer_cols
                 ]
                 if update_cols:
-                    set_clause = ", ".join(f"{c} = ?" for c in update_cols)
+                    set_clause = ", ".join(
+                        "subject = COALESCE(NULLIF(?, ''), subject)"
+                        if c == "subject"
+                        else f"{c} = ?"
+                        for c in update_cols
+                    )
                     params = [filtered[c] for c in update_cols] + [chat_id]
                     cur.execute(f"UPDATE chat SET {set_clause} WHERE _id = ?", params)
                 # Ensure account_jid_row_id is linked if mapped_jid_id was a LID
@@ -5074,10 +5079,17 @@ def apply_messages_bin(
                         pass
             elif is_stub and has_message_system_table and msg_row_id and msg["message_type"] == 7:
                 try:
+                    stub_action = int(msg["stub_type"])
                     cur.execute(
                         "INSERT OR REPLACE INTO message_system (message_row_id, action_type) VALUES (?, ?)",
-                        (msg_row_id, int(msg["stub_type"])),
+                        (msg_row_id, stub_action),
                     )
+                    subj_text = (msg.get("text_data") or "").strip()
+                    if is_group and stub_action in (1, 11, 122) and subj_text:
+                        cur.execute(
+                            "UPDATE chat SET subject = ? WHERE _id = ? AND (subject IS NULL OR subject = '')",
+                            (subj_text, chat_row_id),
+                        )
                 except sqlite3.OperationalError:
                     pass
 

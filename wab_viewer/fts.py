@@ -533,12 +533,9 @@ def bg_index_all(ctx: ViewerContext) -> None:
             }
             has_b_server = "server" in bulk_jid_cols
             has_b_raw = "raw_string" in bulk_jid_cols
-            bulk_g_parts = ["c.subject IS NOT NULL"]
-            if has_b_server:
-                bulk_g_parts.append("(j.server IS NOT NULL AND j.server = 'g.us')")
-            if has_b_raw:
-                bulk_g_parts.append("(j.raw_string IS NOT NULL AND j.raw_string LIKE '%@g.us')")
-            bulk_is_group = " OR ".join(bulk_g_parts)
+            from .queries.sql_builder import android_is_group_pred
+
+            bulk_is_group = android_is_group_pred(has_b_server, has_b_raw, "c", "j")
 
             chat_rows = wa_conn_bulk.execute(f"""
                 SELECT

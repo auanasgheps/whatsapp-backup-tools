@@ -8,6 +8,7 @@ from typing import Any
 from ...db_cache import _ensure_jid_map_resolved
 from ...web_enrichment import enrich_common_groups
 from ..calls import _resolve_ios_chat_jids
+from .list_queries import resolve_android_unnamed_group_names
 
 
 def _query_android_common_groups(
@@ -83,7 +84,7 @@ def _query_android_common_groups(
             tuple(grp_jid_ids),
         ).fetchall():
             counts[cr["group_jid_row_id"]] = int(cr["cnt"] or 0)
-    return [
+    result = [
         {
             "id": r["id"],
             "display_name": r["display_name"],
@@ -92,6 +93,19 @@ def _query_android_common_groups(
         }
         for r in rows
     ]
+    unnamed_ids = [
+        int(g["id"])
+        for g in result
+        if str(g["id"]).isdigit() and str(g["display_name"]).startswith("Unknown Group (")
+    ]
+    if unnamed_ids:
+        fallback_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_ids)
+        for g in result:
+            if str(g["id"]).isdigit() and str(g["display_name"]).startswith("Unknown Group ("):
+                new_name = fallback_names.get(int(g["id"]))
+                if new_name:
+                    g["display_name"] = new_name
+    return result
 
 
 def _query_ios_common_groups(conn: sqlite3.Connection, chat_id: str) -> list[dict[str, Any]]:

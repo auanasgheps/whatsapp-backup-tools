@@ -1284,6 +1284,12 @@ def diff_and_extract_android(
         chat_created_ts_expr = "c.created_timestamp" if "created_timestamp" in chat_cols else "NULL"
         chat_desc_expr = "c.description" if "description" in chat_cols else "NULL"
         chat_subject_expr = "c.subject" if "subject" in chat_cols else "NULL"
+        _group_parts = [f"{chat_subject_expr} IS NOT NULL"]
+        if has_jid_server:
+            _group_parts.append("COALESCE(j_chat.server, '') = 'g.us'")
+        if has_jid_raw:
+            _group_parts.append("COALESCE(j_chat.raw_string, '') LIKE '%@g.us'")
+        is_group_expr = f"({' OR '.join(_group_parts)})"
         chat_gjid_expr = "c.jid_row_id" if "jid_row_id" in chat_cols else "NULL"
         chat_ephemeral_expr = (
             "COALESCE(c.ephemeral_expiration, 0)" if "ephemeral_expiration" in chat_cols else "0"
@@ -1579,14 +1585,14 @@ def diff_and_extract_android(
                 m._id AS msg_id,
                 COALESCE(NULLIF(m.key_id, ''), 'msg_' || m._id) AS stanza_id,
                 CASE
-                    WHEN {chat_subject_expr} IS NOT NULL THEN
+                    WHEN {is_group_expr} THEN
                         COALESCE(
                             (SELECT CAST(cur_c._id AS TEXT) FROM chat cur_c JOIN jid cur_j ON cur_j._id = cur_c.jid_row_id WHERE cur_j.user = j_chat.user),
                             CAST(m.chat_row_id AS TEXT)
                         )
                     ELSE COALESCE(j_chat.user, CAST(m.chat_row_id AS TEXT))
                 END AS chat_id,
-                CASE WHEN {chat_subject_expr} IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                CASE WHEN {is_group_expr} THEN 'group' ELSE 'contact' END AS chat_type,
                 {chat_jid_sql} AS chat_jid,
                 COALESCE(m.timestamp, 0) AS timestamp_ms,
                 COALESCE(
@@ -1698,14 +1704,14 @@ def diff_and_extract_android(
                 m._id AS msg_id,
                 COALESCE(NULLIF(m.key_id, ''), 'msg_' || m._id) AS stanza_id,
                 CASE
-                    WHEN {chat_subject_expr} IS NOT NULL THEN
+                    WHEN {is_group_expr} THEN
                         COALESCE(
                             (SELECT CAST(cur_c._id AS TEXT) FROM chat cur_c JOIN jid cur_j ON cur_j._id = cur_c.jid_row_id WHERE cur_j.user = j_chat.user),
                             CAST(m.chat_row_id AS TEXT)
                         )
                     ELSE COALESCE(j_chat.user, CAST(m.chat_row_id AS TEXT))
                 END AS chat_id,
-                CASE WHEN {chat_subject_expr} IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                CASE WHEN {is_group_expr} THEN 'group' ELSE 'contact' END AS chat_type,
                 {chat_jid_sql} AS chat_jid,
                 COALESCE(m.timestamp, 0) AS timestamp_ms,
                 COALESCE(
@@ -4100,6 +4106,12 @@ def preserve_incremental_deletions(
         {r[1] for r in conn.execute("PRAGMA table_info(chat)").fetchall()} if has_chat else set()
     )
     chat_subject_expr = "c.subject" if "subject" in chat_cols else "NULL"
+    _group_parts = [f"{chat_subject_expr} IS NOT NULL"]
+    if has_jid_server:
+        _group_parts.append("COALESCE(j_chat.server, '') = 'g.us'")
+    if has_jid_raw:
+        _group_parts.append("COALESCE(j_chat.raw_string, '') LIKE '%@g.us'")
+    is_group_expr = f"({' OR '.join(_group_parts)})"
     chat_desc_expr = "c.description" if "description" in chat_cols else "NULL"
     chat_created_ts_expr = "c.created_timestamp" if "created_timestamp" in chat_cols else "NULL"
     chat_gjid_expr = "c.jid_row_id" if "jid_row_id" in chat_cols else "NULL"
@@ -4328,10 +4340,10 @@ def preserve_incremental_deletions(
                 m._id AS msg_id,
                 COALESCE(NULLIF(m.key_id, ''), 'msg_' || m._id) AS stanza_id,
                 CASE
-                    WHEN {chat_subject_expr} IS NOT NULL THEN CAST(m.chat_row_id AS TEXT)
+                    WHEN {is_group_expr} THEN CAST(m.chat_row_id AS TEXT)
                     ELSE COALESCE(j_phone.user, j_chat.user, CAST(m.chat_row_id AS TEXT))
                 END AS chat_id,
-                CASE WHEN {chat_subject_expr} IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                CASE WHEN {is_group_expr} THEN 'group' ELSE 'contact' END AS chat_type,
                 {chat_jid_sql} AS chat_jid,
                 COALESCE(m.timestamp, 0) AS timestamp_ms,
                 COALESCE(

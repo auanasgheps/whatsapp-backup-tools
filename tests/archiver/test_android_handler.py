@@ -822,3 +822,40 @@ class TestPrepareInputMultiRoot:
                 chosen = resolver("Media/photo.jpg")
                 assert chosen == str(other_path)
                 assert resolver.root_hits[str(root1)] == 1
+
+
+def test_unnamed_gus_group_routed_to_group_branch():
+    """An Android @g.us group with subject=NULL must match the group branch, not 1-to-1 contacts."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT)"
+    )
+    conn.execute("CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER)")
+    conn.execute("CREATE TABLE chat (_id INTEGER PRIMARY KEY, subject TEXT, jid_row_id INTEGER)")
+    conn.execute(
+        "CREATE TABLE message (_id INTEGER PRIMARY KEY, timestamp INTEGER, sender_jid_row_id INTEGER, from_me INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message_media (file_path TEXT, mime_type TEXT, chat_row_id INTEGER, message_row_id INTEGER, message_url TEXT, media_name TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (1, '120363000000000001', 'g.us', '120363000000000001@g.us')"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100002', 's.whatsapp.net', '15550100002@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 2, 0)")
+    conn.execute(
+        "INSERT INTO message_media VALUES ('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    assert has_srv is True and has_raw is True
+    rows = cur.execute(android_handler.build_query(None, None, False, has_srv, has_raw)).fetchall()
+    assert len(rows) == 1
+    assert (
+        rows[0][5] == ""
+    )  # chat_subject is empty string (group branch), not None (contact branch)
+    assert rows[0][6] == "15550100002"
+    conn.close()

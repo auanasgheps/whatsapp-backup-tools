@@ -226,12 +226,11 @@ def _load_1on1_chat_counts(ctx: ViewerContext) -> dict[str, tuple[str, int]]:
                 else "j.raw_string LIKE '%@s.whatsapp.net'"
             )
 
-        group_parts = ["c.subject IS NOT NULL"]
-        if ctx.caps.has_jid_server:
-            group_parts.append("(j.server IS NOT NULL AND j.server = 'g.us')")
-        if ctx.caps.has_jid_raw_string:
-            group_parts.append("(j.raw_string IS NOT NULL AND j.raw_string LIKE '%@g.us')")
-        is_group_chat = " OR ".join(group_parts)
+        from ..queries.sql_builder import android_is_group_pred
+
+        is_group_chat = android_is_group_pred(
+            ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, "c", "j"
+        )
 
         hidden_filter = "AND COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else ""
         archived_col = "COALESCE(c.archived, 0)" if ctx.caps.has_chat_archived else "0"

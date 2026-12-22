@@ -21,6 +21,7 @@ from ..sql_builder import (
     _ios_chat_filter,
     _resolve_android_chat_filter,
     _resolve_android_chat_row_ids,
+    android_is_group_pred,
 )
 from ._business import get_ios_business_chats, resolve_android_business_for_chats
 
@@ -132,12 +133,13 @@ def _populate_android_contact_metadata(
         if ctx.caps.has_jid_raw_string
         else "NULL"
     )
+    non_group_pred = f"NOT {android_is_group_pred(ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, 'c', 'j')}"
     if chat_row_ids:
         ph = ",".join("?" * len(chat_row_ids))
-        chat_where = f"c.subject IS NULL AND c._id IN ({ph})"
+        chat_where = f"{non_group_pred} AND c._id IN ({ph})"
         chat_where_params: tuple[Any, ...] = tuple(chat_row_ids)
     else:
-        chat_where = "c.subject IS NULL AND COALESCE(j_real.user, j.user) = ?"
+        chat_where = f"{non_group_pred} AND COALESCE(j_real.user, j.user) = ?"
         chat_where_params = (chat_id,)
     row = conn.execute(
         f"""

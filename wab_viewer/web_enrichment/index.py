@@ -364,6 +364,9 @@ def _load_contact_chat_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | No
             )
             real_user = "j_real.user" if has_jmr else "NULL"
             raw_col = "j.raw_string" if ctx.caps.has_jid_raw_string else "NULL"
+            from ..queries.sql_builder import android_is_group_pred
+
+            non_grp_pred = f"NOT {android_is_group_pred(ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, 'c', 'j')}"
             try:
                 rows = wa_conn.execute(
                     f"""
@@ -371,7 +374,7 @@ def _load_contact_chat_ident_map(ctx: ViewerContext) -> dict[str, tuple[str | No
                     FROM chat c
                     JOIN jid j ON j._id = c.jid_row_id
                     {jmr_join}
-                    WHERE c.subject IS NULL
+                    WHERE {non_grp_pred}
                     """
                 ).fetchall()
                 for r in rows:

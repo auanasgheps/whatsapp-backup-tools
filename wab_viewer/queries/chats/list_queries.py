@@ -14,7 +14,7 @@ from ...protobuf import _extract_ios_group_description, _parse_ios_chat_session_
 from ...system_events import ALLOWED_GROUP_SYSTEM_ACTIONS
 from ...web_enrichment import enrich_chat_list
 from ..communities import enrich_chats_with_communities
-from ..sql_builder import _SUPPORTED_ANDROID_SYSTEM_ACTIONS, _clean_user_sql
+from ..sql_builder import _SUPPORTED_ANDROID_SYSTEM_ACTIONS, _clean_user_sql, android_is_group_pred
 from ._business import get_android_business_chats, get_ios_business_chats
 from .list_formatting import apply_last_message_preview
 
@@ -63,14 +63,11 @@ def _query_android_chats(conn: sqlite3.Connection, ctx: Any) -> list[dict[str, A
         lid_c_parts.append("(j_chat.server IS NOT NULL AND j_chat.server = 'lid')")
     if ctx.caps.has_jid_raw_string:
         lid_c_parts.append("(j_chat.raw_string IS NOT NULL AND j_chat.raw_string LIKE '%@lid')")
-    j_c_is_lid = " OR ".join(lid_c_parts) if lid_c_parts else "0"
+    j_c_is_lid = f"({' OR '.join(lid_c_parts)})" if lid_c_parts else "0"
 
-    group_c_parts = ["c.subject IS NOT NULL"]
-    if ctx.caps.has_jid_server:
-        group_c_parts.append("(j_chat.server IS NOT NULL AND j_chat.server = 'g.us')")
-    if ctx.caps.has_jid_raw_string:
-        group_c_parts.append("(j_chat.raw_string IS NOT NULL AND j_chat.raw_string LIKE '%@g.us')")
-    is_group_chat = " OR ".join(group_c_parts)
+    is_group_chat = android_is_group_pred(
+        ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, "c", "j_chat"
+    )
     ms_chat_col = "ms.action_type" if ctx.caps.has_message_system else "NULL"
     ms_chat_join = (
         "LEFT JOIN message_system ms ON ms.message_row_id = m._id"
@@ -551,6 +548,154 @@ def _load_ios_system_contacts(
     return ios_contacts_map
 
 
+def resolve_android_unnamed_group_names(
+    conn: sqlite3.Connection,
+    ctx: Any,
+    chat_ids: list[int],
+) -> dict[int, str]:
+    """Resolve display names for active Android groups with NULL/empty chat.subject.
+
+    Checks in order:
+      1. Latest message_system action_type IN (1, 11, 122) non-empty text_data
+      2. Latest non-empty message_system_with_group_nodes.group_subject
+      3. Comma-separated participant names from group_participant_user (up to 3)
+    """
+    resolved: dict[int, str] = {}
+    if not chat_ids:
+        return resolved
+
+    remaining = list(dict.fromkeys(int(c) for c in chat_ids))
+
+    # 1. message_system (1=subject change, 11=group create, 122=community announcement create)
+    if ctx.caps.has_message_system:
+        for i in range(0, len(remaining), 900):
+            chunk = remaining[i : i + 900]
+            ph = ",".join("?" * len(chunk))
+            try:
+                rows = conn.execute(
+                    f"""
+                    SELECT m.chat_row_id, m.text_data
+                    FROM message m
+                    JOIN message_system ms ON ms.message_row_id = m._id
+                    WHERE m.chat_row_id IN ({ph})
+                      AND ms.action_type IN (1, 11, 122)
+                      AND m.text_data IS NOT NULL
+                      AND TRIM(m.text_data) != ''
+                    ORDER BY m.timestamp DESC, m._id DESC
+                    """,
+                    chunk,
+                ).fetchall()
+                for r in rows:
+                    cid = int(r[0])
+                    if cid not in resolved:
+                        val = str(r[1]).strip()
+                        if val:
+                            resolved[cid] = val
+            except sqlite3.OperationalError:
+                pass
+
+    remaining = [c for c in remaining if c not in resolved]
+    if not remaining:
+        return resolved
+
+    # 2. message_system_with_group_nodes.group_subject
+    if ctx.caps.has_msg_sys_group_nodes:
+        for i in range(0, len(remaining), 900):
+            chunk = remaining[i : i + 900]
+            ph = ",".join("?" * len(chunk))
+            try:
+                rows = conn.execute(
+                    f"""
+                    SELECT c._id, n.group_subject
+                    FROM chat c
+                    JOIN message_system_with_group_nodes n ON n.group_jid_row_id = c.jid_row_id
+                    LEFT JOIN message m ON m._id = n.message_row_id
+                    WHERE c._id IN ({ph})
+                      AND n.group_subject IS NOT NULL
+                      AND TRIM(n.group_subject) != ''
+                    ORDER BY COALESCE(m.timestamp, 0) DESC, n.message_row_id DESC
+                    """,
+                    chunk,
+                ).fetchall()
+                for r in rows:
+                    cid = int(r[0])
+                    if cid not in resolved:
+                        val = str(r[1]).strip()
+                        if val:
+                            resolved[cid] = val
+            except sqlite3.OperationalError:
+                pass
+
+    remaining = [c for c in remaining if c not in resolved]
+    if not remaining:
+        return resolved
+
+    # 3. Participant list fallback from group_participant_user
+    has_gpu = bool(
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='group_participant_user'"
+        ).fetchone()
+    )
+    if has_gpu:
+        gpu_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(group_participant_user)").fetchall()
+        }
+        order_rank = "gpu.rank DESC, " if "rank" in gpu_cols else ""
+        self_filters = ["COALESCE(j_p_real.user, j_p.user, '') != '0'"]
+        if ctx.caps.has_jid_raw_string:
+            self_filters.append("COALESCE(j_p.raw_string, '') != 'lid_me'")
+        self_pred = " AND ".join(self_filters)
+        j_p_is_lid = (
+            "(j_p.server IS NOT NULL AND j_p.server = 'lid')" if ctx.caps.has_jid_server else "0"
+        )
+        for i in range(0, len(remaining), 900):
+            chunk = remaining[i : i + 900]
+            ph = ",".join("?" * len(chunk))
+            try:
+                rows = conn.execute(
+                    f"""
+                    SELECT c._id,
+                           COALESCE(
+                               NULLIF(con_p.display_name, ''),
+                               CASE WHEN j_p_real.user IS NOT NULL THEN '+' || {_clean_user_sql("j_p_real.user")} END,
+                               CASE WHEN NOT ({j_p_is_lid}) AND j_p.user IS NOT NULL THEN '+' || {_clean_user_sql("j_p.user")} END,
+                               ''
+                           ) AS part_name
+                    FROM chat c
+                    JOIN group_participant_user gpu ON gpu.group_jid_row_id = c.jid_row_id
+                    JOIN jid j_p ON j_p._id = gpu.user_jid_row_id
+                    LEFT JOIN _jid_map_resolved jm_p ON jm_p.lid_row_id = gpu.user_jid_row_id
+                    LEFT JOIN jid j_p_real ON j_p_real._id = jm_p.jid_row_id
+                    LEFT JOIN _contacts_resolved con_p
+                      ON con_p.clean_number = {_clean_user_sql("COALESCE(j_p_real.user, j_p.user)")}
+                    WHERE c._id IN ({ph})
+                      AND {self_pred}
+                    ORDER BY c._id, {order_rank}part_name ASC
+                    """,
+                    chunk,
+                ).fetchall()
+                by_chat: dict[int, list[str]] = {}
+                for r in rows:
+                    cid = int(r[0])
+                    name = str(r[1] or "").strip()
+                    if not name:
+                        continue
+                    names = by_chat.setdefault(cid, [])
+                    if name not in names:
+                        names.append(name)
+                for cid, names in by_chat.items():
+                    if not names:
+                        continue
+                    if len(names) <= 3:
+                        resolved[cid] = ", ".join(names)
+                    else:
+                        resolved[cid] = f"{', '.join(names[:3])} +{len(names) - 3}"
+            except sqlite3.OperationalError:
+                pass
+
+    return resolved
+
+
 def _fetch_android_chat_extras(
     conn: sqlite3.Connection, ctx: Any, rows: list[dict[str, Any]]
 ) -> tuple[dict[int, list[str]], set[int], set[int], set[int], dict[int, str | None]]:
@@ -812,6 +957,26 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
             ios_contacts_map,
         )
         result.append(d)
+
+    if ctx.source_type == "android":
+        unnamed_cids = [
+            int(c["id"])
+            for c in result
+            if c.get("type") == "group"
+            and str(c.get("id", "")).isdigit()
+            and str(c.get("display_name", "")).startswith("Unknown Group (")
+        ]
+        if unnamed_cids:
+            fallback_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_cids)
+            for c in result:
+                if (
+                    c.get("type") == "group"
+                    and str(c.get("id", "")).isdigit()
+                    and str(c.get("display_name", "")).startswith("Unknown Group (")
+                ):
+                    new_name = fallback_names.get(int(c["id"]))
+                    if new_name:
+                        c["display_name"] = new_name
 
     pres = ctx.get_preserved()
     has_preservation = pres is not None

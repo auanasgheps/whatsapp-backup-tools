@@ -144,23 +144,49 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
     return consolidated
 
 
-def build_group_subjects_query() -> str:
+def get_jid_group_caps(cursor: sqlite3.Cursor) -> tuple[bool, bool]:
+    """Return (has_server, has_raw_string) column flags for Android `jid`."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(jid)").fetchall()}
+    return ("server" in cols, "raw_string" in cols)
+
+
+def _group_pred(has_jid_server: bool, has_jid_raw: bool, chat_alias: str, jid_alias: str) -> str:
+    parts = [f"{chat_alias}.subject IS NOT NULL"]
+    if has_jid_server:
+        parts.append(f"COALESCE({jid_alias}.server, '') = 'g.us'")
+    if has_jid_raw:
+        parts.append(f"COALESCE({jid_alias}.raw_string, '') LIKE '%@g.us'")
+    return f"({' OR '.join(parts)})"
+
+
+def build_group_subjects_query(
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Lightweight query returning the current subject for every group chat.
     Used to detect renames before processing begins.
     Intentionally unfiltered — rename detection must cover all known groups,
     not just those active since --since.
     """
-    return """
-        SELECT DISTINCT CAST(message_media.chat_row_id AS TEXT), chat.subject
+    is_grp = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    return f"""
+        SELECT DISTINCT CAST(message_media.chat_row_id AS TEXT), COALESCE(chat.subject, '')
         FROM message_media
         JOIN chat    ON message_media.chat_row_id    = chat._id
         JOIN message ON message_media.message_row_id = message._id
-        WHERE chat.subject IS NOT NULL
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
+        WHERE {is_grp}
     """
 
 
-def build_query(limit: int | None, since_ms: int | None, hd_dedup: bool) -> str:
+def build_query(
+    limit: int | None,
+    since_ms: int | None,
+    hd_dedup: bool,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build the main media extraction query.
     If limit is provided, it is split evenly between the group chats and
@@ -171,6 +197,8 @@ def build_query(limit: int | None, since_ms: int | None, hd_dedup: bool) -> str:
     If hd_dedup is True, LQ parent rows are excluded when an HD child with a
     valid file_path exists (requires message_association table).
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
     hd_dedup_clause = (
@@ -196,7 +224,7 @@ SELECT * FROM (
             message_media.file_path             AS file_path,
             message_media.mime_type             AS mime_type,
             message_media.chat_row_id           AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             message_media.message_url           AS message_url,
@@ -205,6 +233,7 @@ SELECT * FROM (
         FROM message_media
         LEFT JOIN chat    ON message_media.chat_row_id    = chat._id
         LEFT JOIN message ON message_media.message_row_id = message._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -216,7 +245,7 @@ SELECT * FROM (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NOT NULL
+        AND {is_grp_g}
         {since_clause}
         {hd_dedup_clause}
         {block_limit_clause}
@@ -246,7 +275,7 @@ SELECT * FROM (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NULL
+        AND NOT {is_grp_c}
         {since_clause}
         {hd_dedup_clause}
         {block_limit_clause}
@@ -260,13 +289,14 @@ def get_media_file_paths(cursor: sqlite3.Cursor, since_ms: int | None, hd_dedup:
     Return distinct relative media file paths (e.g. 'Media/WhatsApp Images/...')
     referenced by messages on or after since_ms.
     """
-    query = build_query(None, since_ms, hd_dedup)
+    has_jid_server, has_jid_raw = get_jid_group_caps(cursor)
+    query = build_query(None, since_ms, hd_dedup, has_jid_server, has_jid_raw)
     rows = cursor.execute(
         f"SELECT DISTINCT file_path FROM ({query}) WHERE file_path IS NOT NULL"
     ).fetchall()
     paths = {row[0].replace("\\", "/") for row in rows if row[0]}
     if has_extended_media_support(cursor):
-        ext_query = build_extended_media_query(None, since_ms)
+        ext_query = build_extended_media_query(None, since_ms, has_jid_server, has_jid_raw)
         ext_rows = cursor.execute(
             f"SELECT DISTINCT file_path FROM ({ext_query}) WHERE file_path IS NOT NULL"
         ).fetchall()
@@ -283,10 +313,17 @@ def has_extended_media_support(cursor: sqlite3.Cursor) -> bool:
     return row is not None
 
 
-def build_extended_media_query(limit: int | None, since_ms: int | None) -> str:
+def build_extended_media_query(
+    limit: int | None,
+    since_ms: int | None,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build query to extract extended media items mapped via message_media_map.
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -300,7 +337,7 @@ SELECT * FROM (
             emd.file_path                       AS file_path,
             emd.mime_type                       AS mime_type,
             mmm.chat_row_id                     AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             emd.external_url                    AS message_url,
@@ -310,6 +347,7 @@ SELECT * FROM (
         JOIN extended_media_data emd ON emd.row_id = mmm.media_row_id
         LEFT JOIN chat    ON mmm.chat_row_id    = chat._id
         LEFT JOIN message ON mmm.message_row_id = message._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -321,7 +359,7 @@ SELECT * FROM (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NOT NULL
+        AND {is_grp_g}
         {since_clause}
         {block_limit_clause}
     )
@@ -351,7 +389,7 @@ SELECT * FROM (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NULL
+        AND NOT {is_grp_c}
         {since_clause}
         {block_limit_clause}
     )
@@ -365,7 +403,12 @@ def has_vcard_support(cursor: sqlite3.Cursor) -> bool:
     return "message_vcard" in tables
 
 
-def build_vcard_query(limit: int | None, since_ms: int | None) -> str:
+def build_vcard_query(
+    limit: int | None,
+    since_ms: int | None,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build query to extract vCard contacts from Android msgstore.db.
     Returns:
@@ -378,6 +421,8 @@ def build_vcard_query(limit: int | None, since_ms: int | None) -> str:
         contact_name — message.text_data
         vcard_text   — concatenated vCard text(s)
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -389,7 +434,7 @@ SELECT * FROM (
             message._id                         AS message_id,
             message.timestamp                   AS timestamp_ms,
             CAST(message.chat_row_id AS TEXT)   AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             message.text_data                   AS contact_name,
@@ -397,6 +442,7 @@ SELECT * FROM (
         FROM message_vcard
         JOIN message ON message_vcard.message_row_id = message._id
         JOIN chat    ON message.chat_row_id          = chat._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -405,7 +451,7 @@ SELECT * FROM (
         ) jid_map ON jid_map.lid_row_id = message.sender_jid_row_id
         LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id
         WHERE message.message_type IN (4, 14)
-          AND chat.subject IS NOT NULL
+          AND {is_grp_g}
           {since_clause}
         GROUP BY message._id
         {block_limit_clause}
@@ -429,7 +475,7 @@ SELECT * FROM (
         JOIN chat    ON message.chat_row_id          = chat._id
         LEFT JOIN jid ON jid._id = chat.jid_row_id
         WHERE message.message_type IN (4, 14)
-          AND chat.subject IS NULL
+          AND NOT {is_grp_c}
           {since_clause}
         GROUP BY message._id
         {block_limit_clause}
