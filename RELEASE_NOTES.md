@@ -6,7 +6,7 @@ This version brings many new features that enhance your experience: **support fo
 
 Connect **your own local** speech-to-text server to transcribe and search voice messages with word-synced highlighting, import cached profile pictures and bios from a local WhatsApp Web browser session without rooting your phone, and export any conversation to LLM-friendly Markdown or a self-contained offline HTML archive.
 
-On the archiving side, `wab-archiver` adds orphaned Android media recovery and voice note timestamp tagging, while `wab-viewer` introduces a redesigned Settings experience, richer search results, and a faster multi-threaded local server.
+On the archiving side, `wab-archiver` adds orphaned Android media recovery and expanded non-destructive media timestamp tagging (`.png`, `.m4v`, `.opus`, `.ogg`, and `.mp3`), while `wab-viewer` introduces a redesigned Settings experience, richer search results, and a faster multi-threaded local server.
 
 As usual, your feedback is highly appreciated!
 
@@ -35,8 +35,8 @@ As usual, your feedback is highly appreciated!
 
 <img src="docs/images/release-notes-v0.100/settings.png" alt="Settings" width="49%" />
 
-> 🗂️ **Orphaned Android Media Recovery & Voice Note Timestamps**:
-> Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.opus` and `.ogg` voice note headers for chronological sorting in photo and media libraries.
+> 🗂️ **Orphaned Android Media Recovery & Expanded Media Timestamps**:
+> Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.png` images, `.m4v` videos, `.opus`/`.ogg` voice notes, and `.mp3` audio files—without re-encoding or overwriting existing dates—for accurate chronological sorting in photo and media libraries.
 
 > 📝 **Platform-Specific Config Templates**:
 > Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone. Run `wab-archiver config generate` without a platform to keep getting the full template.
@@ -90,7 +90,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 
 #### ✨ New Features
 - **Platform-Specific Config Templates (`config generate android|ios`)**: Generate a focused starter `example-config.toml` tailored to either Android or iOS instead of sorting through unrelated settings. Omit the platform (`wab-archiver config generate`) to continue generating the full template.
-- **Voice Note Timestamp Tagging (`.opus` / `.ogg`)**: `wab-archiver --exif-timestamps` and `wab-archiver update-metadata` now write original WhatsApp message timestamps directly into `.opus` and `.ogg` voice note headers without re-encoding audio, while preserving existing metadata tags, respecting hardlinks, and skipping Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`).
+- **Expanded Media Timestamp Tagging (`.png`, `.m4v`, `.opus`, `.ogg`, `.mp3`)**: `wab-archiver --exif-timestamps` and `wab-archiver update-metadata` now write original WhatsApp message timestamps directly into `.png` images, `.m4v` videos, `.opus`/`.ogg` voice notes, and `.mp3` audio files without re-encoding or re-compressing. Existing embedded dates (including camera capture dates, compressed XMP metadata, ID3 tags, and video timestamps) are strictly preserved, hardlinks are never modified, and Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`) are skipped for both voice notes and `.mp3` files.
 - **Android Orphaned Media Archiving (`--archive-orphans`)**: Scans `WhatsApp/Media/` after archiving active chats to copy unreferenced media files (such as media from deleted chats) into `<output>/_Orphaned/` with subfolder structure preserved and a summary written to `orphaned_media_report.csv`, automatically skipping cache folders, stickers, profile photos, temp files, and 0-byte files.
 - **Android Wi-Fi & USB ADB Support in Docker**: The official Docker image now includes ADB, so you can pull backups directly with `wab-archiver --from-adb` and run `wab-sweeper` over Wi-Fi (Wireless Debugging) or Linux USB passthrough without needing a separate sync tool. Set `ANDROID_USER_HOME` to a writable mounted folder (such as `/config/.android`) to keep your phone paired across container updates—see the [Docker Guide](docs/docker.md#using-adb-wi-fi--usb).
 
@@ -100,7 +100,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
 
 #### 🐛 Bug Fixes
-- **Legacy Voice Note Metadata Backfill (`update-metadata`)**: Automatically picks up legacy `.opus` and `.ogg` voice notes that were previously skipped on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted.
+- **Legacy Media Metadata Backfill (`update-metadata`)**: Automatically picks up previously skipped `.png`, `.m4v`, `.opus`/`.ogg`, and non-shared `.mp3` files on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted. Also ensures existing creation or modification dates inside MP4/MOV/M4V/3GP/M4A videos are never overwritten.
 - **Android End-to-End Encrypted Backup Transition Crash**: Fixed a crash when running an archive shortly after enabling End-to-End Encrypted Backup on Android while older backup files from before the switch were still on the device. Outdated incremental backup files from the previous backup format or date are now safely ignored with a clear warning advising you to re-run once WhatsApp finishes creating the new backup.
 - **Android Unnamed Group Routing & Name Retention**: Media and shared contacts from Android groups without a saved group name are now correctly archived under `Groups/` instead of `Contacts/`, and incremental backup updates no longer clear existing group names.
 

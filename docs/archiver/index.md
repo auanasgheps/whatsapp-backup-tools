@@ -10,7 +10,7 @@
 
 - **Structured & Human-Readable**: Organizes media into `Contacts/` and `Groups/` sorted by year and `Sent/` / `Received/`, with original WhatsApp message timestamps preserved.
 - **Supported Media**: Images, videos, audio, voice notes, video messages, animated GIFs, documents, stickers, and contact cards (`.vcf`).
-- **EXIF & Video Metadata**: Embeds original WhatsApp message timestamps directly into image EXIF headers and MP4/M4A containers so photo managers (Google Photos, Immich, Apple Photos) place media accurately on timelines, plus `update-metadata` to backfill existing archives in-place.
+- **EXIF & Media Metadata**: Embeds original WhatsApp message timestamps directly into JPEG/PNG EXIF headers, MP4/MOV/3GP/M4A/M4V containers, `.opus`/`.ogg` voice notes, and `.mp3` files (never overriding existing metadata) so photo managers (Google Photos, Immich, Apple Photos) place media accurately on timelines, plus `update-metadata` to backfill existing archives in-place.
 - **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
 - **Cross-Platform & Restore Mode**: Works with Android (USB/ADB or local backup folder) and iOS (local device backups & E2E iCloud), with an optional `restore` mode to reconstruct Android `Media/` layouts.
 - **Smart Identity Tracking**: Detects contact renames, phone number migrations, and groups with identical names across runs so folders stay consolidated.
@@ -123,7 +123,7 @@ After a successful run, the archive is organized into a clean, human-readable hi
 - Files in **Contacts** folders retain their original filename
 - Files in **Groups** folders have the sender name appended: `IMG-20230115-WA0001_JohnDoe.jpg`
 - Your own sent media in groups is appended with `_Me`
-- All copied files have their **modified date set to the original WhatsApp timestamp** (optionally, embedded EXIF `DateTimeOriginal` and MP4 container metadata can also be written using `--exif-timestamps`)
+- All copied files have their **modified date set to the original WhatsApp timestamp** (optionally, embedded metadata timestamps can also be written to supported image, video, and audio formats using `--exif-timestamps`)
 - Contact folder names use the `00` prefix for phone numbers (e.g. `0039...`), not `+`
 
 ---

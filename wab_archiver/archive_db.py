@@ -332,6 +332,51 @@ def get_legacy_opus_metadata_copies_with_origin(
     ).fetchall()
 
 
+_TIER1_BACKFILL_KEY = "tier1_metadata_backfill_done"
+
+
+def is_tier1_backfill_done(conn: sqlite3.Connection) -> bool:
+    """Return True when legacy .png/.mp3/.m4v files have already been queued for backfill."""
+    row = conn.execute(
+        "SELECT value FROM archiver_meta WHERE key = ?",
+        (_TIER1_BACKFILL_KEY,),
+    ).fetchone()
+    return row is not None and row[0] == "1"
+
+
+def mark_tier1_backfill_done(cursor: sqlite3.Cursor) -> None:
+    """Record that legacy .png/.mp3/.m4v files have been evaluated by update-metadata."""
+    cursor.execute(
+        "INSERT INTO archiver_meta (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = '1'",
+        (_TIER1_BACKFILL_KEY,),
+    )
+
+
+def get_legacy_tier1_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """
+    Return (archive_path, timestamp_ms, original_path) for previously skipped
+    (exif_stamped = 2) .png, .m4v, and non-shared .mp3 files.
+    """
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 2 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "AND ("
+        "LOWER(archive_path) LIKE '%.png' "
+        "OR LOWER(archive_path) LIKE '%.m4v' "
+        "OR ("
+        "LOWER(archive_path) LIKE '%.mp3' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp audio/%' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp business audio/%'"
+        ")"
+        ") "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
 def load_canonical_copies(conn: sqlite3.Connection, output_root: str) -> dict[bytes, str]:
     """
     Load a mapping of {md5_bytes: canonical_abs_path} from the archive database

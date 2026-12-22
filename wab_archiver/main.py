@@ -810,7 +810,7 @@ def _copy_or_skip(
     if exif_timestamps and not is_hardlink and timestamp is not None:
         dest_ext = os.path.splitext(resolved)[1].lower()
         if (
-            dest_ext in metadata_writer.OPUS_EXTENSIONS
+            dest_ext in metadata_writer.ANDROID_SHARED_AUDIO_EXTENSIONS
             and metadata_writer.is_android_shared_audio_path(file_path)
         ):
             exif_stamped_val = 2
@@ -1688,8 +1688,8 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
     """
     Retroactively write EXIF and container metadata into previously archived media.
     Queries .wa_media_archiver.db for archive copies and injects timestamps into
-    supported image (.jpg, .jpeg), video/audio (.mp4, .mov, .3gp, .m4a), and
-    voice note (.opus, .ogg) containers.
+    supported image (.jpg, .jpeg, .png), video/audio (.mp4, .mov, .3gp, .m4a, .m4v),
+    voice note (.opus, .ogg), and MP3 (.mp3) containers.
     """
     db_path = os.path.join(args.output, ".wa_media_archiver.db")
     if not os.path.isfile(db_path):
@@ -1719,19 +1719,28 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
 
         is_force = bool(getattr(args, "force", False))
         needs_opus_backfill = not archive_db.is_opus_backfill_done(conn)
+        needs_tier1_backfill = not archive_db.is_tier1_backfill_done(conn)
         if is_force:
             pending = archive_db.get_all_metadata_copies_with_origin(conn)
         else:
-            pending = archive_db.get_pending_metadata_copies_with_origin(conn)
+            pending = list(archive_db.get_pending_metadata_copies_with_origin(conn))
             if needs_opus_backfill:
                 legacy_opus = archive_db.get_legacy_opus_metadata_copies_with_origin(conn)
                 if legacy_opus:
-                    pending = list(pending) + legacy_opus
+                    pending.extend(legacy_opus)
+            if needs_tier1_backfill:
+                legacy_tier1 = archive_db.get_legacy_tier1_metadata_copies_with_origin(conn)
+                if legacy_tier1:
+                    pending.extend(legacy_tier1)
 
         total_files = len(pending)
         if total_files == 0:
-            if not args.dry_run and needs_opus_backfill:
-                archive_db.mark_opus_backfill_done(conn.cursor())
+            if not args.dry_run and (needs_opus_backfill or needs_tier1_backfill):
+                cur = conn.cursor()
+                if needs_opus_backfill:
+                    archive_db.mark_opus_backfill_done(cur)
+                if needs_tier1_backfill:
+                    archive_db.mark_tier1_backfill_done(cur)
                 conn.commit()
             logger.info("All media files are already up-to-date. Nothing to update.")
             return
@@ -1799,11 +1808,11 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                     continue
 
                 ext = os.path.splitext(full_path)[1].lower()
-                is_android_shared_opus = (
-                    ext in metadata_writer.OPUS_EXTENSIONS
+                is_android_shared_audio = (
+                    ext in metadata_writer.ANDROID_SHARED_AUDIO_EXTENSIONS
                     and metadata_writer.is_android_shared_audio_path(original_path)
                 )
-                if ext not in metadata_writer.SUPPORTED_EXTENSIONS or is_android_shared_opus:
+                if ext not in metadata_writer.SUPPORTED_EXTENSIONS or is_android_shared_audio:
                     stats["skipped"] += 1
                     if not args.dry_run:
                         archive_db.mark_metadata_stamped(cursor, archive_path, 2)
@@ -1860,8 +1869,11 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                         "Hardlinks": stats["hardlinks"],
                     },
                 )
-            if not args.dry_run and needs_opus_backfill and stats["errors"] == 0:
-                archive_db.mark_opus_backfill_done(cursor)
+            if not args.dry_run and stats["errors"] == 0:
+                if needs_opus_backfill:
+                    archive_db.mark_opus_backfill_done(cursor)
+                if needs_tier1_backfill:
+                    archive_db.mark_tier1_backfill_done(cursor)
         finally:
             if not args.dry_run:
                 conn.commit()

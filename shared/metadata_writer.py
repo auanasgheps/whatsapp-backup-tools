@@ -3,8 +3,10 @@ Pure-Python metadata writer for archived WhatsApp media.
 
 Writes WhatsApp message timestamps to:
 - JPEG EXIF APP1 metadata (DateTimeOriginal, DateTimeDigitized, DateTime, OffsetTimeOriginal).
-- QuickTime / ISO-BMFF MP4 video & audio headers (mvhd, tkhd, mdhd creation_time).
+- PNG eXIf chunk metadata (raw TIFF payload with Exif tags and IEEE CRC-32).
+- QuickTime / ISO-BMFF MP4/MOV/3GP/M4A/M4V container headers (mvhd, tkhd, mdhd creation_time).
 - Ogg Opus voice note containers (.opus, .ogg) via RFC 7845 OpusTags DATE Vorbis comment.
+- MP3 audio files (.mp3) via ID3v2.4 TDRC or ID3v2.3 TYER/TDAT/TIME frames.
 
 Operates with zero external dependencies, no media re-encoding, and safe
 atomic file operations.
@@ -16,6 +18,7 @@ import struct
 from datetime import datetime, tzinfo
 
 from shared.db import ensure_long_path
+from shared.mp3_metadata import inject_mp3_timestamp as inject_mp3_timestamp
 from shared.ogg_metadata import (
     _OGG_CRC_TABLE as _OGG_CRC_TABLE,
 )
@@ -40,6 +43,7 @@ from shared.ogg_metadata import (
 from shared.ogg_metadata import (
     ogg_crc32 as ogg_crc32,
 )
+from shared.png_metadata import inject_png_exif as inject_png_exif
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +52,19 @@ EPOCH_1904 = 2_082_844_800
 
 # Supported image extensions
 JPEG_EXTENSIONS = frozenset({".jpg", ".jpeg"})
+PNG_EXTENSIONS = frozenset({".png"})
 # Supported video & audio container extensions (ISO-BMFF / QuickTime)
-MP4_EXTENSIONS = frozenset({".mp4", ".mov", ".3gp", ".m4a"})
+MP4_EXTENSIONS = frozenset({".mp4", ".mov", ".3gp", ".m4a", ".m4v"})
 # Supported Ogg Opus voice note extensions
 OPUS_EXTENSIONS = frozenset({".opus", ".ogg"})
+# Supported MP3 audio extensions
+MP3_EXTENSIONS = frozenset({".mp3"})
+# Extensions skipped when located in Android shared audio directories
+ANDROID_SHARED_AUDIO_EXTENSIONS = OPUS_EXTENSIONS | MP3_EXTENSIONS
 # Combined supported extensions for metadata stamping
-SUPPORTED_EXTENSIONS = JPEG_EXTENSIONS | MP4_EXTENSIONS | OPUS_EXTENSIONS
+SUPPORTED_EXTENSIONS = (
+    JPEG_EXTENSIONS | PNG_EXTENSIONS | MP4_EXTENSIONS | OPUS_EXTENSIONS | MP3_EXTENSIONS
+)
 
 
 def is_android_shared_audio_path(original_path: str | None) -> bool:
@@ -340,9 +351,12 @@ def inject_jpeg_exif(data: bytes, dt_str: str, tz_offset_str: str | None) -> byt
 
 def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
     """
-    Patch creation_time and modification_time in MP4/MOV container headers (mvhd, tkhd, mdhd).
+    Patch creation_time and modification_time in MP4/MOV/M4V/3GP/M4A headers (mvhd, tkhd, mdhd).
 
     Operates in-place with streaming seek navigation (zero extra RAM, zero extra disk writes).
+    Skips safely without modifying any box when mvhd already carries a valid creation_time
+    or modification_time (>= QuickTime 1970 epoch), and never overwrites valid non-zero
+    tkhd/mdhd timestamps.
     Uses UTC timestamp calculated from the 1904 QuickTime epoch.
 
     Returns:
@@ -356,6 +370,43 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
     qt_time_32 = qt_time & 0xFFFFFFFF
     lp_dest = ensure_long_path(dest_path)
 
+    def _read_box_version_and_times(f, box_offset: int) -> tuple[int, int, int] | None:
+        f.seek(box_offset + 8)
+        vf = f.read(4)
+        if len(vf) < 4:
+            return None
+        version = vf[0]
+        if version == 0:
+            raw = f.read(8)
+            if len(raw) < 8:
+                return None
+            creation_time, modification_time = struct.unpack(">II", raw)
+            return 0, creation_time, modification_time
+        if version == 1:
+            raw = f.read(16)
+            if len(raw) < 16:
+                return None
+            creation_time, modification_time = struct.unpack(">QQ", raw)
+            return 1, creation_time, modification_time
+        return None
+
+    def _has_valid_box_timestamp(creation_time: int, modification_time: int) -> bool:
+        return creation_time >= EPOCH_1904 or modification_time >= EPOCH_1904
+
+    def _patch_box_at(f, box_offset: int) -> bool:
+        info = _read_box_version_and_times(f, box_offset)
+        if info is None:
+            return False
+        version, existing_creation, existing_mod = info
+        if _has_valid_box_timestamp(existing_creation, existing_mod):
+            return False
+        f.seek(box_offset + 12)
+        if version == 0:
+            f.write(struct.pack(">II", qt_time_32, qt_time_32))
+        else:
+            f.write(struct.pack(">QQ", qt_time, qt_time))
+        return True
+
     try:
         with open(lp_dest, "r+b") as f:
             f.seek(0, 2)
@@ -363,7 +414,8 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
             f.seek(0)
 
             pos = 0
-            patched = False
+            mvhd_offsets: list[int] = []
+            track_box_offsets: list[int] = []
 
             while pos < file_size:
                 f.seek(pos)
@@ -404,21 +456,8 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                         if c_size < 8:
                             break
 
-                        def _patch_box_at(box_offset: int):
-                            f.seek(box_offset + 8)
-                            vf = f.read(4)
-                            if len(vf) < 4:
-                                return
-                            version = vf[0]
-                            f.seek(box_offset + 12)
-                            if version == 0:
-                                f.write(struct.pack(">II", qt_time_32, qt_time_32))
-                            elif version == 1:
-                                f.write(struct.pack(">QQ", qt_time, qt_time))
-
                         if c_type_bytes == b"mvhd":
-                            _patch_box_at(curr)
-                            patched = True
+                            mvhd_offsets.append(curr)
                         elif c_type_bytes == b"trak":
                             trak_end = curr + c_size
                             t_curr = curr + 8
@@ -433,7 +472,7 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                                     break
 
                                 if t_type_bytes == b"tkhd":
-                                    _patch_box_at(t_curr)
+                                    track_box_offsets.append(t_curr)
                                 elif t_type_bytes == b"mdia":
                                     mdia_end = t_curr + t_size
                                     m_curr = t_curr + 8
@@ -447,13 +486,28 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                                         if m_size < 8:
                                             break
                                         if m_type_bytes == b"mdhd":
-                                            _patch_box_at(m_curr)
+                                            track_box_offsets.append(m_curr)
                                         m_curr += m_size
                                 t_curr += t_size
 
                         curr += c_size
 
                 pos += box_size
+
+            if not mvhd_offsets:
+                return False
+
+            for offset in mvhd_offsets:
+                info = _read_box_version_and_times(f, offset)
+                if info is None or _has_valid_box_timestamp(info[1], info[2]):
+                    return False
+
+            patched = False
+            for offset in mvhd_offsets:
+                if _patch_box_at(f, offset):
+                    patched = True
+            for offset in track_box_offsets:
+                _patch_box_at(f, offset)
 
             return patched
     except (OSError, struct.error) as e:
@@ -489,8 +543,10 @@ def write_media_timestamp(
 
     - Hardlink Invariant: skips injection if is_hardlink is True to protect shared inodes.
     - JPEG: injects APP1 EXIF segment (DateTimeOriginal in local time).
-    - MP4/MOV/3GP/M4A: patches container creation_time (in UTC).
+    - PNG: injects eXIf chunk (raw TIFF payload with Exif tags in local time).
+    - MP4/MOV/3GP/M4A/M4V: patches container creation_time (in UTC) when absent/zero.
     - Ogg Opus (.opus, .ogg): injects DATE Vorbis comment into OpusTags header.
+    - MP3 (.mp3): injects ID3v2.4 TDRC or ID3v2.3 TYER/TDAT/TIME frames when absent.
     - Other formats: gracefully ignored (returns False).
 
     Returns:
@@ -524,6 +580,28 @@ def write_media_timestamp(
             logger.debug(f"Could not inject EXIF timestamp on {dest_path}: {e}")
             return False
 
+    if ext in PNG_EXTENSIONS:
+        lp_dest = ensure_long_path(dest_path)
+        try:
+            with open(lp_dest, "rb") as f:
+                raw_bytes = f.read()
+
+            dt_str, tz_offset_str = format_exif_datetime(timestamp_ms, tz)
+            # Strip 10-byte JPEG APP1 prefix (FF E1 + 2-byte length + "Exif\x00\x00") to get raw TIFF
+            tiff_payload = build_jpeg_exif_app1(dt_str, tz_offset_str)[10:]
+            modified = inject_png_exif(raw_bytes, tiff_payload)
+            if modified is None:
+                return False
+
+            _atomic_write_bytes(dest_path, modified)
+            return True
+        except PermissionError as e:
+            logger.debug(f"Permission denied modifying PNG eXIf on {dest_path}: {e}")
+            return False
+        except (OSError, ValueError) as e:
+            logger.debug(f"Could not inject PNG eXIf timestamp on {dest_path}: {e}")
+            return False
+
     if ext in MP4_EXTENSIONS:
         return patch_mp4_timestamps(dest_path, timestamp_ms)
 
@@ -545,6 +623,26 @@ def write_media_timestamp(
             return False
         except (OSError, ValueError) as e:
             logger.debug(f"Could not inject OpusTags timestamp on {dest_path}: {e}")
+            return False
+
+    if ext in MP3_EXTENSIONS:
+        lp_dest = ensure_long_path(dest_path)
+        try:
+            with open(lp_dest, "rb") as f:
+                raw_bytes = f.read()
+
+            iso_dt = format_iso_datetime(timestamp_ms, tz)
+            modified = inject_mp3_timestamp(raw_bytes, iso_dt)
+            if modified is None:
+                return False
+
+            _atomic_write_bytes(dest_path, modified)
+            return True
+        except PermissionError as e:
+            logger.debug(f"Permission denied modifying ID3v2 on {dest_path}: {e}")
+            return False
+        except (OSError, ValueError) as e:
+            logger.debug(f"Could not inject ID3v2 timestamp on {dest_path}: {e}")
             return False
 
     return False
