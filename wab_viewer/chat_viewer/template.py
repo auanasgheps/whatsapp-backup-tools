@@ -734,13 +734,7 @@ HTML_TEMPLATE = (
           <!-- TAB: Appearance -->
           <section id="settings-page-appearance" class="settings-tab-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance">
             <div class="settings-group" data-settings-item="appearance" data-search-keywords="preview wallpaper theme bubbles">
-              <div class="settings-group-title settings-group-title-row">
-                <span data-i18n="settings.live_preview">Live preview</span>
-                <span class="settings-preview-swatch-wrap">
-                  <span data-i18n="settings.chart_swatch">Chart colors</span>
-                  <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
-                </span>
-              </div>
+              <div class="settings-group-title" data-i18n="settings.live_preview">Live preview</div>
               <div id="settings-live-preview" class="settings-live-preview" aria-hidden="true">
                 <div class="settings-preview-bubble is-in">
                   <span data-i18n="settings.preview_msg_in">Hey! Did you check the archived photos?</span>
