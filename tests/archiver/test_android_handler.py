@@ -392,12 +392,21 @@ class TestLoadAndroidContacts:
             "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
             "Row: 2 display_name=Carol, data1=+\u0661\u0665\u0665\u0665\u0660\u0661\u0660\u0662, "
             "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 3 display_name=Dan, data1=\u0660\u0660\u0663\u0669\u0663\u0665\u0661\u0660\u0661\u0660\u0662, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 4 display_name=Sup, data1=1555010\u00b2, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 5 display_name=Conf, data1=+1 555 0100,123, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
         )
         f.write_text(text, encoding="utf-8")
         result = android_handler.load_contacts(str(f), logger)
         assert result.get("491701234567") == "Alice"
         assert result.get("15550199") == "Bob"
         assert result.get("15550102") == "Carol"
+        assert result.get("393510102") == "Dan"
+        assert "15550102" in result and result["15550102"] == "Carol"
+        assert "15550100123" not in result
 
     def test_handles_equals_in_display_name_multiline_and_null_name(self, tmp_path, logger):
         f = tmp_path / "contacts.txt"
@@ -454,6 +463,47 @@ class TestBridgeLocalContacts:
         assert "491701234567" not in bridged
         assert "391701234567" not in bridged
         assert bridged["441234567890"] == "Exact Name"
+
+    def test_ignores_non_phone_servers_and_preserves_trunk_zero_landlines(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?, ?)",
+            [
+                (1, "390212345678", "s.whatsapp.net"),
+                (2, "99990212345678", "lid"),
+                (3, "491701234567", "s.whatsapp.net"),
+                (4, "881701234567", "g.us"),
+            ],
+        )
+        contacts = {
+            "0212345678": "Milan Office",
+            "01701234567": "Alice Mobile",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert bridged["390212345678"] == "Milan Office"
+        assert bridged["491701234567"] == "Alice Mobile"
+        assert "99990212345678" not in bridged
+        assert "881701234567" not in bridged
+
+
+def test_build_number_map_orders_by_message_row_id_and_strips_device_suffix(logger):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+    conn.execute(
+        "CREATE TABLE message_system_number_change ("
+        "message_row_id INTEGER PRIMARY KEY, old_jid_row_id INTEGER, new_jid_row_id INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO jid VALUES (?, ?)",
+        [(1, "15550100001:0"), (2, "15550100002"), (3, "15550100003.1")],
+    )
+    conn.executemany(
+        "INSERT INTO message_system_number_change VALUES (?, ?, ?)",
+        [(10, 1, 2), (20, 1, 3)],
+    )
+    result = android_handler.build_number_map(conn.cursor(), logger)
+    assert result["15550100001"] == "15550100003"
 
 
 class TestValidateWaRoot:

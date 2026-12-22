@@ -797,3 +797,108 @@ def test_android_migrated_number_resolves_in_viewer_and_contacts_api(tmp_path):
     by_num = {c["number"]: c for c in res.get_json()["contacts"]}
     assert by_num["15550100001"]["display_name"] == "Alice Carter"
     assert by_num["15550100003"]["display_name"] == "Alice Carter"
+
+
+def test_android_migrated_siblings_and_empty_name_propagation(tmp_path):
+    """Sibling old numbers and empty display_name rows inherit the named family member."""
+    from wab_viewer.db_cache import _ensure_jid_map_resolved, load_android_number_change_map
+    from wab_viewer.queries.calls import _get_contacts_lookup
+
+    output_root = tmp_path / "archive"
+    output_root.mkdir()
+    msgstore_path = output_root / "msgstore.db"
+    msgstore_conn = sqlite3.connect(str(msgstore_path))
+    msgstore_conn.executescript(
+        """
+        CREATE TABLE jid (
+            _id INTEGER PRIMARY KEY,
+            user TEXT,
+            server TEXT,
+            raw_string TEXT
+        );
+        CREATE TABLE chat (
+            _id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER,
+            subject TEXT,
+            hidden INTEGER DEFAULT 0,
+            sort_timestamp INTEGER DEFAULT 0,
+            last_message_row_id INTEGER
+        );
+        CREATE TABLE message (
+            _id INTEGER PRIMARY KEY,
+            chat_row_id INTEGER,
+            from_me INTEGER,
+            timestamp INTEGER,
+            text_data TEXT,
+            message_type INTEGER DEFAULT 0,
+            sender_jid_row_id INTEGER
+        );
+        CREATE TABLE message_system_number_change (
+            message_row_id INTEGER PRIMARY KEY,
+            old_jid_row_id INTEGER,
+            new_jid_row_id INTEGER
+        );
+        -- Sibling old numbers: A -> C, B -> C; only A is named, B has empty name, C is missing
+        -- Plus a non-phone LID row sharing the same table
+        INSERT INTO jid VALUES
+            (1, '15550100011', 's.whatsapp.net', '15550100011@s.whatsapp.net'),
+            (2, '15550100012', 's.whatsapp.net', '15550100012@s.whatsapp.net'),
+            (3, '15550100013', 's.whatsapp.net', '15550100013@s.whatsapp.net'),
+            (4, '99990100011', 'lid', '99990100011@lid');
+        INSERT INTO chat VALUES
+            (10, 1, NULL, 0, 1700000001000, 100),
+            (11, 2, NULL, 0, 1700000002000, 101),
+            (12, 3, NULL, 0, 1700000003000, 102);
+        INSERT INTO message VALUES
+            (100, 10, 0, 1700000001000, 'Old A', 0, 1),
+            (101, 11, 0, 1700000002000, 'Old B', 0, 2),
+            (102, 12, 0, 1700000003000, 'New C', 0, 3);
+        INSERT INTO message_system_number_change VALUES
+            (200, 1, 3),
+            (201, 2, 3),
+            (202, 4, 3);
+        """
+    )
+    msgstore_conn.commit()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100011", "Bob Stone (0015550100011)", "Bob Stone"),
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100012", "0015550100012", ""),
+    )
+    arch_conn.commit()
+
+    chain = load_android_number_change_map(msgstore_conn)
+    assert chain == {"15550100011": "15550100013", "15550100012": "15550100013"}
+    assert "99990100011" not in chain
+
+    _ensure_jid_map_resolved(msgstore_conn, arch_conn)
+    resolved = dict(
+        msgstore_conn.execute(
+            "SELECT clean_number, display_name FROM _contacts_resolved"
+        ).fetchall()
+    )
+    assert resolved["15550100011"] == "Bob Stone"
+    assert resolved["15550100012"] == "Bob Stone"
+    assert resolved["15550100013"] == "Bob Stone"
+
+    lookup = _get_contacts_lookup(arch_conn, msgstore_conn)
+    assert lookup["15550100011"] == "Bob Stone"
+    assert lookup["15550100012"] == "Bob Stone"
+    assert lookup["15550100013"] == "Bob Stone"
+
+    msgstore_conn.close()
+    arch_conn.close()
+
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    by_num = {c["number"]: c for c in res.get_json()["contacts"]}
+    assert by_num["15550100011"]["display_name"] == "Bob Stone"
+    assert by_num["15550100012"]["display_name"] == "Bob Stone"
+    assert by_num["15550100013"]["display_name"] == "Bob Stone"

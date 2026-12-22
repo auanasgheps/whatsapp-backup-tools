@@ -123,20 +123,29 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
     Chains are resolved: if A->B and B->C, A maps to C.
     """
     try:
-        cursor.execute("""
+        mnc_cols = {r[1] for r in cursor.execute("PRAGMA table_info(message_system_number_change)")}
+        order_col = "mnc.message_row_id" if "message_row_id" in mnc_cols else "mnc.rowid"
+        cursor.execute(f"""
             SELECT jid_old.user, jid_new.user
             FROM message_system_number_change mnc
             LEFT JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
             LEFT JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
             WHERE jid_old.user IS NOT NULL
             AND jid_new.user IS NOT NULL
+            ORDER BY {order_col} ASC
         """)
-        raw_pairs = cursor.fetchall()
+        raw_pairs = [
+            (str(old_u).split(":")[0].split(".")[0], str(new_u).split(":")[0].split(".")[0])
+            for old_u, new_u in cursor.fetchall()
+        ]
     except sqlite3.OperationalError as e:
         logger.warning(f"Number-change table unavailable ({e}); skipping consolidation.")
         return {}
 
     consolidated = resolve_number_change_chains(raw_pairs)
+    cyclic = sum(1 for old, new in consolidated.items() if old == new)
+    if cyclic:
+        logger.debug(f"Number change chains: {cyclic} cycle entry/entries kept self-mapped.")
     logger.info(
         f"Number consolidation map built: {len(consolidated)} "
         f"old number(s) mapped to current numbers."
@@ -489,15 +498,13 @@ _KNOWN_ADB_ROW_KEY_RE = re.compile(
     r"(?:^Row:\s+(?:\d+\s+)?|,\s+|^)(display_name|data1|data4|mimetype)="
 )
 _GENERIC_ADB_ROW_KEY_RE = re.compile(r"([a-zA-Z0-9_]+)=")
-_PHONE_SEPARATORS_RE = re.compile(r"[\s\-\(\)\.\+/,\u2010-\u2015\u2212]")
+_PHONE_SEPARATORS_RE = re.compile(r"[\s\-\(\)\.\+/\u2010-\u2015\u2212]")
 
 
 def _clean_phone_number(raw: str) -> str:
-    """Strip formatting/invisible Unicode chars, normalize digits, and return clean ASCII digits."""
+    """Strip formatting/invisible Unicode chars, normalize decimal digits, and return ASCII digits."""
     without_cf = "".join(ch for ch in raw if unicodedata.category(ch) != "Cf")
     cleaned = _PHONE_SEPARATORS_RE.sub("", without_cf)
-    if cleaned.startswith("00"):
-        cleaned = cleaned[2:]
     if not cleaned:
         return ""
     digits: list[str] = []
@@ -506,10 +513,13 @@ def _clean_phone_number(raw: str) -> str:
             digits.append(ch)
         else:
             try:
-                digits.append(str(unicodedata.digit(ch)))
+                digits.append(str(unicodedata.decimal(ch)))
             except ValueError:
                 return ""
-    return "".join(digits)
+    normalized = "".join(digits)
+    if normalized.startswith("00"):
+        normalized = normalized[2:]
+    return normalized
 
 
 def _parse_adb_row(line: str) -> dict[str, str]:
@@ -665,8 +675,12 @@ def bridge_local_contacts(
         return contacts
 
     try:
+        jid_cols = {r[1] for r in cursor.execute("PRAGMA table_info(jid)").fetchall()}
+        phone_filter = (
+            "AND (server = 's.whatsapp.net' OR server IS NULL)" if "server" in jid_cols else ""
+        )
         rows = cursor.execute(
-            "SELECT DISTINCT user FROM jid WHERE user IS NOT NULL AND user != ''"
+            f"SELECT DISTINCT user FROM jid WHERE user IS NOT NULL AND user != '' {phone_filter}"
         ).fetchall()
     except sqlite3.OperationalError as e:
         logger.debug(f"Skipping local contact bridging ({e}).")
@@ -688,13 +702,19 @@ def bridge_local_contacts(
     for num, name in contacts.items():
         if not name or num == "0" or num in jid_users or not num.isdigit():
             continue
-        core = num[1:] if num.startswith("0") else num
-        if len(core) < 8:
-            continue
-        candidates = jid_by_suffix.get(core, [])
-        if len(candidates) == 1 and candidates[0] not in result:
-            result[candidates[0]] = name
-            bridged += 1
+        candidate_suffixes: list[str] = []
+        if len(num) >= 8:
+            candidate_suffixes.append(num)
+        if num.startswith("0") and len(num) >= 9:
+            candidate_suffixes.append(num[1:])
+        matched: set[str] = set()
+        for suf in candidate_suffixes:
+            matched.update(jid_by_suffix.get(suf, ()))
+        if len(matched) == 1:
+            target = next(iter(matched))
+            if target not in result:
+                result[target] = name
+                bridged += 1
 
     if bridged:
         logger.info(

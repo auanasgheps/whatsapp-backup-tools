@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
-from shared.db import build_contact_folder_name
+from shared.db import build_contact_folder_name, group_number_change_families
 
 from ..contacts_io import (
     match_imported_contacts,
@@ -416,20 +416,38 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
         if existing is not None and not existing["display_name"]:
             existing["display_name"] = disp
 
-    number_change_map: dict[str, str] = {}
+    number_change_name_by_num: dict[str, str] = {}
     if ctx.source_type == "android":
         wa_conn = ctx.get_wa()
         if wa_conn is not None:
             number_change_map = load_android_number_change_map(wa_conn)
+            for canonical_num, old_nums in group_number_change_families(number_change_map).items():
+                members = [canonical_num, *old_nums]
+                donor = next(
+                    (
+                        contacts_by_num[m]["display_name"]
+                        for m in members
+                        if m in contacts_by_num
+                        and contacts_by_num[m]["display_name"]
+                        and not contacts_by_num[m]["display_name"].lstrip("+").isdigit()
+                    ),
+                    "",
+                )
+                if donor:
+                    for m in members:
+                        number_change_name_by_num[m] = donor
+                        if m in contacts_by_num and (
+                            not contacts_by_num[m]["display_name"]
+                            or contacts_by_num[m]["display_name"].lstrip("+").isdigit()
+                        ):
+                            contacts_by_num[m]["display_name"] = donor
 
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:
             continue
         ab_name = ios_ab_names.get(canonical, "")
-        if not ab_name and number_change_map:
-            migrated_to = number_change_map.get(canonical)
-            if migrated_to and migrated_to in contacts_by_num:
-                ab_name = contacts_by_num[migrated_to]["display_name"]
+        if not ab_name:
+            ab_name = number_change_name_by_num.get(canonical, "")
         default_folder = build_contact_folder_name(ab_name, canonical)
         has_folder = (contacts_root / default_folder).is_dir()
         contacts_by_num[canonical] = {

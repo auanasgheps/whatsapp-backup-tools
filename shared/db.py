@@ -360,3 +360,14 @@ def resolve_number_change_chains(raw_pairs: Iterable[tuple[str, str]]) -> dict[s
         return number
 
     return {old: resolve(old, set()) for old in direct}
+
+
+def group_number_change_families(number_change_map: dict[str, str]) -> dict[str, list[str]]:
+    """Group old numbers under their canonical target (sorted for determinism)."""
+    families: dict[str, list[str]] = {}
+    for old_num, canonical_num in number_change_map.items():
+        if old_num and canonical_num and old_num != canonical_num:
+            families.setdefault(canonical_num, []).append(old_num)
+    for old_list in families.values():
+        old_list.sort()
+    return families

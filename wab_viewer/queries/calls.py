@@ -8,6 +8,8 @@ import re
 import sqlite3
 from pathlib import Path
 
+from shared.db import group_number_change_families
+
 from ..db_cache import (
     _ensure_jid_map_resolved,
     _find_ios_call_history_db,
@@ -36,12 +38,19 @@ def _get_contacts_lookup(
                 name = r[1] or (r[2].split(" (")[0] if r[2] else "")
                 lookup[str(num)] = name
         if wa_conn is not None and lookup:
+
+            def _is_named(label: str) -> bool:
+                return bool(label) and not label.lstrip("+").isdigit()
+
             number_change_map = load_android_number_change_map(wa_conn)
-            for old_num, canonical_num in number_change_map.items():
-                if canonical_num in lookup and old_num not in lookup:
-                    lookup[old_num] = lookup[canonical_num]
-                elif old_num in lookup and canonical_num not in lookup:
-                    lookup[canonical_num] = lookup[old_num]
+            for canonical_num, old_nums in group_number_change_families(number_change_map).items():
+                members = [canonical_num, *old_nums]
+                donor = next((lookup[m] for m in members if _is_named(lookup.get(m, ""))), "")
+                if not donor:
+                    continue
+                for m in members:
+                    if not _is_named(lookup.get(m, "")):
+                        lookup[m] = donor
         return lookup
     except (sqlite3.OperationalError, Exception):
         return {}
