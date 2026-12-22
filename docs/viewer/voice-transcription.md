@@ -5,6 +5,11 @@
 `wab-viewer` can transcribe WhatsApp voice notes, highlight words in sync with audio playback, index transcripts for full-text search, and optionally generate concise **AI summaries** using a local LLM server.
 
 > **100% Local** — `wab-viewer` does not bundle AI models or Python ML frameworks. Instead, it connects to any **OpenAI-compatible** server you host on your own machine or local network (such as **Speaches**, **`whisper.cpp`**, **`parakeet.cpp`**, **LocalAI**, **Ollama**, or **LM Studio**). Setting this up assumes basic familiarity with running local AI servers on your own hardware.
+>
+> **At a glance — how setup works:**
+> 1. Install and start a local speech-to-text app on your computer or server (e.g., `whisper.cpp`, `parakeet.cpp`, or Speaches — plus optionally Ollama / LM Studio for AI summaries).
+> 2. Paste its local URL (such as `http://localhost:8080`) into `wab-viewer` under **Settings → Voice & AI** and click **Test connection**.
+> 3. Click the captions icon beside any voice note to transcribe it.
 
 ---
 
@@ -46,7 +51,7 @@ flowchart LR
 1. **Stage 1 — Speech-to-Text (STT)** *(Required)*:
    - Sends the voice note audio file to your local STT server (converting to 16 kHz mono WAV via `ffmpeg` automatically if the server rejects `.opus`/`.m4a`).
    - Requests `verbose_json` with **word-level timestamps** and **Voice Activity Detection** (`vad_filter`) to reduce silence hallucinations, and trims or rejects Whisper repetition loops.
-   - Applies any configured **Transcript Replacements** while keeping word timestamps aligned.
+   - Applies any configured **Auto-corrections** while keeping word timestamps aligned.
    - Word timestamps power interactive "karaoke" highlighting during playback and let you click any word to jump directly to that moment.
 2. **Stage 2 — AI Summary** *(Optional)*:
    - Sends longer raw transcripts (`>= 120` characters and `>= 20` words) to a local chat-completion LLM at low temperature (`0.2`).
@@ -122,9 +127,9 @@ docker run -d --name speaches -p 8000:8000 \
   ghcr.io/speaches-ai/speaches:latest-cpu
 ```
 
-In `wab-viewer` **Settings → Voice & AI**:
-- **STT Server URL**: `http://localhost:8000`
-- **STT Model (optional)**: `Systran/faster-whisper-small` (CPU) or `nvidia/parakeet-tdt-0.6b-v3` (NVIDIA GPU)
+In `wab-viewer` **Settings → Voice & AI → 1. Transcription (Voice to Text)**:
+- **Server URL**: `http://localhost:8000`
+- **Model name (optional)**: `Systran/faster-whisper-small` (CPU) or `nvidia/parakeet-tdt-0.6b-v3` (NVIDIA GPU)
 
 > **Docker-to-Docker Networking:** If `wab-viewer` itself is running inside Docker, `localhost` refers to the `wab-viewer` container, not your host machine. Use `http://host.docker.internal:8000` (with `extra_hosts: ["host.docker.internal:host-gateway"]` on Linux), or place both services on the same Docker network and use `http://speaches:8000`.
 
@@ -150,9 +155,8 @@ docker run -d --name localai -p 8080:8080 \
    - *(Optional Stage 2)* To run AI summaries in the same container, install a compact quantized GGUF chat model from the gallery (e.g., `Qwen3-4B-Instruct-2507` or `gemma-3-4b-it` for integrated / low-end GPUs with 4–6 GB VRAM, or `Qwen3.5-9B` / `Gemma-4-12B` / `EuroLLM-9B-Instruct` for 8–16 GB+ VRAM).
      - **Memory tip:** On mid-range hardware, set `parameters.context_size` to **`2048` or `4096`** in your LocalAI model YAML to avoid allocating gigabytes of unused KV-cache in shared system RAM (`2048` keeps memory minimal for typical voice notes; `4096` gives extra headroom for longer transcripts up to the 1,200-word chunk ceiling).
 2. In `wab-viewer` **Settings → Voice & AI**:
-   - **STT Server URL**: `http://localhost:8080`
-   - **STT Model (optional)**: Enter the installed model name (e.g., `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0`), or leave blank if aliased to `whisper-1`.
-   - *(Optional Stage 2)* **LLM Server URL**: `http://localhost:8080`, **Summary Model**: your installed chat model name.
+   - **1. Transcription (Voice to Text)**: **Server URL** `http://localhost:8080`, **Model name (optional)** `parakeet-cpp-tdt-0.6b-v3-silero-vad` or `ggml-large-v3-turbo-q8_0` (or leave blank if aliased to `whisper-1`).
+   - *(Optional)* **2. AI Summary (Optional)**: **Server URL** `http://localhost:8080`, **Model name**: your installed chat model name.
 
 ---
 
@@ -185,9 +189,9 @@ whisper-server \
 ```
 
 - **Handling `.opus` / `.m4a` voice notes**: Pass `--convert` with `ffmpeg` installed (or build `whisper.cpp` with `WHISPER_FFMPEG=ON`) so `whisper-server` decodes them directly. Even if `--convert` is omitted, `wab-viewer`'s **Convert Audio to WAV** setting (`Auto` by default) will automatically transcode voice notes via `ffmpeg` on the first `400`/`415` rejection.
-- **Settings in `wab-viewer` (Settings → Voice & AI)**:
-  - **STT Server URL**: `http://localhost:8080` (or `http://localhost:8080/inference` if you omit `--inference-path`).
-  - **STT Model (optional)**: Leave blank (`whisper-server` loads its model at startup and ignores the `model` field; `wab-viewer` sends `whisper-1`).
+- **Settings in `wab-viewer` (Settings → Voice & AI → 1. Transcription (Voice to Text))**:
+  - **Server URL**: `http://localhost:8080` (or `http://localhost:8080/inference` if you omit `--inference-path`).
+  - **Model name (optional)**: Leave blank (`whisper-server` loads its model at startup and ignores the `model` field; `wab-viewer` sends `whisper-1`).
 
 ---
 
@@ -199,7 +203,7 @@ To run NVIDIA Parakeet natively on desktop without Docker:
    - `tdt-0.6b-v3-q8_0.gguf` for **CPU-only / low-end devices / iGPUs** (transcribes 35s of audio in ~10–15s on a 4-CPU VM without a GPU).
    - `tdt-0.6b-v3-f16.gguf` for **GPU users** (only a small GPU is needed).
 2. Install **`ffmpeg`** on your system `PATH` (e.g., `scoop install ffmpeg` or `winget install Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS).
-3. Because `parakeet-server` accepts WAV uploads only, `wab-viewer` includes **Convert Audio to WAV** in **Settings → Voice & AI**. With **Auto** (the default), `wab-viewer` automatically transcodes `.opus`/`.m4a` voice notes to 16 kHz mono WAV via `ffmpeg` after the first rejection and caches that behavior for the session; set it to **Always** to skip the initial probe.
+3. Because `parakeet-server` accepts WAV uploads only, `wab-viewer` includes **Convert Audio to WAV** in **Settings → Voice & AI**. With **Auto (only when needed)** (the default), `wab-viewer` automatically transcodes `.opus`/`.m4a` voice notes to 16 kHz mono WAV via `ffmpeg` after the first rejection and caches that behavior for the session; set it to **Always convert** to skip the initial probe.
 
 ---
 
@@ -221,11 +225,11 @@ To run NVIDIA Parakeet natively on desktop without Docker:
    ```
    *(Tip: On mid-range GPUs/iGPUs, set `OLLAMA_CONTEXT_LENGTH=2048` or `4096` on the Ollama server so it does not allocate excessive KV-cache RAM for long contexts.)*
 2. Verify Ollama is running (by default it listens on `http://localhost:11434`).
-3. In `wab-viewer` **Settings → Voice & AI → Stage 2 — AI Summary (Optional)**:
+3. In `wab-viewer` **Settings → Voice & AI → 2. AI Summary (Optional)**:
    - Turn **Enable AI summary** **On**.
-   - **LLM Server URL**: `http://localhost:11434`
-   - **Summary Model**: `gemma3:4b` (or your pulled model name)
-   - Click **Test Summary LLM** to verify connectivity.
+   - **Server URL**: `http://localhost:11434`
+   - **Model name**: `gemma3:4b` (or your pulled model name)
+   - Click **Test connection** to verify connectivity.
 
 *(Prefer **LM Studio**? Start its local server on `http://localhost:1234` and enter that URL with your loaded model's name.)*
 
@@ -238,35 +242,35 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 ### Settings → Voice & AI
 
 1. **Master Switch**: Toggle **Voice Transcription** to **On**.
-2. **Stage 1 — Speech-to-Text (STT)**:
-   - **STT Server URL**: Base URL (e.g., `http://localhost:8000`), `/v1` prefix, or full endpoint URL (e.g., `http://localhost:8080/inference`).
-   - **STT Model (optional)**: Model identifier (defaults to `whisper-1` when left blank).
+2. **1. Transcription (Voice to Text)**:
+   - **Server URL**: Base URL (e.g., `http://localhost:8000`), `/v1` prefix, or full endpoint URL (e.g., `http://localhost:8080/inference`).
+   - **Model name (optional)**: Model identifier (defaults to `whisper-1` when left blank).
    - **API Key (optional)**: Bearer token if your server requires authentication.
    - **Default Language**: `Auto detect` or a fixed language code.
    - **Convert Audio to WAV**: Requires `ffmpeg` on `PATH` (`wab-viewer` shows a warning if `ffmpeg` is missing):
-     - **Auto (convert if server rejects format)** *(default)*: Sends the original audio first, transcodes to 16 kHz mono WAV on HTTP `400`/`415`, and remembers WAV-only endpoints for the session.
-     - **Always (pre-convert non-WAV)**: Always transcodes non-WAV audio to WAV before uploading.
+     - **Auto (only when needed)** *(default)*: Sends the original audio first, transcodes to 16 kHz mono WAV on HTTP `400`/`415`, and remembers WAV-only endpoints for the session.
+     - **Always convert**: Always transcodes non-WAV audio to WAV before uploading.
      - **Off**: Always sends the original file as-is.
-   - **Read Timeout (seconds)**: Request timeout (`5`–`3600`, default `300`). Increase if transcribing long voice notes on CPU.
-   - **Default Vocabulary Hint**: Comma-separated names, acronyms, or local slang to guide Whisper spelling (e.g., `Alice, Bob, Kubernetes, OAuth`).
-   - **Transcript Replacements**: Deterministic find-and-replace fixes applied after transcription (one rule per line; `#` lines are comments, up to 500 rules):
+   - **Timeout (seconds)**: Request timeout (`5`–`3600`, default `300`). Increase if transcribing long voice notes on CPU.
+   - **Custom vocabulary (optional)**: Comma-separated names, acronyms, or local slang to guide Whisper spelling (e.g., `Alice, Bob, abbreviations`).
+   - **Auto-corrections**: Deterministic find-and-replace fixes applied after transcription (one rule per line; `#` lines are comments, up to 500 rules):
      - Plain text: `jon -> John` (case-insensitive, with automatic word boundaries on word characters).
-     - Regex: `re:\bk8s\b -> Kubernetes`.
-   - **Stream live transcription**: **Off** by default. Toggle **On** to display partial text in real time while transcribing visible voice notes (requires a streaming-compatible STT server/model such as Speaches or OpenAI; keep **Off** for `parakeet.cpp`, LocalAI `parakeet-cpp`, or `whisper.cpp` models that do not support streaming).
-   - Click **Test STT Connection** to verify the server responds and confirm the configured model is available.
-3. **Stage 2 — AI Summary (Optional)**:
+     - Regex: `re:\bteam\b -> Team`.
+   - **Show text as it transcribes**: **Off** by default. Toggle **On** to display partial text in real time while transcribing visible voice notes (requires a streaming-compatible STT server/model such as Speaches or OpenAI; keep **Off** for `parakeet.cpp`, LocalAI `parakeet-cpp`, or `whisper.cpp` models that do not support streaming).
+   - Click **Test connection** to verify the server responds and confirm the configured model is available.
+3. **2. AI Summary (Optional)**:
    - Toggle **Enable AI summary** to **On**.
-   - Configure **LLM Server URL**, **Summary Model**, and optional **API Key**, then click **Test Summary LLM**.
+   - Configure **Server URL**, **Model name**, and optional **API Key (optional)**, then click **Test connection**.
 
 ### Settings → Schedule & Tasks
 
 1. **Transcription Schedule (Optional)**:
-   - Toggle **Transcription Schedule** to **On** to restrict automatic background runs for flagged chats to a quiet window (default `02:00` – `06:00`, supporting overnight wrap-around windows such as `22:00` – `06:00`) on selected **Active Days** (`Mon`–`Sun`).
-   - When the schedule is **Off**, flagged chats auto-transcribe whenever a future archive updates the database. When **On**, automatic runs start only inside the active window (and pause automatically if the window closes mid-batch).
-   - View the live window status and flagged-chat count, or click **Run flagged chats now** to trigger an immediate sweep across all auto-transcribe chats.
-2. **Transcription Task Log**:
+   - Toggle **Transcription Schedule** to **On** to restrict automatic background runs for auto-transcribe chats to a quiet window (default `02:00` – `06:00`, supporting overnight wrap-around windows such as `22:00` – `06:00`) on selected **Active Days** (`Mon`–`Sun`).
+   - When the schedule is **Off**, auto-transcribe chats run whenever a future archive updates the database. When **On**, automatic runs start only inside the active window (and pause automatically if the window closes mid-batch).
+   - View the live window status and auto-transcribe chat count, or click **Run auto-transcribe now** to trigger an immediate sweep across all auto-transcribe chats.
+2. **Transcription history**:
    - Inspect `Manual`, `Auto`, `Scheduled`, and `Retry` runs along with their status (`Running`, `Paused`, `Completed`, `Partial`, `Failed`, `Cancelled`).
-   - Click **Retry** on an individual run (or **Retry failed** to retry all failed/partial/cancelled runs), **Refresh**, or **Clear log**.
+   - Click **Retry** on an individual run (or **Retry failed** to retry all failed/partial/cancelled runs), **Refresh**, or **Clear history**.
 
 ---
 
@@ -282,8 +286,8 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
   - Batch-transcribe pending archived voice notes (**Transcribe pending**), retry failed notes (**Retry failed**), or batch-summarize existing transcripts (**Summarize existing transcripts**) in the background with a live progress bar, toolbar ring indicator, **Pause / Resume**, and **Cancel** controls.
   - Enable **Keep chat transcribed automatically** to transcribe new archived voice notes automatically when future archives update the chat (respecting the transcription schedule window when enabled).
   - Enable **Auto-summarize transcripts** so new eligible transcriptions in that chat are summarized automatically.
-  - Set a per-chat **Language override** (`Inherit global`, `Auto detect`, or a specific language) and **Names / dialect / slang hint** (overrides global defaults for that chat).
-  - Add **Chat-specific replacements** using the same `wrong -> right` / `re:pattern -> right` syntax (applied after global **Transcript Replacements**).
+  - Set a per-chat **Language for this chat** (`Same as default`, `Auto detect`, or a specific language) and **Custom vocabulary (optional)** (overrides global defaults for that chat).
+  - Add **Auto-corrections for this chat** using the same `wrong -> right` / `re:pattern -> right` syntax (applied after global **Auto-corrections**).
 - **Full-Text Search & Chat Export**:
   - Transcribed voice notes are automatically indexed in `wab-viewer` search (indexing both **Original** and **Summary** text when available). Clicking a voice-note search result jumps to the message and highlights the match.
   - Static chat exports (Markdown and HTML) embed saved voice note transcripts inline.
@@ -292,7 +296,7 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 
 ## Privacy, Storage & Deduplication
 
-- **Local Persistence**: All transcripts, task logs, and per-chat preferences are stored locally in `.wa_viewer.db`. Running `wab-viewer --rescan` or clearing the FTS search index preserves your saved transcriptions and marks them for re-indexing.
+- **Local Persistence**: All transcripts, task logs, and per-chat preferences are stored locally in `.wa_viewer.db`. Running `wab-viewer --rescan` or clearing the search index preserves your saved transcriptions and marks them for re-indexing.
 - **Shared-File Deduplication**: If the exact same archived audio path (`archive_path`) appears in another message and matches the same STT model and language, `wab-viewer` reuses the existing transcription instead of re-running the AI model (skipped when using **Re-transcribe** or when chat-specific replacement rules are set).
 - **Batch Reliability**: If a batch job hits 3 consecutive server/connection errors, a circuit breaker stops the remaining queue early so you can fix the server and resume with **Retry failed**.
 - **Deleting Transcripts**: Delete individual transcripts from the message bubble, clear all transcripts in a single chat via **Clear transcribed text** in the chat drawer, or wipe every saved transcript from **Settings → Voice & AI → Clear all transcribed text**.
@@ -302,19 +306,19 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 ## Troubleshooting & Tips
 
 - **`STT server rejected .opus audio (HTTP 400/415)`**
-  - Your STT server cannot decode WhatsApp's `.opus`/`.ogg` container directly. Install `ffmpeg` on `PATH` and keep **Convert Audio to WAV** set to **Auto** (or **Always**), use **Speaches**, or start `whisper.cpp` (`whisper-server`) with `--convert`.
+  - Your STT server cannot decode WhatsApp's `.opus`/`.ogg` container directly. Install `ffmpeg` on `PATH` and keep **Convert Audio to WAV** set to **Auto (only when needed)** (or **Always convert**), use **Speaches**, or start `whisper.cpp` (`whisper-server`) with `--convert`.
 - **Warning: `ffmpeg was not found on PATH`**
   - Install `ffmpeg` (e.g., `winget install Gyan.FFmpeg` / `scoop install ffmpeg` on Windows, `brew install ffmpeg` on macOS, or your Linux package manager) and restart `wab-viewer` if you use `parakeet-server` or a `whisper-server` build without native `.opus` support.
 - **Connection refused when running in Docker**
   - `http://localhost:...` inside a Docker container points to the container itself. Use `http://host.docker.internal:<port>` or the service's Docker network name.
 - **Mixed languages, short clips misdetected, or repetition loops**
-  - If `Auto detect` guesses the wrong language on 2–3 second voice notes—or Whisper produces a repetition loop—set **Language override** in the chat's **Voice transcription** drawer (or **Default Language** in Settings), or switch to a larger STT model.
+  - If `Auto detect` guesses the wrong language on 2–3 second voice notes—or Whisper produces a repetition loop—set **Language for this chat** in the chat's **Voice transcription** drawer (or **Default Language** in Settings), or switch to a larger STT model.
 - **Names, acronyms, or recurring mistakes**
-  - Add contact names, nicknames, or jargon to **Default Vocabulary Hint** / **Names / dialect / slang hint** to guide Whisper, and use **Transcript Replacements** / **Chat-specific replacements** for guaranteed deterministic corrections.
+  - Add contact names, nicknames, or jargon to **Custom vocabulary (optional)** to guide Whisper, and use **Auto-corrections** / **Auto-corrections for this chat** for guaranteed deterministic corrections.
 - **`STT server streaming error: ... streaming transcription unsupported`**
-  - Your STT server or loaded model (for example LocalAI with `parakeet-cpp`) does not support streaming transcription. Keep **Stream live transcription** set to **Off** in **Settings → Voice & AI** (the default).
-- **`Cleanup output rejected by length-ratio guard`**
-  - Stage 2 rejects cleaned text shorter than `40%` or longer than `150%` of the original transcript to protect against truncation or hallucination. Switch to a non-thinking Instruct model (e.g., `Qwen3-4B-Instruct-2507` or `gemma3:4b`) and make sure your LLM server context is at least `4096` tokens (`OLLAMA_CONTEXT_LENGTH=4096` or `context_size: 4096`).
+  - Your STT server or loaded model (for example LocalAI with `parakeet-cpp`) does not support streaming transcription. Keep **Show text as it transcribes** set to **Off** in **Settings → Voice & AI** (the default).
+- **AI summary rejected as too long or empty**
+  - Stage 2 rejects empty or runaway expanded summaries (`> 125%` of the original transcript) to protect against hallucination. Switch to a non-thinking Instruct model (e.g., `Qwen3-4B-Instruct-2507` or `gemma3:4b`) and make sure your LLM server context is at least `4096` tokens (`OLLAMA_CONTEXT_LENGTH=4096` or `context_size: 4096`).
 
 ---
 

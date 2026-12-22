@@ -77,8 +77,10 @@ wab-archiver archive
 Your output folder will contain:
 - **`Contacts/`** & **`Groups/`**: Media organized by contact/group, year, and `Sent/` / `Received/`.
 - **`_Orphaned/`**: Unreferenced Android `WhatsApp/Media/` files preserved by subfolder (when using `--archive-orphans`).
-- **`WhatsApp Databases/`** & **`.wa_media_archiver.db`**: Decrypted databases and archive state (plus `preserved_messages.db` when using `-P`).
+- **`Whatsapp Databases/`** & **`.wa_media_archiver.db`**: Decrypted databases and archive state (plus `preserved_messages.db` when using `-P`).
 - **CSV Audit Reports**: `missing_media_report.csv`, `duplicate_media_report.csv`, `source_conflicts_report.csv`, and `orphaned_media_report.csv`.
+
+> ⚠️ **Do not delete `Whatsapp Databases/`, `.wa_media_archiver.db`, or `preserved_messages.db`.** These files are required by `wab-viewer` to display your chats and by `wab-archiver` to keep future runs fast and accurate. The `.csv` reports and `.log` file are informational and safe to inspect or archive separately.
 
 #### Archive Structure
 
@@ -109,7 +111,7 @@ After a successful run, the archive is organized into a clean, human-readable hi
 │   ├── WhatsApp Images/
 │   │   └── Sent/
 │   └── WhatsApp Documents/
-├── 🗄️ WhatsApp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
+├── 🗄️ Whatsapp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
 ├── 🛡️ preserved_messages.db        # Deleted messages, polls & edits (when using -P)
 ├── ⚙️ .wa_media_archiver.db        # Archive cache & state tracking
 ├── 📝 wab-archiver.log             # Execution audit log
@@ -154,6 +156,13 @@ The archiver is **safe to re-run** on an existing archive:
 - New media not yet in the archive is **copied normally**.
 - If a contact has been **renamed** since the last run, their folder on disk is **automatically renamed** to match, keeping the archive consolidated.
 - Using `config.toml` keeps settings consistent for easy re-runs.
+
+### How to Update Your Archive Later
+
+- **Android (USB / ADB):** Plug in your phone and run `wab-archiver archive`.
+- **Android (Syncthing):** Wait for Syncthing to finish syncing, then run `wab-archiver archive`.
+- **iOS (Local backup):** Plug in your iPhone, click **Back Up Now** in Finder / Apple Devices, then run `wab-archiver archive`.
+- **Viewer:** Open (or restart) `wab-viewer` — it automatically detects the updated database without needing `--rescan`.
 
 ---
 

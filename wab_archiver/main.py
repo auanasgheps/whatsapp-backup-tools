@@ -1952,8 +1952,22 @@ _CONFIG_GENERAL = """\
 # -----------------------------------------------------------------------------
 
 # [Required] Folder where your organized archive will be saved.
-# Holds chat folders (Year/Contact/media), the archive database, logs, and reports.
+# Holds Contacts/, Groups/, Whatsapp Databases/, logs, and reports.
 output = "/path/to/archive"
+
+# Timezone used to group media into year folders and format report dates.
+# Default: your computer's local timezone.
+# Examples: "Europe/Rome", "America/New_York", "UTC"
+# timezone = ""
+
+# Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
+# business = false
+"""
+
+_CONFIG_ADVANCED = """\
+# -----------------------------------------------------------------------------
+# Advanced & Automation (Optional)
+# -----------------------------------------------------------------------------
 
 # Custom path for the log file.
 # Default: <output>/wab-archiver.log
@@ -1963,14 +1977,6 @@ output = "/path/to/archive"
 # Write extra troubleshooting details to the log file (default: false).
 # Console output stays concise; enable this when diagnosing errors or reporting bugs.
 # debug = false
-
-# Timezone used to group media into year folders and format report dates.
-# Default: your computer's local timezone.
-# Examples: "Europe/Rome", "America/New_York", "UTC"
-# timezone = ""
-
-# Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
-# business = false
 
 # Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
 # Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
@@ -1987,20 +1993,20 @@ _CONFIG_FEATURES_BASE = """\
 
 # Keep a copy of messages and chats that are later deleted on your phone or
 # revoked ("deleted for everyone") by the sender across archive runs.
-# Default: true. Set to false only if you do not want deleted content preserved.
-# preserve_deleted = true
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+preserve_deleted = true
 
 # Save disk space by hardlinking identical media shared across multiple chats
 # (the same photo sent to 3 chats is stored once on disk and linked into all 3 folders).
-# Default: true. Automatically falls back to copying on filesystems without
-# hardlink support (such as FAT32 or exFAT).
-# link_duplicates = true
+# Enabled below by default in this config file (CLI flag default is off).
+# Automatically falls back to copying on filesystems without hardlink support (FAT32 / exFAT).
+link_duplicates = true
 
 # Write WhatsApp message timestamps into image/video EXIF and metadata headers
 # so gallery apps (Google Photos, Immich, Apple Photos) sort them by message date
 # instead of the date they were copied.
-# Default: true.
-# exif_timestamps = true
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+exif_timestamps = true
 """
 
 _CONFIG_FEATURES_ARCHIVE_ORPHANS = """\
@@ -2063,8 +2069,8 @@ _CONFIG_SOURCE_ANDROID_ADB = """\
 # The first run can take a while; later runs only fetch new files.
 # pull_media = false
 
-# Optional local folder to keep a permanent mirror of what was pulled from
-# your phone, separate from the organized 'output' archive.
+# Required when pull_media = true: permanent local folder that mirrors your phone's
+# WhatsApp media so future USB runs only download new files (separate from 'output').
 # staging = ""
 """
 
@@ -2133,6 +2139,7 @@ def _build_example_config(platform: str | None) -> str:
             _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_ARCHIVE_ORPHANS + _CONFIG_FEATURES_SINCE,
             _CONFIG_SOURCE_ANDROID_LOCAL,
             _CONFIG_SOURCE_ANDROID_ADB,
+            _CONFIG_ADVANCED,
         ]
     elif platform == "ios":
         sections = [
@@ -2140,6 +2147,7 @@ def _build_example_config(platform: str | None) -> str:
             _CONFIG_GENERAL,
             _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_SINCE,
             _CONFIG_SOURCE_IOS_DEDICATED,
+            _CONFIG_ADVANCED,
         ]
     elif platform is None:
         sections = [
@@ -2149,6 +2157,7 @@ def _build_example_config(platform: str | None) -> str:
             _CONFIG_SOURCE_ANDROID_LOCAL,
             _CONFIG_SOURCE_ANDROID_ADB,
             _CONFIG_SOURCE_IOS,
+            _CONFIG_ADVANCED,
         ]
     else:
         raise ValueError(f"Unsupported config platform: {platform!r}")
@@ -2460,7 +2469,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         metavar="N",
-        help="Limit the number of rows extracted per query block (e.g. --limit 250 for testing).",
+        help="Limit how many media items to process (useful for quick test runs, e.g. --limit 250).",
     )
     archive_p.add_argument(
         "--since",

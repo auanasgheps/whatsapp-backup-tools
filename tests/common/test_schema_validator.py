@@ -275,7 +275,7 @@ def test_viewer_schema_incompatible_fallback(tmp_path: Path):
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     assert "schema-alert-banner" in html
-    assert "WhatsApp Database Schema Incompatibility Detected" in html
+    assert "Unsupported WhatsApp Backup Format:" in html
     assert "Report Issue on GitHub" in html
 
 

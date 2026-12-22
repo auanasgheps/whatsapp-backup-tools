@@ -749,7 +749,7 @@
     "will_create_folder": "(will create Contacts/{folder} when media is archived)",
     "collision_error": "Collision: target folder already exists on disk!",
     "affected_files": "{count} archived file path(s) will be updated",
-    "sweeper_warning": "Detected .wab-sweeper.db: sweep/restore paths will be updated automatically. If this contact is listed under [sweep.chat] in wab-sweeper.toml, update its name there before your next sweep.",
+    "sweeper_warning": "Detected .wab-sweeper.db: sweep/restore paths will be updated automatically. If this contact is listed under [sweep.chat] in sweeper-config.toml, update its name there before your next sweep.",
     "confirm_desc": "This updates contact names in your archive, keeps media and preserved message links in sync, and renames existing folders on disk. Renamed contacts won't be overwritten by future backups.",
     "update_failed": "Update failed",
     "import_intro": "Upload exports from Google Contacts (.vcf or Google .csv), Apple Contacts / iCloud (.vcf), or Microsoft Outlook / People (.csv or .vcf). Nothing is changed until you review and confirm.",

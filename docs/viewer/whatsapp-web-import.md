@@ -4,7 +4,7 @@
 
 `wab-viewer` can enrich your offline archive with **contact and group profile pictures**, **unsaved contact push names (`~Name`)**, **"About" bios**, and **verified WhatsApp Business profiles** extracted locally from a Chromium-based desktop browser where you have used **WhatsApp Web**—without rooting your phone.
 
-> **100% Local & Offline** — `wab-helper web-export` reads only the local IndexedDB storage and HTTP disk cache already saved on your computer by your browser. No network requests are made, no browser automation or WhatsApp Web login tokens are used, and no message content leaves your machine.
+> **100% Local & Offline** — `wab-helper web-export` reads only the contact details and cached profile pictures your browser has already saved on your computer when you used WhatsApp Web. No network requests are made, no login tokens are touched, and no message content leaves your machine.
 
 ---
 
@@ -42,9 +42,9 @@ flowchart LR
     D --> E["Enriched Viewer UI<br/>Avatars, Bios, Push Names, Business"]
 ```
 
-1. **Extract (`wab-helper web-export`)**: Scans local Chromium profiles for WhatsApp Web's `model-storage` IndexedDB (`contact`, `verified-business-name`, `profile-pic-thumb`) and matches cached `/v/t61...` avatar images from the browser's HTTP disk cache (Blockfile and SimpleCache).
-2. **Bundle**: Packages normalized contact, group, LID-mapping, business, and avatar files into a portable `.zip` archive (`wa_web_<browser>_<profile>_<timestamp>.zip`).
-3. **Import (`wab-viewer`)**: Validates the bundle and stores metadata in `.wa_viewer.db` and content-addressed avatars in `Whatsapp Databases/.avatars/`.
+1. **Extract (`wab-helper web-export`)**: Reads the contact names, group titles, bios, Business profiles, and cached profile pictures that your Chromium browser has already saved locally from WhatsApp Web.
+2. **Bundle**: Packages that metadata and avatar images into a portable `.zip` file (`wa_web_<browser>_<profile>_<timestamp>.zip`).
+3. **Import (`wab-viewer`)**: Validates the `.zip` and stores the metadata in `.wa_viewer.db` and avatar images in `Whatsapp Databases/.avatars/`.
 
 ---
 
@@ -106,8 +106,8 @@ wab-helper web-export --browser "Microsoft Edge" --profile "Default" -y -o ./wa_
 
 1. Start `wab-viewer` and open it in your browser.
 2. Click the **Settings** (gear) icon and open **Search & Database**.
-3. Scroll to **WhatsApp Web Data Import**.
-4. Drag and drop your `.zip` bundle into the dropzone, or click **Choose .zip file…** to select it from disk (maximum upload size: 256 MiB).
+3. Scroll to **WhatsApp Web Data**.
+4. Drag and drop your `.zip` bundle into the dropzone, or click **Choose file…** to select it from disk (maximum upload size: 256 MiB).
 
 Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and avatars, along with the source browser, profile, and OS.
 
@@ -129,15 +129,23 @@ Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and
 ## Updating or Clearing Imported Data
 
 - **Updating**: To refresh avatars or newly added contacts, run `wab-helper web-export` again and upload the new `.zip` bundle in **Settings → Search & Database**.
-- **Clearing**: Click **Clear imported data** in **Settings → Search & Database → WhatsApp Web Data Import** to remove all imported WhatsApp Web metadata and cached avatars from `.wa_viewer.db` and `Whatsapp Databases/.avatars/`. Your archived chats, messages, and saved/renamed contacts are not modified.
+- **Clearing**: Click **Clear imported data** in **Settings → Search & Database → WhatsApp Web Data** to remove all imported WhatsApp Web metadata and cached avatars from `.wa_viewer.db` and `Whatsapp Databases/.avatars/`. Your archived chats, messages, and saved/renamed contacts are not modified.
 
 ---
 
 ## Privacy & Security
 
-- **Offline-only extraction**: `wab-helper web-export` parses local LevelDB SSTables/WAL logs and browser disk cache files read-only; it never connects to the internet or modifies your browser profile.
-- **No chat messages or credentials**: Only contact metadata (`contact`, `verified-business-name`, `profile-pic-thumb`) and cached avatar images are extracted.
-- **Upload validation**: `wab-viewer` enforces Zip Slip path checks, decompressed size caps, and strict JPEG/PNG/WebP magic-byte verification on all avatar files.
+- **Offline-only & read-only**: `wab-helper web-export` reads your browser's local cache files without modifying your browser profile or connecting to the internet.
+- **No chat messages or credentials**: Only contact/group metadata and cached avatar images are extracted.
+- **Safe import validation**: `wab-viewer` validates archive paths, size limits, and image formats before saving imported avatars.
+
+<details>
+<summary><b>Technical details (storage format & upload validation)</b></summary>
+
+- Reads Chromium's WhatsApp Web `model-storage` IndexedDB (`contact`, `verified-business-name`, `profile-pic-thumb`) from local LevelDB SSTables/WAL logs and matches cached `/v/t61...` avatar images from the browser's HTTP disk cache (Blockfile and SimpleCache).
+- `wab-viewer` enforces Zip Slip path checks, decompressed size caps, and strict JPEG/PNG/WebP magic-byte verification on all avatar files.
+
+</details>
 
 ---
 

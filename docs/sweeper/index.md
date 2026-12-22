@@ -2,7 +2,7 @@
 
 # WhatsApp Backup Sweeper (`wab-sweeper`)
 
-**`wab-sweeper`** is an Android WhatsApp media management and precision restitution CLI. It safely reclaims storage space on your Android device via ADB by removing media that has already been verified in your `wab-archiver` archive—while letting you restore swept files back to their exact original paths on your phone at any time.
+**`wab-sweeper`** is a safe Android phone storage cleanup and restore tool. It frees up storage space on your Android device over USB (ADB) by removing media that has already been verified in your `wab-archiver` archive—while letting you restore swept files back to their exact original paths on your phone at any time.
 
 > ⚠️ **Android Only**: `wab-sweeper` operates on live Android devices via ADB. iOS backups are read-only local snapshots and are not supported for sweeping.
 
@@ -10,7 +10,7 @@
 
 ## Core Design Principles
 
-- **Zero-Loss Verification**: A file on your phone is never deleted unless it passes the 4-Gate Integrity Pipeline confirming a healthy, matching copy exists in your local archive.
+- **Zero-Loss Verification**: A file on your phone is never deleted unless it passes a 4-step safety check confirming a healthy, matching copy exists in your local archive.
 - **Safe by Default**: `sweep`, `restore`, and `undo` all run in **dry-run preview mode** by default. Device mutations require `--execute` (and typed confirmation for `sweep`).
 - **Archive Read-Only Guarantee**: `.wa_media_archiver.db` and `msgstore.db` are opened strictly in SQLite read-only mode (`?mode=ro`). Sweeper state lives separately in `.wab-sweeper.db`.
 - **Archiver Isolation**: `wab-archiver` remains strictly read-only toward your phone; `wab-sweeper` is the dedicated storage manager.
@@ -37,25 +37,25 @@
    ```bash
    wab-sweeper config generate
    ```
-   This writes `sweeper-example.config.toml` in your current working folder. Rename (or copy) it to `config.toml` and edit `archive` to point to your archive directory and set your desired age, size, or chat filters.
+   This writes `sweeper-example.config.toml` in your current working folder. Rename (or copy) it to `sweeper-config.toml` *(keeping a separate name avoids overwriting `wab-archiver`'s `config.toml`)* and edit `archive` to point to your archive directory and set your desired age, size, or chat filters.
 
 3. **Run a dry-run preview**:
    ```bash
-   wab-sweeper sweep --config config.toml
+   wab-sweeper sweep --config sweeper-config.toml
    ```
    Review the summary breakdown of eligible files and protected/skipped items.
 
 4. **Execute the sweep**:
    ```bash
-   wab-sweeper sweep --config config.toml --execute
+   wab-sweeper sweep --config sweeper-config.toml --execute
    ```
    Inspect the final summary and type `CONFIRM` (or `CONFIRM-SHARED` if sweeping shared cross-chat media) to proceed.
 
 ---
 
-## Configuration Reference (`config.toml`)
+## Configuration Reference (`sweeper-config.toml`)
 
-Generate an annotated starter file with `wab-sweeper config generate`, then rename `sweeper-example.config.toml` to `config.toml`.
+Generate an annotated starter file with `wab-sweeper config generate`, then rename `sweeper-example.config.toml` to `sweeper-config.toml`.
 
 > 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The sweeper automatically converts backslashes to forward slashes and updates the config file in place on run. When passing paths on the command line (such as `--archive`), avoid a trailing backslash inside quotes (e.g. use `"C:\path\to\archive"` instead of `"C:\path\to\archive\"`), because Windows treats `\"` as an escaped quote.
 
@@ -124,8 +124,8 @@ Omit `[sweep.chat]` to sweep globally across all chats. When set, at most **one*
 
 | Option | Type | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `id` | string | *(required)* | Canonical chat JID (copy from `wab-sweeper list-chats`). |
-| `name` | string | *(required)* | Display name matching the archive (Safety Handshake). |
+| `id` | string | *(required)* | Exact chat ID / JID (copy from `wab-sweeper list-chats`). |
+| `name` | string | *(required)* | Display name matching the archive (safety check). |
 | `sweep_shared` | boolean | `false` | When `false`, skips media also referenced by other chats. |
 
 ---
@@ -149,16 +149,16 @@ Write an annotated default `sweeper-example.config.toml` template to the current
 wab-sweeper config generate
 ```
 
-Writes `sweeper-example.config.toml` in the current working folder and exits. Rename it to `config.toml` and edit the values to activate it.
+Writes `sweeper-example.config.toml` in the current working folder and exits. Rename it to `sweeper-config.toml` and edit the values to activate it.
 
 ### `wab-sweeper sweep`
-Scan the device, run the 4-Gate Integrity Pipeline, and optionally delete verified media.
+Scan the device, run the 4-step safety check, and optionally delete verified media.
 
 ```bash
-wab-sweeper sweep --config config.toml [--execute] [--yes] [--device SERIAL] [--sweep-shared] [--sweep-preserved] [--verbose]
+wab-sweeper sweep --config sweeper-config.toml [--execute] [--yes] [--device SERIAL] [--sweep-shared] [--sweep-preserved] [--verbose]
 ```
 
-- `--config` *(required)*: Path to `config.toml`.
+- `--config` *(required)*: Path to `sweeper-config.toml`.
 - `--execute`: Perform actual deletions on the device (default is dry-run).
 - `--yes`, `-y`: Skip interactive `CONFIRM` / `CONFIRM-SHARED` prompt.
 - `--device`: Override the target ADB device serial.
@@ -167,30 +167,30 @@ wab-sweeper sweep --config config.toml [--execute] [--yes] [--device SERIAL] [--
 - `--verbose`, `-v`: Enable debug logging.
 
 ### `wab-sweeper restore`
-Push archived media matching `config.toml` back to the Android device via ADB if it is currently missing on the phone.
+Push archived media matching `sweeper-config.toml` back to the Android device via ADB if it is currently missing on the phone.
 
 > 💡 **Need an offline local copy without ADB?** Use [`wab-archiver restore`](../archiver/recipes.md#restore-mode) to reconstruct the full `Media/` folder tree and `Databases/msgstore.db` locally on disk.
 
 ```bash
-wab-sweeper restore --config config.toml [--execute] [--yes] [--device SERIAL] [--verbose]
+wab-sweeper restore --config sweeper-config.toml [--execute] [--yes] [--device SERIAL] [--verbose]
 ```
 
-- `--config` *(required)*: Path to `config.toml`.
+- `--config` *(required)*: Path to `sweeper-config.toml`.
 - `--execute`: Actually push files to the device (default is dry-run).
 - `--yes`, `-y`: Skip interactive confirmation.
 - `--device`: Override the target ADB device serial.
 - `--verbose`, `-v`: Enable debug logging.
 
 ### `wab-sweeper undo`
-Idempotently roll back the most recent completed sweep recorded in `.wab-sweeper.db`.
+Safely undo the most recent completed sweep recorded in `.wab-sweeper.db` (re-running will never duplicate already restored files).
 
 ```bash
-wab-sweeper undo --last [--archive /path/to/archive] [--config config.toml] [--execute] [--device SERIAL] [--android-user-id 0] [--verbose]
+wab-sweeper undo --last [--archive /path/to/archive] [--config sweeper-config.toml] [--execute] [--device SERIAL] [--android-user-id 0] [--verbose]
 ```
 
 - `--last` *(required)*: Undo the most recent sweep run.
 - `--archive`: Path to the archive directory (default: `.`).
-- `--config`: Optional `config.toml` to resolve `archive`, `log`, `device`, and `android_user_id`.
+- `--config`: Optional `sweeper-config.toml` to resolve `archive`, `log`, `device`, and `android_user_id`.
 - `--execute`: Actually push files back to the device (default is dry-run).
 - `--device`: Target ADB device serial.
 - `--android-user-id`: Android user ID (default: `0`).
@@ -200,20 +200,20 @@ wab-sweeper undo --last [--archive /path/to/archive] [--config config.toml] [--e
 
 ## How Safety Works
 
-### The 4-Gate Integrity Pipeline
+### The 4-Step Safety Check
 Every candidate file on your phone must pass four sequential checks before it can be swept:
 
-1. **Gate 1 — Cataloged in Archive DB**: The file's relative path must exist in `.wa_media_archiver.db` (`files` and `archive_copies`). Files newer than the archive's latest message timestamp are flagged as `post_archive_cutoff` and skipped.
-2. **Gate 2 — Local Physical Durability**: At least one archived copy must physically exist on disk with non-zero size.
-3. **Gate 3 — Remote Confirmation & Policy Filters**: The file must be present on the device via ADB and pass all policy checks (`protect_starred`, `exclude_sent`, `sweep_preserved`, and cross-chat `sweep_shared`).
-4. **Gate 4 — Content Invariance (EXIF-Aware)**:
-   - If the archived copy was not modified by `--exif-timestamps` (`exif_stamped = 0`), local and remote byte sizes must match.
-   - The remote file's MD5 hash on the device must match `files.md5` (the original source MD5 captured at archive time).
+1. **Step 1 — Cataloged in Archive DB**: The file's relative path must exist in `.wa_media_archiver.db`. Files newer than the archive's latest message timestamp are flagged as `post_archive_cutoff` and skipped.
+2. **Step 2 — Verified on Local Disk**: At least one archived copy must physically exist on disk with non-zero size.
+3. **Step 3 — Present on Phone & Policy Checks**: The file must be present on the device via ADB and pass all protection rules (`protect_starred`, `exclude_sent`, `sweep_preserved`, and cross-chat `sweep_shared`).
+4. **Step 4 — Content Match (EXIF-Aware)**:
+   - If the archived copy was not modified by `--exif-timestamps`, local and phone byte sizes must match.
+   - The file's MD5 content hash on the phone must match the original hash recorded when the file was archived.
 
-Any file failing a gate or protection rule is dropped from the sweep queue and recorded in `unprotected_skipped_report_<timestamp>.csv`.
+Any file failing a check or protection rule is dropped from the sweep queue and recorded in `unprotected_skipped_report_<timestamp>.csv`.
 
-### The Safety Handshake (Single-Chat Mode)
-When `[sweep.chat]` is configured, `wab-sweeper` validates that `id` maps to `name` in the archive (using Unicode NFC normalization). If there is a mismatch, execution aborts immediately before touching the device.
+### Single-Chat Safety Check
+When `[sweep.chat]` is configured, `wab-sweeper` verifies that the chat `id` matches the expected `name` in the archive before touching the device, aborting immediately if they do not match.
 
 ### Cross-Chat Media Protection
 WhatsApp Android stores forwarded media once on disk and references that single file from multiple chats. When sweeping a single chat with `sweep_shared = false` (default), any file also referenced by another chat is skipped and protected. Enabling `sweep_shared = true` (or `--sweep-shared`) lists all affected chats and escalates the confirmation prompt to `CONFIRM-SHARED`.
@@ -226,15 +226,15 @@ WhatsApp Android stores forwarded media once on disk and references that single 
 
 ## Restore vs. Undo
 
-| Feature | `wab-sweeper restore --config config.toml` | `wab-sweeper undo --last` |
+| Feature | `wab-sweeper restore --config sweeper-config.toml` | `wab-sweeper undo --last` |
 | :--- | :--- | :--- |
-| **Source of Truth** | `.wa_media_archiver.db` + `msgstore.db` | `.wab-sweeper.db` (`adb_sweep_state`) |
-| **Scope** | Pushes **any** archived file matching `config.toml` filters that is missing on the phone—even if deleted outside `wab-sweeper`. | Reverses **only** the files deleted in the most recent `sweep_id` (`undone_at IS NULL`). |
-| **Idempotency** | Skips files already on the device with matching MD5. | Marks restored entries with `undone_at` so repeated runs never re-push already undone files. |
+| **Source of Truth** | `.wa_media_archiver.db` + `msgstore.db` | `.wab-sweeper.db` |
+| **Scope** | Pushes **any** archived file matching `sweeper-config.toml` filters that is missing on the phone—even if deleted outside `wab-sweeper`. | Reverses **only** the files deleted in the most recent sweep run. |
+| **Safe to Re-run** | Skips files already on the device with matching content. | Marks restored entries as undone so repeated runs never re-push already restored files. |
 
 Both `restore` and `undo` enforce:
 - **Free Space Buffer**: Verifies the device has at least `batch_size + 1.0 GiB` free before pushing files.
-- **Permissions & Timestamps**: Applies `chmod 664` and restores original `mtime` timestamps so restored photos appear in chronological order in your phone's gallery.
+- **Permissions & Timestamps**: Restores file permissions and original timestamps so restored photos appear in chronological order in your phone's gallery.
 - **Collision Protection**: If a different file already exists at the target path on the phone, the existing file is backed up to `<filename>_conflict_<timestamp>.bak` and logged to `restore_conflicts_<timestamp>.csv`.
 
 ---

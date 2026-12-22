@@ -749,7 +749,7 @@
     "will_create_folder": "(se creará Contacts/{folder} al archivar multimedia)",
     "collision_error": "Conflicto: ¡la carpeta de destino ya existe en el disco!",
     "affected_files": "Se actualizarán {count} ruta(s) de archivos archivados",
-    "sweeper_warning": "Se detectó .wab-sweeper.db: las rutas de sweep/restore se actualizarán automáticamente. Si este contacto figura en [sweep.chat] dentro de wab-sweeper.toml, actualiza su nombre allí antes del próximo sweep.",
+    "sweeper_warning": "Se detectó .wab-sweeper.db: las rutas de sweep/restore se actualizarán automáticamente. Si este contacto figura en [sweep.chat] dentro de sweeper-config.toml, actualiza su nombre allí antes del próximo sweep.",
     "confirm_desc": "Esto actualiza los nombres de contacto en tu archivo, mantiene sincronizados los enlaces de medios y mensajes conservados y renombra las carpetas existentes en disco. Los contactos renombrados no se sobrescribirán en futuras copias.",
     "update_failed": "Error al actualizar",
     "import_intro": "Sube exportaciones de Contactos de Google (.vcf o .csv de Google), Contactos de Apple / iCloud (.vcf) o Microsoft Outlook / Contactos (.csv o .vcf). No se modifica nada hasta que revises y confirmes.",

@@ -289,7 +289,7 @@ def render_default_config() -> str:
 #   already been safely verified in your archive. Your archive is never modified.
 #
 # Quick start:
-#   1. Rename this file to config.toml to activate it.
+#   1. Rename this file to sweeper-config.toml (avoid overwriting wab-archiver's config.toml).
 #   2. Point [general].archive at your wab-archiver output folder.
 #   3. Run a dry-run first (dry_run = true) to preview what would be deleted.
 #

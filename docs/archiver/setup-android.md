@@ -8,7 +8,7 @@ WhatsApp Backup Tools supports three ways to archive WhatsApp data from an Andro
 | :--- | :--- | :--- | :--- | :--- |
 | **1. Automatic USB via ADB *(Easiest)*** | Automatic over USB (`staging`) | Automatic over USB (`from_adb = true`) | **Automatic** over USB | **Simple** (single config) |
 | **2. Syncthing *(Wi-Fi Sync)*** | Synced over Wi-Fi (`wa_root`) | Synced (`Databases/`) or USB (`from_adb = true`) | **Manual** export *(unless using `from_adb = true`)* | **Moderate** (one-time Syncthing setup) |
-| **3. Local Folder / Manual Pull** | Existing local copy / MTP (`wa_root`) | Auto-detected from `wa_root`, custom `msgstore`, or rooted pull | **Manual** export (`contacts`) | **Manual** |
+| **3. Local Folder / Manual Pull** | Existing local copy / manual USB copy (`wa_root`) | Auto-detected from `wa_root`, custom `msgstore`, or rooted pull | **Manual** export (`contacts`) | **Manual** |
 
 > 💡 **Which should I choose?**
 > - Choose **Method 1 (Automatic USB via ADB)** if you want the fastest setup with zero extra apps — just plug in your phone and run.
@@ -29,17 +29,30 @@ On your phone, navigate to:
 Settings → Chats → Chat Backup → End-to-end Encrypted Backup → Turn On → Use 64-digit encryption key instead
 ```
 
-Enable it, note the **64-character hexadecimal key**, and create the backup when prompted.
+Enable it, note the **64-character encryption key** (letters `A`–`F` and numbers `0`–`9`), and create the backup when prompted.
 
-> ⚠️ **Store your 64-digit key somewhere safe.** You will need it whenever you decrypt a fresh backup — if you lose it, you will lose access to your encrypted backups. If this step is skipped, `.crypt15` files cannot be decrypted on a non-rooted device.
+> ⚠️ **Important key tips:**
+> - **Store your 64-character key somewhere safe.** You will need it whenever you decrypt a fresh backup — if you lose it, you will lose access to your encrypted backups.
+> - **Use the 64-digit key, not a password.** If you already turned on E2E encrypted backup using a password, switch to the 64-digit key in WhatsApp's E2E backup settings and trigger a fresh backup — a password cannot be used with `wab-archiver`.
+> - **Formatting:** WhatsApp displays the key in groups of 4 characters. Paste all 64 characters continuously into `e2e_key` **without spaces** (uppercase or lowercase both work).
 
-> 💡 **Automatic Incremental Backups Replay:** With E2E encrypted backups enabled, WhatsApp generates daily delta snapshots (`msgstore-increment-*.db.crypt15`) between full backups (`msgstore.db.crypt15`). Whether you pull via ADB or read from a local `Databases/` folder, `wab-archiver` automatically discovers, decrypts, and replays all daily message deltas, reactions, polls, pins, locations, and edits into a consolidated database.
+> 💡 **Automatic Daily Updates:** With E2E encrypted backups enabled, WhatsApp saves small daily backup updates (`msgstore-increment-*.db.crypt15`) between full backups (`msgstore.db.crypt15`). Whether you pull via ADB or read from a local `Databases/` folder, `wab-archiver` automatically finds, decrypts, and merges all recent messages, reactions, polls, pins, locations, and edits into a single up-to-date database.
 
 ---
 
 ### 2. Install ADB *(Required for Method 1; Optional for Methods 2 & 3)*
 
-ADB (Android Debug Bridge) lets `wab-archiver` pull encrypted databases, contacts, and media directly from your phone over USB. Make sure **USB Debugging** is enabled in your phone's Developer Options.
+ADB (Android Debug Bridge) lets `wab-archiver` pull encrypted databases, contacts, and media directly from your phone over USB. Make sure **USB Debugging** is enabled on your phone.
+
+<details>
+<summary><b>How to enable USB Debugging on Android (one-time setup)</b></summary>
+
+1. Open **Settings → About phone** (on Samsung: **Settings → About phone → Software information**).
+2. Tap **Build number** **7 times** until you see *"You are now a developer!"* (enter your phone PIN if prompted).
+3. Go back to **Settings → System → Developer options** (on Samsung, **Developer options** appears at the bottom of the main Settings menu).
+4. Toggle **USB debugging** **ON**, then connect your phone to your computer with a USB cable and tap **Allow** (check *"Always allow from this computer"*) when prompted on your phone.
+
+</details>
 
 - **Linux**: `sudo apt install adb` (Debian/Ubuntu) or `sudo dnf install android-tools` (Fedora)
 - **macOS**: `brew install android-platform-tools` (requires [Homebrew](https://brew.sh))
@@ -81,13 +94,17 @@ The archiver tracks every file it pulls in `.wa_media_archiver.db` inside your a
 - **Resumes interrupted transfers automatically**: Partial files are cleaned up at the start of the next run and re-pulled.
 - **Conflict protection**: Files with the same name but different content on device vs archive are logged to `adb_conflicts_report.csv` and skipped for manual review.
 
-### Understanding the `staging` Folder
+### Understanding `staging` vs `output`
 
-When `pull_media = true`, `staging` is required. Keep these rules in mind:
+When `pull_media = true`, `staging` is **required**. Here is why there are two folders:
 
-- **Permanent phone backup**: `staging` mirrors your phone's native structure (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.) and serves as a permanent 1:1 local backup of your phone's WhatsApp media.
-- **Never deleted**: After pulling media, `wab-archiver` treats `staging` as its media source root (`wa_root`) and **copies** organized files into `output`. Files inside `staging` are never deleted or moved — **do not point `staging` at a temporary folder** (like `/tmp`) and do not delete it between runs.
-- **Storage requirements (2× disk space)**: Because media is stored raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free (unless `link_duplicates = true` is enabled or `staging` lives on a separate drive).
+- **`staging`** = a raw, permanent mirror of your phone's WhatsApp media (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.). Keeping it means future USB runs only download newly added files instead of re-transferring everything.
+- **`output`** = your organized archive (`Contacts/`, `Groups/`, `Whatsapp Databases/`). **This is the folder you browse and open in `wab-viewer`.**
+
+Keep these rules in mind for `staging`:
+
+- **Never deleted**: After pulling media, `wab-archiver` copies organized files from `staging` into `output`. Files inside `staging` are never deleted or moved — **do not point `staging` at a temporary folder** (like `/tmp`) and do not delete it between runs.
+- **Storage requirements (~2× disk space)**: Because media is stored raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free (or place `staging` on a separate drive). *(Note: `link_duplicates = true` deduplicates shared files across chats inside `output`, not between `staging` and `output`.)*
 - **Fast future runs**: Keeping `staging` intact means future runs only pull newly added media from your phone.
 
 ### Configure & Run
@@ -129,9 +146,9 @@ wab-archiver archive \
 
 </details>
 
-### Hybrid Workflow *(Starting from an Existing MTP / Manual Copy)*
+### Hybrid Workflow *(Starting from an Existing Manual USB Copy)*
 
-If you already copied your `WhatsApp/` folder over cable (MTP), archive that copy **first** using `wa_root` (with `from_adb = false` and `pull_media = false`) to populate `.wa_media_archiver.db`:
+If you already copied your `WhatsApp/` folder over USB cable (MTP), archive that copy **first** using `wa_root` (with `from_adb = false` and `pull_media = false`) to populate `.wa_media_archiver.db`:
 
 ```toml
 output  = "/path/to/output"
@@ -252,7 +269,7 @@ wab-archiver archive \
 
 ### Multiple Source Folders
 
-If your media is split across multiple folders (e.g. an older backup plus your current synced `WhatsApp/` folder), pass a TOML list to `wa_root`. The archiver searches all roots and automatically picks the best copy of each file:
+If your media is split across multiple folders (e.g. an older backup plus your current synced `WhatsApp/` folder), list them inside brackets `[...]` in `wa_root`. The archiver searches all folders and automatically picks the best copy of each file:
 
 ```toml
 wa_root = [

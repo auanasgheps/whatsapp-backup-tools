@@ -347,7 +347,9 @@ def test_mp3_skips_existing_date_tags_and_unsupported_headers():
     # Dummy zero years are treated as absent so timestamp injection proceeds
     for frame_id, dummy in ((b"TYER", "0000"), (b"TDRC", "0000-00-00")):
         with_dummy = _build_id3v2_tag(4, 0, _make_id3_frame(frame_id, dummy, 4, b"\x03"), 0) + audio
-        assert mp3_metadata.inject_mp3_timestamp(with_dummy, "2026-05-10T12:30:00+00:00") is not None
+        assert (
+            mp3_metadata.inject_mp3_timestamp(with_dummy, "2026-05-10T12:30:00+00:00") is not None
+        )
 
     # ID3v1 with valid year skipped
     with_v1 = audio + _build_id3v1_footer(b"2019")

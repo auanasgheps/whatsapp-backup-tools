@@ -749,7 +749,7 @@
     "will_create_folder": "(erstellt Contacts/{folder}, sobald Medien archiviert werden)",
     "collision_error": "Konflikt: Zielordner existiert bereits auf dem Datenträger!",
     "affected_files": "{count} archivierte Dateipfade werden aktualisiert",
-    "sweeper_warning": ".wab-sweeper.db erkannt: Sweep-/Restore-Pfade werden automatisch aktualisiert. Falls dieser Kontakt unter [sweep.chat] in wab-sweeper.toml aufgeführt ist, aktualisieren Sie dort seinen Namen vor dem nächsten Sweep.",
+    "sweeper_warning": ".wab-sweeper.db erkannt: Sweep-/Restore-Pfade werden automatisch aktualisiert. Falls dieser Kontakt unter [sweep.chat] in sweeper-config.toml aufgeführt ist, aktualisieren Sie dort seinen Namen vor dem nächsten Sweep.",
     "confirm_desc": "Dabei werden die Kontaktnamen im Archiv aktualisiert, Verknüpfungen zu Medien und gesicherten Nachrichten synchron gehalten und vorhandene Ordner umbenannt. Umbenannte Kontakte werden bei künftigen Backups nicht überschrieben.",
     "update_failed": "Aktualisierung fehlgeschlagen",
     "import_intro": "Laden Sie Exporte von Google Kontakte (.vcf oder Google-.csv), Apple Kontakte / iCloud (.vcf) oder Microsoft Outlook / Kontakte (.csv oder .vcf) hoch. Es wird nichts geändert, bis Sie prüfen und bestätigen.",

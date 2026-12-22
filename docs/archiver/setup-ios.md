@@ -46,7 +46,7 @@ WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup → 
 
 > If E2E backup is enabled, WhatsApp stores its backup only in iCloud and its database cannot be read from a local device backup. You can still archive it using [Method 2](#method-2--e2e-encrypted-icloud-backup).
 >
-> 💡 **iPhone backup encryption is fully supported** — you can safely encrypt your entire iPhone backup in Finder or the Apple Devices app and unlock it with `ios_password` in `config.toml`.
+> 💡 **Your local backup can still be encrypted:** You can safely encrypt your entire iPhone backup with a password in Finder or the Apple Devices app and unlock it with `ios_password` in `config.toml`. You can also turn WhatsApp's iCloud E2E backup back on after making your local backup if you prefer (just remember to turn it off again before creating future local backups).
 
 ### Step 1 — Create a Device Backup
 
@@ -66,7 +66,7 @@ Connect your iPhone or iPad to your computer via USB cable.
 
 ### Step 2 — Locate the Backup Directory
 
-The backup directory is the folder containing `Manifest.db`. Look for your device's Unique Device Identifier (UDID):
+The backup directory is the folder with a long random-looking ID name (`<UDID>`) containing a file named `Manifest.db`:
 
 | Operating System | Tool Used | Backup Directory Path |
 | :--- | :--- | :--- |
@@ -75,7 +75,9 @@ The backup directory is the folder containing `Manifest.db`. Look for your devic
 | **Windows** | iTunes (Desktop) | `%AppData%\Apple Computer\MobileSync\Backup\<UDID>\` |
 | **Windows** | iTunes (Store) | `%UserProfile%\Apple\MobileSync\Backup\<UDID>\` |
 
-> 💡 **Tip for finding the folder quickly on Windows:** Press `Win + R`, paste `%AppData%\Apple Computer\MobileSync\Backup` or `%UserProfile%\Apple\MobileSync\Backup`, and press Enter.
+> 💡 **Easiest way to open the folder:**
+> - **macOS:** `~/Library` is hidden by default in Finder. In **Finder**, select your iPhone in the sidebar → click **Manage Backups…** → right-click your latest backup → **Show in Finder** (or press `Cmd + Shift + G` in Finder and paste `~/Library/Application Support/MobileSync/Backup`).
+> - **Windows:** Press `Win + R`, paste `%UserProfile%\Apple\MobileSync\Backup` (Apple Devices) or `%AppData%\Apple Computer\MobileSync\Backup` (iTunes), and press Enter. If you see multiple folders, open the most recently modified one.
 
 ### Step 3 — Configure & Run the Archiver
 
@@ -133,8 +135,8 @@ If you have WhatsApp **End-to-end Encrypted Backup** enabled on your iPhone usin
 
 ### Prerequisites
 
-1. **64-character hex E2E key**: The 64-digit key generated when you enabled End-to-end Encrypted Backup in WhatsApp (`WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup`).
-2. **A Mac signed into iCloud Drive**: With enough free space on the home volume to download any unmaterialized `.icloud` backup files.
+1. **64-character encryption key**: The 64-character key (letters `A`–`F` and numbers `0`–`9`, entered continuously without spaces) generated when you enabled End-to-end Encrypted Backup in WhatsApp (`WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup`).
+2. **A Mac signed into iCloud Drive**: With enough free space on the home volume to download any files that are stored only in iCloud (`.icloud` files not yet downloaded to your Mac).
 3. **A local iPhone backup *(Recommended)***: Created via Finder, Apple Devices, or iTunes (see [Method 1, Steps 1–2](#step-1--create-a-device-backup)) so `wab-archiver` can extract your iPhone Contacts for saved contact names.
 
 ### Step 1 — Collect the iCloud Backup on macOS
@@ -147,9 +149,9 @@ wab-helper icloud-backup
 
 The helper guides you through 4 steps:
 1. Scans `~/Library/Mobile Documents` for WhatsApp and WhatsApp Business E2E iCloud backups and lets you select one if multiple exist.
-2. Checks free disk space and downloads any `.icloud` placeholder files from iCloud Drive via `brctl`.
+2. Checks free disk space and downloads any iCloud-only (`.icloud`) files to your Mac.
 3. Prompts for an output folder (defaulting to a portable folder such as `~/WhatsApp-iOS-E2E-Backup`).
-4. Copies all backup files, verifies SHA-256 checksums, and writes `collection_inventory.json`.
+4. Copies all backup files, verifies checksums, and writes `collection_inventory.json`.
 
 *(If you plan to run `wab-archiver` on a Windows or Linux machine, copy the entire collected folder as-is to that machine.)*
 
@@ -192,7 +194,10 @@ wab-archiver archive \
 
 ---
 
-## How iOS Backup Extraction Works
+## How iOS Backup Extraction Works *(Technical Details)*
+
+<details>
+<summary><b>Click to expand technical details (encryption, manifest parsing, and extracted databases)</b></summary>
 
 ### Local iPhone Backup (`ios_backup` / `--ios-backup`)
 1. **Manifest Parsing (`Manifest.db`)**: The archiver opens the backup's SQLite manifest to locate WhatsApp's AppGroup container:
@@ -215,6 +220,8 @@ wab-archiver archive \
 2. **Decryption & Decompression**: Derives keys via WhatsApp's HKDF-SHA256 scheme, verifies archive trailer HMACs, decrypts AES-CBC payloads, and decompresses `pbze`/LZFSE streams into a temporary staging folder on the `output` volume.
 3. **Database Promotion & Contact Bridging**: Runs integrity checks on decrypted SQLite databases, links extracted iPhone Contacts (from `ios_backup` if provided) with WhatsApp account identifiers, and safely moves databases into `<output>/Whatsapp Databases/`.
 
+</details>
+
 > 💡 **Optional — Enrich Profile Pictures (and Missing Contact Metadata):** iOS backups do not include contact or group profile pictures (and E2E iCloud backups without a local device backup lack saved Contacts). After archiving, you can enrich avatars, push names, and bios offline from a local WhatsApp Web browser session — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
 
 ---
@@ -233,7 +240,7 @@ wab-archiver archive \
 - Ensure WhatsApp was installed and active on the device during the backup.
 - If you use WhatsApp Business, the archiver automatically detects `WhatsAppSMB.shared`. Ensure the app had chats present when the backup ran.
 
-### "Unmaterialized iCloud (.icloud) placeholders" *(E2E iCloud Backup)*
+### "Files only in iCloud (`.icloud` placeholders)" *(E2E iCloud Backup)*
 - You pointed `wa_root` directly at `~/Library/Mobile Documents/...` while files were still only stored in iCloud. Run `wab-helper icloud-backup` on macOS first to download and collect the complete backup.
 - Ensure Terminal has **Full Disk Access** in `System Settings → Privacy & Security → Full Disk Access` so the helper can read `~/Library/Mobile Documents`.
 

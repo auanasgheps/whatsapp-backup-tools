@@ -100,7 +100,7 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 │   │       └── VID-20240115-WA0002_Me.mp4
 │   └── Work Team/2024/
 ├── _Orphaned/                      # Unreferenced Android media (--archive-orphans)
-├── WhatsApp Databases/             # Decrypted msgstore.db, ChatStorage.sqlite, etc.
+├── Whatsapp Databases/             # Decrypted msgstore.db, ChatStorage.sqlite, etc.
 ├── preserved_messages.db           # Deleted messages, polls & edits (-P)
 ├── .wa_media_archiver.db           # Archive cache & state tracking
 ├── wab-archiver.log                # Execution audit log
@@ -169,7 +169,9 @@ Ensure **Python 3.11+** is installed, then install from PyPI:
 pip install whatsapp-backup-tools
 ```
 
-> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` instead.
+> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` instead. If `wab-archiver` or `wab-viewer` is also not recognized after installing, run them as `py -m wab_archiver ...`, `py -m wab_viewer ...`, `py -m wab_sweeper ...`, or `py -m wab_helper ...`.
+>
+> 💡 **macOS / Linux users:** If `pip` reports `externally-managed-environment`, install with [`pipx`](https://pipx.pypa.io/) (`pipx install whatsapp-backup-tools`) or inside a virtual environment (`python3 -m venv .venv`).
 
 <details>
 <summary><b>Alternative installation methods (offline wheel, clone, or running without pip)</b></summary>
@@ -193,6 +195,7 @@ pip install whatsapp-backup-tools
   python -m wab_archiver --help
   python -m wab_viewer --help
   python -m wab_sweeper --help
+  python -m wab_helper --help
   ```
 </details>
 
@@ -200,24 +203,25 @@ pip install whatsapp-backup-tools
 
 ### Step 2: Get the Files from Your Phone
 
-Choose your platform for a step-by-step extraction walkthrough:
+Choose your platform for a complete end-to-end walkthrough (getting your files, filling in `config.toml`, and running your first archive):
 
 | 🤖 Android | 🍏 iOS / iPhone |
 | :--- | :--- |
 | **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (64-digit key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-digit key); longer setup and backup only on macOS |
+| • **E2E Encrypted Backup**: **Enabled** (64-character key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-character key); longer setup and backup only on macOS |
 
 ---
 
-### Step 3: Archive & View
+### Step 3: Archive & View *(Quick Summary)*
 
-The simplest and recommended way to archive your data is using a configuration file (`config.toml`), which avoids entering long terminal paths on every run.
+Already followed the platform guide above or have your backup files ready? Using a configuration file (`config.toml`) avoids entering long terminal paths on every run.
 
 #### 1. Generate & Fill Your Configuration
-Generate a starter configuration template in your current folder:
+Generate a platform-specific starter template in your current folder:
 
 ```bash
-wab-archiver config generate
+wab-archiver config generate android   # For Android
+wab-archiver config generate ios       # For iOS / iPhone
 ```
 
 Open `example-config.toml`, enter your settings (destination path, backup source, and encryption key or iOS backup path), and save it as `config.toml`. See the [Configuration Guide](docs/archiver/configuration.md) for full descriptions of all options.
@@ -238,27 +242,27 @@ wab-archiver archive
 Prefer running directly from the command line without a config file, or want to backfill EXIF timestamps on an existing archive? See the **[CLI Command Reference](docs/archiver/command-reference.md)** and **[Recipes & Workflows](docs/archiver/recipes.md)**.
 
 #### 3. Open the Local Chat Viewer
-Point `wab-viewer` to your archive folder:
+Point `wab-viewer` to your archive output folder:
 
 ```bash
 wab-viewer "/path/to/my-archive"
 ```
 
-Open your browser at `http://127.0.0.1:5000` to browse, search, and relive your chats. See the [Viewer Guide](docs/viewer/index.md) for all features.
+Your browser will open automatically at `http://127.0.0.1:5000` (keep the terminal window open while browsing, and press `Ctrl+C` in the terminal when you're done). See the [Viewer Guide](docs/viewer/index.md) for all features.
 
 > 💡 **Optional — Restore Profile Pictures, Bios & Push Names:** Local mobile backups omit contact avatars (and Android backups omit push names, bios, and Business profiles without root). You can enrich them offline from a local WhatsApp Web browser session—see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 
 ---
 
-### Step 4: Reclaim Phone Storage (Android only)
+### Step 4: Reclaim Phone Storage (Optional, Android only)
 
-Once your archive is verified, you can free up space on your Android device via ADB without losing your media. wab-sweeper always previews in dry-run mode first:
+Once your archive is verified, you can free up space on your Android device via ADB without losing your media. `wab-sweeper` always previews in dry-run mode first:
 
 ```bash
-wab-sweeper config generate                      # Generate sweeper-example.config.toml
-# Rename sweeper-example.config.toml to config.toml and edit 'archive'
-wab-sweeper sweep --config config.toml           # Preview (dry-run)
-wab-sweeper sweep --config config.toml --execute # Delete verified files
+wab-sweeper config generate                              # Writes sweeper-example.config.toml
+# Rename sweeper-example.config.toml to sweeper-config.toml and edit 'archive'
+wab-sweeper sweep --config sweeper-config.toml           # Preview (dry-run)
+wab-sweeper sweep --config sweeper-config.toml --execute # Delete verified files
 ```
 
 See the **[Sweeper Guide](docs/sweeper/index.md)** for single-chat targeting, `restore`, and `undo`.
@@ -267,7 +271,14 @@ See the **[Sweeper Guide](docs/sweeper/index.md)** for single-chat targeting, `r
 
 ## Re-running the Archiver
 
-`wab-archiver` is **safe to re-run** on an existing archive: identical files are skipped, conflicting names are preserved with a numeric suffix, new media is added, and renamed contacts are updated automatically. See **[Re-running the Archiver](docs/archiver/index.md#re-running-the-archiver)** for details.
+`wab-archiver` is **safe to re-run** on an existing archive: identical files are skipped, conflicting names are preserved with a numeric suffix, new media is added, and renamed contacts are updated automatically.
+
+- **Android (USB / ADB):** Plug in your phone and run `wab-archiver archive`.
+- **Android (Syncthing):** Let Syncthing finish syncing, then run `wab-archiver archive`.
+- **iOS (Local backup):** Plug in your iPhone, click **Back Up Now** in Finder / Apple Devices, then run `wab-archiver archive`.
+- **Viewer:** Just launch `wab-viewer` again (or restart it if it was already running)—it automatically detects the updated database.
+
+See **[Re-running the Archiver](docs/archiver/index.md#re-running-the-archiver)** for details.
 
 ---
 

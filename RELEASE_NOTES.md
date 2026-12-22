@@ -95,8 +95,8 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Android Wi-Fi & USB ADB Support in Docker**: The official Docker image now includes ADB, so you can pull backups directly with `wab-archiver --from-adb` and run `wab-sweeper` over Wi-Fi (Wireless Debugging) or Linux USB passthrough without needing a separate sync tool. Set `ANDROID_USER_HOME` to a writable mounted folder (such as `/config/.android`) to keep your phone paired across container updates—see the [Docker Guide](docs/docker.md#using-adb-wi-fi--usb).
 
 #### ⚡ Improvements
-- **Clearer Config & Docker Template Comments**: Expanded every generated `config.toml` template, the Docker example config, and the Docker `.env` template with plain-language explanations, quick-start checklists, defaults, and examples so each option is easy to understand without checking the docs.
-- **Redesigned Android & iOS Setup Guides**: Both setup guides now walk you through archiving with a reusable `config.toml` file (starting from `wab-archiver config generate android` or `ios`) instead of long terminal commands, keeping equivalent CLI commands in expandable sections, adding a side-by-side method comparison table for Android, and clarifying manual contact exports.
+- **Clearer Config & Docker Template Comments**: Expanded every generated `config.toml` template, the Docker example config, and the Docker `.env` template with plain-language explanations, quick-start checklists, and examples, pre-enabling recommended options (deleted message preservation, duplicate space saving, and media date tagging) out of the box while grouping advanced automation settings neatly at the bottom.
+- **Redesigned Android & iOS Setup Guides**: Reworked the setup guides, prerequisites, and README into plain-language walkthroughs using `config.toml` (`wab-archiver config generate android` or `ios`), adding step-by-step Android USB Debugging instructions, macOS Finder shortcuts for finding iPhone backups, Windows/macOS install tips, and a quick guide for updating your archive later.
 - **iOS Clearer Non-Encrypted iCloud Backup Errors**: When pointed at a regular (non-End-to-End Encrypted) iCloud backup, `wab-archiver` now fails with a clear message explaining why it cannot be decrypted and guiding you to enable End-to-End Encrypted Backup or use a local iTunes/Finder backup (`--ios-backup`).
 - **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
 
@@ -118,7 +118,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 ### 🧹 WhatsApp Sweeper
 
 #### ⚡ Improvements
-- **Clearer Config Template Guidance**: Generated sweeper config templates now explain dry-run safety, time cutoffs, space quotas, valid media types, protection flags, and single-chat targeting in plain language right above each setting.
+- **Clearer Config Template & Help Guidance**: Generated sweeper templates now explain dry-run safety, time cutoffs, space quotas, valid media types, protection flags, and single-chat targeting in plain language, recommend saving the file as `sweeper-config.toml` so it never overwrites your archiver `config.toml`, and pair with simpler CLI help text and documentation.
 
 #### 🐛 Bug Fixes
 - **Android Dry-Run Report Cleanup**: Dry-run previews no longer write large `unprotected_skipped_report_<timestamp>.csv` files into your archive directory; the report is now generated only during executed sweeps.
@@ -135,6 +135,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **WhatsApp Web Data Import (Avatars, Push Names, Bios & Business Profiles)**: Extract cached contact/group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles locally from a closed Chromium browser profile using `wab-helper web-export` (or the standalone `wab-helper.pyz`), and import the resulting `.zip` bundle in **Settings → Search & Database** (with account-overlap warnings and one-click clearing) without ever overwriting your saved or manually renamed contacts.
 
 #### ⚡ Improvements
+- **Clearer, Plain-Language Interface & Documentation**: Rewrote technical labels, tooltips, and descriptions across Settings, Statistics, Contacts, Export, Voice Transcription, and the accompanying user guides into clear, everyday language.
 - **Faster Chat Info & Business Status Loading**: Accelerated Chat Info drawer opening and Business status detection across large archives.
 - **Faster Concurrent Local Server**: Switched the built-in web server to Waitress for smoother multi-threaded media streaming and better responsiveness across tabs.
 - **Single-Line Global Search Snippets**: Multi-line messages and long voice note transcripts in global search results now collapse onto a single compact line centered around the matched search term.

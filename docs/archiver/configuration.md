@@ -43,17 +43,8 @@ Below is the complete annotated structure of `config.toml`:
 # -----------------------------------------------------------------------------
 
 # [Required] Folder where your organized archive will be saved.
-# Holds chat folders (Year/Contact/media), the archive database, logs, and reports.
+# Holds Contacts/, Groups/, Whatsapp Databases/, logs, and reports.
 output = "/path/to/archive"
-
-# Custom path for the log file.
-# Default: <output>/wab-archiver.log
-# Change this if you want logs stored on a different drive or per-run files.
-# log = ""
-
-# Write extra troubleshooting details to the log file (default: false).
-# Console output stays concise; enable this when diagnosing errors or reporting bugs.
-# debug = false
 
 # Timezone used to group media into year folders and format report dates.
 # Default: your computer's local timezone.
@@ -63,33 +54,26 @@ output = "/path/to/archive"
 # Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
 # business = false
 
-# Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
-# Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
-# ping_url = ""
-
-# Payload format sent to ping_url: "uptime-kuma" (default) or "healthchecks".
-# ping_format = "uptime-kuma"
-
 # -----------------------------------------------------------------------------
 # Archiving Features & Filtering
 # -----------------------------------------------------------------------------
 
 # Keep a copy of messages and chats that are later deleted on your phone or
 # revoked ("deleted for everyone") by the sender across archive runs.
-# Default: true. Set to false only if you do not want deleted content preserved.
-# preserve_deleted = true
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+preserve_deleted = true
 
 # Save disk space by hardlinking identical media shared across multiple chats
 # (the same photo sent to 3 chats is stored once on disk and linked into all 3 folders).
-# Default: true. Automatically falls back to copying on filesystems without
-# hardlink support (such as FAT32 or exFAT).
-# link_duplicates = true
+# Enabled below by default in this config file (CLI flag default is off).
+# Automatically falls back to copying on filesystems without hardlink support (FAT32 / exFAT).
+link_duplicates = true
 
 # Write WhatsApp message timestamps into image/video EXIF and metadata headers
 # so gallery apps (Google Photos, Immich, Apple Photos) sort them by message date
 # instead of the date they were copied.
-# Default: true.
-# exif_timestamps = true
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+exif_timestamps = true
 
 # Copy media files found in Android's WhatsApp/Media folder that are not linked
 # to any message in the database (e.g. old leftovers or deleted messages) into
@@ -142,8 +126,8 @@ output = "/path/to/archive"
 # The first run can take a while; later runs only fetch new files.
 # pull_media = false
 
-# Optional local folder to keep a permanent mirror of what was pulled from
-# your phone, separate from the organized 'output' archive.
+# Required when pull_media = true: permanent local folder that mirrors your phone's
+# WhatsApp media so future USB runs only download new files (separate from 'output').
 # staging = ""
 
 # -----------------------------------------------------------------------------
@@ -167,6 +151,26 @@ output = "/path/to/archive"
 # Using an iOS end-to-end encrypted iCloud backup instead?
 # Set wa_root above to your collected WhatsApp-iOS-E2E-Backup folder and
 # paste your 64-character hex key into e2e_key above.
+
+# -----------------------------------------------------------------------------
+# Advanced & Automation (Optional)
+# -----------------------------------------------------------------------------
+
+# Custom path for the log file.
+# Default: <output>/wab-archiver.log
+# Change this if you want logs stored on a different drive or per-run files.
+# log = ""
+
+# Write extra troubleshooting details to the log file (default: false).
+# Console output stays concise; enable this when diagnosing errors or reporting bugs.
+# debug = false
+
+# Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
+# Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
+# ping_url = ""
+
+# Payload format sent to ping_url: "uptime-kuma" (default) or "healthchecks".
+# ping_format = "uptime-kuma"
 ```
 
 > 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The archiver automatically converts backslashes to forward slashes and updates the config file in place on run.

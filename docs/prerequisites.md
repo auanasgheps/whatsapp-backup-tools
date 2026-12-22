@@ -36,14 +36,17 @@ You can also download pre-built `.whl` packages from [GitHub Releases](https://g
 pip install whatsapp_backup_tools-x.xx-py3-none-any.whl
 ```
 
-> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` (or `py -m pip install .` if installing from a local clone) instead.
+> 💡 **Windows users:** If `pip` is not recognized, run `py -m pip install whatsapp-backup-tools` (or `py -m pip install .` if installing from a local clone) instead. If `wab-archiver` or `wab-viewer` is also not recognized after installing, run them via `py -m wab_archiver ...`, `py -m wab_viewer ...`, `py -m wab_sweeper ...`, or `py -m wab_helper ...`.
+>
+> 💡 **macOS / Linux users:** If `pip` reports `externally-managed-environment`, install with [`pipx`](https://pipx.pypa.io/) (`pipx install whatsapp-backup-tools`) or inside a virtual environment (`python3 -m venv .venv`).
 
-This registers the three unified CLI commands:
+This registers the four unified CLI commands:
 - **`wab-archiver`**: Preserves and organizes media into a structured directory tree.
 - **`wab-viewer`**: Launches the local WebUI chat viewer.
 - **`wab-sweeper`**: Safely reclaims storage on Android devices via ADB after verifying archived copies.
+- **`wab-helper`**: Standalone desktop helper for WhatsApp Web metadata/avatar export and macOS iCloud E2E backup collection.
 
-All required core packages (`flask`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are automatically installed.
+All required core packages (`flask`, `waitress`, `wa-crypt-tools`, `iphone-backup-decrypt`, `cryptography`, `lzfse`) are automatically installed. *(On Windows, install `tzdata` with `pip install tzdata` if you want to set a custom `--timezone` / `timezone`.)*
 
 ### Manual Execution (without pip)
 
@@ -55,9 +58,10 @@ cd whatsapp-backup-tools
 python -m wab_archiver --help
 python -m wab_viewer --help
 python -m wab_sweeper --help
+python -m wab_helper --help
 ```
 
-When using manual execution, you must manually install required packages (`pip install flask wa-crypt-tools iphone-backup-decrypt cryptography lzfse`).
+When using manual execution, you must manually install required packages (`pip install flask waitress wa-crypt-tools iphone-backup-decrypt cryptography lzfse`).
 
 ---
 
@@ -82,7 +86,8 @@ WhatsApp Backup Tools uses the following open-source dependencies (installed aut
 
 | Library | Type | Purpose | Component |
 | :--- | :--- | :--- | :--- |
-| [`flask`](https://palletsprojects.com/p/flask/) | Python Package | Local WebUI server (`127.0.0.1:5000`) | `wab-viewer` |
+| [`flask`](https://palletsprojects.com/p/flask/) | Python Package | Local WebUI application framework | `wab-viewer` |
+| [`waitress`](https://docs.pylonsproject.org/projects/waitress/) | Python Package | Production local HTTP server (`127.0.0.1:5000`) | `wab-viewer` |
 | [`wa-crypt-tools`](https://github.com/ElDavoo/wa-crypt-tools) | Python Package | Android `crypt12/14/15` backup decryption | `wab-archiver` |
 | [`iphone-backup-decrypt`](https://github.com/jsharkey13/iphone_backup_decrypt) | Python Package | iOS backup parsing and decryption | `wab-archiver` |
 | [`cryptography`](https://cryptography.io/) | Python Package | Low-level cryptographic primitives | Archiver decryption pipelines |

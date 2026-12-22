@@ -82,7 +82,9 @@ def parse_args():
     p.add_argument(
         "--no-browser", action="store_true", help="Do not open the browser automatically"
     )
-    p.add_argument("--rescan", action="store_true", help="Force rebuild of the FTS index")
+    p.add_argument(
+        "--rescan", action="store_true", help="Force rebuild of the viewer cache and search index"
+    )
     p.add_argument(
         "--base-path",
         default=os.environ.get("WAB_BASE_PATH", ""),

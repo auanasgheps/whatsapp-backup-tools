@@ -205,13 +205,17 @@ wab-archiver archive \
   --exif-timestamps
 ```
 
-> 💡 **Metadata Engine Details:**
-> - **Images (JPEG `.jpg`/`.jpeg`, PNG `.png`)**: Adds standard EXIF `DateTimeOriginal` and `DateTimeDigitized` tags (in local time) alongside `OffsetTimeOriginal` when a timezone is configured (APP1 segment for JPEG, `eXIf` chunk for PNG). Pre-existing EXIF, PNG `tIME`, XMP date tags, and portrait orientation tags are strictly preserved.
-> - **Videos & Audio Containers (MP4 / MOV / 3GP / M4A / M4V)**: Adds QuickTime `mvhd`, `tkhd`, and `mdhd` creation and modification timestamps in UTC. Containers that already carry a valid creation timestamp are strictly skipped without modification.
-> - **Voice Notes & MP3 Audio (Ogg Opus `.opus` / `.ogg`, MP3 `.mp3`)**: Adds an ISO-8601 `DATE` Vorbis comment to `OpusTags` (`.opus`/`.ogg`) or ID3v2.4 `TDRC` / ID3v2.3 `TYER`+`TDAT`+`TIME` frames (`.mp3`) while preserving existing tags. Skips files that already carry a date tag (including ID3v1 years), unsupported ID3 headers, or files belonging to Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`).
-> - **Other Formats**: Formats not listed above (such as `.heic`, `.webp`, `.gif`, `.avi`, `.mkv`, `.wav`, `.flac`, `.aac`, `.amr`, documents, and `.vcf` contacts) keep their original internal metadata and still receive filesystem modification/creation timestamps.
-> - **Zero Re-compression**: Operates with 100% loss-free header manipulation; pixel data, video streams, and audio frames are never transcoded.
-> - **Hardlink Protection**: Automatically skipped on hardlinked files (`--link-duplicates`) to prevent shared inodes from cross-mutating timestamps.
+<details>
+<summary><b>Technical details: supported formats & metadata engine</b></summary>
+
+- **Images (JPEG `.jpg`/`.jpeg`, PNG `.png`)**: Adds standard EXIF `DateTimeOriginal` and `DateTimeDigitized` tags (in local time) alongside `OffsetTimeOriginal` when a timezone is configured (APP1 segment for JPEG, `eXIf` chunk for PNG). Pre-existing EXIF, PNG `tIME`, XMP date tags, and portrait orientation tags are strictly preserved.
+- **Videos & Audio Containers (MP4 / MOV / 3GP / M4A / M4V)**: Adds QuickTime `mvhd`, `tkhd`, and `mdhd` creation and modification timestamps in UTC. Containers that already carry a valid creation timestamp are strictly skipped without modification.
+- **Voice Notes & MP3 Audio (Ogg Opus `.opus` / `.ogg`, MP3 `.mp3`)**: Adds an ISO-8601 `DATE` Vorbis comment to `OpusTags` (`.opus`/`.ogg`) or ID3v2.4 `TDRC` / ID3v2.3 `TYER`+`TDAT`+`TIME` frames (`.mp3`) while preserving existing tags. Skips files that already carry a date tag (including ID3v1 years), unsupported ID3 headers, or files belonging to Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`).
+- **Other Formats**: Formats not listed above (such as `.heic`, `.webp`, `.gif`, `.avi`, `.mkv`, `.wav`, `.flac`, `.aac`, `.amr`, documents, and `.vcf` contacts) keep their original internal metadata and still receive filesystem modification/creation timestamps.
+- **Zero Re-compression**: Operates with 100% loss-free header manipulation; pixel data, video streams, and audio frames are never transcoded.
+- **Hardlink Protection**: Automatically skipped on hardlinked files (`--link-duplicates`) to prevent shared inodes from cross-mutating timestamps.
+
+</details>
 
 ### 5. Retroactively Backfill Metadata on Existing Archives (`update-metadata`)
 

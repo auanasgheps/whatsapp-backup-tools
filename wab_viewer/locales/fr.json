@@ -749,7 +749,7 @@
     "will_create_folder": "(créera Contacts/{folder} lors de l'archivage d'un média)",
     "collision_error": "Conflit : le dossier cible existe déjà sur le disque !",
     "affected_files": "{count} chemin(s) de fichiers archivés seront mis à jour",
-    "sweeper_warning": ".wab-sweeper.db détecté : les chemins de sweep/restore seront mis à jour automatiquement. Si ce contact figure sous [sweep.chat] dans wab-sweeper.toml, mettez à jour son nom avant le prochain sweep.",
+    "sweeper_warning": ".wab-sweeper.db détecté : les chemins de sweep/restore seront mis à jour automatiquement. Si ce contact figure sous [sweep.chat] dans sweeper-config.toml, mettez à jour son nom avant le prochain sweep.",
     "confirm_desc": "Cela met à jour les noms de contact dans votre archive, garde les liens des médias et messages conservés synchronisés, et renomme les dossiers existants sur le disque. Les contacts renommés ne seront pas écrasés par les futures sauvegardes.",
     "update_failed": "Échec de la mise à jour",
     "import_intro": "Importez des exports depuis Google Contacts (.vcf ou .csv Google), Apple Contacts / iCloud (.vcf) ou Microsoft Outlook / Contacts (.csv ou .vcf). Rien n'est modifié avant votre validation.",
