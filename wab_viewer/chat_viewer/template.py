@@ -30,9 +30,9 @@ HTML_TEMPLATE = (
       <div class="schema-alert-text">
         {% if schema_alert.is_legacy %}
         <strong>{{ t('schema_alert.legacy_title') if t is defined else 'Legacy WhatsApp Database Detected:' }}</strong>
-        {{ schema_alert.summary }}. {{ t('schema_alert.legacy_body') if t is defined else 'Only modern WhatsApp database backups (Android 2019+ and iOS CoreData) are supported.' }}
+        {{ schema_alert.summary }}. {{ t('schema_alert.legacy_body') if t is defined else 'Only modern WhatsApp database backups (Android 2019+ and modern iOS) are supported.' }}
         {% else %}
-        <strong>{{ t('schema_alert.incompat_title') if t is defined else 'WhatsApp Database Schema Incompatibility Detected:' }}</strong>
+        <strong>{{ t('schema_alert.incompat_title') if t is defined else 'Unsupported WhatsApp Backup Format:' }}</strong>
         {{ schema_alert.summary }}. {{ t('schema_alert.incompat_body') if t is defined else 'Chats could not be read. Please check for updates:' }} <code>pip install --upgrade whatsapp-backup-tools</code>
         {% endif %}
       </div>
@@ -383,7 +383,7 @@ HTML_TEMPLATE = (
             <span class="chat-drawer-title" data-i18n="starred.title">Starred Messages</span>
             <span id="chat-starred-header-count" class="chat-drawer-count-badge">0</span>
           </div>
-          <button id="chat-starred-close" class="chat-drawer-close-btn" title="Close flyout" aria-label="Close flyout" data-i18n-title="starred.close_aria" data-i18n-aria="starred.close_aria">&#10005;</button>
+          <button id="chat-starred-close" class="chat-drawer-close-btn" title="Close starred messages" aria-label="Close starred messages" data-i18n-title="starred.close_aria" data-i18n-aria="starred.close_aria">&#10005;</button>
         </div>
         <div id="chat-starred-body" class="chat-drawer-body"></div>
       </aside>
@@ -468,12 +468,12 @@ HTML_TEMPLATE = (
               <input type="checkbox" id="vt-chat-auto-cleanup">
               <span data-i18n="vt.auto_cleanup_chat">Auto-summarize transcripts</span>
             </label>
-            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically summarize new voice transcripts in this chat with the AI Summary LLM</div>
+            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically create a short summary for new voice transcripts in this chat</div>
           </div>
           <div class="vt-drawer-section">
-            <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language override</label>
+            <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language for this chat</label>
             <select id="vt-chat-language" class="pref-select">
-              <option value="" data-i18n="vt.inherit_global">Inherit global</option>
+              <option value="" data-i18n="vt.inherit_global">Same as default</option>
               <option value="auto" data-i18n="vt.lang_auto">Auto detect</option>
               <option value="en">English (en)</option>
               <option value="de">Deutsch (de)</option>
@@ -493,14 +493,14 @@ HTML_TEMPLATE = (
             </select>
           </div>
           <div class="vt-drawer-section">
-            <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Names / dialect / slang hint</label>
-            <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
+            <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Custom vocabulary (optional)</label>
+            <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, nicknames, or terms (e.g. Alice, Bob, abbreviations)</div>
             <textarea id="vt-chat-prompt" class="vt-textarea" rows="3" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder"></textarea>
           </div>
           <div class="vt-drawer-section">
-            <label class="settings-label" for="vt-chat-replacements" data-i18n="vt.chat_replacements">Chat-specific replacements</label>
-            <div class="settings-hint" data-i18n="vt.chat_replacements_hint">One rule per line: wrong -&gt; right (or re:pattern -&gt; right). Runs after global rules.</div>
-            <textarea id="vt-chat-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;re:\bk8s\b -&gt; Kubernetes" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
+            <label class="settings-label" for="vt-chat-replacements" data-i18n="vt.chat_replacements">Auto-corrections for this chat</label>
+            <div class="settings-hint" data-i18n="vt.chat_replacements_hint">One per line: wrong -&gt; right (advanced: start with re: for patterns). Runs after your global rules.</div>
+            <textarea id="vt-chat-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;team -&gt; Team" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
             <div class="vt-drawer-save-row">
               <button id="vt-chat-prefs-save" type="button" class="pref-btn vt-primary-btn" data-i18n="common.save">Save</button>
               <span id="vt-chat-prefs-status" class="vt-inline-status"></span>
@@ -526,12 +526,12 @@ HTML_TEMPLATE = (
               <label class="export-format-card is-selected">
                 <input type="radio" name="export-format" value="md" checked>
                 <span class="export-format-title" data-i18n="export.format_md">Markdown (.md)</span>
-                <span class="export-format-desc" data-i18n="export.format_md_desc">Clean text for reading &amp; LLM analysis. No media, system events, or reactions.</span>
+                <span class="export-format-desc" data-i18n="export.format_md_desc">Clean text for reading or sharing with AI tools. No media, system events, or reactions.</span>
               </label>
               <label class="export-format-card">
                 <input type="radio" name="export-format" value="html">
-                <span class="export-format-title" data-i18n="export.format_html">Static HTML (.html / .zip)</span>
-                <span class="export-format-desc" data-i18n="export.format_html_desc">Full offline chat viewer with optional media archive.</span>
+                <span class="export-format-title" data-i18n="export.format_html">Web page (.html / .zip)</span>
+                <span class="export-format-desc" data-i18n="export.format_html_desc">Opens offline in any browser with optional media.</span>
               </label>
             </div>
           </div>
@@ -665,7 +665,7 @@ HTML_TEMPLATE = (
             <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
             <span class="settings-rail-text">
               <span class="settings-rail-title" data-i18n="settings.group_database">Search &amp; Database</span>
-              <span id="settings-sub-storage" class="settings-rail-sub" data-i18n="settings.sub_storage">FTS index &amp; database maintenance</span>
+              <span id="settings-sub-storage" class="settings-rail-sub" data-i18n="settings.sub_storage">Search index &amp; database</span>
             </span>
             <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
@@ -724,7 +724,7 @@ HTML_TEMPLATE = (
             </button>
             <div class="settings-page-titles">
               <h3 id="settings-page-title" class="settings-page-title" data-i18n="settings.group_appearance">Appearance</h3>
-              <div id="settings-page-subtitle" class="settings-page-subtitle" data-i18n="settings.page_desc_appearance">Theme, chat wallpaper, display scaling, and chart palettes</div>
+              <div id="settings-page-subtitle" class="settings-page-subtitle" data-i18n="settings.page_desc_appearance">Theme, chat wallpaper, display size, and chart colors</div>
             </div>
           </div>
           <span id="settings-vt-header-badge" class="vt-status-pill is-hidden"></span>
@@ -758,7 +758,7 @@ HTML_TEMPLATE = (
               <div class="settings-setting-row" data-settings-item="appearance" data-search-keywords="theme dark light appearance mode">
                 <div class="settings-setting-info">
                   <div class="settings-label" data-i18n="settings.theme">Theme</div>
-                  <div class="settings-hint" data-i18n="settings.theme_hint">Switch between dark and light viewer surfaces</div>
+                  <div class="settings-hint" data-i18n="settings.theme_hint">Switch between dark and light mode</div>
                 </div>
                 <div class="settings-segmented">
                   <button type="button" class="pref-btn" data-pref="theme" data-value="dark" data-i18n="settings.theme_dark">Dark</button>
@@ -848,13 +848,13 @@ HTML_TEMPLATE = (
           <!-- TAB: Search & Database -->
           <section id="settings-page-storage" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-storage" data-settings-page="storage">
             <div class="settings-group" id="settings-web-import-group" data-settings-item="storage" data-search-keywords="whatsapp web browser import bio pushname business avatar profile picture zip">
-              <div class="settings-group-title" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
-              <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data Import</div>
-              <div class="settings-hint" data-i18n="settings.web_import_hint">Load a .zip bundle exported from WhatsApp Web to enrich bios, push names, business info, and cached avatars</div>
+              <div class="settings-group-title" data-i18n="settings.web_import_title">WhatsApp Web Data</div>
+              <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data</div>
+              <div class="settings-hint" data-i18n="settings.web_import_hint">Add profile pictures, profile bios, display names and business info by uploading a WhatsApp Web .zip export</div>
               <div id="web-import-dropzone" class="web-import-dropzone">
-                <span class="web-import-drop-hint" data-i18n="settings.web_import_drop_hint">Drop a WhatsApp Web export .zip file here or choose one from disk</span>
+                <span class="web-import-drop-hint" data-i18n="settings.web_import_drop_hint">Drag &amp; drop your file here</span>
                 <input id="web-import-file-input" type="file" accept=".zip,application/zip" style="display:none;" />
-                <button id="web-import-pick-btn" type="button" class="pref-btn" data-i18n="settings.web_import_choose_btn">Choose .zip file…</button>
+                <button id="web-import-pick-btn" type="button" class="pref-btn" data-i18n="settings.web_import_choose_btn">Choose file…</button>
               </div>
               <div id="web-import-warning" class="web-import-warning" style="display:none;" role="status"></div>
               <div id="web-import-feedback" class="web-import-feedback" style="display:none;" role="status"></div>
@@ -865,9 +865,9 @@ HTML_TEMPLATE = (
             </div>
 
             <div class="settings-group" data-settings-item="storage" data-search-keywords="full-text search index fts chats clear">
-              <div class="settings-group-title" data-i18n="settings.search_index">Full-text search index</div>
-              <div class="settings-label sr-only" data-i18n="settings.search_index">Full-text search index</div>
-              <div class="settings-hint" data-i18n="settings.search_index_hint">Pre-index all chats or reset cached index</div>
+              <div class="settings-group-title" data-i18n="settings.search_index">Search index</div>
+              <div class="settings-label sr-only" data-i18n="settings.search_index">Search index</div>
+              <div class="settings-hint" data-i18n="settings.search_index_hint">Prepare all chats for instant search, or reset the saved index</div>
               <div class="settings-row">
                 <button id="index-all-btn" type="button" class="pref-btn" data-i18n="settings.index_all">Index all chats for search</button>
                 <button id="clear-index-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="settings.clear_index">Clear search index</button>
@@ -885,6 +885,7 @@ HTML_TEMPLATE = (
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
                   <div class="settings-label" data-i18n="settings.database">Database</div>
+                  <div class="settings-hint" data-i18n="settings.database_hint">Frees up disk space and keeps the viewer responsive</div>
                   <div id="optimize-db-status" class="index-progress-label" style="display:none;margin-top:4px;"></div>
                 </div>
                 <button id="optimize-db-btn" type="button" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
@@ -898,7 +899,7 @@ HTML_TEMPLATE = (
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
                   <div class="settings-label" data-i18n="vt.settings_title">Voice Transcription</div>
-                  <div class="settings-hint" data-i18n="vt.settings_master_hint">Transcribe voice notes using an external local OpenAI-compatible server (Speaches, whisper.cpp, Ollama, LM Studio)</div>
+                  <div class="settings-hint" data-i18n="vt.settings_master_hint">Turn voice messages into text using a local transcription app (e.g., Speaches, whisper.cpp, Ollama, or LM Studio)</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">
                   <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="0" data-i18n="vt.off">Off</button>
@@ -908,19 +909,19 @@ HTML_TEMPLATE = (
             </div>
 
             <div class="settings-group" id="settings-vt-stt-card" data-settings-item="voice-ai" data-search-keywords="stt speech to text server url api key model language vocabulary prompt replacements timeout wav ffmpeg stream streaming live">
-              <div class="settings-group-title" data-i18n="vt.stt_group_title">Stage 1 — Speech-to-Text (STT)</div>
+              <div class="settings-group-title" data-i18n="vt.stt_group_title">1. Transcription (Voice to Text)</div>
               <div class="settings-form-grid">
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-stt-url" data-i18n="vt.stt_url">STT Server URL</label>
+                  <label class="settings-label" for="vt-stt-url" data-i18n="vt.stt_url">Server URL</label>
                   <input id="vt-stt-url" type="url" class="vt-input" placeholder="http://localhost:8000" autocomplete="off">
                 </div>
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-stt-model" data-i18n="vt.stt_model">STT Model (optional)</label>
+                  <label class="settings-label" for="vt-stt-model" data-i18n="vt.stt_model">Model name (optional)</label>
                   <input id="vt-stt-model" type="text" class="vt-input" placeholder="whisper-1" autocomplete="off">
                 </div>
                 <div class="settings-field">
                   <label class="settings-label" for="vt-stt-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
-                  <input id="vt-stt-api-key" type="password" class="vt-input" placeholder="Bearer token" autocomplete="off">
+                  <input id="vt-stt-api-key" type="password" class="vt-input" placeholder="Leave blank if not required" data-i18n-placeholder="vt.api_key_placeholder" autocomplete="off">
                 </div>
                 <div class="settings-field">
                   <label class="settings-label" for="vt-language" data-i18n="vt.default_language">Default Language</label>
@@ -946,32 +947,32 @@ HTML_TEMPLATE = (
                 <div class="settings-field">
                   <label class="settings-label" for="vt-convert-wav" data-i18n="vt.convert_wav">Convert Audio to WAV</label>
                   <select id="vt-convert-wav" class="vt-select">
-                    <option value="auto" data-i18n="vt.convert_wav_auto">Auto (convert if server rejects format)</option>
-                    <option value="always" data-i18n="vt.convert_wav_always">Always (pre-convert non-WAV)</option>
+                    <option value="auto" data-i18n="vt.convert_wav_auto">Auto (only when needed)</option>
+                    <option value="always" data-i18n="vt.convert_wav_always">Always convert</option>
                     <option value="off" data-i18n="vt.convert_wav_off">Off</option>
                   </select>
-                  <div class="settings-hint" data-i18n="vt.convert_wav_hint">Transcode .opus/.m4a voice notes to 16 kHz mono WAV via ffmpeg (required for parakeet.cpp and basic whisper.cpp servers)</div>
-                  <div id="vt-ffmpeg-hint" class="settings-hint vt-inline-status is-error" style="display:none;" data-i18n="vt.ffmpeg_missing_hint">ffmpeg was not found on PATH — install ffmpeg for automatic WAV conversion.</div>
+                  <div class="settings-hint" data-i18n="vt.convert_wav_hint">Converts voice notes to standard WAV format before sending. Needs ffmpeg installed (required for parakeet.cpp and basic whisper.cpp servers).</div>
+                  <div id="vt-ffmpeg-hint" class="settings-hint vt-inline-status is-error" style="display:none;" data-i18n="vt.ffmpeg_missing_hint">ffmpeg wasn't found. Install it to enable automatic audio conversion.</div>
                 </div>
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Read Timeout (seconds)</label>
+                  <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Timeout (seconds)</label>
                   <input id="vt-timeout" type="number" min="5" max="3600" class="vt-input" value="300">
                 </div>
                 <div class="settings-field is-full">
-                  <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Default Vocabulary Hint</label>
-                  <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, acronyms, or terms (e.g. Alice, Bob, Kubernetes, OAuth)</div>
-                  <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, jargon, dialect hints…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
+                  <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Custom vocabulary (optional)</label>
+                  <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, nicknames, or terms (e.g. Alice, Bob, abbreviations)</div>
+                  <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
                 </div>
                 <div class="settings-field is-full">
-                  <label class="settings-label" for="vt-replacements" data-i18n="vt.default_replacements">Transcript Replacements</label>
-                  <div class="settings-hint" data-i18n="vt.replacements_hint">Deterministic fixes applied after transcription (one per line: wrong -&gt; right or re:pattern -&gt; right)</div>
-                  <textarea id="vt-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;re:\bk8s\b -&gt; Kubernetes" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
+                  <label class="settings-label" for="vt-replacements" data-i18n="vt.default_replacements">Auto-corrections</label>
+                  <div class="settings-hint" data-i18n="vt.replacements_hint">Fix repeated mistakes after transcription. One per line: wrong -&gt; right (advanced: start with re: for patterns)</div>
+                  <textarea id="vt-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;team -&gt; Team" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
                 </div>
               </div>
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
-                  <div class="settings-label" data-i18n="vt.stream_toggle">Stream live transcription</div>
-                  <div class="settings-hint" data-i18n="vt.stream_toggle_hint">Display partial text while transcribing visible voice notes (requires a streaming-compatible server/model; keep Off for parakeet.cpp or whisper.cpp)</div>
+                  <div class="settings-label" data-i18n="vt.stream_toggle">Show text as it transcribes</div>
+                  <div class="settings-hint" data-i18n="vt.stream_toggle_hint">Shows words as a voice note is being processed. Keep Off for parakeet.cpp or whisper.cpp.</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">
                   <button type="button" class="pref-btn" data-pref="vt_stream_enabled" data-value="0" data-i18n="vt.off">Off</button>
@@ -979,17 +980,17 @@ HTML_TEMPLATE = (
                 </div>
               </div>
               <div class="vt-master-footer">
-                <button id="vt-test-stt-btn" type="button" class="pref-btn" data-i18n="vt.test_stt">Test STT Connection</button>
+                <button id="vt-test-stt-btn" type="button" class="pref-btn" data-i18n="vt.test_stt">Test connection</button>
                 <div id="vt-test-stt-status" class="index-progress-label" style="display:none;"></div>
               </div>
             </div>
 
             <div class="settings-group" id="settings-vt-llm-card" data-settings-item="voice-ai" data-search-keywords="summary summarize ai llm ollama server url api key model">
-              <div class="settings-group-title" data-i18n="vt.llm_group_title">Stage 2 — AI Summary (Optional)</div>
+              <div class="settings-group-title" data-i18n="vt.llm_group_title">2. AI Summary (Optional)</div>
               <div class="settings-setting-row" style="margin-bottom:12px;">
                 <div class="settings-setting-info">
                   <div class="settings-label" data-i18n="vt.cleanup_toggle">Enable AI summary</div>
-                  <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Generates a concise summary while keeping Original view</div>
+                  <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Creates a short summary alongside the full transcript</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">
                   <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="0" data-i18n="vt.off">Off</button>
@@ -998,20 +999,20 @@ HTML_TEMPLATE = (
               </div>
               <div id="vt-llm-fields" class="settings-form-grid">
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-llm-url" data-i18n="vt.llm_url">LLM Server URL</label>
+                  <label class="settings-label" for="vt-llm-url" data-i18n="vt.llm_url">Server URL</label>
                   <input id="vt-llm-url" type="url" class="vt-input" placeholder="http://localhost:11434" autocomplete="off">
                 </div>
                 <div class="settings-field">
-                  <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Summary Model</label>
+                  <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Model name</label>
                   <input id="vt-llm-model" type="text" class="vt-input" placeholder="llama3.2" autocomplete="off">
                 </div>
                 <div class="settings-field is-full">
                   <label class="settings-label" for="vt-llm-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
-                  <input id="vt-llm-api-key" type="password" class="vt-input" placeholder="Bearer token" autocomplete="off">
+                  <input id="vt-llm-api-key" type="password" class="vt-input" placeholder="Leave blank if not required" data-i18n-placeholder="vt.api_key_placeholder" autocomplete="off">
                 </div>
               </div>
               <div class="vt-master-footer">
-                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test Summary LLM</button>
+                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test connection</button>
                 <div id="vt-test-llm-status" class="index-progress-label" style="display:none;"></div>
               </div>
             </div>
@@ -1022,7 +1023,7 @@ HTML_TEMPLATE = (
                   <div class="settings-label" data-i18n="vt.clear_all">Clear all transcribed text</div>
                   <div class="settings-hint" data-i18n="vt.clear_all_hint">Delete all saved voice transcriptions across all chats</div>
                 </div>
-                <button id="vt-clear-all-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_all">Clear all transcribed text</button>
+                <button id="vt-clear-all-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_all_btn">Clear all</button>
               </div>
             </div>
           </section>
@@ -1033,7 +1034,7 @@ HTML_TEMPLATE = (
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
                   <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.schedule_title">Transcription Schedule</div>
-                  <div class="settings-hint" style="margin:0;" data-i18n="vt.schedule_hint">Run automatic transcriptions for flagged chats only during a quiet window (e.g. overnight when the server is idle)</div>
+                  <div class="settings-hint" style="margin:0;" data-i18n="vt.schedule_hint">Only run auto-transcription during quiet hours (e.g., overnight) for chats you've enabled it on</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">
                   <button type="button" class="pref-btn" data-pref="vt_schedule_enabled" data-value="0" data-i18n="vt.off">Off</button>
@@ -1042,16 +1043,16 @@ HTML_TEMPLATE = (
               </div>
               <div id="vt-schedule-fields" class="vt-schedule-grid">
                 <div class="vt-schedule-time-field">
-                  <label class="settings-label" for="vt-schedule-start" data-i18n="vt.schedule_start">Window Start</label>
+                  <label class="settings-label" for="vt-schedule-start" data-i18n="vt.schedule_start">Start time</label>
                   <input id="vt-schedule-start" type="time" class="vt-input" value="02:00">
                 </div>
                 <div class="vt-schedule-time-field">
-                  <label class="settings-label" for="vt-schedule-end" data-i18n="vt.schedule_end">Window End</label>
+                  <label class="settings-label" for="vt-schedule-end" data-i18n="vt.schedule_end">End time</label>
                   <input id="vt-schedule-end" type="time" class="vt-input" value="06:00">
                 </div>
                 <div class="vt-schedule-days-field">
                   <div class="settings-label" data-i18n="vt.schedule_days">Active Days</div>
-                  <div id="vt-schedule-days" class="vt-day-pills" role="group" aria-label="Active days">
+                  <div id="vt-schedule-days" class="vt-day-pills" role="group" aria-label="Active Days" data-i18n-aria="vt.schedule_days">
                     <button type="button" class="vt-day-pill" data-day="0" data-i18n="vt.day_mon">Mon</button>
                     <button type="button" class="vt-day-pill" data-day="1" data-i18n="vt.day_tue">Tue</button>
                     <button type="button" class="vt-day-pill" data-day="2" data-i18n="vt.day_wed">Wed</button>
@@ -1067,24 +1068,24 @@ HTML_TEMPLATE = (
                   <span id="vt-schedule-status-badge" class="vt-status-pill"></span>
                   <span id="vt-schedule-flagged-count" class="settings-hint" style="margin:0;"></span>
                 </div>
-                <button id="vt-run-scheduled-btn" type="button" class="pref-btn" data-i18n="vt.run_scheduled_now">Run flagged chats now</button>
+                <button id="vt-run-scheduled-btn" type="button" class="pref-btn" data-i18n="vt.run_scheduled_now">Run auto-transcribe now</button>
               </div>
             </div>
 
             <div class="settings-group" id="settings-vt-tasks" data-settings-item="vt-schedule" data-search-keywords="task log history retry failed refresh clear">
               <div class="vt-master-bar">
                 <div>
-                  <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.task_log_title">Transcription Task Log</div>
-                  <div class="settings-hint" style="margin:0;" data-i18n="vt.task_log_hint">Track manual, automatic, and scheduled transcription runs and retry failed tasks</div>
+                  <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.task_log_title">Transcription history</div>
+                  <div class="settings-hint" style="margin:0;" data-i18n="vt.task_log_hint">See recent transcription runs and retry any that failed</div>
                 </div>
                 <div class="settings-row" style="flex-shrink:0;">
                   <button id="vt-tasks-retry-all-btn" type="button" class="pref-btn vt-primary-btn" style="display:none;" data-i18n="vt.retry_all_failed">Retry failed</button>
                   <button id="vt-tasks-refresh-btn" type="button" class="pref-btn" data-i18n="vt.refresh_log">Refresh</button>
-                  <button id="vt-tasks-clear-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_log">Clear log</button>
+                  <button id="vt-tasks-clear-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_log">Clear history</button>
                 </div>
               </div>
               <div id="vt-tasks-list" class="vt-tasks-list">
-                <div id="vt-tasks-empty" class="vt-tasks-empty" data-i18n="vt.task_log_empty">No transcription tasks recorded yet.</div>
+                <div id="vt-tasks-empty" class="vt-tasks-empty" data-i18n="vt.task_log_empty">No transcription activity yet.</div>
               </div>
             </div>
           </section>
