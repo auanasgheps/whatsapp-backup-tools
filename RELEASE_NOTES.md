@@ -38,8 +38,8 @@ As usual, your feedback is highly appreciated!
 > 🗂️ **Orphaned Android Media Recovery & Expanded Media Timestamps**:
 > Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.png` images, `.m4v` videos, `.opus`/`.ogg` voice notes, and `.mp3` audio files—without re-encoding or overwriting existing dates—for accurate chronological sorting in photo and media libraries.
 
-> 📝 **Platform-Specific Config Templates**:
-> Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone. Run `wab-archiver config generate` without a platform to keep getting the full template.
+> 📝 **Platform-Specific & Better-Guided Config Templates**:
+> Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone, or omit the platform for the full template. Every config template (for the archiver, sweeper, and Docker) now includes clearer, plain-language explanations, quick-start steps, defaults, and examples so setup is effortless.
 
 > 🛠️ **Notable Fixes**:
 > - **Better Android Contact Resolution**: Historical chats, calls, and contacts from people who changed phone numbers now show their saved name automatically, and contact imports handle special formatting and local numbers cleanly.
@@ -95,6 +95,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Android Wi-Fi & USB ADB Support in Docker**: The official Docker image now includes ADB, so you can pull backups directly with `wab-archiver --from-adb` and run `wab-sweeper` over Wi-Fi (Wireless Debugging) or Linux USB passthrough without needing a separate sync tool. Set `ANDROID_USER_HOME` to a writable mounted folder (such as `/config/.android`) to keep your phone paired across container updates—see the [Docker Guide](docs/docker.md#using-adb-wi-fi--usb).
 
 #### ⚡ Improvements
+- **Clearer Config & Docker Template Comments**: Expanded every generated `config.toml` template, the Docker example config, and the Docker `.env` template with plain-language explanations, quick-start checklists, defaults, and examples so each option is easy to understand without checking the docs.
 - **Redesigned Android & iOS Setup Guides**: Both setup guides now walk you through archiving with a reusable `config.toml` file (starting from `wab-archiver config generate android` or `ios`) instead of long terminal commands, keeping equivalent CLI commands in expandable sections, adding a side-by-side method comparison table for Android, and clarifying manual contact exports.
 - **iOS Clearer Non-Encrypted iCloud Backup Errors**: When pointed at a regular (non-End-to-End Encrypted) iCloud backup, `wab-archiver` now fails with a clear message explaining why it cannot be decrypted and guiding you to enable End-to-End Encrypted Backup or use a local iTunes/Finder backup (`--ios-backup`).
 - **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
@@ -115,6 +116,9 @@ See the [Helper Guide](docs/helper/index.md) for details.
 ---
 
 ### 🧹 WhatsApp Sweeper
+
+#### ⚡ Improvements
+- **Clearer Config Template Guidance**: Generated sweeper config templates now explain dry-run safety, time cutoffs, space quotas, valid media types, protection flags, and single-chat targeting in plain language right above each setting.
 
 #### 🐛 Bug Fixes
 - **Android Dry-Run Report Cleanup**: Dry-run previews no longer write large `unprotected_skipped_report_<timestamp>.csv` files into your archive directory; the report is now generated only during executed sweeps.
