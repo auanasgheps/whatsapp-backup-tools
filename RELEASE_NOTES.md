@@ -41,8 +41,9 @@ As usual, your feedback is highly appreciated!
 > 📝 **Platform-Specific Config Templates**:
 > Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone. Run `wab-archiver config generate` without a platform to keep getting the full template.
 
-> 👥 **Better Android Contact Resolution (Including Migrated Numbers)**:
-> Historical chats, calls, and contacts from contacts who changed their phone number now display their saved name automatically—even on existing archives, without re-running `wab-archiver`. Contact imports from Android phones are also more resilient to special formatting characters, multi-line names, and local numbers saved without a country code.
+> 🛠️ **Notable Fixes**:
+> - **Better Android Contact Resolution**: Historical chats, calls, and contacts from people who changed phone numbers now show their saved name automatically, and contact imports handle special formatting and local numbers cleanly.
+> - **No More "Unknown Group" Entries on Android**: Hidden empty group placeholders no longer appear at the bottom of the Groups list, unnamed active groups and Community Announcement channels show proper names, and Community General chats and announcement badges are displayed accurately.
 
 ---
 
@@ -101,6 +102,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 #### 🐛 Bug Fixes
 - **Legacy Voice Note Metadata Backfill (`update-metadata`)**: Automatically picks up legacy `.opus` and `.ogg` voice notes that were previously skipped on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted.
 - **Android End-to-End Encrypted Backup Transition Crash**: Fixed a crash when running an archive shortly after enabling End-to-End Encrypted Backup on Android while older backup files from before the switch were still on the device. Outdated incremental backup files from the previous backup format or date are now safely ignored with a clear warning advising you to re-run once WhatsApp finishes creating the new backup.
+- **Android Unnamed Group Routing & Name Retention**: Media and shared contacts from Android groups without a saved group name are now correctly archived under `Groups/` instead of `Contacts/`, and incremental backup updates no longer clear existing group names.
 
 ---
 
@@ -145,3 +147,4 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Voice Transcription Accuracy & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
 - **WhatsApp Web Import Reliability**: Fixed an issue where WhatsApp Web exports could return zero contacts on newer Chromium profiles or updated business stores, and ensured imported avatars display properly on phone-less 1-to-1 calls.
 - **Android Migrated Contact Names**: Fixed historical chats, calls, starred messages, and **Contacts** entries from contacts who changed their phone number showing up as raw numbers or **Unknown**. They now automatically inherit the contact's saved name—working immediately on existing archives without needing to re-run `wab-archiver`.
+- **Android Unknown Groups & Community Channels**: Removed hidden empty group placeholders from the bottom of the **Groups** tab, added fallback name resolution for active unnamed groups (via group history and participant names), and fixed Community **Announcements** badges, naming, and **General** chat nesting.

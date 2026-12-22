@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Hardened `_clean_phone_number()` to strip Unicode format (`Cf`) characters, Unicode dashes (`\u2010`–`\u2015`, `\u2212`), slashes, and commas, and to normalize Unicode decimal digits to ASCII.
   - Added `bridge_local_contacts()` (wired into Android runs in `wab_archiver/main.py`) to unambiguously match local-format numbers (`data4=NULL`, optional trunk `0` stripped, `>= 8` core digits) to `msgstore.db` `jid.user`.
   - Extracted cycle-safe `resolve_number_change_chains()` into `shared/db.py` and reused it in `android_handler.build_number_map()`.
+- **Android `@g.us` Group Classification & `chat.subject` Retention (`wab_archiver/android_handler.py`, `wab_archiver/main.py`, `wab_archiver/preservation.py`, `wab_archiver/increment_merger.py`)**:
+  - Replaced `chat.subject IS NOT NULL` / `IS NULL` group-vs-contact splits with `COALESCE`-safe `@g.us` JID predicates (`get_jid_group_caps()` + `_group_pred()`) across media, extended media, vCard, group-subject, and preservation queries so unnamed `@g.us` groups route to `Groups/` and preserve `chat_type = 'group'`.
+  - Updated `wab_archiver/increment_merger.py` to preserve non-empty `chat.subject` via `COALESCE(NULLIF(?, ''), subject)` on auxiliary `chat` updates and backfill `chat.subject` from `GROUP_CREATE` (`11`), `GROUP_CHANGE_SUBJECT` (`1`), and community announcement (`122`) system messages.
 
 ### 🛠️ WhatsApp Helper (`wab-helper`) - *New Tool*
 
@@ -61,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed upward pagination and scroll stability with Android composite `(timestamp, _id)` cursor pagination, `recent_messages` call clamping, `fillInitialViewport()`, and `#scroll-to-bottom` abort/state resets; accelerated Chat Info and Business detection via partial index `idx_zwamessage_biz_event`, cached business-state loaders (`queries/chats/_business.py`), and single-pass iOS chat stat aggregation.
 - **Android Migrated Number Contact Resolution (`wab_viewer/db_cache.py`, `wab_viewer/queries/calls.py`, `wab_viewer/queries/starred_pinned.py`, `wab_viewer/routes/contacts.py`)**:
   - Added `load_android_number_change_map()` reusing `shared.db.resolve_number_change_chains()` to resolve transitive `message_system_number_change` chains (`A -> B -> C`) in `_contacts_resolved`, `_get_contacts_lookup()` (calls and starred/pinned), and `/api/contacts`, so historical chats from migrated numbers display the contact's name without duplicating folder rows in `.wa_media_archiver.db`.
+- **Android `Unknown Group` Fixes, Community `group_type` Normalization & `@g.us` Classification (`wab_viewer/queries/sql_builder.py`, `wab_viewer/queries/communities.py`, `wab_viewer/queries/chats/{list_queries,common_groups,chat_info,media_size}.py`, `wab_viewer/queries/stats/`, `wab_viewer/fts.py`, `wab_viewer/queries/starred_pinned.py`, `wab_viewer/routes/contacts.py`, `wab_viewer/web_enrichment/index.py`)**:
+  - Added shared parenthesized `COALESCE`-safe `android_is_group_pred()` in `wab_viewer/queries/sql_builder.py` and reused it across chat list, FTS bulk cache, search/starred/pinned, stats, contacts, and web enrichment queries—fixing the SQL operator precedence bug that leaked hidden zero-message `@g.us` stubs into `/api/chats` as `Unknown Group (<id>)`.
+  - Added `_normalize_android_group_type()` in `wab_viewer/queries/communities.py` mapping real Android `chat.group_type` (`1 → 1` root, `3 → 2` Announcements, `2 → 3` linked sub-group, `6 → 3` General chat) to the canonical viewer contract, inheriting parent community names for unnamed Announcement channels (`subject = NULL`), and resolving unnamed non-announcement siblings.
+  - Added `resolve_android_unnamed_group_names()` (reused in `/api/chats`, `common_groups.py`, and `communities.py`) falling back across `message_system` `action_type IN (1, 11, 122)`, `message_system_with_group_nodes.group_subject`, and up to 3 active `group_participant_user` names (excluding self JIDs).
 
 ### 🐳 Docker, CI & Packaging
 
