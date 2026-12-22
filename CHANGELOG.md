@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Media Share by Chat Limit Dropdown & Bounded Stats Scrolling (`wab_viewer/queries/stats/global_storage.py`, `wab_viewer/routes/stats.py`, `wab_viewer/chat_viewer/js/34_stats_media_pie.js`, `wab_viewer/chat_viewer/css/24_stats_pie.css`)**:
   - Added a `Top 5` / `Top 10` (default) / `Top 20` / `All` dropdown (`.stats-select.stats-pie-limit-select`) to the **Media Share by Chat** header with automatic initial fallback to **By Count** when **By Size** is empty, replacing the fixed 1.5% slice cutoff while skipping `< 0.1°` SVG arcs for large `All` sets.
   - Removed `LIMIT 20` from `_android_media_dist` and `_ios_media_dist`, bumped the global storage cache key from `storage_v3` to `storage_v4`, and bounded `.stats-pie-legend` (`340px` / `280px` mobile) and `.stats-list` (`384px`) with internal scrolling (`overscroll-behavior: contain`) across all 5 locales.
+- **Configurable Global Statistics Section Visibility (`wab_viewer/db_cache.py`, `wab_viewer/routes/indexing.py`, `wab_viewer/chat_viewer/{builder,template}.py`, `wab_viewer/chat_viewer/css/28_stats_sections.css`, `wab_viewer/chat_viewer/js/{00_state,32_stats}.js`)**:
+  - Added the `global_stats_hidden` preference validated against `GLOBAL_STATS_SECTION_IDS` in `POST /api/preferences` (persisted as sorted, deduplicated CSV) with a **Sections** dropdown in the Global Statistics header, a synchronized 2-column checklist in **Settings → Appearance**, an empty-state reset prompt when all cards are hidden, lazy per-endpoint loading that skips hidden sections until re-enabled, and live `data-i18n` label translation across all 5 locales.
 - **Waitress Server, Pagination, Query Performance & Thread Safety**:
   - Replaced Flask's Werkzeug dev server with Waitress (`waitress.serve(..., threads=16, ident=None)`).
   - Hardened `ViewerContext` concurrency with `cache_dict_lock`, `archive_lock`, `cache_write_lock`, `web_import_lock`, `close_thread_conns()`, centralized allowed-root path containment (`resolve_contained_path()`), and `PRAGMA auto_vacuum = INCREMENTAL` before WAL mode.
@@ -88,7 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🧪 Test Suite & Architecture
 
-- Added comprehensive synthetic unit, integration, helper, and headless CDP UI test coverage across `tests/helper/` (`test_helper_cli_and_zipapp.py`, `test_wa_web_export.py`, `test_icloud_backup.py`), `tests/viewer/test_voice_transcription.py`, `tests/viewer/test_web_import.py`, `tests/viewer/test_export_{markdown,html,routes}.py`, `tests/viewer/test_routes_stats.py`, `tests/archiver/test_orphan_archiver.py`, `tests/common/test_metadata_writer.py`, `tests/common/test_tier1_metadata.py`, and `tests/ui/test_viewer_ui.py` (2,066+ non-UI tests), plus schema-faithful `make_preserved_db()` fixtures in `tests/conftest.py`.
+- Added comprehensive synthetic unit, integration, helper, and headless CDP UI test coverage across `tests/helper/` (`test_helper_cli_and_zipapp.py`, `test_wa_web_export.py`, `test_icloud_backup.py`), `tests/viewer/test_voice_transcription.py`, `tests/viewer/test_web_import.py`, `tests/viewer/test_export_{markdown,html,routes}.py`, `tests/viewer/test_routes_stats.py`, `tests/archiver/test_orphan_archiver.py`, `tests/common/test_metadata_writer.py`, `tests/common/test_tier1_metadata.py`, and `tests/ui/test_viewer_ui.py` (2,211+ non-UI tests), plus schema-faithful `make_preserved_db()` fixtures in `tests/conftest.py`.
 
 ---
 

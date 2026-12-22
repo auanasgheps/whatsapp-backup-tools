@@ -60,16 +60,16 @@
       return;
     }
     const groups = [
-      { key: 'summary', title: t('stats.sections_summary_group') },
-      { key: 'charts', title: t('stats.sections_charts_group') },
+      { key: 'summary', titleKey: 'stats.sections_summary_group' },
+      { key: 'charts', titleKey: 'stats.sections_charts_group' },
     ];
     container.innerHTML = groups.map(g => {
       const items = GLOBAL_STATS_SECTIONS.filter(s => s.group === g.key);
       const rows = items.map(s => {
         const checked = hidden.has(s.id) ? '' : ' checked';
-        return `<label class="stats-section-option"><input type="checkbox" data-global-stat-toggle="${esc(s.id)}"${checked}><span>${esc(t(s.labelKey))}</span></label>`;
+        return `<label class="stats-section-option"><input type="checkbox" data-global-stat-toggle="${esc(s.id)}"${checked}><span data-i18n="${esc(s.labelKey)}">${esc(t(s.labelKey))}</span></label>`;
       }).join('');
-      return `<div class="stats-sections-group"><div class="stats-sections-group-title">${esc(g.title)}</div><div class="stats-sections-items${twoCol ? ' is-two-col' : ''}">${rows}</div></div>`;
+      return `<div class="stats-sections-group"><div class="stats-sections-group-title" data-i18n="${esc(g.titleKey)}">${esc(t(g.titleKey))}</div><div class="stats-sections-items${twoCol ? ' is-two-col' : ''}">${rows}</div></div>`;
     }).join('');
     container.querySelectorAll('[data-global-stat-toggle]').forEach(cb => {
       cb.addEventListener('change', () => {

@@ -136,8 +136,10 @@ See the [Helper Guide](docs/helper/index.md) for details.
 
 #### ⚡ Improvements
 - **Clearer, Plain-Language Interface & Documentation**: Rewrote technical labels, tooltips, and descriptions across Settings, Statistics, Contacts, Export, Voice Transcription, and the accompanying user guides into clear, everyday language.
+- **Customizable Archive Statistics**: Choose which summary cards and charts appear in **Archive Statistics** from the new **Sections** menu in the statistics header or under **Settings → Appearance**, with hidden sections skipped automatically so the dashboard loads faster.
 - **Faster Chat Info & Business Status Loading**: Accelerated Chat Info drawer opening and Business status detection across large archives.
 - **Faster Concurrent Local Server**: Switched the built-in web server to Waitress for smoother multi-threaded media streaming and better responsiveness across tabs.
+- **Media Share Limit & Scrollable Statistics Cards**: Pick **Top 5**, **Top 10**, **Top 20**, or **All** chats in **Media Share by Chat** (with automatic fallback to **By Count** when size data is unavailable), and scroll smoothly inside long ranked lists and chart legends without stretching the page.
 - **Single-Line Global Search Snippets**: Multi-line messages and long voice note transcripts in global search results now collapse onto a single compact line centered around the matched search term.
 - **Streamlined Voice Transcription Controls**: Added a unified status bar during transcription and AI summarization, updated the inline transcribe button to a captions icon that disables once transcribed to prevent accidental re-runs, and improved error messages when a configured STT model is missing on the server.
 
