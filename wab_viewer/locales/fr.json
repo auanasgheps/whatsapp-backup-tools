@@ -475,7 +475,9 @@
     "web_import_cleared": "Données WhatsApp Web importées effacées.",
     "web_import_invalid_ext": "Veuillez sélectionner un fichier .zip valide exporté par wab-helper web-export.",
     "web_import_failed": "Échec de l'importation : {error}",
-    "web_import_help_title": "Besoin d’aide pour exporter depuis WhatsApp Web ? Consultez la documentation sur GitHub"
+    "web_import_help_title": "Besoin d’aide pour exporter depuis WhatsApp Web ? Consultez la documentation sur GitHub",
+    "global_stats_sections": "Sections des statistiques globales",
+    "global_stats_sections_hint": "Choisissez les cartes affichées dans les statistiques de l’archive"
   },
   "maps": {
     "title": "Ouvrir dans Cartes",
@@ -715,7 +717,13 @@
     "other_chats": "Autres ({n} chats)",
     "tip_media_share": "Part de chaque discussion dans la taille ou le nombre total de médias. Choisissez combien de discussions afficher ; les autres sont regroupées dans Autres.",
     "preserved_chats": "Discussions avec suppressions sauvegardées",
-    "tip_preserved_chats": "Discussions contenant des messages supprimés enregistrées dans votre archive conservée."
+    "tip_preserved_chats": "Discussions contenant des messages supprimés enregistrées dans votre archive conservée.",
+    "sections_btn": "Sections",
+    "sections_summary_group": "Cartes de résumé",
+    "sections_charts_group": "Graphiques et listes",
+    "sections_show_all": "Tout afficher",
+    "sections_all_hidden": "Toutes les sections de statistiques sont masquées.",
+    "sections_all_hidden_hint": "Utilisez le menu Sections ci-dessus ou Paramètres → Apparence pour choisir les statistiques à afficher."
   },
   "contacts": {
     "import_btn": "Importer (.vcf / .csv)",

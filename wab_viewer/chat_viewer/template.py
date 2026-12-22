@@ -324,6 +324,27 @@ HTML_TEMPLATE = (
                 <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
               </select>
             </label>
+            <div id="global-stats-sections-dropdown" class="stats-sections-dropdown">
+              <button id="global-stats-sections-btn" class="stats-sections-btn" type="button" aria-expanded="false" aria-controls="global-stats-sections-menu" aria-label="Visible sections" data-i18n-aria="stats.sections_btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="6" x2="20" y2="6"></line>
+                  <line x1="4" y1="12" x2="20" y2="12"></line>
+                  <line x1="4" y1="18" x2="20" y2="18"></line>
+                  <circle cx="9" cy="6" r="2" fill="currentColor"></circle>
+                  <circle cx="15" cy="12" r="2" fill="currentColor"></circle>
+                  <circle cx="11" cy="18" r="2" fill="currentColor"></circle>
+                </svg>
+                <span data-i18n="stats.sections_btn">Sections</span>
+                <span id="global-stats-sections-badge" class="stats-sections-badge" style="display:none;"></span>
+              </button>
+              <div id="global-stats-sections-menu" class="stats-sections-menu" role="region" aria-label="Visible sections" data-i18n-aria="settings.global_stats_sections" style="display:none;">
+                <div class="stats-sections-menu-header">
+                  <span class="stats-sections-menu-title" data-i18n="settings.global_stats_sections">Global statistics sections</span>
+                  <button type="button" id="global-stats-sections-show-all" class="stats-sections-reset-btn" data-i18n="stats.sections_show_all">Show all</button>
+                </div>
+                <div id="global-stats-sections-list" class="stats-sections-menu-list"></div>
+              </div>
+            </div>
             <button id="global-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
           </div>
         </div>
@@ -802,6 +823,17 @@ HTML_TEMPLATE = (
                   </select>
                 </div>
               </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="appearance" data-search-keywords="global statistics sections visible hide show cards customize kpi charts">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.global_stats_sections">Global statistics sections</div>
+                  <div class="settings-hint" data-i18n="settings.global_stats_sections_hint">Choose which cards appear in archive statistics</div>
+                </div>
+                <button type="button" id="settings-stats-sections-show-all" class="stats-sections-settings-reset-btn" data-i18n="stats.sections_show_all">Show all</button>
+              </div>
+              <div id="settings-global-stats-sections" class="settings-stats-sections-box"></div>
             </div>
           </section>
 

@@ -194,8 +194,27 @@ VALID_PREF_VALUES = {
     "vt_schedule_enabled": {"0", "1"},
 }
 
+GLOBAL_STATS_SECTION_IDS = frozenset(
+    {
+        "kpi_messages",
+        "kpi_storage",
+        "kpi_media",
+        "kpi_calls",
+        "yearly",
+        "media_types",
+        "top_chats",
+        "group_users",
+        "largest_groups",
+        "heaviest_files",
+        "media_share",
+        "top_contacts",
+        "preserved_chats",
+    }
+)
+
 FREEFORM_PREF_KEYS = frozenset(
     {
+        "global_stats_hidden",
         "vt_stt_url",
         "vt_stt_api_key",
         "vt_stt_model",

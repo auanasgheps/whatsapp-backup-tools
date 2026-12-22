@@ -80,6 +80,7 @@ CSS_MODULE_ORDER = [
     "25_voice_transcription.css",
     "26_voice_transcription_schedule.css",
     "27_export_modal.css",
+    "28_stats_sections.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

@@ -475,7 +475,9 @@
     "web_import_cleared": "Imported WhatsApp Web data cleared.",
     "web_import_invalid_ext": "Please select a valid .zip file exported by wab-helper web-export.",
     "web_import_failed": "Import failed: {error}",
-    "web_import_help_title": "Need help exporting from WhatsApp Web? See the documentation on GitHub"
+    "web_import_help_title": "Need help exporting from WhatsApp Web? See the documentation on GitHub",
+    "global_stats_sections": "Global statistics sections",
+    "global_stats_sections_hint": "Choose which cards appear in archive statistics"
   },
   "maps": {
     "title": "Open in Maps",
@@ -715,7 +717,13 @@
     "other_chats": "Other ({n} chats)",
     "tip_media_share": "Each chat's share of total media size or file count. Choose how many top chats to display; remaining chats are grouped into Other.",
     "preserved_chats": "Chats with Saved Deletions",
-    "tip_preserved_chats": "Chats with deleted messages saved in your preserved archive."
+    "tip_preserved_chats": "Chats with deleted messages saved in your preserved archive.",
+    "sections_btn": "Sections",
+    "sections_summary_group": "Summary cards",
+    "sections_charts_group": "Charts & lists",
+    "sections_show_all": "Show all",
+    "sections_all_hidden": "All statistics sections are hidden.",
+    "sections_all_hidden_hint": "Use the Sections menu above or Settings → Appearance to choose which statistics to display."
   },
   "contacts": {
     "import_btn": "Import (.vcf / .csv)",

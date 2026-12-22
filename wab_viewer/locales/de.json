@@ -475,7 +475,9 @@
     "web_import_cleared": "Importierte WhatsApp-Web-Daten gelöscht.",
     "web_import_invalid_ext": "Bitte wähle eine gültige .zip-Datei von wab-helper web-export aus.",
     "web_import_failed": "Import fehlgeschlagen: {error}",
-    "web_import_help_title": "Hilfe beim Export aus WhatsApp Web? Dokumentation auf GitHub ansehen"
+    "web_import_help_title": "Hilfe beim Export aus WhatsApp Web? Dokumentation auf GitHub ansehen",
+    "global_stats_sections": "Bereiche der globalen Statistik",
+    "global_stats_sections_hint": "Auswählen, welche Karten in den Archivstatistiken erscheinen"
   },
   "maps": {
     "title": "In Karten öffnen",
@@ -715,7 +717,13 @@
     "other_chats": "Sonstige ({n} Chats)",
     "tip_media_share": "Anteil jedes Chats an der gesamten Mediengröße oder Dateianzahl. Wähle aus, wie viele Top-Chats angezeigt werden; übrige Chats werden unter Sonstige zusammengefasst.",
     "preserved_chats": "Chats mit gesicherten Löschungen",
-    "tip_preserved_chats": "Chats mit gelöschten Nachrichten, die im gesicherten Archiv gespeichert sind."
+    "tip_preserved_chats": "Chats mit gelöschten Nachrichten, die im gesicherten Archiv gespeichert sind.",
+    "sections_btn": "Bereiche",
+    "sections_summary_group": "Zusammenfassung",
+    "sections_charts_group": "Diagramme & Listen",
+    "sections_show_all": "Alle anzeigen",
+    "sections_all_hidden": "Alle Statistikbereiche sind ausgeblendet.",
+    "sections_all_hidden_hint": "Nutze das Menü „Bereiche“ oben oder Einstellungen → Darstellung, um Statistiken einzublenden."
   },
   "contacts": {
     "import_btn": "Importieren (.vcf / .csv)",

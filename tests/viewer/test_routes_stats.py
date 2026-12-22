@@ -854,3 +854,38 @@ class TestStatsRoutes:
             assert len(dist["by_size"]) >= 25
             assert len(dist["by_count"]) >= 25
             assert len(stg["heaviest_chats"]) == 10
+
+
+class TestGlobalStatsSectionPrefs:
+    def test_global_stats_hidden_persists_sorted_unique_ids(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            res = client.post(
+                "/api/preferences",
+                json={"key": "global_stats_hidden", "value": "yearly, kpi_calls, yearly, "},
+            )
+            assert res.status_code == 200
+            prefs = client.get("/api/preferences").get_json()
+            assert prefs["global_stats_hidden"] == "kpi_calls,yearly"
+
+            res_clear = client.post(
+                "/api/preferences",
+                json={"key": "global_stats_hidden", "value": ""},
+            )
+            assert res_clear.status_code == 200
+            prefs_after = client.get("/api/preferences").get_json()
+            assert prefs_after["global_stats_hidden"] == ""
+
+    def test_global_stats_hidden_rejects_unknown_section_id(self, tmp_path):
+        _seed_stats_android_db(tmp_path)
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            res = client.post(
+                "/api/preferences",
+                json={"key": "global_stats_hidden", "value": "kpi_calls,not_a_real_card"},
+            )
+            assert res.status_code == 400
+            assert "not_a_real_card" in res.get_json()["error"]

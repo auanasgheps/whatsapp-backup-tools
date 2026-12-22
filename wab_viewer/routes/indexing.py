@@ -9,6 +9,7 @@ from flask import Blueprint, Response, jsonify, request
 from ..context import get_viewer_context
 from ..db_cache import (
     FREEFORM_PREF_KEYS,
+    GLOBAL_STATS_SECTION_IDS,
     MASKED_SECRET_PLACEHOLDER,
     SECRET_PREF_KEYS,
     URL_PREF_KEYS,
@@ -182,6 +183,20 @@ def api_preferences_post():
             if not (0 <= hh <= 23 and 0 <= mm <= 59):
                 return jsonify({"error": f"{key} must be a valid 24-hour time (00:00-23:59)"}), 400
             value = f"{hh:02d}:{mm:02d}"
+        elif key == "global_stats_hidden":
+            if value:
+                raw_ids = [p.strip() for p in value.split(",") if p.strip()]
+                invalid_ids = [p for p in raw_ids if p not in GLOBAL_STATS_SECTION_IDS]
+                if invalid_ids:
+                    return jsonify(
+                        {
+                            "error": (
+                                "global_stats_hidden contains unknown section ID(s): "
+                                + ", ".join(sorted(set(invalid_ids)))
+                            )
+                        }
+                    ), 400
+                value = ",".join(sorted(set(raw_ids)))
         elif key == "vt_schedule_days":
             if value:
                 raw_days = [p.strip() for p in value.split(",") if p.strip()]

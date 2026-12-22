@@ -1,0 +1,227 @@
+/* ---- global statistics section visibility dropdown, settings grid & empty state ---- */
+
+.stats-sections-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.stats-sections-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.stats-sections-btn:hover,
+.stats-sections-btn:focus-visible,
+.stats-sections-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--surface2);
+  outline: none;
+}
+
+.stats-sections-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface2);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.stats-sections-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 280px;
+  max-height: 70vh;
+  overflow-y: auto;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--bubble-shadow);
+  z-index: 30;
+}
+
+.stats-sections-menu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.stats-sections-menu-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.stats-sections-reset-btn,
+.stats-sections-settings-reset-btn {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--accent);
+  border-radius: 6px;
+  padding: 3px 8px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+.stats-sections-reset-btn:disabled,
+.stats-sections-settings-reset-btn:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.stats-sections-menu-list,
+.settings-stats-sections-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-stats-sections-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.stats-sections-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stats-sections-group-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.stats-sections-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stats-sections-items.is-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+
+.stats-section-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+  margin: 0 -4px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+
+.stats-section-option:hover {
+  background: var(--surface2);
+}
+
+.stats-section-option input[type="checkbox"] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.stats-section-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-empty-state {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 36px 20px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface);
+}
+
+.stats-empty-state-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.stats-empty-state-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  max-width: 380px;
+}
+
+.stats-empty-show-all-btn {
+  margin-top: 4px;
+  background: var(--accent);
+  color: var(--bg);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+@media (max-width: 600px) {
+  .stats-sections-menu {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: 12px;
+    width: auto;
+    max-height: 60vh;
+  }
+
+  .stats-sections-items.is-two-col {
+    grid-template-columns: 1fr;
+  }
+}

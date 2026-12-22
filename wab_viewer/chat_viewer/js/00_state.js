@@ -18,6 +18,7 @@ const outputRoot = window.OUTPUT_ROOT;
     font_size: 'medium',
     language: 'auto',
     stats_palette: 'default',
+    global_stats_hidden: '',
     vt_enabled: '0',
     vt_stt_url: '',
     vt_stt_api_key: '',
@@ -48,6 +49,7 @@ const outputRoot = window.OUTPUT_ROOT;
       font_size: 'medium',
       language: 'auto',
       stats_palette: 'default',
+      global_stats_hidden: '',
       vt_enabled: '0',
       vt_stt_url: '',
       vt_stt_api_key: '',
@@ -137,6 +139,9 @@ const outputRoot = window.OUTPUT_ROOT;
     }
     if (typeof syncSettingsUI === 'function') {
       syncSettingsUI();
+    }
+    if (typeof syncGlobalStatsVisibilityUI === 'function') {
+      syncGlobalStatsVisibilityUI();
     }
     if (typeof refreshVoiceTranscribeButtons === 'function') {
       refreshVoiceTranscribeButtons();
