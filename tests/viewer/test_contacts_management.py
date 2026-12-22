@@ -700,3 +700,100 @@ def test_ios_address_book_fallback_with_lid_sqlite(tmp_path):
     chats = {str(c["id"]): c["display_name"] for c in res.get_json()}
     assert chats["1"] == "Alice AddressBook"
     assert chats["2"] == "Bob LidResolved"
+
+
+def test_android_migrated_number_resolves_in_viewer_and_contacts_api(tmp_path):
+    from wab_viewer.db_cache import _ensure_jid_map_resolved, load_android_number_change_map
+    from wab_viewer.queries.calls import _get_contacts_lookup
+
+    output_root = tmp_path / "archive"
+    output_root.mkdir()
+
+    msgstore_conn = sqlite3.connect(str(output_root / "msgstore.db"))
+    msgstore_conn.executescript(
+        """
+        CREATE TABLE jid (
+            _id INTEGER PRIMARY KEY,
+            user TEXT,
+            server TEXT,
+            raw_string TEXT
+        );
+        CREATE TABLE chat (
+            _id INTEGER PRIMARY KEY,
+            jid_row_id INTEGER,
+            subject TEXT,
+            hidden INTEGER DEFAULT 0,
+            sort_timestamp INTEGER DEFAULT 0,
+            last_message_row_id INTEGER
+        );
+        CREATE TABLE message (
+            _id INTEGER PRIMARY KEY,
+            chat_row_id INTEGER,
+            from_me INTEGER,
+            timestamp INTEGER,
+            text_data TEXT,
+            message_type INTEGER DEFAULT 0,
+            sender_jid_row_id INTEGER
+        );
+        CREATE TABLE message_system_number_change (
+            message_row_id INTEGER PRIMARY KEY,
+            old_jid_row_id INTEGER,
+            new_jid_row_id INTEGER
+        );
+        -- Transitive chain: A (15550100001) -> B (15550100002) -> C (15550100003)
+        INSERT INTO jid VALUES
+            (1, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net'),
+            (2, '15550100002', 's.whatsapp.net', '15550100002@s.whatsapp.net'),
+            (3, '15550100003', 's.whatsapp.net', '15550100003@s.whatsapp.net');
+        INSERT INTO chat VALUES
+            (10, 1, NULL, 0, 1700000001000, 100),
+            (11, 3, NULL, 0, 1700000002000, 101);
+        INSERT INTO message VALUES
+            (100, 10, 0, 1700000001000, 'Old number chat', 0, 1),
+            (101, 11, 0, 1700000002000, 'New number chat', 0, 3);
+        INSERT INTO message_system_number_change VALUES
+            (200, 1, 2),
+            (201, 2, 3);
+        """
+    )
+    msgstore_conn.commit()
+
+    arch_conn = archive_db.open_archive_db(str(output_root))
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        ("15550100003", "Alice Carter (0015550100003)", "Alice Carter"),
+    )
+    arch_conn.commit()
+
+    # 1. Helper resolves transitive chain A -> C and B -> C
+    chain = load_android_number_change_map(msgstore_conn)
+    assert chain == {"15550100001": "15550100003", "15550100002": "15550100003"}
+
+    # 2. _contacts_resolved propagates canonical contact to old numbers
+    _ensure_jid_map_resolved(msgstore_conn, arch_conn)
+    resolved = dict(
+        msgstore_conn.execute(
+            "SELECT clean_number, display_name FROM _contacts_resolved"
+        ).fetchall()
+    )
+    assert resolved["15550100001"] == "Alice Carter"
+    assert resolved["15550100002"] == "Alice Carter"
+    assert resolved["15550100003"] == "Alice Carter"
+
+    # 3. Call/starred lookup resolves migrated numbers
+    lookup = _get_contacts_lookup(arch_conn, msgstore_conn)
+    assert lookup["15550100001"] == "Alice Carter"
+    assert lookup["15550100002"] == "Alice Carter"
+    assert lookup["15550100003"] == "Alice Carter"
+
+    msgstore_conn.close()
+    arch_conn.close()
+
+    # 4. /api/contacts surfaces display_name for old migrated chat instead of Unknown
+    app = create_app(output_root=output_root, rescan=False)
+    client = app.test_client()
+    res = client.get("/api/contacts")
+    assert res.status_code == 200
+    by_num = {c["number"]: c for c in res.get_json()["contacts"]}
+    assert by_num["15550100001"]["display_name"] == "Alice Carter"
+    assert by_num["15550100003"]["display_name"] == "Alice Carter"

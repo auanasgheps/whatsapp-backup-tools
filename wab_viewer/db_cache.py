@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from shared.db import resolve_number_change_chains
+
 
 def get_cache_db_path(output_root: Path) -> Path:
     return output_root / ".wa_viewer.db"
@@ -657,6 +659,37 @@ def _save_source_stamp(cache_conn: sqlite3.Connection, source_path: str):
     cache_conn.commit()
 
 
+def load_android_number_change_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """Return {old_number: canonical_number} resolved from message_system_number_change."""
+    try:
+        tables = {
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name IN ('message_system_number_change', 'jid')"
+            ).fetchall()
+        }
+        if "message_system_number_change" not in tables or "jid" not in tables:
+            return {}
+        rows = conn.execute(
+            """
+            SELECT jid_old.user, jid_new.user
+            FROM message_system_number_change mnc
+            JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
+            JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
+            WHERE jid_old.user IS NOT NULL AND jid_old.user != ''
+              AND jid_new.user IS NOT NULL AND jid_new.user != ''
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    raw_pairs = [
+        (str(old_u).split(":")[0].split(".")[0], str(new_u).split(":")[0].split(".")[0])
+        for old_u, new_u in rows
+    ]
+    return resolve_number_change_chains(raw_pairs)
+
+
 def _ensure_jid_map_resolved(
     conn: sqlite3.Connection,
     archive_conn: sqlite3.Connection | None,
@@ -773,6 +806,19 @@ def _ensure_jid_map_resolved(
             pass
 
         if contacts_to_insert:
+            number_change_map = load_android_number_change_map(conn)
+            if number_change_map:
+                resolved_by_num = {num: (disp, fld) for num, disp, fld in contacts_to_insert}
+                propagated = []
+                for old_num, canonical_num in number_change_map.items():
+                    if canonical_num in resolved_by_num and old_num not in resolved_by_num:
+                        disp, fld = resolved_by_num[canonical_num]
+                        propagated.append((old_num, disp, fld))
+                    elif old_num in resolved_by_num and canonical_num not in resolved_by_num:
+                        disp, fld = resolved_by_num[old_num]
+                        propagated.append((canonical_num, disp, fld))
+                if propagated:
+                    contacts_to_insert.extend(propagated)
             conn.executemany(
                 "INSERT OR REPLACE INTO _contacts_resolved (clean_number, display_name, folder) VALUES (?, ?, ?)",
                 contacts_to_insert,

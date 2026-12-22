@@ -346,6 +346,23 @@ def sh_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
+def join_adb_query_rows(raw_text: str) -> list[str]:
+    """Coalesce multiline `adb shell content query` output so each Row is one line.
+
+    Non-ADB formats (such as CSV or colon-delimited manual contact files) are left
+    untouched because continuation joining only applies after a line starting with `Row: `.
+    """
+    rows: list[str] = []
+    for raw_line in raw_text.splitlines():
+        if not raw_line:
+            continue
+        if raw_line.startswith("Row: ") or not rows or not rows[-1].startswith("Row: "):
+            rows.append(raw_line)
+        else:
+            rows[-1] = f"{rows[-1]} {raw_line.strip()}"
+    return rows
+
+
 def enumerate_remote_files_for_device(
     wa_media_root: str, device_serial: str | None, logger: logging.Logger
 ) -> list[tuple[str, int]]:

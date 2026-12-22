@@ -41,6 +41,9 @@ As usual, your feedback is highly appreciated!
 > 📝 **Platform-Specific Config Templates**:
 > Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone. Run `wab-archiver config generate` without a platform to keep getting the full template.
 
+> 👥 **Better Android Contact Resolution (Including Migrated Numbers)**:
+> Historical chats, calls, and contacts from contacts who changed their phone number now display their saved name automatically—even on existing archives, without re-running `wab-archiver`. Contact imports from Android phones are also more resilient to special formatting characters, multi-line names, and local numbers saved without a country code.
+
 ---
 
 ### 🚀 How to Upgrade
@@ -93,6 +96,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 #### ⚡ Improvements
 - **Redesigned Android & iOS Setup Guides**: Both setup guides now walk you through archiving with a reusable `config.toml` file (starting from `wab-archiver config generate android` or `ios`) instead of long terminal commands, keeping equivalent CLI commands in expandable sections, adding a side-by-side method comparison table for Android, and clarifying manual contact exports.
 - **iOS Clearer Non-Encrypted iCloud Backup Errors**: When pointed at a regular (non-End-to-End Encrypted) iCloud backup, `wab-archiver` now fails with a clear message explaining why it cannot be decrypted and guiding you to enable End-to-End Encrypted Backup or use a local iTunes/Finder backup (`--ios-backup`).
+- **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
 
 #### 🐛 Bug Fixes
 - **Legacy Voice Note Metadata Backfill (`update-metadata`)**: Automatically picks up legacy `.opus` and `.ogg` voice notes that were previously skipped on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted.
@@ -140,3 +144,4 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Upward Pagination & Scroll Stability**: Fixed edge cases where incomplete recent caches, older call logs, or multiple messages sharing the exact same timestamp could prevent upward scrolling or cause unexpected scroll jumps.
 - **Voice Transcription Accuracy & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
 - **WhatsApp Web Import Reliability**: Fixed an issue where WhatsApp Web exports could return zero contacts on newer Chromium profiles or updated business stores, and ensured imported avatars display properly on phone-less 1-to-1 calls.
+- **Android Migrated Contact Names**: Fixed historical chats, calls, starred messages, and **Contacts** entries from contacts who changed their phone number showing up as raw numbers or **Unknown**. They now automatically inherit the contact's saved name—working immediately on existing archives without needing to re-run `wab-archiver`.

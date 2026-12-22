@@ -383,6 +383,78 @@ class TestLoadAndroidContacts:
         result = android_handler.load_contacts(str(f), logger)
         assert result == {"15551234567": "Alice", "0": "WhatsApp"}
 
+    def test_strips_unicode_format_chars_slashes_and_dashes(self, tmp_path, logger):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice, data1=\u202a+49\u200e 170/123\u20114567\u202c, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 1 display_name=Bob, data1=\ufeff\u200b001\u2013555\u20140199\u00ad, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 2 display_name=Carol, data1=+\u0661\u0665\u0665\u0665\u0660\u0661\u0660\u0662, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_text(text, encoding="utf-8")
+        result = android_handler.load_contacts(str(f), logger)
+        assert result.get("491701234567") == "Alice"
+        assert result.get("15550199") == "Bob"
+        assert result.get("15550102") == "Carol"
+
+    def test_handles_equals_in_display_name_multiline_and_null_name(self, tmp_path, logger):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice\n"
+            "team=ops, data1=+15550100001, data4=+15550100001, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 1 display_name=NULL, data1=+15550100002, data4=+15550100002, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 2 display_name=null, data1=+15550100003, data4=+15550100003, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_text(text, encoding="utf-8")
+        result = android_handler.load_contacts(str(f), logger)
+        assert result.get("15550100001") == "Alice team=ops"
+        assert "15550100002" not in result
+        assert "15550100003" not in result
+
+
+class TestBridgeLocalContacts:
+    def test_bridges_unambiguous_local_number_with_trunk_zero(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?)",
+            [(1, "491701234567"), (2, "393471234567")],
+        )
+        contacts = {
+            "01701234567": "Alice",
+            "3471234567": "Bob",
+            "0": "WhatsApp",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert bridged["491701234567"] == "Alice"
+        assert bridged["393471234567"] == "Bob"
+
+    def test_skips_ambiguous_suffix_and_preserves_exact_match(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?)",
+            [
+                (1, "491701234567"),
+                (2, "391701234567"),
+                (3, "441234567890"),
+            ],
+        )
+        contacts = {
+            "1701234567": "Ambiguous",
+            "441234567890": "Exact Name",
+            "1234567890": "Local Alias",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert "491701234567" not in bridged
+        assert "391701234567" not in bridged
+        assert bridged["441234567890"] == "Exact Name"
+
 
 class TestValidateWaRoot:
     def test_valid_root_passes(self, tmp_path, logger):

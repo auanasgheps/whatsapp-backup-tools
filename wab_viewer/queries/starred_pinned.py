@@ -441,7 +441,7 @@ def _query_android_starred(
         {limit_sql}
     """
     rows = conn.execute(sql, params).fetchall()
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, conn)
     groups_map: dict[str, str] = {}
     if arch_conn is not None:
         try:
@@ -767,7 +767,7 @@ def _query_ios_starred(
             all_jids.add(ci)
 
     temp_contacts = _fetch_ios_contacts_map(conn, all_jids)
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, None)
     results = []
     for r in rows:
         row_dict = dict(r)
@@ -1311,7 +1311,7 @@ def _query_android_pinned(
 
     pins = []
     seen_ids = set()
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, conn)
     is_grp = chat_type == "group"
     for r in rows:
         row_dict = dict(r)
@@ -1436,7 +1436,7 @@ def _query_ios_pinned(
         return []
 
     zwa_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAMESSAGE)").fetchall()}
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, None)
 
     session_pks = _resolve_ios_chat_session_pks(conn, chat_id)
     cand_jids = _resolve_ios_chat_jids(conn, chat_id)

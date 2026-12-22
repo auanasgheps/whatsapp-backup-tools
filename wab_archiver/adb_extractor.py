@@ -53,6 +53,9 @@ from shared.adb import (
     get_device_serial as get_device_serial,
 )
 from shared.adb import (
+    join_adb_query_rows as join_adb_query_rows,
+)
+from shared.adb import (
     probe_md5_binary as probe_md5_binary,
 )
 from shared.adb import (
@@ -296,7 +299,7 @@ def pull_contacts(output_dir: str, logger=None) -> str:
             )
         raise
 
-    lines = result.stdout.decode(errors="replace").splitlines()
+    lines = join_adb_query_rows(result.stdout.decode(errors="replace"))
     relevant_lines = [
         line
         for line in lines

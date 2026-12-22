@@ -17,6 +17,7 @@ from ..contacts_io import (
     parse_contact_file,
 )
 from ..context import ViewerContext, get_viewer_context
+from ..db_cache import load_android_number_change_map
 from ..web_enrichment import enrich_contacts_list
 
 bp = Blueprint("contacts", __name__)
@@ -416,10 +417,20 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
         if existing is not None and not existing["display_name"]:
             existing["display_name"] = disp
 
+    number_change_map: dict[str, str] = {}
+    if ctx.source_type == "android":
+        wa_conn = ctx.get_wa()
+        if wa_conn is not None:
+            number_change_map = load_android_number_change_map(wa_conn)
+
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:
             continue
         ab_name = ios_ab_names.get(canonical, "")
+        if not ab_name and number_change_map:
+            migrated_to = number_change_map.get(canonical)
+            if migrated_to and migrated_to in contacts_by_num:
+                ab_name = contacts_by_num[migrated_to]["display_name"]
         default_folder = build_contact_folder_name(ab_name, canonical)
         has_folder = (contacts_root / default_folder).is_dir()
         contacts_by_num[canonical] = {

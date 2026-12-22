@@ -3,6 +3,7 @@ import os
 import re
 import sqlite3
 import sys
+from collections.abc import Iterable
 
 
 def sanitize_filename(name: str) -> str:
@@ -338,3 +339,24 @@ def load_ios_address_book_contacts(sqlite_path: str) -> dict[str, str]:
             contacts.setdefault(digits, name)
 
     return contacts
+
+
+def resolve_number_change_chains(raw_pairs: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Resolve transitive number-change chains (A->B, B->C => {A: C, B: C}).
+
+    Cycles are terminated safely by returning the first revisited number.
+    """
+    direct: dict[str, str] = {}
+    for old, new in raw_pairs:
+        if old and new and old != new:
+            direct[old] = new
+
+    def resolve(number: str, visited: set[str]) -> str:
+        if number in visited:
+            return number
+        visited.add(number)
+        if number in direct:
+            return resolve(direct[number], visited)
+        return number
+
+    return {old: resolve(old, set()) for old in direct}

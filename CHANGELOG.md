@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Config-First Android & iOS Setup Guides (`docs/archiver/setup-android.md`, `docs/archiver/setup-ios.md`)**:
   - Redesigned both platform setup guides around `config.toml` (`wab-archiver config generate android|ios`) as the primary workflow, placing equivalent CLI flag invocations inside collapsible `<details>` blocks.
   - Restructured `docs/archiver/setup-android.md` with a 3-method comparison table (USB via ADB, Syncthing Wi-Fi Sync, Manual / Local Folder), upfront E2E and ADB prerequisites, a dedicated shared manual contact export section for Methods 2 & 3, and unified troubleshooting; aligned `docs/archiver/setup-ios.md` for full structural parity.
+- **Hardened Android ADB Contact Parsing & Local-Number Bridging (`shared/adb.py`, `wab_archiver/adb_extractor.py`, `wab_archiver/android_handler.py`, `wab_archiver/main.py`)**:
+  - Added `shared.adb.join_adb_query_rows()` to coalesce multiline `adb shell content query` rows in `pull_contacts()` and `load_contacts()` without affecting CSV/delimited manual contact files, anchored `_parse_adb_row()` to known projection keys (`display_name`, `data1`, `data4`, `mimetype`) so `=` inside names does not split fields, and ignored `display_name=NULL`/`null`.
+  - Hardened `_clean_phone_number()` to strip Unicode format (`Cf`) characters, Unicode dashes (`\u2010`–`\u2015`, `\u2212`), slashes, and commas, and to normalize Unicode decimal digits to ASCII.
+  - Added `bridge_local_contacts()` (wired into Android runs in `wab_archiver/main.py`) to unambiguously match local-format numbers (`data4=NULL`, optional trunk `0` stripped, `>= 8` core digits) to `msgstore.db` `jid.user`.
+  - Extracted cycle-safe `resolve_number_change_chains()` into `shared/db.py` and reused it in `android_handler.build_number_map()`.
 
 ### 🛠️ WhatsApp Helper (`wab-helper`) - *New Tool*
 
@@ -54,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Replaced Flask's Werkzeug dev server with Waitress (`waitress.serve(..., threads=16, ident=None)`).
   - Hardened `ViewerContext` concurrency with `cache_dict_lock`, `archive_lock`, `cache_write_lock`, `web_import_lock`, `close_thread_conns()`, centralized allowed-root path containment (`resolve_contained_path()`), and `PRAGMA auto_vacuum = INCREMENTAL` before WAL mode.
   - Fixed upward pagination and scroll stability with Android composite `(timestamp, _id)` cursor pagination, `recent_messages` call clamping, `fillInitialViewport()`, and `#scroll-to-bottom` abort/state resets; accelerated Chat Info and Business detection via partial index `idx_zwamessage_biz_event`, cached business-state loaders (`queries/chats/_business.py`), and single-pass iOS chat stat aggregation.
+- **Android Migrated Number Contact Resolution (`wab_viewer/db_cache.py`, `wab_viewer/queries/calls.py`, `wab_viewer/queries/starred_pinned.py`, `wab_viewer/routes/contacts.py`)**:
+  - Added `load_android_number_change_map()` reusing `shared.db.resolve_number_change_chains()` to resolve transitive `message_system_number_change` chains (`A -> B -> C`) in `_contacts_resolved`, `_get_contacts_lookup()` (calls and starred/pinned), and `/api/contacts`, so historical chats from migrated numbers display the contact's name without duplicating folder rows in `.wa_media_archiver.db`.
 
 ### 🐳 Docker, CI & Packaging
 

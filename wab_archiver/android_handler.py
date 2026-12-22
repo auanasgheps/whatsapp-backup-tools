@@ -2,6 +2,10 @@ import logging
 import os
 import re
 import sqlite3
+import unicodedata
+
+from shared.adb import join_adb_query_rows
+from shared.db import resolve_number_change_chains
 
 # ==============================================================================
 # android_handler.py — WhatsApp Android schema handling
@@ -132,23 +136,7 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
         logger.warning(f"Number-change table unavailable ({e}); skipping consolidation.")
         return {}
 
-    direct = {old: new for old, new in raw_pairs}
-    cyclic: set[str] = set()
-
-    def resolve(number, visited=None):
-        if visited is None:
-            visited = set()
-        if number in visited:
-            cyclic.add(number)
-            return number
-        visited.add(number)
-        if number in direct:
-            return resolve(direct[number], visited)
-        return number
-
-    consolidated = {old: resolve(old) for old in direct}
-    if cyclic:
-        logger.debug(f"Number change chains: {len(cyclic)} cycle(s) ignored.")
+    consolidated = resolve_number_change_chains(raw_pairs)
     logger.info(
         f"Number consolidation map built: {len(consolidated)} "
         f"old number(s) mapped to current numbers."
@@ -451,20 +439,38 @@ ORDER BY timestamp_ms ASC
 """
 
 
+_KNOWN_ADB_ROW_KEY_RE = re.compile(
+    r"(?:^Row:\s+(?:\d+\s+)?|,\s+|^)(display_name|data1|data4|mimetype)="
+)
+_GENERIC_ADB_ROW_KEY_RE = re.compile(r"([a-zA-Z0-9_]+)=")
+_PHONE_SEPARATORS_RE = re.compile(r"[\s\-\(\)\.\+/,\u2010-\u2015\u2212]")
+
+
 def _clean_phone_number(raw: str) -> str:
-    """Strip formatting characters and return clean numeric string."""
-    cleaned = re.sub(r"[\s\-\(\)\.\+]", "", raw)
+    """Strip formatting/invisible Unicode chars, normalize digits, and return clean ASCII digits."""
+    without_cf = "".join(ch for ch in raw if unicodedata.category(ch) != "Cf")
+    cleaned = _PHONE_SEPARATORS_RE.sub("", without_cf)
     if cleaned.startswith("00"):
         cleaned = cleaned[2:]
-    if cleaned.isdigit():
-        return cleaned
-    return ""
+    if not cleaned:
+        return ""
+    digits: list[str] = []
+    for ch in cleaned:
+        if "0" <= ch <= "9":
+            digits.append(ch)
+        else:
+            try:
+                digits.append(str(unicodedata.digit(ch)))
+            except ValueError:
+                return ""
+    return "".join(digits)
 
 
 def _parse_adb_row(line: str) -> dict[str, str]:
     """Parse key=value columns from an ADB content query row."""
-    pattern = re.compile(r"([a-zA-Z0-9_]+)=")
-    matches = list(pattern.finditer(line))
+    matches = list(_KNOWN_ADB_ROW_KEY_RE.finditer(line))
+    if not matches:
+        matches = list(_GENERIC_ADB_ROW_KEY_RE.finditer(line))
     if not matches:
         return {}
     fields = {}
@@ -529,11 +535,11 @@ def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
     wa_contacts = {}
     phone_contacts = {}
 
-    for line in content.splitlines():
+    for line in join_adb_query_rows(content):
         fields = _parse_adb_row(line)
         if fields and "display_name" in fields and ("data1" in fields or "data4" in fields):
             name = fields["display_name"].strip()
-            if not name:
+            if not name or name in ("NULL", "null"):
                 continue
             data1 = fields.get("data1", "").strip()
             data4 = fields.get("data4", "").strip()
@@ -599,3 +605,53 @@ def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
         )
     contacts.setdefault("0", "WhatsApp")
     return contacts
+
+
+def bridge_local_contacts(
+    contacts: dict[str, str], cursor: sqlite3.Cursor, logger: logging.Logger
+) -> dict[str, str]:
+    """Bridge local-format contact numbers (when Android data4 is NULL) to E.164 WhatsApp JIDs.
+
+    Only unambiguous matches (exactly one jid.user ending with the core national digits,
+    with 1 to 4 leading country-code digits) are added. Existing exact matches are untouched.
+    """
+    if not contacts:
+        return contacts
+
+    try:
+        rows = cursor.execute(
+            "SELECT DISTINCT user FROM jid WHERE user IS NOT NULL AND user != ''"
+        ).fetchall()
+    except sqlite3.OperationalError as e:
+        logger.debug(f"Skipping local contact bridging ({e}).")
+        return contacts
+
+    jid_users = {
+        str(row[0]).split(":", 1)[0].split(".", 1)[0] for row in rows if row[0] is not None
+    }
+    jid_by_suffix: dict[str, list[str]] = {}
+    for ju in jid_users:
+        if ju.isdigit() and len(ju) >= 9:
+            max_trim = min(4, len(ju) - 8)
+            for trim in range(1, max_trim + 1):
+                suf = ju[trim:]
+                jid_by_suffix.setdefault(suf, []).append(ju)
+
+    result = dict(contacts)
+    bridged = 0
+    for num, name in contacts.items():
+        if not name or num == "0" or num in jid_users or not num.isdigit():
+            continue
+        core = num[1:] if num.startswith("0") else num
+        if len(core) < 8:
+            continue
+        candidates = jid_by_suffix.get(core, [])
+        if len(candidates) == 1 and candidates[0] not in result:
+            result[candidates[0]] = name
+            bridged += 1
+
+    if bridged:
+        logger.info(
+            f"Bridged {bridged} local-format contact number(s) to international WhatsApp JID(s)."
+        )
+    return result

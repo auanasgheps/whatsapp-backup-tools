@@ -305,6 +305,24 @@ class TestPullContacts:
         assert "Carol" in content
         assert "bob@example.com" not in content
 
+    def test_joins_multiline_adb_rows(self, logger, tmp_path):
+        raw = (
+            "Row: 0 display_name=Alice\n"
+            "Smith, data1=+1 555 010 0001, "
+            "data4=+15550100001, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 1 display_name=Bob, data1=bob@example.com, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/email_v2\n"
+        )
+        mock_result = MagicMock()
+        mock_result.stdout = raw.encode()
+        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock_result):
+            dest = adb.pull_contacts(str(tmp_path), logger=logger)
+
+        content = open(dest, encoding="utf-8").read()
+        assert "Alice Smith" in content
+        assert "+15550100001" in content
+        assert "bob@example.com" not in content
+
     def test_failure_raises(self, logger, tmp_path):
         with patch(
             "wab_archiver.adb_extractor.subprocess.run",

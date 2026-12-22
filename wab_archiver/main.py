@@ -3696,6 +3696,8 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 android_handler.validate_schema(cursor, logger)
                 android_handler.validate_wa_root(args.wa_roots, logger)
                 number_map = android_handler.build_number_map(cursor, logger)
+                if contacts:
+                    contacts = android_handler.bridge_local_contacts(contacts, cursor, logger)
 
                 hd_dedup = android_handler._check_hd_association(cursor, logger)
                 query = android_handler.build_query(args.limit, since_ms, hd_dedup)
