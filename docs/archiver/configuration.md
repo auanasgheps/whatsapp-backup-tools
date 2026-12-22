@@ -27,42 +27,146 @@ Below is the complete annotated structure of `config.toml`:
 ```toml
 # =============================================================================
 # wab-archiver config
-# All paths can be absolute or relative to where you run the command.
+#
+# Quick start:
+#   1. Rename this file to config.toml to activate it.
+#   2. Set 'output' (where your archive will be saved).
+#   3. Uncomment and set ONE source section below that matches your backup.
+#   4. Remove the leading '#' from any optional setting you want to change.
+#
+# Paths can be absolute or relative to where you run the command.
+# Any flag you pass on the command line always overrides this file.
 # =============================================================================
 
-# --- Archive Destination & General Settings ---
-output     = "/path/to/archive"         # Destination folder for the archive (required)
-# log      = ""                         # Custom log file path (default: <output>/wab-archiver.log)
-# debug    = false                      # Enable debug logging in the log file (default: false, INFO level)
-# timezone = ""                         # IANA timezone (e.g. Europe/Rome, UTC) for folders & reports
-# business = false                      # Target WhatsApp Business instead of regular WhatsApp
-# ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
-# ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
+# -----------------------------------------------------------------------------
+# Archive Destination & General Settings
+# -----------------------------------------------------------------------------
 
-# --- Archiving Features & Filtering ---
-# preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
-# link_duplicates  = true               # Hardlink duplicate media across chats instead of copying bytes to save disk space
-# exif_timestamps  = true               # Write WhatsApp message timestamps to media EXIF/metadata headers
-# archive_orphans  = false              # Copy unreferenced Android WhatsApp/Media files into _Orphaned/
-# since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
+# [Required] Folder where your organized archive will be saved.
+# Holds chat folders (Year/Contact/media), the archive database, logs, and reports.
+output = "/path/to/archive"
 
-# --- Source: Android (Local Files & Folders) ---
-# msgstore = ""                         # Optional: path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
-# e2e_key  = ""                         # 64-char hex key for Android .crypt15 or iOS E2E iCloud backups
-# contacts = ""                         # Path to contacts CSV or exported wa_contacts
-# wa_root  = "/path/to/WhatsApp"        # Single source folder (containing Media/)
-# wa_root  = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]  # Multiple source folders
+# Custom path for the log file.
+# Default: <output>/wab-archiver.log
+# Change this if you want logs stored on a different drive or per-run files.
+# log = ""
 
-# --- Source: Android (ADB Mode — USB Connection) ---
-# from_adb   = false                    # Pull msgstore and contacts automatically via ADB
-# pull_media = false                    # Also pull media files from phone storage via ADB
-# staging    = ""                       # Permanent local phone backup folder (copied to output)
+# Write extra troubleshooting details to the log file (default: false).
+# Console output stays concise; enable this when diagnosing errors or reporting bugs.
+# debug = false
 
-# --- Source: iOS (iPhone Backup or E2E iCloud Backup) ---
-# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for iPhone Contacts
-# ios_password = ""                     # Password for encrypted iPhone backup
-# ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
-# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
+# Timezone used to group media into year folders and format report dates.
+# Default: your computer's local timezone.
+# Examples: "Europe/Rome", "America/New_York", "UTC"
+# timezone = ""
+
+# Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
+# business = false
+
+# Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
+# Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
+# ping_url = ""
+
+# Payload format sent to ping_url: "uptime-kuma" (default) or "healthchecks".
+# ping_format = "uptime-kuma"
+
+# -----------------------------------------------------------------------------
+# Archiving Features & Filtering
+# -----------------------------------------------------------------------------
+
+# Keep a copy of messages and chats that are later deleted on your phone or
+# revoked ("deleted for everyone") by the sender across archive runs.
+# Default: true. Set to false only if you do not want deleted content preserved.
+# preserve_deleted = true
+
+# Save disk space by hardlinking identical media shared across multiple chats
+# (the same photo sent to 3 chats is stored once on disk and linked into all 3 folders).
+# Default: true. Automatically falls back to copying on filesystems without
+# hardlink support (such as FAT32 or exFAT).
+# link_duplicates = true
+
+# Write WhatsApp message timestamps into image/video EXIF and metadata headers
+# so gallery apps (Google Photos, Immich, Apple Photos) sort them by message date
+# instead of the date they were copied.
+# Default: true.
+# exif_timestamps = true
+
+# Copy media files found in Android's WhatsApp/Media folder that are not linked
+# to any message in the database (e.g. old leftovers or deleted messages) into
+# an _Orphaned/ folder in the archive.
+# Default: false (off to avoid cluttering the archive).
+# archive_orphans = false
+
+# Only archive media files from messages on or after this date.
+# Messages themselves are still imported into the database.
+# Format: quoted "YYYY-MM-DD" (for example, "2024-01-01").
+# since = ""
+
+# -----------------------------------------------------------------------------
+# Source: Android (Local Files & Folders)
+# Use this if you already copied your WhatsApp folder and database to this PC.
+# -----------------------------------------------------------------------------
+
+# Folder containing your WhatsApp Media/ (and usually Databases/) folders.
+# wa_root = "/path/to/WhatsApp"
+
+# You can also provide multiple source folders as a list.
+# Folders are searched in order and the best copy of each file wins — useful
+# when combining an older backup folder with a newer copy from your phone.
+# wa_root = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]
+
+# Path to msgstore.db, msgstore.db.crypt15, or the folder containing it.
+# Optional: if omitted, the archiver automatically looks inside wa_root.
+# Set this only when your database is stored in a separate location.
+# msgstore = "msgstore.db"
+
+# 64-character hex encryption key for encrypted .crypt15 Android backups
+# (or iOS end-to-end encrypted iCloud backups). Leave blank for plain .db files.
+# See docs/archiver/setup-android.md for how to retrieve your key.
+# e2e_key = ""
+
+# Optional contacts CSV or exported wa_contacts file so chats are named using
+# your saved contact names instead of raw phone numbers.
+# contacts = ""
+
+# -----------------------------------------------------------------------------
+# Source: Android (ADB Mode — Automatic USB Pull)
+# Pulls directly from an Android phone with USB Debugging enabled.
+# See docs/archiver/setup-android.md for one-time setup steps.
+# -----------------------------------------------------------------------------
+
+# Pull msgstore and contacts automatically from the connected Android phone via ADB.
+# from_adb = false
+
+# Also pull media files (photos, videos, voice notes, documents) via ADB.
+# The first run can take a while; later runs only fetch new files.
+# pull_media = false
+
+# Optional local folder to keep a permanent mirror of what was pulled from
+# your phone, separate from the organized 'output' archive.
+# staging = ""
+
+# -----------------------------------------------------------------------------
+# Source: iOS (iPhone Backup or E2E iCloud Backup)
+# See docs/archiver/setup-ios.md for step-by-step instructions.
+# -----------------------------------------------------------------------------
+
+# Path to your local Finder / iTunes / Apple Devices iPhone backup folder
+# (the folder containing Manifest.db).
+# Also works alongside an E2E iCloud wa_root just to pull iPhone contact names.
+# ios_backup = ""
+
+# Password used to encrypt your iPhone backup in Finder / iTunes / Apple Devices.
+# Leave blank if your iPhone backup is unencrypted.
+# ios_password = ""
+
+# Optional path to ContactsV2.sqlite for resolving contact names.
+# Auto-extracted from ios_backup when omitted.
+# ios_contacts = ""
+
+# Using an iOS end-to-end encrypted iCloud backup instead?
+# Set wa_root above to your collected WhatsApp-iOS-E2E-Backup folder and
+# paste your 64-character hex key into e2e_key above.
 ```
 
 > 💡 **Windows Users:** You can paste Windows paths directly (e.g. `C:\Users\...`). The archiver automatically converts backslashes to forward slashes and updates the config file in place on run.
