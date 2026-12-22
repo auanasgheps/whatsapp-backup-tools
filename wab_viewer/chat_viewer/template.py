@@ -842,7 +842,10 @@ HTML_TEMPLATE = (
           <!-- TAB: Search & Database -->
           <section id="settings-page-storage" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-storage" data-settings-page="storage">
             <div class="settings-group" id="settings-web-import-group" data-settings-item="storage" data-search-keywords="whatsapp web browser import bio pushname business avatar profile picture zip">
-              <div class="settings-group-title" data-i18n="settings.web_import_title">WhatsApp Web Data</div>
+              <div class="settings-group-title settings-title-with-help">
+                <span data-i18n="settings.web_import_title">WhatsApp Web Data</span>
+                <a class="settings-help-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" title="Need help exporting from WhatsApp Web? See the documentation on GitHub" aria-label="Need help exporting from WhatsApp Web? See the documentation on GitHub" data-i18n-title="settings.web_import_help_title" data-i18n-aria="settings.web_import_help_title">?</a>
+              </div>
               <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data</div>
               <div class="settings-hint" data-i18n="settings.web_import_hint">Add profile pictures, profile bios, display names and business info by uploading a WhatsApp Web .zip export</div>
               <div id="web-import-dropzone" class="web-import-dropzone">
@@ -892,7 +895,10 @@ HTML_TEMPLATE = (
             <div class="settings-group" id="settings-vt-section" data-settings-item="voice-ai" data-search-keywords="voice transcription enable stt speaches whisper ollama lm studio">
               <div class="settings-setting-row">
                 <div class="settings-setting-info">
-                  <div class="settings-label" data-i18n="vt.settings_title">Voice Transcription</div>
+                  <div class="settings-title-with-help settings-label-help-row">
+                    <span class="settings-label" data-i18n="vt.settings_title">Voice Transcription</span>
+                    <a class="settings-help-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" title="Need help setting up a local AI server? See the documentation on GitHub" aria-label="Need help setting up a local AI server? See the documentation on GitHub" data-i18n-title="vt.help_title" data-i18n-aria="vt.help_title">?</a>
+                  </div>
                   <div class="settings-hint" data-i18n="vt.settings_master_hint">Turn voice messages into text using a local transcription app (e.g., Speaches, whisper.cpp, Ollama, or LM Studio)</div>
                 </div>
                 <div class="settings-segmented" style="flex-shrink:0;">

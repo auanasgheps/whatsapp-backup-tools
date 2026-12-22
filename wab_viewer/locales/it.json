@@ -474,7 +474,8 @@
     "web_import_clear_confirm": "Rimuovere tutte le informazioni e le foto profilo importate da WhatsApp Web? Le chat e i contatti archiviati non verranno modificati.",
     "web_import_cleared": "Dati WhatsApp Web importati cancellati.",
     "web_import_invalid_ext": "Seleziona un file .zip valido esportato con wab-helper web-export.",
-    "web_import_failed": "Importazione non riuscita: {error}"
+    "web_import_failed": "Importazione non riuscita: {error}",
+    "web_import_help_title": "Serve aiuto per esportare da WhatsApp Web? Consulta la documentazione su GitHub"
   },
   "maps": {
     "title": "Apri in Mappe",
@@ -656,7 +657,7 @@
     "missing_word": "mancanti",
     "members_active_senders": "Membri (attivi)",
     "include_communities": "Includi community",
-    "expected_word": "segnalato",
+    "expected_word": "totale",
     "dm_chats_label": "chat 1:1",
     "avg_short": "media",
     "median_short": "mediana",
@@ -692,11 +693,11 @@
     "date_to": "A",
     "less": "Meno",
     "more": "Più",
-    "tip_disk_storage_dedup": "Spazio reale occupato su disco (duplicati contati una sola volta), rispetto alla dimensione totale segnalata da WhatsApp.",
-    "tip_disk_storage_filtered": "Spazio occupato su disco dalle chat attive, rispetto alla dimensione totale segnalata da WhatsApp per quelle chat.",
+    "tip_disk_storage_dedup": "Spazio reale occupato su disco (duplicati contati una sola volta), rispetto alla dimensione totale dei media registrata in WhatsApp.",
+    "tip_disk_storage_filtered": "Spazio occupato su disco dalle chat attive, rispetto alla dimensione totale dei media registrata in WhatsApp per quelle chat.",
     "tip_media_files": "Include foto, video, note vocali, documenti, GIF e sticker. Mancanti indica un file non trovato nel tuo archivio.",
     "tip_top_chats_msgs": "Chat ordinate per numero di messaggi (esclusi avvisi come cambi del gruppo).",
-    "tip_top_chats_storage": "Chat ordinate per dimensione totale dei media segnalata da WhatsApp.",
+    "tip_top_chats_storage": "Chat ordinate per dimensione totale dei media registrata in WhatsApp.",
     "tip_top_chats_span": "Tempo tra il primo e l’ultimo messaggio (giorni con messaggi tra parentesi).",
     "tip_largest_groups": "Membri attuali; attivi indica chi ha inviato almeno un messaggio.",
     "tip_active_members": "Membri che hanno inviato almeno un messaggio in questo periodo, a ritroso dall’ultimo messaggio.",
@@ -890,7 +891,8 @@
     "convert_wav_off": "Disattivo",
     "ffmpeg_missing_hint": "ffmpeg non è stato trovato. Installalo per abilitare la conversione audio automatica.",
     "stream_toggle": "Mostra testo mentre trascrive",
-    "stream_toggle_hint": "Mostra le parole mentre il messaggio vocale viene elaborato. Lascia Disattivo per parakeet.cpp o whisper.cpp."
+    "stream_toggle_hint": "Mostra le parole mentre il messaggio vocale viene elaborato. Lascia Disattivo per parakeet.cpp o whisper.cpp.",
+    "help_title": "Serve aiuto per configurare un server IA locale? Consulta la documentazione su GitHub"
   },
   "export": {
     "title": "Esporta chat",

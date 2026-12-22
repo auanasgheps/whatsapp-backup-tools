@@ -474,7 +474,8 @@
     "web_import_clear_confirm": "Remove all imported WhatsApp Web info and profile pictures? Your archived chats and contacts won't be affected.",
     "web_import_cleared": "Imported WhatsApp Web data cleared.",
     "web_import_invalid_ext": "Please select a valid .zip file exported by wab-helper web-export.",
-    "web_import_failed": "Import failed: {error}"
+    "web_import_failed": "Import failed: {error}",
+    "web_import_help_title": "Need help exporting from WhatsApp Web? See the documentation on GitHub"
   },
   "maps": {
     "title": "Open in Maps",
@@ -656,7 +657,7 @@
     "missing_word": "missing",
     "members_active_senders": "Members (active)",
     "include_communities": "Include communities",
-    "expected_word": "reported",
+    "expected_word": "total",
     "dm_chats_label": "1:1 chats",
     "avg_short": "avg",
     "median_short": "median",
@@ -692,11 +693,11 @@
     "date_to": "To",
     "less": "Less",
     "more": "More",
-    "tip_disk_storage_dedup": "Actual disk space used (duplicates counted once), compared to the total file size reported by WhatsApp.",
-    "tip_disk_storage_filtered": "Disk space used by active chats, compared to the total file size reported by WhatsApp for those chats.",
+    "tip_disk_storage_dedup": "Actual disk space used (duplicates counted once), compared to the total media size recorded in WhatsApp.",
+    "tip_disk_storage_filtered": "Disk space used by active chats, compared to the total media size recorded in WhatsApp for those chats.",
     "tip_media_files": "Counts Photos, Videos, Voice Notes, Documents, GIFs, and Stickers. Missing means a file wasn't found in your archive.",
     "tip_top_chats_msgs": "Chats ranked by message count (excluding notices like group changes).",
-    "tip_top_chats_storage": "Chats ranked by total media size reported by WhatsApp.",
+    "tip_top_chats_storage": "Chats ranked by total media size recorded in WhatsApp.",
     "tip_top_chats_span": "Time between the first and last message (days with messages in parentheses).",
     "tip_largest_groups": "Current group members; active means members who have sent at least one message.",
     "tip_active_members": "Members who sent at least one message in this time range, counting back from the latest message.",
@@ -890,7 +891,8 @@
     "convert_wav_off": "Off",
     "ffmpeg_missing_hint": "ffmpeg wasn't found. Install it to enable automatic audio conversion.",
     "stream_toggle": "Show text as it transcribes",
-    "stream_toggle_hint": "Shows words as a voice note is being processed. Keep Off for parakeet.cpp or whisper.cpp."
+    "stream_toggle_hint": "Shows words as a voice note is being processed. Keep Off for parakeet.cpp or whisper.cpp.",
+    "help_title": "Need help setting up a local AI server? See the documentation on GitHub"
   },
   "export": {
     "title": "Export Chat",

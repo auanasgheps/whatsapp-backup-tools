@@ -474,7 +474,8 @@
     "web_import_clear_confirm": "Supprimer toutes les informations et photos de profil WhatsApp Web importées ? Vos discussions et contacts archivés ne seront pas affectés.",
     "web_import_cleared": "Données WhatsApp Web importées effacées.",
     "web_import_invalid_ext": "Veuillez sélectionner un fichier .zip valide exporté par wab-helper web-export.",
-    "web_import_failed": "Échec de l'importation : {error}"
+    "web_import_failed": "Échec de l'importation : {error}",
+    "web_import_help_title": "Besoin d’aide pour exporter depuis WhatsApp Web ? Consultez la documentation sur GitHub"
   },
   "maps": {
     "title": "Ouvrir dans Cartes",
@@ -656,7 +657,7 @@
     "missing_word": "manquants",
     "members_active_senders": "Membres (actifs)",
     "include_communities": "Inclure les communautés",
-    "expected_word": "signalé",
+    "expected_word": "total",
     "dm_chats_label": "discussions 1:1",
     "avg_short": "moy.",
     "median_short": "médiane",
@@ -692,11 +693,11 @@
     "date_to": "À",
     "less": "Moins",
     "more": "Plus",
-    "tip_disk_storage_dedup": "Espace réel utilisé sur disque (doublons comptés une seule fois), par rapport à la taille totale signalée par WhatsApp.",
-    "tip_disk_storage_filtered": "Espace utilisé sur disque par les discussions actives, par rapport à la taille totale signalée par WhatsApp pour ces discussions.",
+    "tip_disk_storage_dedup": "Espace réel utilisé sur disque (doublons comptés une seule fois), par rapport à la taille totale des médias enregistrée dans WhatsApp.",
+    "tip_disk_storage_filtered": "Espace utilisé sur disque par les discussions actives, par rapport à la taille totale des médias enregistrée dans WhatsApp pour ces discussions.",
     "tip_media_files": "Compte photos, vidéos, messages vocaux, documents, GIF et autocollants. Manquant signifie qu’un fichier est introuvable dans votre archive.",
     "tip_top_chats_msgs": "Discussions classées par nombre de messages (hors avis comme les changements de groupe).",
-    "tip_top_chats_storage": "Discussions classées par taille totale des médias signalée par WhatsApp.",
+    "tip_top_chats_storage": "Discussions classées par taille totale des médias enregistrée dans WhatsApp.",
     "tip_top_chats_span": "Temps entre le premier et le dernier message (jours avec messages entre parenthèses).",
     "tip_largest_groups": "Membres actuels ; actifs désigne les membres ayant envoyé au moins un message.",
     "tip_active_members": "Membres ayant envoyé au moins un message sur cette période, à rebours depuis le dernier message.",
@@ -890,7 +891,8 @@
     "convert_wav_off": "Désactivé",
     "ffmpeg_missing_hint": "ffmpeg est introuvable. Installez-le pour activer la conversion audio automatique.",
     "stream_toggle": "Afficher le texte pendant la transcription",
-    "stream_toggle_hint": "Affiche les mots au fil du traitement du message vocal. Laisser Désactivé pour parakeet.cpp ou whisper.cpp."
+    "stream_toggle_hint": "Affiche les mots au fil du traitement du message vocal. Laisser Désactivé pour parakeet.cpp ou whisper.cpp.",
+    "help_title": "Besoin d’aide pour configurer un serveur IA local ? Consultez la documentation sur GitHub"
   },
   "export": {
     "title": "Exporter la discussion",
