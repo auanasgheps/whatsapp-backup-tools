@@ -150,6 +150,8 @@
     if (!currentChat) return;
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     const grid = document.getElementById('media-gallery-grid');
     const switcher = document.getElementById('media-view-switcher');
 
@@ -264,11 +266,23 @@
 
       getGalleryMediaObserver();
 
+      const clearCountLoadingState = () => {
+        if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
+        grid.querySelectorAll('.gallery-checking-loading').forEach(el => el.remove());
+        const statsEl = document.getElementById('media-gallery-stats');
+        if (statsEl) {
+          statsEl.querySelectorAll('.gallery-stat.is-loading').forEach(p => p.classList.remove('is-loading'));
+        }
+      };
+
       // Initiate count aggregation in background without blocking initial media render
       fetch(API + '/media/count?' + qs, { signal: sessionController.signal })
         .then(r => r.ok ? r.json() : null)
         .then(counts => {
-          if (!counts) return;
+          if (!counts) {
+            clearCountLoadingState();
+            return;
+          }
           if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
           if (!document.getElementById('media-gallery').classList.contains('open')) return;
 
@@ -326,7 +340,10 @@
           }
         })
         .catch(err => {
-          if (err.name !== 'AbortError') console.error('Failed to fetch media count:', err);
+          if (err.name !== 'AbortError') {
+            console.error('Failed to fetch media count:', err);
+            clearCountLoadingState();
+          }
         });
 
       if (cachedCounts && cachedCounts.total === 0) {
@@ -515,6 +532,7 @@
     }
 
     let wasAborted = false;
+    let hadError = false;
     try {
       const typesParam = activeTypes.size > 0
         ? '&types=' + encodeURIComponent([...activeTypes].join(','))
@@ -552,6 +570,7 @@
         return;
       }
       if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
+      hadError = true;
       console.error('Failed to load gallery page:', err);
     } finally {
       const superseded = (galleryCurrentAbortController && galleryCurrentAbortController !== controller) || gen !== galleryOpenGen;
@@ -565,14 +584,23 @@
       _setStatPillsLoading(false);
       galleryLoadingMore = false;
       if (document.getElementById('media-gallery').classList.contains('open')) {
-        _syncGalleryNotices();
+        if (hadError && grid && !archiveViewActive) {
+          grid.querySelectorAll('.gallery-checking-loading, .gallery-end-notice, .gallery-empty-notice').forEach(el => el.remove());
+          const notice = document.createElement('div');
+          notice.className = 'gallery-empty-notice';
+          notice.textContent = t('gallery.load_failed');
+          const sentinel = (gallerySentinel && gallerySentinel.parentNode === grid) ? gallerySentinel : null;
+          grid.insertBefore(notice, sentinel);
+        } else {
+          _syncGalleryNotices();
+        }
       }
       if (!archiveViewActive) {
         scheduleVisibleVideoExtraction();
       }
 
       // Resolve fast scrolling race condition: if still near bottom going down, continue loading
-      if (!wasAborted && grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
+      if (!wasAborted && !hadError && grid && galleryScrollDirection === 'down' && !typesAllLoaded.has(typesKey)) {
         const distFromBottom = grid.scrollHeight - (grid.scrollTop + grid.clientHeight);
         if (distFromBottom <= 800 || galleryPendingScrollCheck) {
           galleryPendingScrollCheck = false;

@@ -89,6 +89,10 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
             reactions  TEXT NOT NULL,
             PRIMARY KEY (chat_id, msg_id)
         );
+        CREATE TABLE IF NOT EXISTS archiver_meta (
+            key    TEXT PRIMARY KEY,
+            value  TEXT NOT NULL
+        );
     """)
     # Migrate existing DBs: add size column if absent (safe no-op on new DBs)
     existing = {r[1] for r in conn.execute("PRAGMA table_info(files)")}
@@ -123,8 +127,8 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
             )
         if "updated_at" not in existing_contacts:
             conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
-    if conn.execute("PRAGMA user_version").fetchone()[0] < 4:
-        conn.execute("PRAGMA user_version = 4")
+    if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
+        conn.execute("PRAGMA user_version = 5")
     conn.commit()
     return conn
 
@@ -266,6 +270,113 @@ def get_all_metadata_copies(
     ).fetchall()
 
 
+def get_pending_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """Return (archive_path, timestamp_ms, original_path) for files requiring metadata injection."""
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 0 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
+def get_all_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """Return (archive_path, timestamp_ms, original_path) for all non-hardlinked files with valid timestamps."""
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE is_hardlink = 0 AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
+_OPUS_BACKFILL_KEY = "opus_metadata_backfill_done"
+
+
+def is_opus_backfill_done(conn: sqlite3.Connection) -> bool:
+    """Return True when legacy .opus/.ogg voice notes have already been queued for backfill."""
+    row = conn.execute(
+        "SELECT value FROM archiver_meta WHERE key = ?",
+        (_OPUS_BACKFILL_KEY,),
+    ).fetchone()
+    return row is not None and row[0] == "1"
+
+
+def mark_opus_backfill_done(cursor: sqlite3.Cursor) -> None:
+    """Record that legacy .opus/.ogg voice notes have been evaluated by update-metadata."""
+    cursor.execute(
+        "INSERT INTO archiver_meta (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = '1'",
+        (_OPUS_BACKFILL_KEY,),
+    )
+
+
+def get_legacy_opus_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """
+    Return (archive_path, timestamp_ms, original_path) for previously skipped
+    (exif_stamped = 2) .opus/.ogg voice notes, excluding Android shared audio.
+    """
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 2 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "AND (LOWER(archive_path) LIKE '%.opus' OR LOWER(archive_path) LIKE '%.ogg') "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp audio/%' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp business audio/%' "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
+_TIER1_BACKFILL_KEY = "tier1_metadata_backfill_done"
+
+
+def is_tier1_backfill_done(conn: sqlite3.Connection) -> bool:
+    """Return True when legacy .png/.mp3/.m4v files have already been queued for backfill."""
+    row = conn.execute(
+        "SELECT value FROM archiver_meta WHERE key = ?",
+        (_TIER1_BACKFILL_KEY,),
+    ).fetchone()
+    return row is not None and row[0] == "1"
+
+
+def mark_tier1_backfill_done(cursor: sqlite3.Cursor) -> None:
+    """Record that legacy .png/.mp3/.m4v files have been evaluated by update-metadata."""
+    cursor.execute(
+        "INSERT INTO archiver_meta (key, value) VALUES (?, '1') "
+        "ON CONFLICT(key) DO UPDATE SET value = '1'",
+        (_TIER1_BACKFILL_KEY,),
+    )
+
+
+def get_legacy_tier1_metadata_copies_with_origin(
+    conn: sqlite3.Connection,
+) -> list[tuple[str, int, str]]:
+    """
+    Return (archive_path, timestamp_ms, original_path) for previously skipped
+    (exif_stamped = 2) .png, .m4v, and non-shared .mp3 files.
+    """
+    return conn.execute(
+        "SELECT archive_path, timestamp_ms, original_path FROM archive_copies "
+        "WHERE exif_stamped = 2 AND is_hardlink = 0 "
+        "AND timestamp_ms IS NOT NULL AND timestamp_ms > 0 "
+        "AND ("
+        "LOWER(archive_path) LIKE '%.png' "
+        "OR LOWER(archive_path) LIKE '%.m4v' "
+        "OR ("
+        "LOWER(archive_path) LIKE '%.mp3' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp audio/%' "
+        "AND LOWER(REPLACE(LTRIM(original_path, '/\\'), '\\', '/')) NOT LIKE 'media/whatsapp business audio/%'"
+        ")"
+        ") "
+        "ORDER BY rowid ASC"
+    ).fetchall()
+
+
 def load_canonical_copies(conn: sqlite3.Connection, output_root: str) -> dict[bytes, str]:
     """
     Load a mapping of {md5_bytes: canonical_abs_path} from the archive database
@@ -337,6 +448,8 @@ def sync_group_names(
         old_subject = entry.get("subject", "")
 
         if current_subject == old_subject:
+            continue
+        if not current_subject and old_subject:
             continue
 
         desired = (
@@ -545,6 +658,26 @@ def build_verified_archive_filename_index(conn: sqlite3.Connection, output_root:
             continue
         basename = os.path.basename(original_path.replace("\\", "/"))
         index[basename] = (size, md5)
+    return index
+
+
+def build_verified_exif_stamped_paths(
+    conn: sqlite3.Connection, output_root: str
+) -> dict[str, list[str]]:
+    """Return {basename: [abs_archive_path, ...]} for on-disk EXIF-stamped archive copies."""
+    index: dict[str, list[str]] = {}
+    rows = conn.execute(
+        "SELECT f.original_path, ac.archive_path "
+        "FROM files f "
+        "JOIN archive_copies ac ON ac.original_path = f.original_path "
+        "WHERE ac.exif_stamped = 1"
+    ).fetchall()
+    for original_path, archive_path in rows:
+        abs_path = os.path.join(output_root, archive_path) if output_root else archive_path
+        if not os.path.isfile(abs_path):
+            continue
+        basename = os.path.basename(original_path.replace("\\", "/"))
+        index.setdefault(basename, []).append(abs_path)
     return index
 
 

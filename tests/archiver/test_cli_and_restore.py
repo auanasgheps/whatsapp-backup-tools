@@ -59,22 +59,84 @@ class TestLoadToml:
 
 
 class TestGenerateConfig:
+    @staticmethod
+    def _config_keys(content: str) -> set[str]:
+        import re
+
+        return set(re.findall(r"^#?\s*([a-z_0-9]+)\s*=", content, re.MULTILINE))
+
     def test_writes_example_config(self, tmp_path):
         with pytest.raises(SystemExit):
-            wa._generate_config(str(tmp_path))
+            wa._generate_config(str(tmp_path), None)
         dest = tmp_path / "example-config.toml"
         assert dest.exists()
         content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
         assert "config.toml" in content
-        assert "output" in content
-        assert "from_adb" in content
-        assert "link_duplicates" in content
+        for key in (
+            "output",
+            "from_adb",
+            "link_duplicates",
+            "archive_orphans",
+            "ios_backup",
+            "ios_contacts",
+        ):
+            assert key in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
+
+    def test_writes_android_config(self, tmp_path):
+        with pytest.raises(SystemExit):
+            wa._generate_config(str(tmp_path), "android")
+        dest = tmp_path / "example-config.toml"
+        assert dest.exists()
+        content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
+        assert "wab-archiver config (Android)" in content
+        for key in (
+            "output",
+            "msgstore",
+            "e2e_key",
+            "contacts",
+            "wa_root",
+            "from_adb",
+            "pull_media",
+            "staging",
+            "archive_orphans",
+        ):
+            assert key in keys
+        for ios_key in ("ios_backup", "ios_password", "ios_contacts"):
+            assert ios_key not in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
+
+    def test_writes_ios_config(self, tmp_path):
+        with pytest.raises(SystemExit):
+            wa._generate_config(str(tmp_path), "ios")
+        dest = tmp_path / "example-config.toml"
+        assert dest.exists()
+        content = dest.read_text(encoding="utf-8")
+        keys = self._config_keys(content)
+        assert "wab-archiver config (iOS)" in content
+        for key in ("output", "ios_backup", "ios_password", "ios_contacts", "wa_root", "e2e_key"):
+            assert key in keys
+        for android_key in (
+            "msgstore",
+            "contacts",
+            "from_adb",
+            "pull_media",
+            "staging",
+            "archive_orphans",
+        ):
+            assert android_key not in keys
+        assert keys <= wa._VALID_CONFIG_KEYS
+        wa._load_toml(str(dest))
 
     def test_overwrites_existing_file(self, tmp_path):
         dest = tmp_path / "example-config.toml"
         dest.write_text("old content", encoding="utf-8")
         with pytest.raises(SystemExit):
-            wa._generate_config(str(tmp_path))
+            wa._generate_config(str(tmp_path), None)
         assert "old content" not in dest.read_text(encoding="utf-8")
 
 
@@ -312,12 +374,26 @@ link_duplicates = true
             with pytest.raises(SystemExit):
                 wa.parse_args()
 
-    def test_config_command_exits(self):
+    @pytest.mark.parametrize(
+        ("argv", "expected_platform"),
+        [
+            (["wa", "config", "generate"], None),
+            (["wa", "config", "generate", "android"], "android"),
+            (["wa", "config", "generate", "ios"], "ios"),
+        ],
+    )
+    def test_config_command_exits(self, argv, expected_platform):
         with patch("wab_archiver.main._generate_config", side_effect=SystemExit(0)) as mock_gen:
-            with patch("sys.argv", ["wa", "config", "generate"]):
+            with patch("sys.argv", argv):
                 with pytest.raises(SystemExit):
                     wa.parse_args()
-            mock_gen.assert_called_once_with(os.getcwd())
+            mock_gen.assert_called_once_with(os.getcwd(), expected_platform)
+
+    def test_config_command_rejects_invalid_platform(self):
+        with patch("sys.argv", ["wa", "config", "generate", "windows"]):
+            with pytest.raises(SystemExit) as exc:
+                wa.parse_args()
+            assert exc.value.code == 2
 
     def test_restore_without_output_exits(self):
         with patch("sys.argv", ["wa", "restore"]):
@@ -816,6 +892,135 @@ class TestProgressReporter:
 
         log_content = log_file.read_text(encoding="utf-8")
         assert "Archiving: 10/10 (100.0%) | Copied: 10" in log_content
+
+    def test_context_manager_teardown_on_exception(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        test_logger = logging.getLogger("test_ctx_teardown")
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+        test_logger.handlers = []
+        ch = logging.StreamHandler(stream)
+        orig_emit = ch.emit
+        test_logger.addHandler(ch)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            with prg.ProgressReporter("Archiving", 100, test_logger, stream, 0.0) as reporter:
+                reporter.update(10, {"Copied": 5})
+                assert reporter._cursor_hidden
+                assert ch.emit != orig_emit
+                raise RuntimeError("boom")
+
+        assert not reporter._cursor_hidden
+        assert ch.emit == orig_emit
+        assert not ch.filters
+        assert stream.getvalue().endswith("\n") or "\033[?25h" in stream.getvalue()
+
+    def test_traverses_parent_handlers_when_propagate_true(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        parent_logger = logging.getLogger("test_prog_parent")
+        parent_logger.setLevel(logging.INFO)
+        parent_logger.propagate = False
+        parent_logger.handlers = []
+        parent_ch = logging.StreamHandler(stream)
+        parent_ch.setFormatter(logging.Formatter("%(message)s"))
+        orig_emit = parent_ch.emit
+        parent_logger.addHandler(parent_ch)
+
+        child_logger = logging.getLogger("test_prog_parent.child")
+        child_logger.handlers = []
+        child_logger.propagate = True
+
+        with prg.ProgressReporter("Archiving", 100, child_logger, stream, 0.0) as reporter:
+            assert parent_ch.emit != orig_emit
+            reporter.update(10, {"Copied": 5})
+            child_logger.warning("Parent handler message")
+            output = stream.getvalue()
+            assert "Parent handler message\n" in output
+            assert output.endswith("Archiving: 10.0% (10/100) | Copied: 5")
+            reporter.finish({"Copied": 5})
+
+        assert parent_ch.emit == orig_emit
+        assert not parent_ch.filters
+
+        # When propagate is False, parent handler is not hooked
+        child_logger.propagate = False
+        with prg.ProgressReporter("Archiving", 100, child_logger, stream, 0.0):
+            assert parent_ch.emit == orig_emit
+
+    def test_indeterminate_total_avoids_milestone_flood_and_reports_final_count(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        mock_logger = MagicMock()
+        info_logs: list[str] = []
+        mock_logger.info.side_effect = lambda msg, *a, **kw: info_logs.append(str(msg))
+
+        reporter = prg.ProgressReporter("Scanning", 0, mock_logger, stream, 0.0)
+        for i in range(1, 2501):
+            reporter.update(i, {"Files": i})
+        reporter.finish({"Files": 2500})
+
+        assert info_logs == [
+            "Scanning: 1000 | Files: 1,000",
+            "Scanning: 2000 | Files: 2,000",
+            "Scanning: 2500 | Files: 2,500",
+        ]
+        assert "Scanning: 2,500 | Files: 2,500\n" in stream.getvalue()
+
+    def test_thread_safe_concurrent_updates_and_logging(self):
+        import io
+        import threading
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        test_logger = logging.getLogger("test_prog_threads")
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+        test_logger.handlers = []
+        ch = logging.StreamHandler(stream)
+        ch.setFormatter(logging.Formatter("%(message)s"))
+        test_logger.addHandler(ch)
+
+        errors: list[Exception] = []
+
+        with prg.ProgressReporter("Archiving", 200, test_logger, stream, 0.0) as reporter:
+
+            def updater() -> None:
+                try:
+                    for i in range(1, 201):
+                        reporter.update(i, {"Copied": i})
+                except Exception as exc:
+                    errors.append(exc)
+
+            def warner() -> None:
+                try:
+                    for i in range(50):
+                        test_logger.warning("warn-%d", i)
+                except Exception as exc:
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=updater)
+            t2 = threading.Thread(target=warner)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+            assert not t1.is_alive()
+            assert not t2.is_alive()
+            reporter.finish({"Copied": 200})
+
+        assert not errors
 
 
 class TestInjectDefaultArchiveCommand:

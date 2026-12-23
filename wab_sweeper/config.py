@@ -284,42 +284,96 @@ def render_default_config() -> str:
     return """# =============================================================================
 # wab-sweeper configuration
 #
-# Rename this file to config.toml to activate it.
-# All paths can be absolute or relative to where you run the command.
+# What this tool does:
+#   Frees space on your Android phone by deleting old WhatsApp media that has
+#   already been safely verified in your archive. Your archive is never modified.
 #
+# Quick start:
+#   1. Rename this file to sweeper-config.toml (avoid overwriting wab-archiver's config.toml).
+#   2. Point [general].archive at your wab-archiver output folder.
+#   3. Run a dry-run first (dry_run = true) to preview what would be deleted.
+#
+# All paths can be absolute or relative to where you run the command.
 # Windows tip: You can paste Windows paths as-is (e.g. C:\\Users\\...);
-# backslashes are automatically converted to forward slashes.
+# backslashes are automatically converted to forward slashes on the first run.
 # =============================================================================
 
 [general]
-archive = "C:/WhatsApp_Archive"   # Path to archive containing .wa_media_archiver.db & msgstore.db
-dry_run = true                    # Always defaults to true for safety
+# [Required] Folder created by wab-archiver (must contain .wa_media_archiver.db
+# and msgstore.db). Sweeper only deletes files verified against this archive.
+archive = "C:/WhatsApp_Archive"
+
+# Safety switch: when true, nothing is deleted — only a preview summary is shown.
+# Set to false (or pass --execute on the CLI) when you are ready to delete files.
+dry_run = true
+
+# File where swept and skipped file decisions are recorded for auditing.
 log = "wab_sweeper.log"
-# device = "emulator-5554"        # Optional: target specific serial if multiple connected
-android_user_id = 0               # 0 for primary user, 999 for Samsung Dual Messenger / Dual Apps
+
+# Optional ADB device serial (run 'adb devices' to list connected phones).
+# Needed only when more than one phone or emulator is connected at the same time.
+# device = "emulator-5554"
+
+# Android user profile ID on the phone.
+# Use 0 for your primary WhatsApp app, or 999 for Samsung Dual Messenger /
+# Dual Apps (other work profiles may use a different ID, such as 10).
+android_user_id = 0
 
 [sweep]
-# Time policies (mutually exclusive)
-older_than = "2y"                 # Formats: 180d, 6m, 2y, or YYYY-MM-DD
+# --- Time cutoff (choose ONE — older_than and keep_last cannot both be set) ---
+
+# Delete media older than this age (or before this date).
+# Formats: "180d" (days), "6m" (months), "2y" (years), or "YYYY-MM-DD".
+older_than = "2y"
+
+# Alternative: keep the most recent window and delete anything older.
+# Example: keep_last = "1y" keeps the last 12 months on your phone.
 # keep_last = "1y"
 
-# Size & Quota policies
-# target_free = "10GB"            # Sweeps eligible files until 10GB reclaimed
-sort_by = "oldest"                # "oldest" (default) or "largest" when target_free is set
-# min_file_size = "20MB"          # Only sweep bulky files (e.g., large videos)
+# --- Space quota & ordering (optional) ---
 
-# Category filters (voice_note included by default)
+# Stop deleting once this much space has been reclaimed (e.g. "5GB", "10GB", "500MB").
+# Leave commented out to sweep all files matching your other filters.
+# target_free = "10GB"
+
+# Deletion order used when target_free is set:
+#   "oldest"  -> remove oldest media first (default)
+#   "largest" -> remove biggest files first to reclaim space faster
+sort_by = "oldest"
+
+# Only delete files at least this large (e.g. "20MB" to clear big videos while
+# leaving smaller photos untouched). Leave commented out for no size minimum.
+# min_file_size = "20MB"
+
+# --- Media type filters ---
+# Valid types: "image", "video", "audio", "voice_note", "video_note", "document", "sticker"
+
+# Categories eligible to be swept (voice_note is included by default).
 include_types = ["image", "video", "audio", "voice_note", "document"]
-# exclude_types = ["voice_note"]  # Uncomment to protect voice recordings
 
-# Safety whitelisting
-protect_starred = true            # NEVER sweep starred media
-exclude_sent = false              # Set to true to keep all outbound media
-sweep_preserved = false           # Keep forensic/revoked messages safe (Default: false)
+# Optional shortcut to protect specific categories without editing include_types.
+# Uncomment to keep voice notes on your phone, for example.
+# exclude_types = ["voice_note"]
 
-# Targeted chat (OPTIONAL — omit to sweep globally across all chats; max 1 chat if set)
+# --- Safety protections ---
+
+# Keep media attached to starred messages on your phone (default: true).
+protect_starred = true
+
+# Set to true if you want to keep media you sent and only delete received media.
+exclude_sent = false
+
+# Keep media from deleted/revoked messages preserved by wab-archiver (default: false).
+# Leave false unless you explicitly want those files removed from your phone too.
+sweep_preserved = false
+
+# --- Single-chat targeting (optional) ---
+# Omit this section to sweep across all chats. Limit: 1 chat per config file.
+# Run 'wab-sweeper list-chats' to print a ready-to-paste snippet for any chat.
 # [sweep.chat]
-# id = "491701234567@s.whatsapp.net"
-# name = "Anna"
-# sweep_shared = false            # Set to true to override cross-chat protection
+# id = "491701234567@s.whatsapp.net"   # Exact WhatsApp JID (safety identifier)
+# name = "Anna"                        # Display name (must match the chat)
+# # When a file is shared with another chat outside this target, it is kept by
+# # default. Set to true only if you want to delete those shared files anyway.
+# sweep_shared = false
 """

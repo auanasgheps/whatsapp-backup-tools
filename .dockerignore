@@ -8,5 +8,6 @@
 !wab_archiver/
 !wab_viewer/
 !wab_sweeper/
+# wab_helper/ is intentionally excluded: desktop-only (browser/iCloud) helper.
 **/__pycache__
 **/*.py[cod]

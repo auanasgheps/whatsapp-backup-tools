@@ -372,14 +372,27 @@ def test_tar_security_and_trailer_checks(tmp_path: Path) -> None:
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="trailer HMAC"):
         ios_e2e_reader.extract_tar_archive(bad_trailer, tmp_path / "out2", tar_root_key, [], set())
 
-    # Unsupported standalone key type 0x01
+    # Regular (non-E2E) iCloud backup key type 0x01 / 0x81
     enc_01 = tmp_path / "key01.enc"
     enc_01.write_bytes(
-        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x01)
+        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x81)
+    )
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Regular \\(non-E2E\\)"):
+        ios_e2e_reader.decrypt_standalone_file(
+            enc_01,
+            tmp_path / "out.bin",
+            ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32),
+            ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32),
+        )
+
+    # Unsupported standalone key type 0x02
+    enc_02 = tmp_path / "key02.enc"
+    enc_02.write_bytes(
+        _encrypt_standalone(b"hello", backup_key, compress=False, flags_override=0x02)
     )
     with pytest.raises(ios_e2e_reader.E2EBackupError, match="Unsupported key type"):
         ios_e2e_reader.decrypt_standalone_file(
-            enc_01,
+            enc_02,
             tmp_path / "out.bin",
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32),
             ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32),
@@ -394,3 +407,170 @@ def test_stage_e2e_backup_ignores_appledouble_files(tmp_path: Path) -> None:
 
     result = ios_e2e_reader.stage_e2e_backup(e2e_dir, _TEST_KEY_HEX, staging, _TEST_LOGGER)
     assert result.chat_storage_path.is_file()
+
+
+def test_verify_collection_inventory_validates_types(tmp_path: Path) -> None:
+    inv_dir = tmp_path / "inv_types"
+    inv_dir.mkdir()
+    inv_path = inv_dir / "collection_inventory.json"
+
+    inv_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="top-level JSON value"):
+        ios_e2e_reader.verify_collection_inventory(inv_dir, _TEST_LOGGER)
+
+    inv_path.write_text(json.dumps({"files": ["not-a-dict"]}), encoding="utf-8")
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Malformed file entry"):
+        ios_e2e_reader.verify_collection_inventory(inv_dir, _TEST_LOGGER)
+
+    inv_path.write_text(
+        json.dumps({"files": [{"name": "a.enc", "size": True, "sha256": "00"}]}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Malformed file entry"):
+        ios_e2e_reader.verify_collection_inventory(inv_dir, _TEST_LOGGER)
+
+    inv_path.write_bytes(b"\xff\xfeinvalid-utf8")
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Failed to parse"):
+        ios_e2e_reader.verify_collection_inventory(inv_dir, _TEST_LOGGER)
+
+
+def test_validate_backup_plist_rejects_non_dict_root(tmp_path: Path) -> None:
+    plist_dir = tmp_path / "plist_list"
+    plist_dir.mkdir()
+    (plist_dir / "Backup.plist").write_bytes(plistlib.dumps(["not", "a", "dict"]))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="top-level plist value"):
+        ios_e2e_reader.validate_backup_plist(plist_dir, _TEST_LOGGER)
+
+
+def test_decrypt_standalone_file_streams_multiblock_pbze(tmp_path: Path) -> None:
+    backup_key = bytes.fromhex(_TEST_KEY_HEX)
+    file_key = ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file", 32)
+    auth_key = ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"file-verify", 32)
+
+    block1_raw = b"A" * 512
+    block1_comp = lzfse.compress(block1_raw)  # ty: ignore[missing-attribute]
+    block2_raw = b"uncompressed-block"
+    pbze = (
+        b"pbze"
+        + struct.pack(">Q", 512)
+        + struct.pack(">QQ", len(block1_raw), len(block1_comp))
+        + block1_comp
+        + struct.pack(">QQ", len(block2_raw), len(block2_raw))
+        + block2_raw
+    )
+
+    iv = b"\x22" * 16
+    padder = padding.PKCS7(128).padder()
+    padded = padder.update(pbze) + padder.finalize()
+    cipher = Cipher(algorithms.AES(file_key), modes.CBC(iv))
+    enc = cipher.encryptor()
+    ct = enc.update(padded) + enc.finalize()
+    body = bytes([0x83, 1]) + iv + ct
+    tag = hmac.new(auth_key, body, hashlib.sha256).digest()
+
+    src = tmp_path / "multi.pbze.enc"
+    dst = tmp_path / "multi.out"
+    src.write_bytes(body + tag)
+
+    info = ios_e2e_reader.decrypt_standalone_file(src, dst, file_key, auth_key)
+    assert dst.read_bytes() == block1_raw + block2_raw
+    assert info["pt_size"] == len(pbze)
+    assert info["raw_size"] == len(block1_raw) + len(block2_raw)
+
+
+def test_extract_tar_archive_validates_padded_size_and_utf8_decoding(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backup_key = bytes.fromhex(_TEST_KEY_HEX)
+    tar_root_key = ios_e2e_reader.wa_hkdf(backup_key, b"\x00" * 32, b"tar", 32)
+
+    # Declared padded_size exceeds remaining bytes in archive
+    oversized_hdr = _make_tar_header(base64.urlsafe_b64encode(b"\x01" * 32).decode("ascii"), 4096)
+    oversized_tar = tmp_path / "oversized.tar"
+    oversized_tar.write_bytes(bytes(oversized_hdr) + b"\x00" * 100)
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Truncated tar entry payload"):
+        ios_e2e_reader.extract_tar_archive(
+            oversized_tar, tmp_path / "out_over", tar_root_key, [], set()
+        )
+
+    # Non-ASCII tar entry name
+    non_ascii_hdr = bytearray(512)
+    non_ascii_hdr[:4] = b"\xff\xfe\xfd\xfc"
+    non_ascii_hdr[124:136] = b"00000000000\x00"
+    non_ascii_hdr[148:156] = b"        "
+    non_ascii_hdr[156:157] = b"W"
+    chk = sum(non_ascii_hdr)
+    non_ascii_hdr[148:156] = f"{chk:06o}\x00 ".encode("ascii")
+    non_ascii_tar = tmp_path / "non_ascii_name.tar"
+    non_ascii_tar.write_bytes(bytes(non_ascii_hdr) + b"\x00" * 1024)
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Invalid non-ASCII tar entry name"):
+        ios_e2e_reader.extract_tar_archive(
+            non_ascii_tar, tmp_path / "out_ascii", tar_root_key, [], set()
+        )
+
+    # Invalid UTF-8 entry path & link target inside valid encrypted tar records
+    def _build_raw_record_tar(rec: bytes) -> bytes:
+        salt = b"\x09" * 32
+        salt_name = base64.urlsafe_b64encode(salt).decode("ascii")
+        derived = ios_e2e_reader.wa_hkdf(tar_root_key, salt, b"\x00", 80)
+        aes_key, mac_key, iv = derived[:32], derived[32:64], derived[64:80]
+        padder = padding.PKCS7(128).padder()
+        padded = padder.update(rec) + padder.finalize()
+        cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
+        enc = cipher.encryptor()
+        ct = enc.update(padded) + enc.finalize()
+        tag = hmac.new(mac_key, iv + ct, hashlib.sha256).digest()
+        payload = ct + tag
+        hdr = _make_tar_header(salt_name, len(payload))
+        out = bytearray(hdr) + payload + b"\x00" * ((-len(payload)) % 512)
+        out.extend(b"\x00" * 1024)
+        out.append(1)
+        out.extend(hmac.new(tar_root_key, bytes(hdr), hashlib.sha256).digest())
+        return bytes(out)
+
+    bad_path_rec = (
+        bytes([1, 0]) + struct.pack(">Q", 0) + bytes([3]) + b"\xff\xfe\xfd" + struct.pack(">Q", 0)
+    )
+    bad_path_tar = tmp_path / "bad_utf8_path.tar"
+    bad_path_tar.write_bytes(_build_raw_record_tar(bad_path_rec))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Invalid UTF-8 entry path"):
+        ios_e2e_reader.extract_tar_archive(
+            bad_path_tar, tmp_path / "out_utf8p", tar_root_key, [], set()
+        )
+
+    good_path = b"/Media/a.jpg"
+    bad_link_rec = (
+        bytes([1, 1]) + struct.pack(">Q", 0) + bytes([len(good_path)]) + good_path + b"\xff\xfe"
+    )
+    bad_link_tar = tmp_path / "bad_utf8_link.tar"
+    bad_link_tar.write_bytes(_build_raw_record_tar(bad_link_rec))
+    with pytest.raises(ios_e2e_reader.E2EBackupError, match="Invalid UTF-8 link target"):
+        ios_e2e_reader.extract_tar_archive(
+            bad_link_tar, tmp_path / "out_utf8l", tar_root_key, [], set()
+        )
+
+    # Multi-chunk streaming tar extraction (small chunk size forces multiple iterations)
+    monkeypatch.setattr(ios_e2e_reader, "_STREAM_CHUNK_SIZE", 64)
+    large_payload = bytes(range(256)) * 4
+    stream_tar = tmp_path / "stream.tar"
+    stream_tar.write_bytes(
+        _build_tar(
+            [
+                ("/Media/15550101@s.whatsapp.net/big.bin", large_payload, None),
+                (
+                    "/Media/15550101@s.whatsapp.net/big_link.bin",
+                    None,
+                    "/Media/15550101@s.whatsapp.net/big.bin",
+                ),
+            ],
+            backup_key,
+        )
+    )
+    stream_out = tmp_path / "stream_out"
+    pending: list[tuple[str, str]] = []
+    count = ios_e2e_reader.extract_tar_archive(stream_tar, stream_out, tar_root_key, pending, set())
+    assert count == 1
+    assert (stream_out / "Media/15550101@s.whatsapp.net/big.bin").read_bytes() == large_payload
+    ios_e2e_reader.resolve_tar_links(stream_out, pending)
+    assert (stream_out / "Media/15550101@s.whatsapp.net/big_link.bin").read_bytes() == large_payload

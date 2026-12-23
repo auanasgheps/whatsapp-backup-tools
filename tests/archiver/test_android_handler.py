@@ -383,6 +383,171 @@ class TestLoadAndroidContacts:
         result = android_handler.load_contacts(str(f), logger)
         assert result == {"15551234567": "Alice", "0": "WhatsApp"}
 
+    def test_strips_unicode_format_chars_slashes_and_dashes(self, tmp_path, logger):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice, data1=\u202a+49\u200e 170/123\u20114567\u202c, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 1 display_name=Bob, data1=\ufeff\u200b001\u2013555\u20140199\u00ad, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 2 display_name=Carol, data1=+\u0661\u0665\u0665\u0665\u0660\u0661\u0660\u0662, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 3 display_name=Dan, data1=\u0660\u0660\u0663\u0669\u0663\u0665\u0661\u0660\u0661\u0660\u0662, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 4 display_name=Sup, data1=1555010\u00b2, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 5 display_name=Conf, data1=+1 555 0100,123, "
+            "data4=NULL, mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_text(text, encoding="utf-8")
+        result = android_handler.load_contacts(str(f), logger)
+        assert result.get("491701234567") == "Alice"
+        assert result.get("15550199") == "Bob"
+        assert result.get("15550102") == "Carol"
+        assert result.get("393510102") == "Dan"
+        assert "15550102" in result and result["15550102"] == "Carol"
+        assert "15550100123" not in result
+
+    def test_handles_equals_in_display_name_multiline_and_null_name(self, tmp_path, logger):
+        f = tmp_path / "contacts.txt"
+        text = (
+            "Row: 0 display_name=Alice\n"
+            "team=ops, data1=+15550100001, data4=+15550100001, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 1 display_name=NULL, data1=+15550100002, data4=+15550100002, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+            "Row: 2 display_name=null, data1=+15550100003, data4=+15550100003, "
+            "mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        f.write_text(text, encoding="utf-8")
+        result = android_handler.load_contacts(str(f), logger)
+        assert result.get("15550100001") == "Alice team=ops"
+        assert "15550100002" not in result
+        assert "15550100003" not in result
+
+
+class TestBridgeLocalContacts:
+    def test_bridges_unambiguous_local_number_with_trunk_zero(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?)",
+            [(1, "491701234567"), (2, "393471234567")],
+        )
+        contacts = {
+            "01701234567": "Alice",
+            "3471234567": "Bob",
+            "0": "WhatsApp",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert bridged["491701234567"] == "Alice"
+        assert bridged["393471234567"] == "Bob"
+
+    def test_skips_ambiguous_suffix_and_preserves_exact_match(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?)",
+            [
+                (1, "491701234567"),
+                (2, "391701234567"),
+                (3, "441234567890"),
+            ],
+        )
+        contacts = {
+            "1701234567": "Ambiguous",
+            "441234567890": "Exact Name",
+            "1234567890": "Local Alias",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert "491701234567" not in bridged
+        assert "391701234567" not in bridged
+        assert bridged["441234567890"] == "Exact Name"
+
+    def test_ignores_non_phone_servers_and_preserves_trunk_zero_landlines(self, logger):
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT)")
+        conn.executemany(
+            "INSERT INTO jid VALUES (?, ?, ?)",
+            [
+                (1, "390212345678", "s.whatsapp.net"),
+                (2, "99990212345678", "lid"),
+                (3, "491701234567", "s.whatsapp.net"),
+                (4, "881701234567", "g.us"),
+            ],
+        )
+        contacts = {
+            "0212345678": "Milan Office",
+            "01701234567": "Alice Mobile",
+        }
+        bridged = android_handler.bridge_local_contacts(contacts, conn.cursor(), logger)
+        assert bridged["390212345678"] == "Milan Office"
+        assert bridged["491701234567"] == "Alice Mobile"
+        assert "99990212345678" not in bridged
+        assert "881701234567" not in bridged
+
+
+def test_build_number_map_orders_by_message_row_id_and_strips_device_suffix(logger):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT)")
+    conn.execute(
+        "CREATE TABLE message_system_number_change ("
+        "message_row_id INTEGER PRIMARY KEY, old_jid_row_id INTEGER, new_jid_row_id INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO jid VALUES (?, ?)",
+        [(1, "15550100001:0"), (2, "15550100002"), (3, "15550100003.1")],
+    )
+    conn.executemany(
+        "INSERT INTO message_system_number_change VALUES (?, ?, ?)",
+        [(10, 1, 2), (20, 1, 3)],
+    )
+    result = android_handler.build_number_map(conn.cursor(), logger)
+    assert result["15550100001"] == "15550100003"
+
+
+def test_build_number_map_ignores_non_phone_servers(logger):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT)")
+    conn.execute(
+        "CREATE TABLE message_system_number_change ("
+        "message_row_id INTEGER PRIMARY KEY, old_jid_row_id INTEGER, new_jid_row_id INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO jid VALUES (?, ?, ?)",
+        [
+            (1, "15550100011", "s.whatsapp.net"),
+            (2, "15550100012", "s.whatsapp.net"),
+            (3, "99990100011", "lid"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO message_system_number_change VALUES (?, ?, ?)",
+        [(10, 1, 2), (11, 3, 2)],
+    )
+    result = android_handler.build_number_map(conn.cursor(), logger)
+    assert result == {"15550100011": "15550100012"}
+    assert "99990100011" not in result
+
+
+def test_sync_group_names_does_not_downgrade_named_group_on_empty_subject(tmp_path, logger):
+    from wab_archiver import archive_db
+
+    groups_root = tmp_path / "Groups"
+    existing_dir = groups_root / "Family Chat"
+    existing_dir.mkdir(parents=True)
+
+    group_index = {"42": {"folder": "Family Chat", "subject": "Family Chat"}}
+    updated = archive_db.sync_group_names(
+        {"42": ""},
+        str(tmp_path),
+        group_index,
+        logger,
+    )
+    assert existing_dir.is_dir()
+    assert not (groups_root / "Unknown Group (42)").exists()
+    assert updated["42"] == {"folder": "Family Chat", "subject": "Family Chat"}
+
 
 class TestValidateWaRoot:
     def test_valid_root_passes(self, tmp_path, logger):
@@ -750,3 +915,40 @@ class TestPrepareInputMultiRoot:
                 chosen = resolver("Media/photo.jpg")
                 assert chosen == str(other_path)
                 assert resolver.root_hits[str(root1)] == 1
+
+
+def test_unnamed_gus_group_routed_to_group_branch():
+    """An Android @g.us group with subject=NULL must match the group branch, not 1-to-1 contacts."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT)"
+    )
+    conn.execute("CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER)")
+    conn.execute("CREATE TABLE chat (_id INTEGER PRIMARY KEY, subject TEXT, jid_row_id INTEGER)")
+    conn.execute(
+        "CREATE TABLE message (_id INTEGER PRIMARY KEY, timestamp INTEGER, sender_jid_row_id INTEGER, from_me INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message_media (file_path TEXT, mime_type TEXT, chat_row_id INTEGER, message_row_id INTEGER, message_url TEXT, media_name TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (1, '120363000000000001', 'g.us', '120363000000000001@g.us')"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100002', 's.whatsapp.net', '15550100002@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 2, 0)")
+    conn.execute(
+        "INSERT INTO message_media VALUES ('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    assert has_srv is True and has_raw is True
+    rows = cur.execute(android_handler.build_query(None, None, False, has_srv, has_raw)).fetchall()
+    assert len(rows) == 1
+    assert (
+        rows[0][5] == ""
+    )  # chat_subject is empty string (group branch), not None (contact branch)
+    assert rows[0][6] == "15550100002"
+    conn.close()

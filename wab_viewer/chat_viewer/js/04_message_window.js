@@ -34,12 +34,21 @@
       chat_type: currentChat.type,
       limit: 50
     });
+    // Live messages carry a positive integer id used as tie-breaker, so pages can
+    // advance through many messages that share the same timestamp.
+    const setCursor = (edge) => {
+      if (Number.isInteger(edge.msg_id) && edge.msg_id > 0 && !edge.is_preserved) {
+        params.set('cursor_id', edge.msg_id);
+      }
+    };
     if (direction === 'older' && msgList.length > 0) {
       params.set('before', msgList[0].timestamp_ms);
       params.set('inclusive', '1');
+      setCursor(msgList[0]);
     } else if (direction === 'newer' && msgList.length > 0) {
       params.set('after', msgList[msgList.length - 1].timestamp_ms);
       params.set('inclusive', '1');
+      setCursor(msgList[msgList.length - 1]);
     }
 
     showSpinner(direction === 'older' ? 'top' : 'bottom');
@@ -78,9 +87,6 @@
         else noMoreNewer = true;
         return;
       }
-      if (direction === 'older' && msgs.length < 50 && !params.has('before')) {
-        noMoreOlder = true;
-      }
 
       suppressScroll = true;
       try {
@@ -99,5 +105,23 @@
       if (gen === _loadGen) {
         loading = false;
       }
+    }
+  }
+
+  /**
+   * Fetch older messages when an incomplete initial cache leaves the viewport unscrollable.
+   */
+  async function fillInitialViewport(scroll, gen) {
+    let attempts = 0;
+    while (
+      gen === _loadGen &&
+      !noMoreOlder &&
+      msgList.length > 0 &&
+      msgList.length < 50 &&
+      scroll.scrollHeight <= scroll.clientHeight &&
+      attempts < 3
+    ) {
+      attempts++;
+      await loadMessages('older');
     }
   }

@@ -3076,6 +3076,8 @@ def test_android_starred_message_click_preserves_tab_and_loads_context(
         except Exception:
             time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -3280,6 +3282,8 @@ def test_call_ui_refinements_and_in_chat_bubbles_e2e(tmp_path: Path, screenshot_
                     break
         except Exception:
             time.sleep(0.1)
+
+    from .cdp_driver import find_free_port
 
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_calls"
@@ -3552,6 +3556,8 @@ def test_review_fix_ui_contracts(tmp_path: Path) -> None:
         except Exception:
             time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_fixes"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -3814,6 +3820,8 @@ def test_long_message_collapse_and_toggle(tmp_path: Path, screenshot_dir: Path) 
                     break
         except Exception:
             time.sleep(0.1)
+
+    from .cdp_driver import find_free_port
 
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_collapse"
@@ -6559,6 +6567,8 @@ def test_search_opens_archived_chats_and_restores_panes(tmp_path: Path) -> None:
                 break
         time.sleep(0.1)
 
+    from .cdp_driver import find_free_port
+
     cdp_port = find_free_port()
     profile_dir = tmp_path / "browser_profile_archived_search"
     session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
@@ -6705,3 +6715,1542 @@ def test_search_opens_archived_chats_and_restores_panes(tmp_path: Path) -> None:
         assert phone_res["archivedStillActive"] is True
     finally:
         session.close()
+
+
+def test_voice_transcription_ui_controls(browser: CDPSession, screenshot_dir: Path) -> None:
+    """Verify VT Settings inline validation/rollback, drawer stats, and toggle refresh."""
+    open_group_chat_in_browser(browser, 15.0)
+
+    res = browser.evaluate(
+        """
+        (async () => {
+            // 1. Open Settings and test invalid STT URL rollback + inline error (no alert)
+            document.getElementById('settings-btn').click();
+            await new Promise(r => setTimeout(r, 80));
+            const sttUrl = document.getElementById('vt-stt-url');
+            if (!sttUrl) return { error: 'missing vt-stt-url' };
+            const origVal = sttUrl.value;
+            sttUrl.value = 'http://169.254.169.254/latest';
+            sttUrl.dispatchEvent(new Event('change'));
+            for (let i = 0; i < 30; i++) {
+                const err = sttUrl.parentElement?.querySelector('.vt-inline-status.is-error');
+                if (err) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const errEl = sttUrl.parentElement?.querySelector('.vt-inline-status.is-error');
+            const reverted = sttUrl.value === origVal;
+            const errText = errEl ? errEl.textContent : '';
+
+            // 2. Toggle vt_enabled on/off and close Settings
+            const enOn = document.querySelector('#settings-modal .pref-btn[data-pref="vt_enabled"][data-value="1"]');
+            if (enOn) enOn.click();
+            await new Promise(r => setTimeout(r, 50));
+            const enOff = document.querySelector('#settings-modal .pref-btn[data-pref="vt_enabled"][data-value="0"]');
+            if (enOff) enOff.click();
+            await new Promise(r => setTimeout(r, 50));
+            document.getElementById('settings-close').click();
+
+            // 3. Open per-chat Voice Transcription drawer and check summary & close
+            const vtBtn = document.getElementById('chat-transcription-btn');
+            if (!vtBtn) return { error: 'missing chat-transcription-btn' };
+            vtBtn.click();
+            for (let i = 0; i < 30; i++) {
+                const dr = document.getElementById('chat-transcription-drawer');
+                if (dr && dr.classList.contains('open')) break;
+                await new Promise(r => setTimeout(r, 50));
+            }
+            const drawerOpen = document.getElementById('chat-transcription-drawer')?.classList.contains('open');
+            const sumDone = document.getElementById('vt-sum-done')?.textContent;
+            document.getElementById('chat-transcription-close')?.click();
+
+            return {
+                ok: true,
+                reverted,
+                hasErr: Boolean(errText),
+                drawerOpen: Boolean(drawerOpen),
+                sumDoneValid: sumDone !== undefined && sumDone !== '',
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(res, dict) and res.get("ok") is True, res
+    assert res["reverted"] is True
+    assert res["hasErr"] is True
+    assert res["drawerOpen"] is True
+    assert res["sumDoneValid"] is True
+
+
+def test_voice_transcription_bubble_segmented_and_status(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Verify segmented Cleaned/Original header, state indicator, and single unified status bar."""
+    opened = browser.evaluate(
+        """
+        (async () => {
+            for (let i = 0; i < 60; i++) {
+                const item = [...document.querySelectorAll('.chat-item')].find(
+                    el => el.querySelector('.chat-name')?.textContent.includes('Dr. Marcus Vance')
+                );
+                if (item) {
+                    item.click();
+                    for (let j = 0; j < 80; j++) {
+                        await new Promise(r => setTimeout(r, 50));
+                        const loading = document.getElementById('chat-loading');
+                        if (loading && loading.style.display === 'none') {
+                            await new Promise(r => setTimeout(r, 150));
+                            return true;
+                        }
+                    }
+                    return true;
+                }
+                await new Promise(r => setTimeout(r, 100));
+            }
+            return false;
+        })()
+        """,
+        15.0,
+    )
+    assert opened is True
+
+    res = browser.evaluate(
+        """
+        (() => {
+            const wrap = document.querySelector('#message-scroll .msg-media.audio.voice-player');
+            if (!wrap || typeof wrap._vtRender !== 'function') {
+                return { error: 'missing voice-player or _vtRender' };
+            }
+            const msg = wrap._vtMsg;
+            const origVt = msg.transcription;
+            const origBusy = msg._vtBusyStage;
+
+            try {
+                // 1. Raw-only state
+                msg.transcription = {
+                    status: 'done',
+                    raw_text: 'Um hello Alice test transcript.',
+                    cleaned_text: null,
+                    timing_kind: 'word',
+                    raw_words: [
+                        { w: 'Um', s: 0.0, e: 0.2 },
+                        { w: 'hello', s: 0.2, e: 0.5 },
+                        { w: 'Alice', s: 0.5, e: 0.9 },
+                        { w: 'test', s: 0.9, e: 1.2 },
+                        { w: 'transcript.', s: 1.2, e: 1.8 },
+                    ],
+                    clean_words: [],
+                };
+                delete msg._vtBusyStage;
+                wrap._vtRender(true);
+                const rawBadge = wrap.querySelector('.vt-version-badge')?.textContent?.trim() || '';
+                const rawHasIsRaw = wrap.querySelector('.vt-caption-text')?.classList.contains('is-raw') || false;
+
+                // 2. Busy state while cleaning up (must show exactly 1 status bar and 0 action rows)
+                msg._vtBusyStage = 'cleaning_up';
+                wrap._vtRender();
+                const statusCount = wrap.querySelectorAll('.vt-status-bar').length;
+                const actionsDuringBusy = wrap.querySelectorAll('.vt-actions').length;
+                const textDimmed = wrap.querySelector('.vt-caption-text')?.classList.contains('is-busy') || false;
+
+                // 3. Cleaned + Original ready
+                delete msg._vtBusyStage;
+                msg.transcription = {
+                    status: 'done',
+                    raw_text: 'Um hello Alice test transcript.',
+                    cleaned_text: 'Hello Alice, test transcript.',
+                    timing_kind: 'word',
+                    raw_words: [
+                        { w: 'Um', s: 0.0, e: 0.2 },
+                        { w: 'hello', s: 0.2, e: 0.5 },
+                        { w: 'Alice', s: 0.5, e: 0.9 },
+                        { w: 'test', s: 0.9, e: 1.2 },
+                        { w: 'transcript.', s: 1.2, e: 1.8 },
+                    ],
+                    clean_words: [],
+                };
+                wrap._vtRender(true);
+                const segBtns = Array.from(wrap.querySelectorAll('.vt-seg-btn'));
+                const cleanedActive = segBtns[0]?.classList.contains('is-active')
+                    && segBtns[0]?.getAttribute('aria-selected') === 'true';
+                const segRect = wrap.querySelector('.vt-seg-control')?.getBoundingClientRect();
+                const wrapRect = wrap.getBoundingClientRect();
+                const segIsCompact = Boolean(segRect && wrapRect && segRect.width < wrapRect.width - 20);
+                const cleanedBody = wrap.querySelector('.vt-caption-text')?.textContent?.trim() || '';
+                const cleanedBorder = wrap.querySelector('.vt-caption-text')?.classList.contains('is-cleaned') || false;
+                const actionLabels = Array.from(wrap.querySelectorAll('.vt-actions .vt-action-btn')).map(b => b.textContent.trim());
+
+                // 4. Switch to Original via segmented pill click
+                segBtns[1].click();
+                const segBtnsAfter = Array.from(wrap.querySelectorAll('.vt-seg-btn'));
+                const origActive = segBtnsAfter[1]?.classList.contains('is-active')
+                    && segBtnsAfter[1]?.getAttribute('aria-selected') === 'true';
+                const origBody = wrap.querySelector('.vt-caption-text')?.textContent?.trim() || '';
+
+                // Switch back to Cleaned for screenshot inspection
+                segBtnsAfter[0].click();
+                wrap.scrollIntoView({ behavior: 'instant', block: 'center' });
+
+                return {
+                    ok: true,
+                    rawBadge,
+                    rawHasIsRaw,
+                    statusCount,
+                    actionsDuringBusy,
+                    textDimmed,
+                    segCount: segBtns.length,
+                    cleanedActive,
+                    segIsCompact,
+                    cleanedBody,
+                    cleanedBorder,
+                    actionLabels,
+                    origActive,
+                    origBody,
+                };
+            } finally {
+                // Keep cleaned state until screenshot is captured below; cleanup happens after
+            }
+        })()
+        """,
+        10.0,
+    )
+    assert isinstance(res, dict) and res.get("ok") is True, res
+    assert res["rawBadge"] == "Original"
+    assert res["rawHasIsRaw"] is True
+    assert res["statusCount"] == 1
+    assert res["actionsDuringBusy"] == 0
+    assert res["textDimmed"] is True
+    assert res["segCount"] == 2
+    assert res["cleanedActive"] is True
+    assert res["segIsCompact"] is True
+    assert res["cleanedBody"] == "Hello Alice, test transcript."
+    assert res["cleanedBorder"] is True
+    assert "Original" not in res["actionLabels"] and "Cleaned" not in res["actionLabels"]
+    assert "Copy" in res["actionLabels"] and "Delete" in res["actionLabels"]
+    assert res["origActive"] is True
+    assert res["origBody"] == "Um hello Alice test transcript."
+
+    browser.capture_screenshot(screenshot_dir / "voice_transcription_bubble.png", 5.0)
+
+    # Restore message state cleanly
+    browser.evaluate(
+        """
+        (() => {
+            const wrap = document.querySelector('#message-scroll .msg-media.audio.voice-player');
+            if (wrap && wrap._vtMsg) {
+                delete wrap._vtMsg._vtBusyStage;
+                delete wrap._vtMsg.transcription;
+                if (typeof wrap._vtRender === 'function') wrap._vtRender();
+            }
+        })()
+        """,
+        5.0,
+    )
+
+
+def test_global_search_trims_long_transcribed_message(tmp_path: Path) -> None:
+    """Global search trims long multi-line voice transcriptions to one compact line around the match."""
+    import sqlite3
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    arch_conn = make_archive_db(arch_path)
+
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    if "archived" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+
+    wa_conn.executescript("""
+        INSERT INTO jid (_id, user, server, raw_string)
+        VALUES (1, '15550101', 's.whatsapp.net', '15550101@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden, archived)
+        VALUES (10, 1, NULL, 1700000090000, 0, 0);
+        INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id)
+        VALUES (1, 10, 0, 1, 1700000010000, NULL, 2, 'VT_SEARCH_M1'),
+               (2, 10, 0, 1, 1700000020000, 'Second result with needleTranscriptWord here', 0, 'VT_SEARCH_M2');
+        INSERT INTO message_media (message_row_id, file_path, mime_type, media_name)
+        VALUES (1, 'Media/WhatsApp Voice Notes/PTT-001.opus', 'audio/ogg; codecs=opus', 'PTT-001.opus');
+    """)
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101', 'Alice (15550101)', 'Alice')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    long_transcript = (
+        "First paragraph introducing a very long voice message with lots of introductory words "
+        "to push the target term far past the initial viewport.\n\n"
+        "- Bullet one with extra context and filler words\n"
+        "- Bullet two mentioning needleTranscriptWord right in the middle of the message\n\n"
+        "Closing paragraph with even more trailing text that should also be trimmed away."
+    )
+    viewer_db = sqlite3.connect(tmp_path / ".wa_viewer.db")
+    viewer_db.execute(
+        """
+        INSERT INTO voice_transcriptions
+            (msg_id, chat_id, chat_type, archive_path, raw_text, status, fts_indexed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'done', 0, 100, 100)
+        """,
+        (1, "15550101", "contact", "Media/WhatsApp Voice Notes/PTT-001.opus", long_transcript),
+    )
+    viewer_db.commit()
+    viewer_db.close()
+
+    req = urllib.request.Request(f"{base_url}/api/index/all", data=b"", method="POST")
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        assert resp.status == 200
+    for _ in range(40):
+        with urllib.request.urlopen(f"{base_url}/api/index/progress", timeout=2.0) as resp:
+            prog = json.loads(resp.read().decode("utf-8"))
+            if not prog.get("running"):
+                break
+        time.sleep(0.1)
+
+    from .cdp_driver import find_free_port
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_vt_search"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(60):
+            ready = session.evaluate(
+                "Boolean(document.getElementById('sidebar') && document.querySelector('.chat-item[data-id=\"15550101\"]'))",
+                5.0,
+            )
+            if ready:
+                break
+            time.sleep(0.15)
+
+        res = session.evaluate(
+            """
+            (async () => {
+                const searchInp = document.getElementById('search-input');
+                searchInp.value = 'needleTranscriptWord';
+                searchInp.dispatchEvent(new Event('input'));
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelectorAll('#search-results .search-result-item').length >= 2) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                const items = Array.from(document.querySelectorAll('#search-results .search-result-item'));
+                if (items.length < 2) return { error: 'expected 2 search results, got ' + items.length };
+                const firstTextEl = items[0].querySelector('.sr-text');
+                const rect = firstTextEl.getBoundingClientRect();
+                const hasBlockOrBr = Boolean(firstTextEl.querySelector('br, ul, ol, h1, h2, h3, blockquote, pre'));
+                const markText = firstTextEl.querySelector('mark')?.textContent || '';
+                return {
+                    ok: true,
+                    count: items.length,
+                    height: rect.height,
+                    hasBlockOrBr,
+                    markText,
+                    textLen: firstTextEl.textContent.length,
+                    startsWithEllipsis: firstTextEl.textContent.startsWith('…'),
+                    secondVisible: items[1].getBoundingClientRect().height > 0,
+                };
+            })()
+            """,
+            15.0,
+        )
+        assert isinstance(res, dict) and res.get("ok") is True, res
+        assert res["count"] == 2
+        assert res["hasBlockOrBr"] is False
+        assert res["height"] <= 28
+        assert res["markText"].lower() == "needletranscriptword"
+        assert res["textLen"] <= 160
+        assert res["startsWithEllipsis"] is True
+        assert res["secondVisible"] is True
+    finally:
+        session.close()
+
+
+def test_export_modal_and_static_html_file_rendering(
+    browser: CDPSession, tmp_path: Path, monkeypatch
+) -> None:
+    """Verify Export flyout drawer interaction in live viewer and offline file:// static HTML rendering."""
+    open_group_chat_in_browser(browser, 25.0)
+
+    drawer_res = browser.evaluate(
+        """
+        (async () => {
+            const menuBtn = document.getElementById('chat-menu-btn');
+            if (menuBtn) menuBtn.click();
+            const exportBtn = document.getElementById('chat-export-btn');
+            if (!exportBtn) return { error: 'missing export btn' };
+            exportBtn.click();
+            await new Promise(r => setTimeout(r, 150));
+
+            const drawer = document.getElementById('chat-export-drawer');
+            const isOpen = Boolean(drawer && drawer.classList.contains('open'));
+            const isFlyout = Boolean(drawer && drawer.classList.contains('chat-drawer'));
+
+            const vtDrawer = document.getElementById('chat-transcription-drawer');
+            const vtTitleSize = vtDrawer ? parseFloat(getComputedStyle(vtDrawer.querySelector('.chat-drawer-title')).fontSize) : 0;
+            const exportTitleSize = drawer ? parseFloat(getComputedStyle(drawer.querySelector('.chat-drawer-title')).fontSize) : 0;
+            const exportWidth = drawer ? drawer.getBoundingClientRect().width : 0;
+            const radioEl = drawer ? drawer.querySelector('input[name="export-span"]') : null;
+            const radioHeight = radioEl ? radioEl.getBoundingClientRect().height : 0;
+
+            const htmlRadio = document.querySelector('input[name="export-format"][value="html"]');
+            htmlRadio.checked = true;
+            htmlRadio.dispatchEvent(new Event('change'));
+            const htmlOptsVisible = getComputedStyle(document.getElementById('export-html-options')).display !== 'none';
+
+            const mediaCb = document.getElementById('export-include-media');
+            mediaCb.checked = true;
+            mediaCb.dispatchEvent(new Event('change'));
+            const videosVisible = getComputedStyle(document.getElementById('export-include-videos-wrap')).display !== 'none';
+            const cbHeight = mediaCb.getBoundingClientRect().height;
+
+            const customRadio = document.querySelector('input[name="export-span"][value="custom"]');
+            customRadio.checked = true;
+            customRadio.dispatchEvent(new Event('change'));
+            const dateInputHeight = document.getElementById('export-date-from').getBoundingClientRect().height;
+
+            // Switch back to 'all' span and wait for /api/export/estimate to render human-readable size
+            const allRadio = document.querySelector('input[name="export-span"][value="all"]');
+            allRadio.checked = true;
+            allRadio.dispatchEvent(new Event('change'));
+            for (let i = 0; i < 30; i++) {
+                const txt = document.getElementById('export-estimate-summary')?.textContent || '';
+                if (/\\([\\d.]+ (B|KB|MB|GB)\\)/.test(txt)) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+            const estimateText = document.getElementById('export-estimate-summary')?.textContent || '';
+            const hasHumanReadableSize = /\\([\\d.]+ (KB|MB|GB)\\)/.test(estimateText);
+
+            document.getElementById('export-drawer-close').click();
+            const isClosed = !drawer.classList.contains('open');
+            return {
+                isOpen,
+                isFlyout,
+                titleSizeMatches: exportTitleSize === vtTitleSize && exportTitleSize <= 15,
+                widthMatchesDrawer: exportWidth >= 340 && exportWidth <= 420,
+                radioHeightOk: radioHeight <= 18,
+                cbHeightOk: cbHeight <= 18,
+                dateInputHeightOk: dateInputHeight <= 36,
+                hasHumanReadableSize,
+                htmlOptsVisible,
+                videosVisible,
+                isClosed,
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert drawer_res == {
+        "isOpen": True,
+        "isFlyout": True,
+        "titleSizeMatches": True,
+        "widthMatchesDrawer": True,
+        "radioHeightOk": True,
+        "cbHeightOk": True,
+        "dateInputHeightOk": True,
+        "hasHumanReadableSize": True,
+        "htmlOptsVisible": True,
+        "videosVisible": True,
+        "isClosed": True,
+    }
+
+    # Generate a standalone static HTML export and open it directly via file://
+    from tests.conftest import make_android_db, make_archive_db, seed_android_db
+    from wab_viewer import main as viewer
+    from wab_viewer.context import get_app_viewer_context
+    from wab_viewer.export import html_exporter
+    from wab_viewer.export.fetcher import ExportOptions
+
+    def _seed(wa_conn, archive_conn, root):
+        import base64
+
+        media_dir = root / "Contacts" / "5550140" / "Received"
+        media_dir.mkdir(parents=True, exist_ok=True)
+        tiny_png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        )
+        (media_dir / "pic.png").write_bytes(tiny_png)
+        (media_dir / "vn.opus").write_bytes(b"OggS")
+
+        wa_conn.execute("INSERT INTO jid (_id, user) VALUES (40, '5550140')")
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+            "VALUES (6, 40, NULL, 0, 1700000070000, 607)"
+        )
+        for i in range(1, 6):
+            wa_conn.execute(
+                "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+                "VALUES (?, 6, ?, 40, ?, ?, 0)",
+                (600 + i, i % 2, 1700000000000 + i * 10000, f"Offline msg {i}"),
+            )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (606, 6, 0, 40, 1700000060000, 'Photo caption', 1)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+            "VALUES (606, 'WhatsApp/Media/WhatsApp Images/pic.png', 'pic.png', 'image/png')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("WhatsApp/Media/WhatsApp Images/pic.png", "Contacts/5550140/Received/pic.png"),
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) "
+            "VALUES (607, 6, 0, 40, 1700000070000, '', 2)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_media (message_row_id, file_path, media_name, mime_type) "
+            "VALUES (607, 'WhatsApp/Media/WhatsApp Voice Notes/vn.opus', 'vn.opus', 'audio/ogg')"
+        )
+        archive_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path) VALUES (?, ?)",
+            ("WhatsApp/Media/WhatsApp Voice Notes/vn.opus", "Contacts/5550140/Received/vn.opus"),
+        )
+        wa_conn.commit()
+        archive_conn.commit()
+
+    app_dir = tmp_path / "static_app"
+    app_dir.mkdir()
+    wa_conn = make_android_db(app_dir / "msgstore.db")
+    archive_conn = make_archive_db(app_dir / ".wa_media_archiver.db")
+    seed_android_db(wa_conn, archive_conn)
+    _seed(wa_conn, archive_conn, app_dir)
+    wa_conn.close()
+    archive_conn.close()
+    app = viewer.create_app(app_dir, rescan=False)
+    app.config["TESTING"] = True
+    ctx = get_app_viewer_context(app)
+    monkeypatch.setattr(html_exporter, "EXPORT_PAGE_SIZE", 5)
+    out_zip = tmp_path / "static_export.zip"
+    html_exporter.export_chat_html(
+        ctx,
+        ExportOptions(
+            chat_id="6",
+            chat_type="contact",
+            export_format="html",
+            include_media=True,
+            include_videos=True,
+            start_ms=None,
+            end_ms=None,
+        ),
+        out_zip,
+    )
+    import zipfile
+
+    unzip_dir = tmp_path / "unzipped_export"
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        zf.extractall(unzip_dir)
+    out_html = unzip_dir / "index.html"
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_static_export"
+    static_session = launch_browser_session(out_html.as_uri(), profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(40):
+            if static_session.evaluate(
+                "document.querySelectorAll('#message-scroll .msg-row').length > 0", 3.0
+            ):
+                break
+            time.sleep(0.1)
+
+        static_res = static_session.evaluate(
+            """
+            (async () => {
+                window.__PAGE_ERRORS = [];
+                window.addEventListener('error', e => window.__PAGE_ERRORS.push(e.message || String(e)));
+
+                const page1Count = document.querySelectorAll('#message-scroll .msg-row').length;
+                const dateSepCount = document.querySelectorAll('#message-scroll .date-separator').length;
+                const pageInfo1 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
+                const nextBtn = [...document.querySelectorAll('#export-pagination-top .export-page-btn')]
+                    .find(b => b.textContent.includes('Next'));
+                if (nextBtn) nextBtn.click();
+                await new Promise(r => setTimeout(r, 150));
+                const pageInfo2 = document.querySelector('#export-pagination-top .export-page-info')?.textContent || '';
+
+                // Open lightbox on photo in page 2 and close via Escape
+                const imgEl = document.querySelector('#message-scroll .msg-media img');
+                if (imgEl) imgEl.click();
+                await new Promise(r => setTimeout(r, 100));
+                const lbOpen = Boolean(document.getElementById('img-lightbox'));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                await new Promise(r => setTimeout(r, 350));
+                // Trigger Escape + '/' with no modal open (tests phoneLayout guard)
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }));
+
+                // Click voice note play button (tests currentGalleryAudio guard)
+                const playBtn = document.querySelector('#message-scroll .voice-play-btn');
+                if (playBtn) playBtn.click();
+                await new Promise(r => setTimeout(r, 100));
+
+                document.getElementById('export-theme-btn').click();
+                const theme = document.documentElement.getAttribute('data-theme');
+
+                const searchInp = document.getElementById('export-search-input');
+                searchInp.value = 'Offline msg 5';
+                searchInp.dispatchEvent(new Event('input'));
+                await new Promise(r => setTimeout(r, 250));
+                const searchCount = document.getElementById('export-search-count')?.textContent || '';
+                const exportErr = window.__EXPORT_ERROR || null;
+                const msgLen = (window.EXPORT_MESSAGES || []).length;
+                return {
+                    page1Count,
+                    dateSepCount,
+                    pageInfo1,
+                    pageInfo2,
+                    lbOpen,
+                    theme,
+                    searchCount,
+                    exportErr,
+                    pageErrors: window.__PAGE_ERRORS,
+                    msgLen,
+                };
+            })()
+            """,
+            10.0,
+        )
+        assert static_res["exportErr"] is None, static_res["exportErr"]
+        assert static_res["pageErrors"] == [], static_res["pageErrors"]
+        assert static_res["page1Count"] == 5, static_res
+        assert static_res["dateSepCount"] >= 1, static_res
+        assert static_res["pageInfo1"] == "Page 1 of 2"
+        assert static_res["pageInfo2"] == "Page 2 of 2"
+        assert static_res["lbOpen"] is True
+        assert static_res["theme"] == "dark"
+        assert static_res["searchCount"] == "1 / 1"
+    finally:
+        static_session.close()
+
+
+def test_settings_master_detail_navigation_and_search(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Verify master-detail settings rail layout, tab switching, cross-tab search, and mobile push nav."""
+    browser.ws.send_json(
+        {
+            "id": 9101,
+            "method": "Emulation.setDeviceMetricsOverride",
+            "params": {"width": 1200, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+        }
+    )
+    time.sleep(0.2)
+
+    try:
+        desktop = browser.evaluate(
+            """
+            (async () => {
+                const btn = document.getElementById('settings-btn');
+                if (btn) {
+                    btn.focus();
+                    btn.click();
+                }
+                for (let i = 0; i < 40; i++) {
+                    if (document.getElementById('settings-modal')?.classList.contains('open')) break;
+                    await new Promise(r => setTimeout(r, 40));
+                }
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+                const panel = document.getElementById('settings-panel');
+                const focusInsideOnOpen = panel.contains(document.activeElement);
+
+                // '/' focuses settings search rather than background sidebar search
+                document.activeElement.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+                );
+                const slashFocusedSettingsSearch = document.activeElement?.id === 'settings-search-input';
+                document.activeElement.blur();
+                panel.focus();
+
+                const rail = document.getElementById('settings-rail');
+                const content = document.querySelector('#settings-panel .settings-content');
+                const firstTab = document.querySelector('.settings-rail-item[data-settings-tab="appearance"]');
+                const railRect = rail.getBoundingClientRect();
+                const contentRect = content.getBoundingClientRect();
+                const firstRect = firstTab.getBoundingClientRect();
+
+                // Switch to Voice & AI tab and verify '/' on <select> and ffmpeg hint preservation
+                const voiceTab = document.querySelector('.settings-rail-item[data-settings-tab="voice-ai"]');
+                voiceTab.click();
+                await new Promise(r => setTimeout(r, 40));
+                const appHidden = document.querySelector('[data-settings-page="appearance"]').classList.contains('is-hidden');
+                const voiceVisible = !document.querySelector('[data-settings-page="voice-ai"]').classList.contains('is-hidden');
+                const pageTitle = document.getElementById('settings-page-title').textContent.trim();
+
+                const wavSelect = document.getElementById('vt-convert-wav');
+                wavSelect.focus();
+                wavSelect.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+                );
+                const selectSlashSafe = document.activeElement?.id !== 'search-input';
+                wavSelect.dispatchEvent(new Event('change'));
+                await new Promise(r => setTimeout(r, 40));
+                const ffmpegHintPreserved = Boolean(document.getElementById('vt-ffmpeg-hint'));
+
+                const streamOffBtn = document.querySelector('#settings-vt-stt-card .pref-btn[data-pref="vt_stream_enabled"][data-value="0"]');
+                const streamOnBtn = document.querySelector('#settings-vt-stt-card .pref-btn[data-pref="vt_stream_enabled"][data-value="1"]');
+                const streamDefaultOff = Boolean(
+                    streamOffBtn?.classList.contains('active')
+                    && streamOnBtn
+                    && !streamOnBtn.classList.contains('active')
+                );
+                if (streamOnBtn) streamOnBtn.click();
+                await new Promise(r => setTimeout(r, 50));
+                const streamToggledOn = Boolean(
+                    streamOnBtn?.classList.contains('active')
+                    && !streamOffBtn?.classList.contains('active')
+                );
+                if (streamOffBtn) streamOffBtn.click();
+                await new Promise(r => setTimeout(r, 50));
+
+                const datePreviewText = document.getElementById('settings-date-preview').textContent.trim();
+
+                // Search for ffmpeg across tabs
+                const searchInput = document.getElementById('settings-search-input');
+                searchInput.value = 'ffmpeg';
+                searchInput.dispatchEvent(new Event('input'));
+                await new Promise(r => setTimeout(r, 40));
+                const resultsEl = document.getElementById('settings-search-results');
+                const hitCount = resultsEl.querySelectorAll('.settings-rail-item').length;
+                const firstHit = resultsEl.querySelector('.settings-rail-item');
+                if (firstHit) firstHit.click();
+                await new Promise(r => setTimeout(r, 40));
+
+                // Clear search and switch back to Appearance for screenshot
+                document.getElementById('settings-search-clear').click();
+                firstTab.click();
+                await new Promise(r => setTimeout(r, 40));
+
+                return {
+                    focusInsideOnOpen,
+                    slashFocusedSettingsSearch,
+                    selectSlashSafe,
+                    ffmpegHintPreserved,
+                    streamDefaultOff,
+                    streamToggledOn,
+                    datePreviewText,
+                    sideBySide: contentRect.left >= railRect.right - 2,
+                    menuStartsNearTop: (firstRect.top - railRect.top) < 110,
+                    appHidden,
+                    voiceVisible,
+                    pageTitle,
+                    hitCount,
+                };
+            })()
+            """,
+            8.0,
+        )
+        assert desktop["focusInsideOnOpen"] is True, desktop
+        assert desktop["slashFocusedSettingsSearch"] is True, desktop
+        assert desktop["selectSlashSafe"] is True, desktop
+        assert desktop["ffmpegHintPreserved"] is True, desktop
+        assert desktop["streamDefaultOff"] is True, desktop
+        assert desktop["streamToggledOn"] is True, desktop
+        assert desktop["datePreviewText"].startswith("Preview:"), desktop
+        assert desktop["sideBySide"] is True, desktop
+        assert desktop["menuStartsNearTop"] is True, desktop
+        assert desktop["appHidden"] is True, desktop
+        assert desktop["voiceVisible"] is True, desktop
+        assert desktop["pageTitle"] == "Voice & AI", desktop
+        assert desktop["hitCount"] >= 1, desktop
+
+        browser.capture_screenshot(screenshot_dir / "settings_master_detail_desktop.png", 5.0)
+        restored_id = browser.evaluate(
+            """
+            (() => {
+                document.getElementById('settings-close').click();
+                return document.activeElement ? document.activeElement.id : '';
+            })()
+            """,
+            3.0,
+        )
+        assert restored_id == "settings-btn", restored_id
+
+        # Mobile viewport two-level push navigation
+        browser.ws.send_json(
+            {
+                "id": 9102,
+                "method": "Emulation.setDeviceMetricsOverride",
+                "params": {"width": 375, "height": 667, "deviceScaleFactor": 1, "mobile": True},
+            }
+        )
+        time.sleep(0.2)
+
+        mobile_list = browser.evaluate(
+            """
+            (async () => {
+                document.getElementById('settings-btn').click();
+                await new Promise(r => setTimeout(r, 100));
+                const panel = document.getElementById('settings-panel');
+                const sub = document.getElementById('settings-sub-appearance');
+                return {
+                    detailClosedInitially: !panel.classList.contains('mobile-detail-open'),
+                    subtitleVisible: getComputedStyle(sub).display !== 'none' && sub.textContent.length > 0,
+                };
+            })()
+            """,
+            5.0,
+        )
+        assert mobile_list["detailClosedInitially"] is True, mobile_list
+        assert mobile_list["subtitleVisible"] is True, mobile_list
+        browser.capture_screenshot(screenshot_dir / "settings_mobile_list.png", 5.0)
+
+        mobile_detail = browser.evaluate(
+            """
+            (async () => {
+                document.querySelector('.settings-rail-item[data-settings-tab="language"]').click();
+                await new Promise(r => setTimeout(r, 260));
+                const panel = document.getElementById('settings-panel');
+                const backBtn = document.getElementById('settings-mobile-back');
+                const title = document.getElementById('settings-page-title').textContent.trim();
+                const openBeforeBack = panel.classList.contains('mobile-detail-open');
+                const backVisible = getComputedStyle(backBtn).display !== 'none';
+                return { openBeforeBack, backVisible, title };
+            })()
+            """,
+            5.0,
+        )
+        assert mobile_detail["openBeforeBack"] is True, mobile_detail
+        assert mobile_detail["backVisible"] is True, mobile_detail
+        assert mobile_detail["title"] == "Language & Format", mobile_detail
+        browser.capture_screenshot(screenshot_dir / "settings_mobile_detail.png", 5.0)
+
+        back_ok = browser.evaluate(
+            """
+            (() => {
+                document.getElementById('settings-mobile-back').click();
+                const closed = !document.getElementById('settings-panel').classList.contains('mobile-detail-open');
+                document.getElementById('settings-close').click();
+                return closed;
+            })()
+            """,
+            5.0,
+        )
+        assert back_ok is True
+    finally:
+        browser.ws.send_json(
+            {"id": 9103, "method": "Emulation.clearDeviceMetricsOverride", "params": {}}
+        )
+        time.sleep(0.1)
+
+
+def test_incomplete_recent_messages_allows_upward_pagination_and_fills_viewport(
+    tmp_path: Path,
+) -> None:
+    """Incomplete recent_messages (<50 rows) must still page older messages and fill short viewports."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100301', '15550100301@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '15550100302', '15550100302@s.whatsapp.net')"
+    )
+    wa_conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+    wa_conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (20, 2, NULL)")
+
+    base_ts = 1700000000000
+    rows_chat1 = [
+        (i, 10, i % 2, 1, base_ts + i * 1000, f"Alpha msg {i}", 0, f"k-a-{i}")
+        for i in range(1, 101)
+    ]
+    rows_chat2 = [
+        (1000 + i, 20, i % 2, 2, base_ts + i * 1000, f"Beta msg {i}", 0, f"k-b-{i}")
+        for i in range(1, 81)
+    ]
+    wa_conn.executemany(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        rows_chat1 + rows_chat2,
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(arch_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100301', 'Alice Partial (15550100301)', 'Alice Partial')"
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100302', 'Bob Tiny (15550100302)', 'Bob Tiny')"
+    )
+    # Chat 1: 30 newest messages cached (overflows viewport, < 50 limit)
+    arch_conn.executemany(
+        """INSERT INTO recent_messages (
+            msg_id, chat_id, chat_type, from_me, sender, timestamp_ms, media_type, text_body
+        ) VALUES (?, '15550100301', 'contact', ?, 'Alice Partial', ?, 'text', ?)""",
+        [(i, i % 2, base_ts + i * 1000, f"Alpha msg {i}") for i in range(71, 101)],
+    )
+    # Chat 2: only 2 newest messages cached (does not fill viewport)
+    arch_conn.executemany(
+        """INSERT INTO recent_messages (
+            msg_id, chat_id, chat_type, from_me, sender, timestamp_ms, media_type, text_body
+        ) VALUES (?, '15550100302', 'contact', ?, 'Bob Tiny', ?, 'text', ?)""",
+        [(1000 + i, i % 2, base_ts + i * 1000, f"Beta msg {i}") for i in range(79, 81)],
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        res = session.evaluate(
+            """
+            (async () => {
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelectorAll('.chat-item').length >= 2) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+
+                // 1. Open Chat 1 (30 cached messages) and scroll to top twice to load all 100
+                const chat1 = document.querySelector('.chat-item[data-id="15550100301"]');
+                if (!chat1) return { error: 'chat1 not found' };
+                chat1.click();
+                const loading = document.getElementById('chat-loading');
+                for (let j = 0; j < 60; j++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') break;
+                }
+                await new Promise(r => setTimeout(r, 200));
+
+                const scroll = document.getElementById('message-scroll');
+                const chat1Initial = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let w = 0; w < 40; w++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (scroll.querySelectorAll('.msg-row[data-msg-id]').length > chat1Initial) break;
+                }
+                await new Promise(r => setTimeout(r, 100));
+                const chat1AfterFirstScroll = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let w = 0; w < 40; w++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (scroll.querySelectorAll('.msg-row[data-msg-id]').length > chat1AfterFirstScroll) break;
+                }
+                await new Promise(r => setTimeout(r, 100));
+                const chat1AfterSecondScroll = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+                const chat1FirstId = scroll.querySelector('.msg-row[data-msg-id]')?.dataset.msgId;
+
+                // 2. Open Chat 2 (2 cached messages) and verify viewport auto-fills beyond 2
+                const chat2 = document.querySelector('.chat-item[data-id="15550100302"]');
+                if (!chat2) return { error: 'chat2 not found' };
+                chat2.click();
+                for (let j = 0; j < 60; j++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') break;
+                }
+                await new Promise(r => setTimeout(r, 200));
+                const chat2Initial = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+                const chat2Overflow = scroll.scrollHeight > scroll.clientHeight;
+
+                return {
+                    chat1Initial,
+                    chat1AfterFirstScroll,
+                    chat1AfterSecondScroll,
+                    chat1FirstId,
+                    chat2Initial,
+                    chat2Overflow,
+                };
+            })()
+            """,
+            30.0,
+        )
+        assert isinstance(res, dict), res
+        assert res["chat1Initial"] == 30, res
+        assert res["chat1AfterFirstScroll"] == 80, res
+        assert res["chat1AfterSecondScroll"] == 100, res
+        assert res["chat1FirstId"] == "1", res
+        assert res["chat2Initial"] == 52, res
+        assert res["chat2Overflow"] is True, res
+    finally:
+        session.close()
+
+
+def test_scroll_to_bottom_mid_fetch_reloads_newest_messages(tmp_path: Path) -> None:
+    """Clicking #scroll-to-bottom while an older fetch is in flight must reset loading and load the tail."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100303', '15550100303@s.whatsapp.net')"
+    )
+    wa_conn.execute("INSERT INTO chat (_id, jid_row_id, subject) VALUES (10, 1, NULL)")
+
+    base_ts = 1700000000000
+    wa_conn.executemany(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (i, 10, i % 2, 1, base_ts + i * 1000, f"Tail race msg {i}", 0, f"k-r-{i}")
+            for i in range(1, 201)
+        ],
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(arch_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100303', 'Carol Race (15550100303)', 'Carol Race')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_scroll_bottom_race"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        res = session.evaluate(
+            """
+            (async () => {
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelectorAll('.chat-item').length >= 1) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                const chat = document.querySelector('.chat-item[data-id="15550100303"]');
+                chat.click();
+                const loading = document.getElementById('chat-loading');
+                for (let j = 0; j < 60; j++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') break;
+                }
+                await new Promise(r => setTimeout(r, 150));
+
+                // Wait until chat FTS index is ready before searching to jump to msg 20
+                for (let j = 0; j < 60; j++) {
+                    const stRes = await fetch('/api/chat-index-status?chat_id=15550100303&chat_type=contact');
+                    const stData = await stRes.json();
+                    if (stData.status === 'done') break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+
+                // Jump to msg 20 so msgList is pruned away from the tail (noMoreNewer = false)
+                const inp = document.getElementById('chat-search-input');
+                inp.value = 'Tail race msg 20';
+                inp.dispatchEvent(new Event('input'));
+                for (let j = 0; j < 60; j++) {
+                    if (
+                        document.querySelector('.msg-row[data-msg-id="20"]') &&
+                        !document.getElementById('chat-jump-hud')?.classList.contains('visible')
+                    ) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }
+                await new Promise(r => setTimeout(r, 100));
+
+                // Delay the next /api/messages?before= fetch so #scroll-to-bottom clicks while loading=true
+                const origFetch = window.fetch.bind(window);
+                let delayedTriggered = false;
+                window.fetch = async (url, opts) => {
+                    const u = String(url);
+                    if (!delayedTriggered && u.includes('/api/messages?') && u.includes('before=')) {
+                        delayedTriggered = true;
+                        await new Promise(r => setTimeout(r, 350));
+                    }
+                    return origFetch(url, opts);
+                };
+
+                const scroll = document.getElementById('message-scroll');
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let w = 0; w < 20 && !delayedTriggered; w++) {
+                    await new Promise(r => setTimeout(r, 20));
+                }
+
+                // Click scroll-to-bottom mid-flight
+                document.getElementById('scroll-to-bottom').click();
+                for (let w = 0; w < 60; w++) {
+                    if (document.querySelector('.msg-row[data-msg-id="200"]')) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                return {
+                    delayedTriggered,
+                    hasLatest200: Boolean(document.querySelector('.msg-row[data-msg-id="200"]')),
+                };
+            })()
+            """,
+            30.0,
+        )
+        assert isinstance(res, dict), res
+        assert res["delayedTriggered"] is True, res
+        assert res["hasLatest200"] is True, res
+    finally:
+        session.close()
+
+
+def test_web_import_settings_avatars_and_clear(tmp_path: Path, screenshot_dir: Path) -> None:
+    """Verify Settings ZIP import, live avatar rendering across surfaces, dark/light themes, and clear."""
+    import base64
+    import io
+    import threading
+    import urllib.request
+    import zipfile
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+    wa_conn = make_android_db(wa_path)
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '15550100401', '15550100401@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '15550100402', '15550100402@s.whatsapp.net')"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden, display_message_row_id) VALUES (1, 1, 1700000002000, 0, 1)"
+    )
+    wa_conn.execute(
+        "INSERT INTO chat (_id, jid_row_id, sort_timestamp, hidden, display_message_row_id) VALUES (2, 2, 1700000001000, 0, 2)"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (1, 1, 0, 1, 1700000002000, 'Hey from avatar contact', 0, 'k1')"
+    )
+    wa_conn.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+        "VALUES (2, 2, 0, 2, 1700000001000, 'Hey from no-avatar contact', 0, 'k2')"
+    )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn = make_archive_db(arch_path)
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100401', 'Saved Elena (15550100401)', 'Saved Elena')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    # Valid 1x1 PNG so Chromium img.complete && naturalWidth > 0 succeeds.
+    png_1x1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    manifest = {
+        "schema_version": 1,
+        "source_meta": {"os": "windows", "browser": "Chrome", "profile": "Default"},
+        "contacts": [
+            {
+                "entity_type": "contact",
+                "entity_id": "15550100401",
+                "pushname": "ElenaPush",
+                "about": "Always offline-first ✨",
+                "about_ts": 1700000500000,
+                "is_business": 1,
+                "verified_name": "Elena Studio",
+                "avatar_file": "avatars/elena.png",
+            },
+            {
+                "entity_type": "contact",
+                "entity_id": "15550100402",
+                "pushname": "Lucas",
+                "avatar_file": None,
+            },
+        ],
+        "groups": [],
+        "lid_mappings": [],
+    }
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest).encode("utf-8"))
+        zf.writestr("avatars/elena.png", png_1x1)
+    zip_b64 = base64.b64encode(zip_buf.getvalue()).decode("ascii")
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        res = session.evaluate(
+            f"""
+            (async () => {{
+                for (let i = 0; i < 60; i++) {{
+                    if (document.querySelectorAll('.chat-item').length >= 2) break;
+                    await new Promise(r => setTimeout(r, 100));
+                }}
+
+                // 1. Open Settings -> Search & Database tab and upload ZIP via UI API.
+                document.getElementById('settings-btn')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.settings-rail-item[data-settings-tab="storage"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+
+                const binStr = atob("{zip_b64}");
+                const bytes = new Uint8Array(binStr.length);
+                for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+                const file = new File([bytes], "wa_export.zip", {{ type: "application/zip" }});
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                const inp = document.getElementById("web-import-file-input");
+                Object.defineProperty(inp, "files", {{ value: dt.files, configurable: true }});
+                inp.dispatchEvent(new Event("change", {{ bubbles: true }}));
+
+                for (let i = 0; i < 60; i++) {{
+                    const clr = document.getElementById("web-import-clear-btn");
+                    if (clr && clr.style.display !== "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+                await new Promise(r => setTimeout(r, 150));
+
+                const summaryText = document.getElementById("web-import-summary")?.textContent || "";
+                const clearVisible = document.getElementById("web-import-clear-btn")?.style.display !== "none";
+
+                // Close settings modal
+                document.getElementById("settings-close")?.click();
+                await new Promise(r => setTimeout(r, 200));
+
+                // 2. Verify sidebar avatars & fallback name for Lucas (~Lucas, no <img>).
+                const elenaRow = document.querySelector('.chat-item[data-id="15550100401"]');
+                const lucasRow = document.querySelector('.chat-item[data-id="15550100402"]');
+                const elenaImg = elenaRow?.querySelector('img.wa-avatar-img');
+                const lucasImg = lucasRow?.querySelector('img.wa-avatar-img');
+                if (elenaImg && !elenaImg.complete) {{
+                    await new Promise(r => {{
+                        elenaImg.addEventListener("load", r, {{ once: true }});
+                        setTimeout(r, 1500);
+                    }});
+                }}
+
+                // 3. Click Elena chat -> check header avatar + open Chat Info for bio & pushname.
+                elenaRow?.click();
+                for (let i = 0; i < 40; i++) {{
+                    const loading = document.getElementById("chat-loading");
+                    if (loading && loading.style.display === "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+                await new Promise(r => setTimeout(r, 150));
+
+                const hdrImg = document.querySelector('#chat-header-avatar img.wa-avatar-img');
+                document.getElementById('chat-header-info')?.click();
+                for (let i = 0; i < 40; i++) {{
+                    const details = document.getElementById("chat-info-details");
+                    if (details && details.textContent.includes("Always offline-first")) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }}
+
+                const infoText = document.getElementById("chat-info-details")?.textContent || "";
+                const infoImg = document.querySelector('#chat-info-avatar img.wa-avatar-img');
+
+                return {{
+                    summaryText,
+                    clearVisible,
+                    elenaName: elenaRow?.querySelector('.chat-name')?.textContent || '',
+                    lucasName: lucasRow?.querySelector('.chat-name')?.textContent || '',
+                    elenaImgOk: Boolean(elenaImg && elenaImg.complete && elenaImg.naturalWidth > 0),
+                    lucasHasImg: Boolean(lucasImg),
+                    hdrImgOk: Boolean(hdrImg && hdrImg.complete),
+                    infoImgOk: Boolean(infoImg && infoImg.complete),
+                    hasBio: infoText.includes("Always offline-first"),
+                    hasPush: infoText.includes("~ElenaPush"),
+                }};
+            }})()
+            """,
+            20.0,
+        )
+        assert isinstance(res, dict), res
+        assert res["clearVisible"] is True, res
+        assert res["elenaName"] == "Saved Elena", res
+        assert res["lucasName"] == "~Lucas", res
+        assert res["elenaImgOk"] is True, res
+        assert res["lucasHasImg"] is False, res
+        assert res["hdrImgOk"] is True, res
+        assert res["infoImgOk"] is True, res
+        assert res["hasBio"] is True, res
+        assert res["hasPush"] is True, res
+
+        session.capture_screenshot(screenshot_dir / "web_import_avatars_dark.png", 5.0)
+
+        # Switch to light theme & capture screenshot + verify Clear removes avatars cleanly.
+        cleared = session.evaluate(
+            """
+            (async () => {
+                document.getElementById('settings-btn')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.pref-btn[data-pref="theme"][data-value="light"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                document.querySelector('.settings-rail-item[data-settings-tab="storage"]')?.click();
+                await new Promise(r => setTimeout(r, 150));
+                window.confirm = () => true;
+                document.getElementById("web-import-clear-btn")?.click();
+                for (let i = 0; i < 60; i++) {
+                    const clr = document.getElementById("web-import-clear-btn");
+                    if (clr && clr.style.display === "none") break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                await new Promise(r => setTimeout(r, 150));
+                const elenaImgAfter = document.querySelector('.chat-item[data-id="15550100401"] img.wa-avatar-img');
+                const hdrImgAfter = document.querySelector('#chat-header-avatar img.wa-avatar-img');
+                return {
+                    theme: document.documentElement.dataset.theme,
+                    summary: document.getElementById("web-import-summary")?.textContent || "",
+                    elenaHasImgAfter: Boolean(elenaImgAfter),
+                    hdrHasImgAfter: Boolean(hdrImgAfter),
+                };
+            })()
+            """,
+            15.0,
+        )
+        assert cleared["theme"] == "light"
+        assert cleared["elenaHasImgAfter"] is False
+        assert cleared["hdrHasImgAfter"] is False
+        session.capture_screenshot(screenshot_dir / "web_import_cleared_light.png", 5.0)
+    finally:
+        session.close()
+
+
+def test_global_stats_section_visibility_controls(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Validate global stats Sections dropdown, Settings sync, empty state, and lazy loading."""
+    result = browser.evaluate(
+        """
+        (async () => {
+            // Reset preference to default (all visible) before starting.
+            await fetch('/api/preferences', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key: 'global_stats_hidden', value: '' }),
+            });
+
+            // 1. Open Global Statistics and wait for endpoints to settle.
+            document.getElementById('global-stats-btn')?.click();
+            for (let i = 0; i < 60; i++) {
+                const sub = document.getElementById('global-stats-subtitle')?.textContent || '';
+                const pane = document.getElementById('pane-global-stats');
+                if (pane && pane.style.display === 'flex' && sub && !sub.toLowerCase().includes('loading')) {
+                    break;
+                }
+                await new Promise(r => setTimeout(r, 50));
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            // 2. Open Sections dropdown and inspect preserved_chats availability.
+            document.getElementById('global-stats-sections-btn')?.click();
+            await new Promise(r => setTimeout(r, 100));
+            const menuOpen = document.getElementById('global-stats-sections-menu')?.style.display === 'flex';
+            const btnHasAriaLabel = document.getElementById('global-stats-sections-btn')?.hasAttribute('aria-label');
+
+            const preservedCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="preserved_chats"]');
+            const preservedUnavailable = Boolean(preservedCb && preservedCb.disabled);
+            const preservedTagVisible = Boolean(
+                preservedCb?.closest('.stats-section-option')?.querySelector('.stats-section-unavailable-tag')?.style.display === 'inline-flex'
+            );
+
+            // 3. Toggle kpi_calls and yearly off; verify DOM, badge, and Settings sync.
+            const callsCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="kpi_calls"]');
+            const yearlyCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="yearly"]');
+            if (callsCb && callsCb.checked) callsCb.click();
+            if (yearlyCb && yearlyCb.checked) yearlyCb.click();
+            await new Promise(r => setTimeout(r, 150));
+
+            const callsHidden = document.getElementById('gs-kpi-calls')?.style.display === 'none';
+            const yearlyHidden = document.getElementById('gs-yearly')?.style.display === 'none';
+            const badgeText = document.getElementById('global-stats-sections-badge')?.textContent || '';
+            const settingsCallsChecked = document.querySelector('#settings-global-stats-sections [data-global-stat-toggle="kpi_calls"]')?.checked;
+            const settingsYearlyChecked = document.querySelector('#settings-global-stats-sections [data-global-stat-toggle="yearly"]')?.checked;
+
+            // 4. Hide all remaining enabled sections -> empty state must appear (never blank).
+            document.querySelectorAll('#global-stats-sections-list [data-global-stat-toggle]').forEach(cb => {
+                if (!cb.disabled && cb.checked) cb.click();
+            });
+            await new Promise(r => setTimeout(r, 150));
+            const emptyStateVisible = document.getElementById('gs-empty-state')?.style.display === 'flex';
+            const kpisHidden = document.getElementById('gs-kpis')?.style.display === 'none';
+
+            // 5. Click empty-state Show all -> restores cards and hides empty state.
+            document.getElementById('gs-empty-show-all-btn')?.click();
+            await new Promise(r => setTimeout(r, 200));
+            const emptyStateAfterReset = document.getElementById('gs-empty-state')?.style.display === 'none';
+            const badgeHiddenAfterReset = document.getElementById('global-stats-sections-badge')?.style.display === 'none';
+            const callsRestored = document.getElementById('gs-kpi-calls')?.style.display === 'flex';
+
+            // 6. Verify lazy endpoint loading: hide all storage cards, reopen, then unhide kpi_storage.
+            const storageIds = ['kpi_storage', 'media_types', 'heaviest_files', 'media_share'];
+            for (const sid of storageIds) {
+                const cb = document.querySelector(`#global-stats-sections-list [data-global-stat-toggle="${sid}"]`);
+                if (cb && !cb.disabled && cb.checked) cb.click();
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            document.getElementById('global-stats-close-btn')?.click();
+            await new Promise(r => setTimeout(r, 100));
+
+            const origFetch = window.fetch;
+            const fetchedUrls = [];
+            window.fetch = function(url, opts) {
+                fetchedUrls.push(String(url));
+                return origFetch.apply(this, arguments);
+            };
+            let storageSkippedOnOpen = false;
+            let storageLoadedOnUnhide = false;
+            try {
+                document.getElementById('global-stats-btn')?.click();
+                await new Promise(r => setTimeout(r, 350));
+                storageSkippedOnOpen = !fetchedUrls.some(u => u.includes('/global-stats/storage'));
+
+                document.getElementById('global-stats-sections-btn')?.click();
+                await new Promise(r => setTimeout(r, 50));
+                const stgCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="kpi_storage"]');
+                if (stgCb && !stgCb.checked) stgCb.click();
+                await new Promise(r => setTimeout(r, 350));
+                storageLoadedOnUnhide = fetchedUrls.some(u => u.includes('/global-stats/storage'));
+            } finally {
+                window.fetch = origFetch;
+            }
+
+            // Leave dropdown open with all sections restored for clean teardown.
+            document.getElementById('global-stats-sections-show-all')?.click();
+            await new Promise(r => setTimeout(r, 200));
+
+            return {
+                menuOpen,
+                btnHasAriaLabel,
+                preservedUnavailable,
+                preservedTagVisible,
+                callsHidden,
+                yearlyHidden,
+                badgeText,
+                settingsCallsChecked,
+                settingsYearlyChecked,
+                emptyStateVisible,
+                kpisHidden,
+                emptyStateAfterReset,
+                badgeHiddenAfterReset,
+                callsRestored,
+                storageSkippedOnOpen,
+                storageLoadedOnUnhide,
+            };
+        })()
+        """,
+        25.0,
+    )
+    assert isinstance(result, dict), result
+    assert result["menuOpen"] is True, result
+    assert result["btnHasAriaLabel"] is False, result
+    if result["preservedUnavailable"]:
+        assert result["preservedTagVisible"] is True, result
+        assert result["badgeText"] == "10/12", result
+    else:
+        assert result["badgeText"] == "11/13", result
+    assert result["callsHidden"] is True, result
+    assert result["yearlyHidden"] is True, result
+    assert result["settingsCallsChecked"] is False, result
+    assert result["settingsYearlyChecked"] is False, result
+    assert result["emptyStateVisible"] is True, result
+    assert result["kpisHidden"] is True, result
+    assert result["emptyStateAfterReset"] is True, result
+    assert result["badgeHiddenAfterReset"] is True, result
+    assert result["callsRestored"] is True, result
+    assert result["storageSkippedOnOpen"] is True, result
+    assert result["storageLoadedOnUnhide"] is True, result
+    browser.capture_screenshot(screenshot_dir / "global_stats_sections_menu.png", 5.0)

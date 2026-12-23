@@ -37,6 +37,7 @@ from . import (
     increment_merger,
     ios_e2e_reader,
     ios_handler,
+    orphan_archiver,
     ping,
     preservation,
 )
@@ -753,7 +754,7 @@ def _copy_or_skip(
                     file_path,
                     src_hash,
                     rel,
-                    os.path.getsize(lp_dest),
+                    os.path.getsize(db.ensure_long_path(src)),
                     is_hardlink_val,
                     timestamp,
                 )
@@ -807,12 +808,19 @@ def _copy_or_skip(
 
     exif_stamped_val = 0
     if exif_timestamps and not is_hardlink and timestamp is not None:
-        try:
-            injected = write_media_timestamp(resolved, timestamp, tz, False)
-            exif_stamped_val = 1 if injected else 2
-        except Exception as e:
-            logger.debug(f"Could not write EXIF timestamp on {resolved}: {e}")
-            exif_stamped_val = 0
+        dest_ext = os.path.splitext(resolved)[1].lower()
+        if (
+            dest_ext in metadata_writer.ANDROID_SHARED_AUDIO_EXTENSIONS
+            and metadata_writer.is_android_shared_audio_path(file_path)
+        ):
+            exif_stamped_val = 2
+        else:
+            try:
+                injected = write_media_timestamp(resolved, timestamp, tz, False)
+                exif_stamped_val = 1 if injected else 2
+            except Exception as e:
+                logger.debug(f"Could not write EXIF timestamp on {resolved}: {e}")
+                exif_stamped_val = 0
 
     if timestamp is not None:
         try:
@@ -828,7 +836,7 @@ def _copy_or_skip(
     if cursor is not None:
         rel = os.path.relpath(resolved, output_root).replace(os.sep, "/")
         archive_db.record_file_archived(
-            cursor, file_path, src_hash, rel, os.path.getsize(resolved), is_hardlink, timestamp
+            cursor, file_path, src_hash, rel, os.path.getsize(lp_src), is_hardlink, timestamp
         )
         if exif_stamped_val != 0:
             archive_db.mark_metadata_stamped(cursor, rel, exif_stamped_val)
@@ -1680,7 +1688,8 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
     """
     Retroactively write EXIF and container metadata into previously archived media.
     Queries .wa_media_archiver.db for archive copies and injects timestamps into
-    supported image (.jpg, .jpeg) and video/audio (.mp4, .mov, .3gp, .m4a) containers.
+    supported image (.jpg, .jpeg, .png), video/audio (.mp4, .mov, .3gp, .m4a, .m4v),
+    voice note (.opus, .ogg), and MP3 (.mp3) containers.
     """
     db_path = os.path.join(args.output, ".wa_media_archiver.db")
     if not os.path.isfile(db_path):
@@ -1708,13 +1717,31 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
     try:
         archive_db.check_db_health(conn, logger)
 
-        if getattr(args, "force", False):
-            pending = archive_db.get_all_metadata_copies(conn)
+        is_force = bool(getattr(args, "force", False))
+        needs_opus_backfill = not archive_db.is_opus_backfill_done(conn)
+        needs_tier1_backfill = not archive_db.is_tier1_backfill_done(conn)
+        if is_force:
+            pending = archive_db.get_all_metadata_copies_with_origin(conn)
         else:
-            pending = archive_db.get_pending_metadata_copies(conn)
+            pending = list(archive_db.get_pending_metadata_copies_with_origin(conn))
+            if needs_opus_backfill:
+                legacy_opus = archive_db.get_legacy_opus_metadata_copies_with_origin(conn)
+                if legacy_opus:
+                    pending.extend(legacy_opus)
+            if needs_tier1_backfill:
+                legacy_tier1 = archive_db.get_legacy_tier1_metadata_copies_with_origin(conn)
+                if legacy_tier1:
+                    pending.extend(legacy_tier1)
 
         total_files = len(pending)
         if total_files == 0:
+            if not args.dry_run and (needs_opus_backfill or needs_tier1_backfill):
+                cur = conn.cursor()
+                if needs_opus_backfill:
+                    archive_db.mark_opus_backfill_done(cur)
+                if needs_tier1_backfill:
+                    archive_db.mark_tier1_backfill_done(cur)
+                conn.commit()
             logger.info("All media files are already up-to-date. Nothing to update.")
             return
 
@@ -1734,7 +1761,7 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
         batch_size = 250
 
         try:
-            for idx, (archive_path, timestamp_ms) in enumerate(pending, start=1):
+            for idx, (archive_path, timestamp_ms, original_path) in enumerate(pending, start=1):
                 full_path = os.path.join(args.output, *archive_path.split("/"))
                 lp_full = db.ensure_long_path(full_path)
 
@@ -1781,7 +1808,11 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                     continue
 
                 ext = os.path.splitext(full_path)[1].lower()
-                if ext not in metadata_writer.SUPPORTED_EXTENSIONS:
+                is_android_shared_audio = (
+                    ext in metadata_writer.ANDROID_SHARED_AUDIO_EXTENSIONS
+                    and metadata_writer.is_android_shared_audio_path(original_path)
+                )
+                if ext not in metadata_writer.SUPPORTED_EXTENSIONS or is_android_shared_audio:
                     stats["skipped"] += 1
                     if not args.dry_run:
                         archive_db.mark_metadata_stamped(cursor, archive_path, 2)
@@ -1838,6 +1869,11 @@ def run_update_metadata_mode(args: argparse.Namespace, logger: logging.Logger) -
                         "Hardlinks": stats["hardlinks"],
                     },
                 )
+            if not args.dry_run and stats["errors"] == 0:
+                if needs_opus_backfill:
+                    archive_db.mark_opus_backfill_done(cursor)
+                if needs_tier1_backfill:
+                    archive_db.mark_tier1_backfill_done(cursor)
         finally:
             if not args.dry_run:
                 conn.commit()
@@ -1887,71 +1923,248 @@ _VALID_CONFIG_KEYS = {
     "link_duplicates",
     "preserve_deleted",
     "exif_timestamps",
+    "archive_orphans",
     "ping_url",
     "ping_format",
 }
 
-_EXAMPLE_CONFIG = """\
+_CONFIG_HEADER = """\
 # =============================================================================
-# wab-archiver config
+# wab-archiver config{title_suffix}
 #
-# Rename this file to config.toml to activate it.
-# All paths can be absolute or relative to where you run the command.
-# Remove the leading '#' to uncomment and activate any setting.
+# Quick start:
+#   1. Rename this file to config.toml to activate it.
+#   2. Set 'output' (where your archive will be saved).
+#   3. Uncomment and set ONE source section below that matches your backup.
+#   4. Remove the leading '#' from any optional setting you want to change.
+#
+# Paths can be absolute or relative to where you run the command.
+# Any flag you pass on the command line always overrides this file.
 #
 # Windows tip: You can paste Windows paths as-is (e.g. C:\\Users\\...);
-# backslashes are automatically converted to forward slashes.
+# backslashes are automatically converted to forward slashes on the first run.
 # =============================================================================
+"""
 
+_CONFIG_GENERAL = """\
 # -----------------------------------------------------------------------------
 # Archive Destination & General Settings
 # -----------------------------------------------------------------------------
-output     = "/path/to/archive"         # Destination folder for the archive (required)
-# log      = ""                         # Custom log file path (default: <output>/wab-archiver.log)
-# debug    = false                      # Enable debug logging in the log file (default: false, INFO level)
-# timezone = ""                         # IANA timezone (e.g. Europe/Rome, UTC) for year folders & reports
-# business = false                      # Target WhatsApp Business instead of regular WhatsApp
-# ping_url = ""                         # Push URL pinged when the run ends (Uptime Kuma or Healthchecks.io)
-# ping_format = "uptime-kuma"           # Push payload format: "uptime-kuma" or "healthchecks"
 
+# [Required] Folder where your organized archive will be saved.
+# Holds Contacts/, Groups/, Whatsapp Databases/, logs, and reports.
+output = "/path/to/archive"
+
+# Timezone used to group media into year folders and format report dates.
+# Default: your computer's local timezone.
+# Examples: "Europe/Rome", "America/New_York", "UTC"
+# timezone = ""
+
+# Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
+# business = false
+"""
+
+_CONFIG_ADVANCED = """\
+# -----------------------------------------------------------------------------
+# Advanced & Automation (Optional)
+# -----------------------------------------------------------------------------
+
+# Custom path for the log file.
+# Default: <output>/wab-archiver.log
+# Change this if you want logs stored on a different drive or per-run files.
+# log = ""
+
+# Write extra troubleshooting details to the log file (default: false).
+# Console output stays concise; enable this when diagnosing errors or reporting bugs.
+# debug = false
+
+# Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
+# Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
+# ping_url = ""
+
+# Payload format sent to ping_url: "uptime-kuma" (default) or "healthchecks".
+# ping_format = "uptime-kuma"
+"""
+
+_CONFIG_FEATURES_BASE = """\
 # -----------------------------------------------------------------------------
 # Archiving Features & Filtering
 # -----------------------------------------------------------------------------
-# preserve_deleted = true               # Preserve messages/chats deleted on phone or revoked by sender across runs
-# link_duplicates  = true               # Save disk space by hardlinking duplicate media across chats
-# exif_timestamps  = true               # Write WhatsApp message timestamps to media EXIF/metadata headers
-# since            = ""                 # Only archive media from messages on or after this date (YYYY-MM-DD)
 
+# Keep a copy of messages and chats that are later deleted on your phone or
+# revoked ("deleted for everyone") by the sender across archive runs.
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+preserve_deleted = true
+
+# Save disk space by hardlinking identical media shared across multiple chats
+# (the same photo sent to 3 chats is stored once on disk and linked into all 3 folders).
+# Enabled below by default in this config file (CLI flag default is off).
+# Automatically falls back to copying on filesystems without hardlink support (FAT32 / exFAT).
+link_duplicates = true
+
+# Write WhatsApp message timestamps into image/video EXIF and metadata headers
+# so gallery apps (Google Photos, Immich, Apple Photos) sort them by message date
+# instead of the date they were copied.
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+exif_timestamps = true
+"""
+
+_CONFIG_FEATURES_ARCHIVE_ORPHANS = """\
+
+# Copy media files found in Android's WhatsApp/Media folder that are not linked
+# to any message in the database (e.g. old leftovers or deleted messages) into
+# an _Orphaned/ folder in the archive.
+# Default: false (off to avoid cluttering the archive).
+# archive_orphans = false
+"""
+
+_CONFIG_FEATURES_SINCE = """\
+
+# Only archive media files from messages on or after this date.
+# Messages themselves are still imported into the database.
+# Format: quoted "YYYY-MM-DD" (for example, "2024-01-01").
+# since = ""
+"""
+
+_CONFIG_SOURCE_ANDROID_LOCAL = """\
 # -----------------------------------------------------------------------------
 # Source: Android (Local Files & Folders)
+# Use this if you already copied your WhatsApp folder and database to this PC.
 # -----------------------------------------------------------------------------
-# msgstore = "msgstore.db"              # Path to msgstore.db[.crypt15], ChatStorage.sqlite, or folder (auto-detected from wa_root if omitted)
-# e2e_key  = ""                         # 64-char hex key for encrypted .crypt15 backups
-# contacts = ""                         # Path to contacts CSV or exported wa_contacts
 
-# Single WhatsApp source folder (folder containing Media/)
-# wa_root  = "/path/to/WhatsApp"
+# Folder containing your WhatsApp Media/ (and usually Databases/) folders.
+# wa_root = "/path/to/WhatsApp"
 
-# Multiple source folders — searched in order, best copy wins
-# wa_root  = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]
+# You can also provide multiple source folders as a list.
+# Folders are searched in order and the best copy of each file wins — useful
+# when combining an older backup folder with a newer copy from your phone.
+# wa_root = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]
 
+# Path to msgstore.db, msgstore.db.crypt15, or the folder containing it.
+# Optional: if omitted, the archiver automatically looks inside wa_root.
+# Set this only when your database is stored in a separate location.
+# msgstore = "msgstore.db"
+
+# 64-character hex encryption key for encrypted .crypt15 Android backups
+# (or iOS end-to-end encrypted iCloud backups). Leave blank for plain .db files.
+# See docs/archiver/setup-android.md for how to retrieve your key.
+# e2e_key = ""
+
+# Optional contacts CSV or exported wa_contacts file so chats are named using
+# your saved contact names instead of raw phone numbers.
+# contacts = ""
+"""
+
+_CONFIG_SOURCE_ANDROID_ADB = """\
 # -----------------------------------------------------------------------------
 # Source: Android (ADB Mode — Automatic USB Pull)
-# See docs/archiver/setup-android.md
+# Pulls directly from an Android phone with USB Debugging enabled.
+# See docs/archiver/setup-android.md for one-time setup steps.
 # -----------------------------------------------------------------------------
-# from_adb   = false                    # Pull msgstore and contacts automatically via ADB
-# pull_media = false                    # Also pull media files from phone storage via ADB
-# staging    = ""                       # Permanent local phone backup folder (copied to output)
 
+# Pull msgstore and contacts automatically from the connected Android phone via ADB.
+# from_adb = false
+
+# Also pull media files (photos, videos, voice notes, documents) via ADB.
+# The first run can take a while; later runs only fetch new files.
+# pull_media = false
+
+# Required when pull_media = true: permanent local folder that mirrors your phone's
+# WhatsApp media so future USB runs only download new files (separate from 'output').
+# staging = ""
+"""
+
+_CONFIG_SOURCE_IOS = """\
 # -----------------------------------------------------------------------------
 # Source: iOS (iPhone Backup or E2E iCloud Backup)
-# See docs/archiver/setup-ios.md
+# See docs/archiver/setup-ios.md for step-by-step instructions.
 # -----------------------------------------------------------------------------
-# ios_backup   = ""                     # Path to iPhone backup folder (containing Manifest.db); optional with E2E wa_root for AddressBook
-# ios_password = ""                     # Password for encrypted iPhone backup
-# ios_contacts = ""                     # Path to ContactsV2.sqlite (auto-extracted from backup if omitted)
-# For iOS E2E iCloud backups: set wa_root = "/path/to/WhatsApp-iOS-E2E-Backup" and e2e_key = "YOUR_64_CHAR_KEY"
+
+# Path to your local Finder / iTunes / Apple Devices iPhone backup folder
+# (the folder containing Manifest.db).
+# Also works alongside an E2E iCloud wa_root just to pull iPhone contact names.
+# ios_backup = ""
+
+# Password used to encrypt your iPhone backup in Finder / iTunes / Apple Devices.
+# Leave blank if your iPhone backup is unencrypted.
+# ios_password = ""
+
+# Optional path to ContactsV2.sqlite for resolving contact names.
+# Auto-extracted from ios_backup when omitted.
+# ios_contacts = ""
+
+# Using an iOS end-to-end encrypted iCloud backup instead?
+# Set wa_root above to your collected WhatsApp-iOS-E2E-Backup folder and
+# paste your 64-character hex key into e2e_key above.
 """
+
+_CONFIG_SOURCE_IOS_DEDICATED = """\
+# -----------------------------------------------------------------------------
+# Source: iOS (iPhone Backup — Manifest.db)
+# See docs/archiver/setup-ios.md for step-by-step instructions.
+# -----------------------------------------------------------------------------
+
+# Path to your local Finder / iTunes / Apple Devices iPhone backup folder
+# (the folder containing Manifest.db).
+# Also works alongside an E2E iCloud wa_root just to pull iPhone contact names.
+# ios_backup = ""
+
+# Password used to encrypt your iPhone backup in Finder / iTunes / Apple Devices.
+# Leave blank if your iPhone backup is unencrypted.
+# ios_password = ""
+
+# Optional path to ContactsV2.sqlite for resolving contact names.
+# Auto-extracted from ios_backup when omitted.
+# ios_contacts = ""
+
+# -----------------------------------------------------------------------------
+# Source: iOS (E2E iCloud Backup)
+# See docs/archiver/setup-ios.md for how to collect and decrypt iCloud backups.
+# -----------------------------------------------------------------------------
+
+# Folder containing your collected iOS E2E iCloud backup files.
+# wa_root = "/path/to/WhatsApp-iOS-E2E-Backup"
+
+# 64-character hex encryption key for decrypting the iOS E2E iCloud backup.
+# e2e_key = ""
+"""
+
+
+def _build_example_config(platform: str | None) -> str:
+    """Build an annotated example-config.toml template for all, android, or ios."""
+    if platform == "android":
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=" (Android)"),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_ARCHIVE_ORPHANS + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_ANDROID_LOCAL,
+            _CONFIG_SOURCE_ANDROID_ADB,
+            _CONFIG_ADVANCED,
+        ]
+    elif platform == "ios":
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=" (iOS)"),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_IOS_DEDICATED,
+            _CONFIG_ADVANCED,
+        ]
+    elif platform is None:
+        sections = [
+            _CONFIG_HEADER.format(title_suffix=""),
+            _CONFIG_GENERAL,
+            _CONFIG_FEATURES_BASE + _CONFIG_FEATURES_ARCHIVE_ORPHANS + _CONFIG_FEATURES_SINCE,
+            _CONFIG_SOURCE_ANDROID_LOCAL,
+            _CONFIG_SOURCE_ANDROID_ADB,
+            _CONFIG_SOURCE_IOS,
+            _CONFIG_ADVANCED,
+        ]
+    else:
+        raise ValueError(f"Unsupported config platform: {platform!r}")
+    return "\n".join(sections)
+
+
+_EXAMPLE_CONFIG = _build_example_config(None)
 
 
 def _flatten_config(data: dict) -> dict:
@@ -1992,10 +2205,10 @@ def _load_toml(path: str) -> dict:
         sys.exit(1)
 
 
-def _generate_config(output_dir: str):
+def _generate_config(output_dir: str, platform: str | None):
     dest = os.path.join(output_dir, "example-config.toml")
     with open(dest, "w", encoding="utf-8") as f:
-        f.write(_EXAMPLE_CONFIG)
+        f.write(_build_example_config(platform))
     print(f"Written: {dest}")
     print("Rename it to config.toml and edit the values to activate it.")
     sys.exit(0)
@@ -2256,7 +2469,7 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=None,
         metavar="N",
-        help="Limit the number of rows extracted per query block (e.g. --limit 250 for testing).",
+        help="Limit how many media items to process (useful for quick test runs, e.g. --limit 250).",
     )
     archive_p.add_argument(
         "--since",
@@ -2285,6 +2498,14 @@ def parse_args() -> argparse.Namespace:
         dest="exif_timestamps",
         default=False,
         help="Write WhatsApp message timestamps to media EXIF/metadata headers (disabled by default).",
+    )
+    archive_p.add_argument(
+        "--archive-orphans",
+        action="store_true",
+        dest="archive_orphans",
+        default=False,
+        help="Android only: copy unreferenced media files from WhatsApp/Media into <output>/_Orphaned/ "
+        "(excluding cache/system/sticker folders) and write orphaned_media_report.csv.",
     )
     archive_p.add_argument(
         "--ping-url",
@@ -2367,8 +2588,9 @@ def parse_args() -> argparse.Namespace:
         "update-metadata",
         help="Retroactively inject EXIF and container metadata into previously archived media.",
         description=(
-            "Scan .wa_media_archiver.db and inject EXIF tags (JPEGs) and container creation "
-            "timestamps (MP4/MOV/3GP/M4A) into previously archived media in the output folder."
+            "Scan .wa_media_archiver.db and inject EXIF tags (JPEGs), container creation "
+            "timestamps (MP4/MOV/3GP/M4A), and OpusTags DATE comments (voice notes .opus/.ogg) "
+            "into previously archived media in the output folder."
         ),
     )
     update_meta_p.add_argument(
@@ -2426,6 +2648,13 @@ def parse_args() -> argparse.Namespace:
         choices=["generate"],
         help="generate: write example-config.toml to the current working folder.",
     )
+    config_p.add_argument(
+        "platform",
+        nargs="?",
+        choices=["android", "ios"],
+        default=None,
+        help="Optional platform template: 'android' or 'ios' (omit for the full config).",
+    )
 
     # -------------------------------------------------------------------------
     # Parse
@@ -2433,7 +2662,7 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
 
     if args.command == "config":
-        _generate_config(_cwd)
+        _generate_config(_cwd, args.platform)
         return args  # _generate_config calls sys.exit(0); unreachable
 
     if args.command == "restore":
@@ -2465,7 +2694,7 @@ def parse_args() -> argparse.Namespace:
         if e2e_state == "placeholder":
             archive_p.error(
                 f"'{args.wa_roots[0]}' contains unmaterialized iCloud (.icloud) placeholders.\n"
-                "  Run `python3 -m wab_archiver.ios_icloud_helper` on your Mac first to download and collect the backup."
+                "  Run `wab-helper icloud-backup` (or standalone `python3 wab-helper.pyz icloud-backup`) on your Mac first to download and collect the backup."
             )
     args._is_e2e_mode = e2e_state == "e2e"
 
@@ -2637,6 +2866,21 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             local_incs = [
                 f for f in local_incs if os.path.abspath(f) != os.path.abspath(args.msgstore)
             ]
+            if not staged_incs and args.msgstore.endswith(".crypt15"):
+                try:
+                    skipped_c14 = sum(
+                        1
+                        for entry in os.listdir(msgstore_dir)
+                        if entry.startswith("msgstore-increment-") and entry.endswith(".crypt14")
+                    )
+                except OSError:
+                    skipped_c14 = 0
+                if skipped_c14:
+                    logger.warning(
+                        f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
+                        "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
+                        "encrypting the backup; re-run once WhatsApp reports the backup finished."
+                    )
 
         all_increments = staged_incs if staged_incs else local_incs
         if all_increments:
@@ -2771,7 +3015,7 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             args._staged_increments = []
 
 
-_ROTATED_MSGSTORE_RE = re.compile(r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$")
+_ROTATED_MSGSTORE_RE = re.compile(r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(14|15)$")
 
 
 def _discover_msgstore_in_dir(search_dir: str) -> str | None:
@@ -2784,7 +3028,7 @@ def _discover_msgstore_in_dir(search_dir: str) -> str | None:
         if os.path.isfile(candidate_path):
             return candidate_path
 
-    rotated: list[tuple[str, int, str]] = []
+    rotated: list[tuple[str, int, int, str]] = []
     try:
         entries = os.listdir(search_dir)
     except OSError:
@@ -2794,10 +3038,12 @@ def _discover_msgstore_in_dir(search_dir: str) -> str | None:
         if match:
             entry_path = os.path.join(search_dir, entry)
             if os.path.isfile(entry_path):
-                rotated.append((match.group(1), int(match.group(2) or 0), entry_path))
+                rotated.append(
+                    (match.group(1), int(match.group(2) or 0), int(match.group(3)), entry_path)
+                )
     if rotated:
-        rotated.sort(key=lambda item: (item[0], item[1]))
-        return rotated[-1][2]
+        rotated.sort(key=lambda item: (item[0], item[1], item[2]))
+        return rotated[-1][3]
 
     chat_storage_path = os.path.join(search_dir, "ChatStorage.sqlite")
     if os.path.isfile(chat_storage_path):
@@ -3587,19 +3833,30 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 android_handler.validate_schema(cursor, logger)
                 android_handler.validate_wa_root(args.wa_roots, logger)
                 number_map = android_handler.build_number_map(cursor, logger)
+                if contacts:
+                    contacts = android_handler.bridge_local_contacts(contacts, cursor, logger)
 
                 hd_dedup = android_handler._check_hd_association(cursor, logger)
-                query = android_handler.build_query(args.limit, since_ms, hd_dedup)
+                has_jid_server, has_jid_raw = android_handler.get_jid_group_caps(cursor)
+                query = android_handler.build_query(
+                    args.limit, since_ms, hd_dedup, has_jid_server, has_jid_raw
+                )
                 vcard_query = (
-                    android_handler.build_vcard_query(args.limit, since_ms)
+                    android_handler.build_vcard_query(
+                        args.limit, since_ms, has_jid_server, has_jid_raw
+                    )
                     if android_handler.has_vcard_support(cursor)
                     else None
                 )
                 if android_handler.has_extended_media_support(cursor):
-                    ext_query = android_handler.build_extended_media_query(args.limit, since_ms)
+                    ext_query = android_handler.build_extended_media_query(
+                        args.limit, since_ms, has_jid_server, has_jid_raw
+                    )
                     query = f"SELECT * FROM ({query}) UNION ALL SELECT * FROM ({ext_query})"
                 group_subjects = dict(
-                    cursor.execute(android_handler.build_group_subjects_query()).fetchall()
+                    cursor.execute(
+                        android_handler.build_group_subjects_query(has_jid_server, has_jid_raw)
+                    ).fetchall()
                 )
 
             total_rows = cursor.execute(f"SELECT COUNT(*) FROM ({query})").fetchone()[0]
@@ -3768,6 +4025,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 
             dup_report_path = os.path.join(args.output, "duplicate_media_report.csv")
             conflict_report_path = os.path.join(args.output, "source_conflicts_report.csv")
+            orphan_report_path = os.path.join(args.output, "orphaned_media_report.csv")
             dup_summary = DuplicateReportSummary(0, 0, [])
             if not args.dry_run:
                 dup_summary = write_duplicate_report(dup_report_path, archive_conn, logger, tz)
@@ -3775,6 +4033,34 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                     write_conflict_report(
                         conflict_report_path, media_resolver.conflict_rows, logger
                     )
+
+            orphan_result: orphan_archiver.OrphanRunResult | None = None
+            if getattr(args, "archive_orphans", False):
+                if platform == "ios":
+                    logger.info(
+                        "Orphaned media archiving (--archive-orphans) is only supported on Android; skipping."
+                    )
+                else:
+                    if getattr(args, "pull_media", False) and getattr(args, "since", None):
+                        logger.warning(
+                            "Orphaned media scan with --pull-media and --since only evaluates "
+                            "files already present in --staging."
+                        )
+                    orphan_result = orphan_archiver.archive_orphans(
+                        cursor,
+                        archive_conn,
+                        args.wa_roots or [],
+                        args.output,
+                        logger,
+                        args.dry_run,
+                        link_duplicates,
+                        hash_to_canonical,
+                        tz,
+                    )
+                    if not args.dry_run:
+                        orphan_archiver.write_orphan_report(
+                            orphan_report_path, orphan_result.report_rows, logger
+                        )
 
         finally:
             archive_conn.close()
@@ -3838,6 +4124,19 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
         for sec_title, sec_groups, sec_files in getattr(dup_summary, "sections", []):
             logger.info(f"    - {sec_title:<18}: {sec_groups} group(s), {sec_files} file(s)")
 
+    if orphan_result is not None:
+        orphan_copied = orphan_result.copied + orphan_result.hardlinked
+        orphan_label = "Would copy orphans" if args.dry_run else "Orphaned media"
+        orphan_parts = [f"{orphan_copied} copied"]
+        if orphan_result.hardlinked > 0:
+            orphan_parts.append(f"{orphan_result.hardlinked} linked")
+        if orphan_result.skipped_existing > 0:
+            orphan_parts.append(f"{orphan_result.skipped_existing} skipped")
+        if orphan_result.warnings > 0:
+            orphan_parts.append(f"{orphan_result.warnings} warnings")
+        orphan_size = orphan_archiver.format_bytes(orphan_result.total_bytes)
+        logger.info(f"  {orphan_label:<20}: {', '.join(orphan_parts)} ({orphan_size})")
+
     logger.info("")
     if not args.dry_run:
         logger.info(f"  {'Archive DB':<20}: {db_path}")
@@ -3857,6 +4156,12 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
             and os.path.isfile(conflict_report_path)
         ):
             logger.info(f"  {'Conflicts report':<20}: {conflict_report_path}")
+        if (
+            orphan_result is not None
+            and orphan_result.report_rows
+            and os.path.isfile(orphan_report_path)
+        ):
+            logger.info(f"  {'Orphaned report':<20}: {orphan_report_path}")
 
 
 def main():

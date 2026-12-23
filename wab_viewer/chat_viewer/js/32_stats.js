@@ -3,6 +3,241 @@
   let _statsRequestGen = 0;
   let _globalActivityData = null;
   let _chartTooltipEl = null;
+  let _loadedGlobalEndpoints = new Set();
+  let _globalStatsLoaders = null;
+  let _globalPreservedAvailable = null;
+  let _storageEndpointStatus = 'idle';
+  let _hiddenStatsPersistInFlight = false;
+  let _hiddenStatsPendingCsv = null;
+
+  const GLOBAL_STATS_SECTIONS = [
+    { id: 'kpi_messages', group: 'summary', labelKey: 'stats.total_messages', domId: 'gs-kpi-messages', endpoint: 'overview' },
+    { id: 'kpi_storage', group: 'summary', labelKey: 'stats.unique_storage', domId: 'gs-kpi-storage', endpoint: 'storage' },
+    { id: 'kpi_media', group: 'summary', labelKey: 'stats.media_files', domId: 'gs-kpi-media', endpoint: 'overview' },
+    { id: 'kpi_calls', group: 'summary', labelKey: 'stats.total_calls', domId: 'gs-kpi-calls', endpoint: 'overview' },
+    { id: 'yearly', group: 'charts', labelKey: 'stats.yearly_volume', domId: 'gs-yearly', endpoint: 'activity' },
+    { id: 'media_types', group: 'charts', labelKey: 'stats.storage_by_type', domId: 'gs-media-types', endpoint: 'storage' },
+    { id: 'top_chats', group: 'charts', labelKey: 'stats.top_chats', domId: 'gs-top-chats', endpoint: 'activity' },
+    { id: 'group_users', group: 'charts', labelKey: 'stats.most_active_group_users', domId: 'gs-group-users', endpoint: 'users' },
+    { id: 'largest_groups', group: 'charts', labelKey: 'stats.largest_groups', domId: 'gs-largest-groups', endpoint: 'activity' },
+    { id: 'heaviest_files', group: 'charts', labelKey: 'stats.heaviest_files', domId: 'gs-heaviest-files', endpoint: 'storage' },
+    { id: 'media_share', group: 'charts', labelKey: 'stats.media_share_title', domId: 'gs-media-share', endpoint: 'storage' },
+    { id: 'top_contacts', group: 'charts', labelKey: 'stats.most_active_contacts', domId: 'gs-top-contacts', endpoint: 'users' },
+    { id: 'preserved_chats', group: 'charts', labelKey: 'stats.preserved_chats', domId: 'gs-preserved-chats', endpoint: 'preserved' },
+  ];
+  const _GLOBAL_STATS_SECTION_IDS = new Set(GLOBAL_STATS_SECTIONS.map(s => s.id));
+
+  function _getHiddenGlobalStats() {
+    const raw = (typeof prefs !== 'undefined' && prefs && typeof prefs.global_stats_hidden === 'string')
+      ? prefs.global_stats_hidden
+      : '';
+    const hidden = new Set();
+    if (!raw) return hidden;
+    raw.split(',').forEach(part => {
+      const id = part.trim();
+      if (_GLOBAL_STATS_SECTION_IDS.has(id)) hidden.add(id);
+    });
+    return hidden;
+  }
+
+  function _isGlobalStatVisible(id) {
+    return !_getHiddenGlobalStats().has(id);
+  }
+
+  function _isGlobalSectionUnavailable(id) {
+    return id === 'preserved_chats' && _globalPreservedAvailable === false;
+  }
+
+  function _getAvailableGlobalStatsSections() {
+    return GLOBAL_STATS_SECTIONS.filter(s => !_isGlobalSectionUnavailable(s.id));
+  }
+
+  function _positionGlobalSectionsMenu() {
+    const menu = document.getElementById('global-stats-sections-menu');
+    const btn = document.getElementById('global-stats-sections-btn');
+    const pane = document.getElementById('pane-global-stats');
+    if (!menu || !btn || !pane) return;
+    menu.classList.remove('is-align-left');
+    if (window.innerWidth <= 600) return;
+    const btnRect = btn.getBoundingClientRect();
+    const paneRect = pane.getBoundingClientRect();
+    const menuWidth = menu.offsetWidth || 280;
+    if (btnRect.right - menuWidth < paneRect.left + 8) {
+      menu.classList.add('is-align-left');
+    }
+  }
+
+  function _setGlobalSectionsMenuOpen(open) {
+    const menu = document.getElementById('global-stats-sections-menu');
+    const btn = document.getElementById('global-stats-sections-btn');
+    if (menu) {
+      menu.style.display = open ? 'flex' : 'none';
+      if (open) _positionGlobalSectionsMenu();
+    }
+    if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  function _renderGlobalStatsChecklist(container, twoCol) {
+    if (!container) return;
+    const hidden = _getHiddenGlobalStats();
+    const existing = container.querySelectorAll('[data-global-stat-toggle]');
+    if (existing.length === GLOBAL_STATS_SECTIONS.length) {
+      existing.forEach(cb => {
+        const id = cb.getAttribute('data-global-stat-toggle');
+        if (!id) return;
+        const unavailable = _isGlobalSectionUnavailable(id);
+        cb.checked = !hidden.has(id);
+        cb.disabled = unavailable;
+        const label = cb.closest('.stats-section-option');
+        if (label) {
+          label.classList.toggle('is-unavailable', unavailable);
+          const tag = label.querySelector('.stats-section-unavailable-tag');
+          if (tag) tag.style.display = unavailable ? 'inline-flex' : 'none';
+        }
+      });
+      return;
+    }
+    const groups = [
+      { key: 'summary', titleKey: 'stats.sections_summary_group' },
+      { key: 'charts', titleKey: 'stats.sections_charts_group' },
+    ];
+    container.innerHTML = groups.map(g => {
+      const items = GLOBAL_STATS_SECTIONS.filter(s => s.group === g.key);
+      const rows = items.map(s => {
+        const unavailable = _isGlobalSectionUnavailable(s.id);
+        const checked = hidden.has(s.id) ? '' : ' checked';
+        const disabledAttr = unavailable ? ' disabled' : '';
+        const unavailTag = s.id === 'preserved_chats'
+          ? `<span class="stats-section-unavailable-tag" data-i18n="stats.sections_unavailable" style="display:${unavailable ? 'inline-flex' : 'none'}">${esc(t('stats.sections_unavailable'))}</span>`
+          : '';
+        return `<label class="stats-section-option${unavailable ? ' is-unavailable' : ''}"><input type="checkbox" data-global-stat-toggle="${esc(s.id)}"${checked}${disabledAttr}><span class="stats-section-option-label" data-i18n="${esc(s.labelKey)}">${esc(t(s.labelKey))}</span>${unavailTag}</label>`;
+      }).join('');
+      return `<div class="stats-sections-group"><div class="stats-sections-group-title" data-i18n="${esc(g.titleKey)}">${esc(t(g.titleKey))}</div><div class="stats-sections-items${twoCol ? ' is-two-col' : ''}">${rows}</div></div>`;
+    }).join('');
+    container.querySelectorAll('[data-global-stat-toggle]').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const id = cb.getAttribute('data-global-stat-toggle');
+        if (id && !_isGlobalSectionUnavailable(id)) _setGlobalStatVisible(id, cb.checked);
+      });
+    });
+  }
+
+  function syncGlobalStatsVisibilityUI() {
+    const hidden = _getHiddenGlobalStats();
+    const available = _getAvailableGlobalStatsSections();
+    const total = available.length;
+    const hiddenAvailable = available.filter(s => hidden.has(s.id)).length;
+    const visible = total - hiddenAvailable;
+    const badge = document.getElementById('global-stats-sections-badge');
+    if (badge) {
+      if (hiddenAvailable > 0) {
+        badge.textContent = `${visible}/${total}`;
+        badge.style.display = 'inline-flex';
+      } else {
+        badge.style.display = 'none';
+      }
+    }
+    const headerReset = document.getElementById('global-stats-sections-show-all');
+    if (headerReset) headerReset.disabled = hiddenAvailable === 0;
+    const settingsReset = document.getElementById('settings-stats-sections-show-all');
+    if (settingsReset) settingsReset.disabled = hiddenAvailable === 0;
+    _renderGlobalStatsChecklist(document.getElementById('global-stats-sections-list'), false);
+    _renderGlobalStatsChecklist(document.getElementById('settings-global-stats-sections'), true);
+  }
+
+  function _applyGlobalStatsLayout() {
+    const body = document.getElementById('global-stats-body');
+    if (!body) return;
+    const hidden = _getHiddenGlobalStats();
+    const available = _getAvailableGlobalStatsSections();
+    const allHidden = available.every(s => hidden.has(s.id));
+
+    const emptyEl = body.querySelector('#gs-empty-state');
+    if (emptyEl) emptyEl.style.display = allHidden ? 'flex' : 'none';
+
+    const kpisEl = body.querySelector('#gs-kpis');
+    let anyKpiVisible = false;
+    GLOBAL_STATS_SECTIONS.forEach(s => {
+      const el = body.querySelector('#' + s.domId);
+      if (!el) return;
+      const isVisible = !hidden.has(s.id);
+      if (s.id === 'preserved_chats') {
+        el.style.display = (isVisible && _globalPreservedAvailable === true) ? 'flex' : 'none';
+      } else {
+        el.style.display = isVisible ? 'flex' : 'none';
+      }
+      if (s.group === 'summary' && isVisible) anyKpiVisible = true;
+    });
+    if (kpisEl) kpisEl.style.display = anyKpiVisible ? 'grid' : 'none';
+
+    body.querySelectorAll('.stats-grid-2').forEach(grid => {
+      const hasVisibleChild = Array.from(grid.children).some(ch => ch.style.display !== 'none');
+      grid.style.display = hasVisibleChild ? 'grid' : 'none';
+    });
+  }
+
+  function _ensureVisibleGlobalEndpointsLoaded() {
+    const pane = document.getElementById('pane-global-stats');
+    if (!pane || pane.style.display !== 'flex' || !_globalStatsLoaders) return;
+    const hidden = _getHiddenGlobalStats();
+    const available = _getAvailableGlobalStatsSections();
+    if (available.every(s => hidden.has(s.id))) return;
+    const needed = new Set(['overview']);
+    available.forEach(s => {
+      if (!hidden.has(s.id)) needed.add(s.endpoint);
+    });
+    needed.forEach(ep => {
+      if (!_loadedGlobalEndpoints.has(ep) && typeof _globalStatsLoaders[ep] === 'function') {
+        _loadedGlobalEndpoints.add(ep);
+        _globalStatsLoaders[ep]();
+      }
+    });
+  }
+
+  async function _flushHiddenGlobalStats() {
+    if (_hiddenStatsPersistInFlight) return;
+    _hiddenStatsPersistInFlight = true;
+    try {
+      while (_hiddenStatsPendingCsv !== null) {
+        const csv = _hiddenStatsPendingCsv;
+        _hiddenStatsPendingCsv = null;
+        const res = await fetch(API + '/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'global_stats_hidden', value: csv }),
+        });
+        if (!res.ok) {
+          console.warn('Failed to save global_stats_hidden preference: HTTP', res.status);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to save global_stats_hidden preference:', err);
+    } finally {
+      _hiddenStatsPersistInFlight = false;
+    }
+  }
+
+  function _persistHiddenGlobalStats(hiddenSet) {
+    const csv = Array.from(hiddenSet).filter(id => _GLOBAL_STATS_SECTION_IDS.has(id)).sort().join(',');
+    if (typeof prefs !== 'undefined' && prefs) prefs.global_stats_hidden = csv;
+    syncGlobalStatsVisibilityUI();
+    _applyGlobalStatsLayout();
+    _ensureVisibleGlobalEndpointsLoaded();
+    _hiddenStatsPendingCsv = csv;
+    _flushHiddenGlobalStats();
+  }
+
+  function _setGlobalStatVisible(id, visible) {
+    if (!_GLOBAL_STATS_SECTION_IDS.has(id)) return;
+    const hidden = _getHiddenGlobalStats();
+    if (visible) hidden.delete(id);
+    else hidden.add(id);
+    _persistHiddenGlobalStats(hidden);
+  }
+
+  function showAllGlobalStats() {
+    _persistHiddenGlobalStats(new Set());
+  }
 
   function _getChartTooltip() {
     if (!_chartTooltipEl || !document.body.contains(_chartTooltipEl)) {
@@ -170,7 +405,10 @@
 
   function closeGlobalStats() {
     _statsRequestGen++;
+    _globalStatsLoaders = null;
+    _storageEndpointStatus = 'idle';
     _hideChartTooltip();
+    _setGlobalSectionsMenuOpen(false);
     const pane = document.getElementById('pane-global-stats');
     const btn = document.getElementById('global-stats-btn');
     if (pane) pane.style.display = 'none';
@@ -214,6 +452,8 @@
     closeChatMenu();
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeMediaGallery();
     ['chat-header', 'message-scroll', 'empty-pane', 'pane-call-inspector'].forEach(id => {
       const el = document.getElementById(id);
@@ -225,11 +465,16 @@
 
   function _renderGlobalShell(body) {
     body.innerHTML = `
+      <div id="gs-empty-state" class="stats-empty-state" style="display:none;">
+        <div class="stats-empty-state-title">${esc(t('stats.sections_all_hidden'))}</div>
+        <div class="stats-empty-state-hint">${esc(t('stats.sections_all_hidden_hint'))}</div>
+        <button type="button" id="gs-empty-show-all-btn" class="stats-retry-btn stats-empty-show-all-btn">${esc(t('stats.sections_show_all'))}</button>
+      </div>
       <div id="gs-kpis" class="stats-kpi-grid">
-        <div class="stats-card">${_cardSkeleton(t('stats.total_messages'), 2)}</div>
-        <div class="stats-card">${_cardSkeleton(t('stats.unique_storage'), 2)}</div>
-        <div class="stats-card">${_cardSkeleton(t('stats.media_files'), 2)}</div>
-        <div class="stats-card">${_cardSkeleton(t('stats.total_calls'), 2)}</div>
+        <div id="gs-kpi-messages" class="stats-card">${_cardSkeleton(t('stats.total_messages'), 2)}</div>
+        <div id="gs-kpi-storage" class="stats-card">${_cardSkeleton(t('stats.unique_storage'), 2)}</div>
+        <div id="gs-kpi-media" class="stats-card">${_cardSkeleton(t('stats.media_files'), 2)}</div>
+        <div id="gs-kpi-calls" class="stats-card">${_cardSkeleton(t('stats.total_calls'), 2)}</div>
       </div>
       <div class="stats-grid-2">
         <div id="gs-yearly" class="stats-card">${_cardSkeleton(t('stats.yearly_volume'), 4)}</div>
@@ -248,6 +493,8 @@
         <div id="gs-top-contacts" class="stats-card">${_cardSkeleton(t('stats.most_active_contacts'), 4)}</div>
       </div>
       <div id="gs-preserved-chats" class="stats-card" style="display:none;"></div>`;
+    body.querySelector('#gs-empty-show-all-btn')?.addEventListener('click', showAllGlobalStats);
+    _applyGlobalStatsLayout();
   }
 
   function _renderGlobalTopChatsCard() {
@@ -260,14 +507,21 @@
       : (metric === 'span' ? (_globalActivityData.top_chats_span || []) : (_globalActivityData._heaviest_chats || []));
     const valOf = r => metric === 'messages' ? r.count : (metric === 'span' ? r.span_days : r.bytes);
     const maxVal = rows.length ? Math.max(...rows.map(valOf)) || 1 : 1;
-    const listHtml = _renderRankedList(
-      rows,
-      (r, i) => `${i + 1}. ${esc(r.name)} <span class="stats-row-muted">[${esc(r.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
-      r => metric === 'messages' ? r.count.toLocaleString() : (metric === 'span' ? `${r.span_days.toLocaleString()}d (${r.active_days.toLocaleString()} ${t('stats.active_days_short')})` : _fmtBytes(r.bytes)),
-      r => (valOf(r) / maxVal) * 100,
-      false,
-      r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
-    );
+    let bodyHtml;
+    if (metric === 'storage' && _storageEndpointStatus === 'loading') {
+      bodyHtml = `<div class="stats-empty-note">${esc(t('common.loading'))}</div>`;
+    } else if (metric === 'storage' && _storageEndpointStatus === 'error') {
+      bodyHtml = `<div class="stats-error-box"><span>${esc(t('stats.load_failed'))}</span><button type="button" class="stats-retry-btn" id="gs-top-chats-storage-retry">${esc(t('stats.retry'))}</button></div>`;
+    } else {
+      bodyHtml = _renderRankedList(
+        rows,
+        (r, i) => `${i + 1}. ${esc(r.name)} <span class="stats-row-muted">[${esc(r.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
+        r => metric === 'messages' ? r.count.toLocaleString() : (metric === 'span' ? `${r.span_days.toLocaleString()}d (${r.active_days.toLocaleString()} ${t('stats.active_days_short')})` : _fmtBytes(r.bytes)),
+        r => (valOf(r) / maxVal) * 100,
+        false,
+        r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
+      );
+    }
     const topTip = metric === 'span'
       ? t('stats.tip_top_chats_span')
       : (metric === 'storage' ? t('stats.tip_top_chats_storage') : t('stats.tip_top_chats_msgs'));
@@ -279,8 +533,23 @@
           <option value="storage"${metric === 'storage' ? ' selected' : ''}>${esc(t('stats.metric_storage'))}</option>
           <option value="span"${metric === 'span' ? ' selected' : ''}>${esc(t('stats.metric_span'))}</option>
         </select>
-      </div>${listHtml}`;
-    card.querySelector('#gs-chat-metric-select').addEventListener('change', _renderGlobalTopChatsCard);
+      </div>${bodyHtml}`;
+    card.querySelector('#gs-chat-metric-select').addEventListener('change', e => {
+      if (e.target.value === 'storage' && _globalStatsLoaders && !_loadedGlobalEndpoints.has('storage')) {
+        _loadedGlobalEndpoints.add('storage');
+        _storageEndpointStatus = 'loading';
+        _globalStatsLoaders.storage();
+      }
+      _renderGlobalTopChatsCard();
+    });
+    card.querySelector('#gs-top-chats-storage-retry')?.addEventListener('click', () => {
+      if (_globalStatsLoaders && !_loadedGlobalEndpoints.has('storage')) {
+        _loadedGlobalEndpoints.add('storage');
+        _storageEndpointStatus = 'loading';
+        _renderGlobalTopChatsCard();
+        _globalStatsLoaders.storage();
+      }
+    });
     _bindStatsClicks(card);
   }
 
@@ -342,11 +611,15 @@
     const includeArchived = document.getElementById('global-stats-archived-toggle')?.checked !== false ? '1' : '0';
     const qs = '?include_archived=' + includeArchived;
     _globalActivityData = {};
+    _loadedGlobalEndpoints = new Set();
+    _storageEndpointStatus = 'idle';
     let mediaSubBase = null;
+    // Populated opportunistically when /global-stats/storage runs; intentionally
+    // omitted when all storage cards are hidden to avoid running the heavier scan.
     let missingFiles = null;
 
     const _updateMediaCardSub = () => {
-      const subEl = body.querySelector('#gs-kpis .stats-card:nth-child(3) .stats-kpi-sub');
+      const subEl = body.querySelector('#gs-kpi-media .stats-kpi-sub');
       if (!subEl || mediaSubBase === null) return;
       const missingPart = typeof missingFiles === 'number'
         ? ` • ${missingFiles.toLocaleString()} ${t('stats.missing_word')}`
@@ -364,30 +637,33 @@
           const span = _fmtDateRange(d.min_ts_ms, d.max_ts_ms);
           sub.textContent = (span ? span + ' • ' : '') + d.total_chats.toLocaleString() + ' ' + t('stats.chats_label') + ` (${d.dm_chats.toLocaleString()} ${t('stats.dm_chats_label')} • ${d.group_chats.toLocaleString()} ${t('stats.groups_label')})`;
         }
-        const kpis = body.querySelector('#gs-kpis');
-        if (kpis) {
-          const cards = kpis.querySelectorAll('.stats-card');
-          const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
-          const grpPct = d.total_messages ? 100 - dmPct : 0;
-          const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
-          cards[0].innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${grpPct}% ${esc(t('stats.groups_label'))}</div>`;
-          mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
-          cards[2].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.media_files'))}${_infoTip(t('stats.tip_media_files'), 'left')}</span></div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
+        const dmPct = d.total_messages ? Math.round((d.dm_messages / d.total_messages) * 100) : 0;
+        const grpPct = d.total_messages ? 100 - dmPct : 0;
+        const mediaPct = d.total_messages ? Math.round((d.media_files / d.total_messages) * 100) : 0;
+        const msgCard = body.querySelector('#gs-kpi-messages');
+        if (msgCard) {
+          msgCard.innerHTML = `<div class="stats-kpi-label">${esc(t('stats.total_messages'))}</div><div class="stats-kpi-value">${d.total_messages.toLocaleString()}</div><div class="stats-kpi-sub">${dmPct}% ${esc(t('stats.dm_chats_label'))} • ${grpPct}% ${esc(t('stats.groups_label'))}</div>`;
+        }
+        mediaSubBase = `${mediaPct}% ${t('stats.of_messages')}`;
+        const mediaCard = body.querySelector('#gs-kpi-media');
+        if (mediaCard) {
+          mediaCard.innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.media_files'))}${_infoTip(t('stats.tip_media_files'), 'left')}</span></div><div class="stats-kpi-value">${d.media_files.toLocaleString()}</div><div class="stats-kpi-sub"></div>`;
           _updateMediaCardSub();
-          const c = d.calls || {};
-          cards[3].innerHTML = c.available
+        }
+        const c = d.calls || {};
+        const callsCard = body.querySelector('#gs-kpi-calls');
+        if (callsCard) {
+          callsCard.innerHTML = c.available
             ? `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">${_fmtDuration(c.total_duration_s)}</div><div class="stats-kpi-sub">${c.total.toLocaleString()} ${esc(t('stats.calls_word'))} (${(c.voice_count || 0).toLocaleString()} ${esc(t('stats.voice_short'))} • ${(c.video_count || 0).toLocaleString()} ${esc(t('stats.video_short'))} • ${c.missed_count.toLocaleString()} ${esc(t('stats.missed_word'))})</div>`
             : `<div class="stats-kpi-label">${esc(t('stats.total_calls'))}</div><div class="stats-kpi-value">—</div><div class="stats-kpi-sub">${esc(t('stats.no_call_history'))}</div>`;
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('overview');
         if (sub) sub.textContent = '';
-        const kpis = body.querySelector('#gs-kpis');
-        if (kpis) {
-          _setCardError(kpis.firstElementChild, t('stats.total_messages'), loadOverview);
-          _setCardError(kpis.children[2], t('stats.media_files'), loadOverview);
-          _setCardError(kpis.children[3], t('stats.total_calls'), loadOverview);
-        }
+        _setCardError(body.querySelector('#gs-kpi-messages'), t('stats.total_messages'), loadOverview);
+        _setCardError(body.querySelector('#gs-kpi-media'), t('stats.media_files'), loadOverview);
+        _setCardError(body.querySelector('#gs-kpi-calls'), t('stats.total_calls'), loadOverview);
       }
     };
 
@@ -438,6 +714,7 @@
         _renderGlobalLargestGroupsCard();
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('activity');
         _setCardError(body.querySelector('#gs-yearly'), t('stats.yearly_volume'), loadActivity);
         _setCardError(body.querySelector('#gs-top-chats'), t('stats.top_chats'), loadActivity);
         _setCardError(body.querySelector('#gs-largest-groups'), t('stats.largest_groups'), loadActivity);
@@ -468,24 +745,27 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('users');
         _setCardError(body.querySelector('#gs-group-users'), t('stats.most_active_group_users'), loadUsers);
         _setCardError(body.querySelector('#gs-top-contacts'), t('stats.most_active_contacts'), loadUsers);
       }
     };
 
     const loadStorage = async () => {
+      _storageEndpointStatus = 'loading';
       try {
         const res = await fetch(API + '/global-stats/storage' + qs);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
         if (gen !== _statsRequestGen) return;
+        _storageEndpointStatus = 'loaded';
 
         _globalActivityData = Object.assign(_globalActivityData || {}, { _heaviest_chats: d.heaviest_chats || [] });
         const metricSel = body.querySelector('#gs-chat-metric-select');
         if (metricSel && metricSel.value === 'storage') _renderGlobalTopChatsCard();
 
-        const kpis = body.querySelector('#gs-kpis');
-        if (kpis && kpis.children[1]) {
+        const stgKpi = body.querySelector('#gs-kpi-storage');
+        if (stgKpi) {
           const dd = d.dedup || {};
           const expectedBytes = typeof d.expected_bytes === 'number'
             ? d.expected_bytes
@@ -502,7 +782,7 @@
                 : `${(dd.unique_files || 0).toLocaleString()} ${t('stats.unique_files')}`)
             : `${(d.missing_files || 0).toLocaleString()} ${t('stats.missing_word')}`;
           const storageTip = useDedup ? t('stats.tip_disk_storage_dedup') : t('stats.tip_disk_storage_filtered');
-          kpis.children[1].innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.unique_storage'))}${_infoTip(storageTip, 'left')}</span></div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub${useDedup && dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
+          stgKpi.innerHTML = `<div class="stats-kpi-label"><span class="stats-title-row">${esc(t('stats.unique_storage'))}${_infoTip(storageTip, 'left')}</span></div><div class="stats-kpi-value">${valueHtml}</div><div class="stats-kpi-sub${useDedup && dd.saved_bytes > 0 ? ' is-accent' : ''}">${esc(subText)}</div>`;
         }
         if (typeof d.missing_files === 'number') {
           missingFiles = d.missing_files;
@@ -540,8 +820,11 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
-        const kpis = body.querySelector('#gs-kpis');
-        if (kpis && kpis.children[1]) _setCardError(kpis.children[1], t('stats.unique_storage'), loadStorage);
+        _storageEndpointStatus = 'error';
+        _loadedGlobalEndpoints.delete('storage');
+        const metricSel = body.querySelector('#gs-chat-metric-select');
+        if (metricSel && metricSel.value === 'storage') _renderGlobalTopChatsCard();
+        _setCardError(body.querySelector('#gs-kpi-storage'), t('stats.unique_storage'), loadStorage);
         _setCardError(body.querySelector('#gs-media-types'), t('stats.storage_by_type'), loadStorage);
         _setCardError(body.querySelector('#gs-heaviest-files'), t('stats.heaviest_files'), loadStorage);
         _setCardError(body.querySelector('#gs-media-share'), t('stats.media_share_title'), loadStorage);
@@ -556,11 +839,13 @@
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
         if (gen !== _statsRequestGen) return;
+        _globalPreservedAvailable = Boolean(d.available);
+        syncGlobalStatsVisibilityUI();
         if (!d.available) {
-          pCard.style.display = 'none';
+          _applyGlobalStatsLayout();
           return;
         }
-        pCard.style.display = 'flex';
+        pCard.style.display = _isGlobalStatVisible('preserved_chats') ? 'flex' : 'none';
         const chats = d.chats || [];
         const maxP = chats.length ? Math.max(...chats.map(c => c.msg_count)) || 1 : 1;
         const meta = `${(d.total_chats || 0).toLocaleString()} ${t('stats.chats_label')} • ${(d.total_messages || 0).toLocaleString()} ${t('stats.msgs_short')}`;
@@ -582,12 +867,29 @@
         _bindStatsClicks(pCard);
       } catch (_) {
         if (gen !== _statsRequestGen) return;
-        pCard.style.display = 'flex';
+        _loadedGlobalEndpoints.delete('preserved');
+        _globalPreservedAvailable = true;
+        syncGlobalStatsVisibilityUI();
+        pCard.style.display = _isGlobalStatVisible('preserved_chats') ? 'flex' : 'none';
         _setCardError(pCard, t('stats.preserved_chats'), loadPreserved);
       }
     };
 
-    loadOverview(); loadActivity(); loadUsers(); loadStorage(); loadPreserved();
+    _globalStatsLoaders = {
+      overview: loadOverview,
+      activity: loadActivity,
+      users: loadUsers,
+      storage: loadStorage,
+      preserved: loadPreserved,
+    };
+    syncGlobalStatsVisibilityUI();
+    const available = _getAvailableGlobalStatsSections();
+    const hidden = _getHiddenGlobalStats();
+    if (available.every(s => hidden.has(s.id))) {
+      if (sub) sub.textContent = '';
+    } else {
+      _ensureVisibleGlobalEndpointsLoaded();
+    }
   }
 
   // ---- Per-Chat Statistics --------------------------------------------------
@@ -1094,6 +1396,34 @@
       pane.style.display = 'none';
       openGlobalStats();
     }
+  });
+  document.getElementById('global-stats-sections-btn')?.addEventListener('click', e => {
+    e.stopPropagation();
+    const menu = document.getElementById('global-stats-sections-menu');
+    const isOpen = menu && menu.style.display === 'flex';
+    if (!isOpen) syncGlobalStatsVisibilityUI();
+    _setGlobalSectionsMenuOpen(!isOpen);
+  });
+  document.getElementById('global-stats-sections-show-all')?.addEventListener('click', showAllGlobalStats);
+  document.getElementById('settings-stats-sections-show-all')?.addEventListener('click', showAllGlobalStats);
+  document.addEventListener('click', e => {
+    const wrap = document.getElementById('global-stats-sections-dropdown');
+    const menu = document.getElementById('global-stats-sections-menu');
+    if (menu && menu.style.display === 'flex' && wrap && !wrap.contains(e.target)) {
+      _setGlobalSectionsMenuOpen(false);
+    }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const menu = document.getElementById('global-stats-sections-menu');
+    if (menu && menu.style.display === 'flex') {
+      _setGlobalSectionsMenuOpen(false);
+      document.getElementById('global-stats-sections-btn')?.focus();
+    }
+  });
+  window.addEventListener('resize', () => {
+    const menu = document.getElementById('global-stats-sections-menu');
+    if (menu && menu.style.display === 'flex') _positionGlobalSectionsMenu();
   });
   document.getElementById('chat-stats-btn')?.addEventListener('click', openChatStats);
   document.getElementById('chat-stats-close-btn')?.addEventListener('click', closeChatStats);

@@ -170,7 +170,7 @@
   }
 
   async function showReactionDetails(msgId, anchorEl) {
-    msgDetailsPopup.innerHTML = '<span style="color:var(--text-muted)">Loading…</span>';
+    msgDetailsPopup.innerHTML = `<span style="color:var(--text-muted)">${esc(t('common.loading'))}</span>`;
     positionPopup(anchorEl);
     msgDetailsPopup.classList.add('visible');
 
@@ -184,12 +184,12 @@
 
     let html;
     if (!data.available || !data.reactors || !data.reactors.length) {
-      html = '<span class="msg-details-na">No reaction data available.</span>';
+      html = `<span class="msg-details-na">${esc(t('details.no_reaction_data'))}</span>`;
     } else {
-      const label = data.total === 1 ? '1 reaction' : `${data.total} reactions`;
-      html = `<div class="rx-details-total">${label}</div>`;
+      const label = tp('details.reactions', data.total);
+      html = `<div class="rx-details-total">${esc(label)}</div>`;
       for (const r of data.reactors) {
-        const name = r.from_me ? 'You' : esc(r.name || '?');
+        const name = r.from_me ? esc(t('common.you')) : esc(localizeSender(r.name || '?'));
         html += `<div class="msg-details-row"><span class="msg-details-label">${esc(r.emoji)}</span><span class="msg-details-value">${name}</span></div>`;
       }
     }

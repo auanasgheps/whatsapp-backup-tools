@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,19 @@ from ..protobuf import _extract_ios_group_description, parse_ios_community_meta
 
 if TYPE_CHECKING:
     from ..context import SchemaCapabilities, ViewerContext
+
+
+_ANDROID_GROUP_TYPE_MAP: dict[int, int] = {
+    1: 1,  # Community root
+    3: 2,  # Announcement channel -> canonical 2
+    2: 3,  # Linked sub-group -> canonical 3
+    6: 3,  # Community General chat -> canonical 3
+}
+
+
+def _normalize_android_group_type(raw_gt: int) -> int:
+    """Map Android raw chat.group_type values to the viewer's canonical contract."""
+    return _ANDROID_GROUP_TYPE_MAP.get(raw_gt, 0)
 
 
 def _clean_subject(value: str | None) -> str:
@@ -25,14 +39,17 @@ def _load_group_chat_rows(
     """Load group chat rows and lookup maps from chat/jid."""
     raw_col = "j.raw_string" if caps.has_jid_raw_string else "NULL"
     gt_col = "COALESCE(c.group_type, 0)" if caps.has_chat_group_type else "0"
+    from .sql_builder import android_is_group_pred
+
+    is_grp = android_is_group_pred(caps.has_jid_server, caps.has_jid_raw_string, "c", "j")
     rows = conn.execute(
         f"""
         SELECT c._id, c.jid_row_id, c.subject, {gt_col} AS group_type,
                {raw_col} AS raw_string
         FROM chat c
         LEFT JOIN jid j ON j._id = c.jid_row_id
-        WHERE ((c.hidden = 0 OR c.hidden IS NULL) AND c.subject IS NOT NULL)
-           OR {gt_col} IN (1, 2, 3)
+        WHERE ((c.hidden = 0 OR c.hidden IS NULL) AND {is_grp})
+           OR {gt_col} IN (1, 2, 3, 6)
         """
     ).fetchall()
 
@@ -44,7 +61,7 @@ def _load_group_chat_rows(
         cid_str = str(cid)
         jid_row_id = int(row[1]) if row[1] is not None else None
         subject = _clean_subject(row[2])
-        group_type = int(row[3] or 0)
+        group_type = _normalize_android_group_type(int(row[3] or 0))
         raw_jid = str(row[4]).strip() if row[4] else ""
         chats_by_id[cid] = {
             "chat_row_id": cid,
@@ -512,9 +529,16 @@ def get_android_community_graph(
     ctx: ViewerContext,
 ) -> dict:
     """Return cached Android community graph for the active ViewerContext."""
-    if ctx.android_communities_cache is None:
-        ctx.android_communities_cache = build_android_community_graph(conn, ctx.caps)
-    return ctx.android_communities_cache
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.android_communities_cache
+    if cached is not None:
+        return cached
+    graph = build_android_community_graph(conn, ctx.caps)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.android_communities_cache is None:
+            ctx.android_communities_cache = graph
+        return ctx.android_communities_cache
 
 
 def build_ios_community_graph(
@@ -690,9 +714,16 @@ def get_ios_community_graph(
     ctx: ViewerContext,
 ) -> dict:
     """Return cached iOS community graph for the active ViewerContext."""
-    if ctx.ios_communities_cache is None:
-        ctx.ios_communities_cache = build_ios_community_graph(conn, ctx.caps)
-    return ctx.ios_communities_cache
+    lock = getattr(ctx, "cache_dict_lock", None)
+    with lock if lock is not None else contextlib.nullcontext():
+        cached = ctx.ios_communities_cache
+    if cached is not None:
+        return cached
+    graph = build_ios_community_graph(conn, ctx.caps)
+    with lock if lock is not None else contextlib.nullcontext():
+        if ctx.ios_communities_cache is None:
+            ctx.ios_communities_cache = graph
+        return ctx.ios_communities_cache
 
 
 def _get_community_graph(
@@ -759,6 +790,16 @@ def enrich_chats_with_communities(
             chat["display_name"] = roots_by_id[cid]["name"]
         else:
             chat["community_member_count"] = None
+            if (
+                gt == 2
+                and parent_id
+                and parent_id in roots_by_id
+                and (
+                    not chat.get("display_name")
+                    or str(chat["display_name"]).startswith("Unknown Group (")
+                )
+            ):
+                chat["display_name"] = roots_by_id[parent_id]["name"]
 
     for root_id, root in roots_by_id.items():
         if root_id not in present_ids and (
@@ -893,13 +934,29 @@ def get_chat_community_info(
                             chunk,
                         ).fetchall()
                     )
+            unnamed_sib_ids = [
+                int(r[0])
+                for r in rows
+                if not _clean_subject(r[1]) and group_types.get(str(int(r[0])), 3) != 2
+            ]
+            fallback_sib_names: dict[int, str] = {}
+            if unnamed_sib_ids and ctx.source_type == "android":
+                from .chats.list_queries import resolve_android_unnamed_group_names
+
+                fallback_sib_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_sib_ids)
             for r in rows:
-                scid = str(int(r[0]))
+                scid_int = int(r[0])
+                scid = str(scid_int)
                 s_gt = group_types.get(scid, 3)
+                s_name = _clean_subject(r[1])
+                if not s_name and s_gt == 2:
+                    s_name = root["name"]
+                elif not s_name:
+                    s_name = fallback_sib_names.get(scid_int, "")
                 siblings.append(
                     {
                         "id": scid,
-                        "name": _clean_subject(r[1]) or f"Group ({scid})",
+                        "name": s_name or f"Group ({scid})",
                         "group_type": s_gt,
                         "is_joined": True,
                         "member_count": group_member_counts.get(scid),

@@ -6,7 +6,10 @@ import sqlite3
 from typing import Any
 
 from ...db_cache import _ensure_jid_map_resolved
+from ...web_enrichment import enrich_common_groups
 from ..calls import _resolve_ios_chat_jids
+from ..sql_builder import android_is_group_pred
+from .list_queries import resolve_android_unnamed_group_names
 
 
 def _query_android_common_groups(
@@ -26,6 +29,7 @@ def _query_android_common_groups(
         else set()
     )
     has_server = "server" in jid_cols
+    has_raw_string = "raw_string" in jid_cols
     user_pred = (
         "j.user = ? AND j.server IN ('s.whatsapp.net', 'lid')" if has_server else "j.user = ?"
     )
@@ -50,11 +54,7 @@ def _query_android_common_groups(
     if not base_jids or "group_participant_user" not in tables:
         return []
 
-    is_group_pred = (
-        "(c.subject IS NOT NULL OR j_grp.server = 'g.us')"
-        if has_server
-        else "c.subject IS NOT NULL"
-    )
+    is_group_pred = android_is_group_pred(has_server, has_raw_string, "c", "j_grp")
     ph_jids = ",".join("?" for _ in base_jids)
     rows = conn.execute(
         f"""
@@ -82,7 +82,7 @@ def _query_android_common_groups(
             tuple(grp_jid_ids),
         ).fetchall():
             counts[cr["group_jid_row_id"]] = int(cr["cnt"] or 0)
-    return [
+    result = [
         {
             "id": r["id"],
             "display_name": r["display_name"],
@@ -91,6 +91,19 @@ def _query_android_common_groups(
         }
         for r in rows
     ]
+    unnamed_ids = [
+        int(g["id"])
+        for g in result
+        if str(g["id"]).isdigit() and str(g["display_name"]).startswith("Unknown Group (")
+    ]
+    if unnamed_ids:
+        fallback_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_ids)
+        for g in result:
+            if str(g["id"]).isdigit() and str(g["display_name"]).startswith("Unknown Group ("):
+                new_name = fallback_names.get(int(g["id"]))
+                if new_name:
+                    g["display_name"] = new_name
+    return result
 
 
 def _query_ios_common_groups(conn: sqlite3.Connection, chat_id: str) -> list[dict[str, Any]]:
@@ -150,5 +163,5 @@ def get_common_groups(ctx: Any, chat_id: str) -> list[dict[str, Any]]:
     if conn is None:
         return []
     if ctx.source_type == "android":
-        return _query_android_common_groups(conn, ctx, chat_id)
-    return _query_ios_common_groups(conn, chat_id)
+        return enrich_common_groups(ctx, _query_android_common_groups(conn, ctx, chat_id))
+    return enrich_common_groups(ctx, _query_ios_common_groups(conn, chat_id))

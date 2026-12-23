@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from shared import db
 
@@ -14,6 +15,8 @@ from .db_cache import _ensure_jid_map_resolved, _find_ios_db, get_cache_db_path
 
 if TYPE_CHECKING:
     from flask import Flask
+
+    from .web_enrichment import WebEnrichmentIndex
 
 
 def get_version() -> str:
@@ -155,6 +158,7 @@ class QuerySet:
     ios_is_document_undownloaded: str
     android_media_id_select: str | None = None
     ios_media_id_select: str | None = None
+    ios_stat_aggregate_select: str | None = None
     android_emd_join: str = ""
     android_archive_copies_join: str = ""
 
@@ -189,6 +193,78 @@ def _discover_allowed_media_roots(output_root: Path) -> list[Path]:
             continue
 
     return roots
+
+
+def resolve_contained_path(
+    output_root: Path,
+    rel_path: str,
+    allowed_roots: list[Path],
+) -> tuple[Path | None, list[Path]]:
+    """Resolve a relative media path if it stays strictly within allowed_roots.
+
+    Returns ``(resolved_path, effective_roots)`` where ``resolved_path`` is
+    ``None`` on invalid input, path traversal, or symlink escape. Refreshes
+    ``allowed_roots`` when the first path segment names a whitelisted media
+    container that may have been created after startup.
+    """
+    if not rel_path or "\x00" in rel_path:
+        return None, allowed_roots
+    norm = str(rel_path).replace("\\", "/").lstrip("/")
+    parts = [part for part in norm.split("/") if part]
+    if not parts or ".." in parts or "." in parts:
+        return None, allowed_roots
+    try:
+        candidate = (output_root / norm).resolve()
+    except (OSError, ValueError):
+        return None, allowed_roots
+    if any(candidate.is_relative_to(root) for root in allowed_roots):
+        return candidate, allowed_roots
+    if parts[0] in _ALLOWED_MEDIA_CONTAINERS:
+        refreshed = _discover_allowed_media_roots(output_root)
+        if any(candidate.is_relative_to(root) for root in refreshed):
+            return candidate, refreshed
+        return None, refreshed
+    return None, allowed_roots
+
+
+class _ThreadSafeCacheDict(dict[tuple[str, str], list[int]]):
+    """Thread-safe dict synchronizing lookups and mutations on a shared RLock."""
+
+    def __init__(self, lock: threading.RLock) -> None:
+        super().__init__()
+        self._lock = lock
+
+    def __getitem__(self, key: tuple[str, str]) -> list[int]:
+        with self._lock:
+            return super().__getitem__(key)
+
+    def __setitem__(self, key: tuple[str, str], value: list[int]) -> None:
+        with self._lock:
+            super().__setitem__(key, value)
+
+    def __delitem__(self, key: tuple[str, str]) -> None:
+        with self._lock:
+            super().__delitem__(key)
+
+    def __contains__(self, key: object) -> bool:
+        with self._lock:
+            return super().__contains__(key)
+
+    def get(self, key: object, default: Any = None) -> Any:
+        with self._lock:
+            return super().get(key, default)
+
+    def setdefault(self, key: tuple[str, str], default: Any = None) -> Any:
+        with self._lock:
+            return super().setdefault(key, default)
+
+    def pop(self, key: object, *args: Any) -> Any:
+        with self._lock:
+            return super().pop(key, *args)
+
+    def clear(self) -> None:
+        with self._lock:
+            super().clear()
 
 
 class ViewerContext:
@@ -226,7 +302,10 @@ class ViewerContext:
         self.schema_alert = schema_alert
         self.caps = caps
         self.queries = queries
-        self.android_chat_row_ids_cache: dict[tuple[str, str], list[int]] = {}
+        self.cache_dict_lock = threading.RLock()
+        self.android_chat_row_ids_cache: dict[tuple[str, str], list[int]] = _ThreadSafeCacheDict(
+            self.cache_dict_lock
+        )
         self.android_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.ios_contact_chats_cache: tuple[dict[str, str], dict[str, str]] | None = None
         self.thumbnail_404_cache: set[str] = set()
@@ -235,26 +314,117 @@ class ViewerContext:
         self.ios_communities_cache: dict | None = None
         self.stats_cache_lock = threading.Lock()
         self.cache_write_lock = threading.Lock()
+        self.web_import_lock = threading.Lock()
         self.archive_lock = threading.RLock()
         self.stats_lru_cache: dict[tuple[str, str, str], dict] = {}
         self.stats_inflight_lock = threading.Lock()
         self.stats_inflight: dict[tuple[str, str], dict] = {}
         self.contacts_generation: int = 0
+        self.web_index_cache: tuple[str | None, WebEnrichmentIndex] | None = None
+        self.web_contact_ident_cache: (
+            tuple[int, dict[str, tuple[str | None, str | None]]] | None
+        ) = None
+        self.web_group_jid_cache: tuple[int, dict[str, str]] | None = None
+        self.android_business_cache: (
+            tuple[str, dict[int, tuple[int, int, bool, str | None, int, int]]] | None
+        ) = None
+        self.ios_business_cache: tuple[str, dict[str, str | None]] | None = None
         self.allowed_media_roots: list[Path] = _discover_allowed_media_roots(output_root)
+        self.vt_lock = threading.Lock()
+        self.vt_pause_event = threading.Event()
+        self.vt_pause_event.set()
+        self.vt_scheduler_stop = threading.Event()
+        self.vt_scheduler_wakeup = threading.Event()
+        from .export.jobs import ExportJobManager
+
+        self.export_jobs = ExportJobManager()
+        self.vt_state: dict = {
+            "running": False,
+            "paused": False,
+            "mode": "",
+            "trigger": "",
+            "task_id": None,
+            "chat_id": "",
+            "chat_type": "",
+            "chat_name": "",
+            "total": 0,
+            "archived_total": 0,
+            "already_done": 0,
+            "processed": 0,
+            "completed": 0,
+            "failed": 0,
+            "skipped_missing": 0,
+            "started_at": None,
+            "cancel_requested": False,
+            "aborted_reason": None,
+            "recent_results": [],
+            "recent_seq": 0,
+            "active_stream": None,
+            "sweep_active": False,
+        }
+        self._vt_sweep_owner_tid: int | None = None
+        self.vt_visible_hints: dict[tuple[str, str], tuple[set[int], float]] = {}
+
+    def mark_visible_vt_messages(
+        self, chat_id: str, chat_type: str, msg_ids: list[int], ttl_sec: float
+    ) -> None:
+        """Record message IDs currently displayed in the viewer with a short TTL."""
+        key = (str(chat_id), str(chat_type))
+        expires_at = time.monotonic() + ttl_sec
+        with self.vt_lock:
+            if msg_ids:
+                self.vt_visible_hints[key] = (set(msg_ids), expires_at)
+            else:
+                self.vt_visible_hints.pop(key, None)
+
+    def is_vt_msg_displayed(self, chat_id: str, chat_type: str, msg_id: int) -> bool:
+        """Return True if msg_id was recently reported as displayed in the active viewport."""
+        key = (str(chat_id), str(chat_type))
+        now = time.monotonic()
+        with self.vt_lock:
+            entry = self.vt_visible_hints.get(key)
+            if entry is None:
+                return False
+            ids, expires_at = entry
+            if now > expires_at:
+                self.vt_visible_hints.pop(key, None)
+                return False
+            return int(msg_id) in ids
+
+    def resolve_media_path(self, rel_path: str) -> Path | None:
+        """Resolve a relative media path inside allowed media roots without disk check."""
+        with self.cache_dict_lock:
+            roots = getattr(self, "allowed_media_roots", None)
+        if roots is None:
+            roots = _discover_allowed_media_roots(self.output_root)
+            with self.cache_dict_lock:
+                self.allowed_media_roots = roots
+        resolved, refreshed = resolve_contained_path(self.output_root, rel_path, roots)
+        if refreshed is not roots:
+            with self.cache_dict_lock:
+                self.allowed_media_roots = refreshed
+        return resolved
 
     def invalidate_contacts_cache(self) -> None:
         """Invalidate contact, chat, and stats caches after a Contact Management update."""
-        self.android_contact_chats_cache = None
-        self.ios_contact_chats_cache = None
+        with self.cache_dict_lock:
+            self.android_contact_chats_cache = None
+            self.ios_contact_chats_cache = None
+            self.web_index_cache = None
+            self.web_contact_ident_cache = None
+            self.web_group_jid_cache = None
+            self.android_business_cache = None
+            self.ios_business_cache = None
         with self.stats_cache_lock:
             self.contacts_generation += 1
             self.stats_lru_cache.clear()
-            try:
-                cache = self.get_cache()
-                cache.execute("DELETE FROM stats_cache")
-                cache.commit()
-            except sqlite3.OperationalError:
-                pass
+            with self.cache_write_lock:
+                try:
+                    cache = self.get_cache()
+                    cache.execute("DELETE FROM stats_cache")
+                    cache.commit()
+                except sqlite3.OperationalError:
+                    pass
 
     def get_source_fingerprint(self) -> str:
         """Return a stable fingerprint of source, archive, and preserved DB mtimes, WAL sidecars, and contacts generation."""
@@ -914,6 +1084,25 @@ class ViewerContext:
                             owner_conn.commit()
                     except sqlite3.Error:
                         pass
+
+    def close_thread_conns(self) -> None:
+        """Close and clear all thread-local SQLite connections opened on the current thread."""
+        for attr in ("conn", "pres_conn", "cache_conn", "archive_conn"):
+            t_conn = getattr(self.wa_local, attr, None)
+            if t_conn is None:
+                continue
+            setattr(self.wa_local, attr, None)
+            try:
+                if t_conn.in_transaction:
+                    t_conn.rollback()
+            except sqlite3.Error:
+                pass
+            try:
+                t_conn.close()
+            except sqlite3.Error:
+                pass
+        if hasattr(self.wa_local, "contacts_gen"):
+            delattr(self.wa_local, "contacts_gen")
 
     def get_cache(self) -> sqlite3.Connection:
         """Return thread-local FTS/preference cache DB connection."""

@@ -1,9 +1,8 @@
-"""Unit tests for wab_archiver.ios_icloud_helper."""
+"""Unit tests for wab_helper.icloud."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.metadata
 import json
 import os
 import plistlib
@@ -12,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from wab_archiver import ios_icloud_helper as helper
+from wab_helper.icloud import collector as helper
 
 
 def _write_icloud_placeholder(path: Path, logical_name: str, expected_size: int) -> None:
@@ -50,13 +49,24 @@ def test_ensure_macos_allows_darwin_and_rejects_others() -> None:
 
 
 def test_format_header_with_and_without_version() -> None:
-    with patch("importlib.metadata.version", return_value="0.90"):
+    with patch("wab_helper.icloud.collector.get_version", return_value="0.90"):
         assert helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper v0.90 ==="
-    with patch(
-        "importlib.metadata.version",
-        side_effect=importlib.metadata.PackageNotFoundError("whatsapp-backup-tools"),
-    ):
+    with patch("wab_helper.icloud.collector.get_version", return_value=None):
         assert helper.format_header() == "=== WhatsApp Backup Tools - iOS iCloud Helper ==="
+
+
+def test_deprecated_archiver_shim_warns_and_delegates(capsys: pytest.CaptureFixture[str]) -> None:
+    from wab_archiver import ios_icloud_helper as shim
+
+    assert shim.HelperError is helper.HelperError
+    assert shim.discover_backups is helper.discover_backups
+    with patch("wab_archiver.ios_icloud_helper._icloud_main", return_value=0) as mock_main:
+        exit_code = shim.main()
+    assert exit_code == 0
+    mock_main.assert_called_once_with()
+    stderr = capsys.readouterr().err
+    assert "deprecated" in stderr.lower()
+    assert "wab-helper icloud-backup" in stderr
 
 
 def test_parse_icloud_placeholder_reads_plist_and_handles_corrupt(tmp_path: Path) -> None:
@@ -440,7 +450,7 @@ def test_materialize_backup_tracks_partial_file_growth_without_false_stall(
     outputs: list[str] = []
     with (
         patch.object(helper, "trigger_brctl_download"),
-        patch("wab_archiver.ios_icloud_helper.time.sleep", side_effect=fake_sleep),
+        patch("wab_helper.icloud.collector.time.sleep", side_effect=fake_sleep),
     ):
         snapshots = helper.materialize_backup(
             cand,
@@ -532,3 +542,81 @@ def test_run_interactive_handles_eof_and_partial_cleanup_note(tmp_path: Path) ->
         )
 
     assert any("Partial output folder" in line for line in outputs)
+
+
+def test_select_candidate_rejects_non_ascii_digits(tmp_path: Path) -> None:
+    c1 = helper.BackupCandidate(
+        container_name="c1",
+        app_label="WhatsApp",
+        account_name="15550100",
+        backup_dir=tmp_path / "b1",
+        materialized_files=(),
+        placeholders=(),
+        estimated_date=None,
+        date_source="unknown",
+        estimated_bytes=100,
+    )
+    c2 = helper.BackupCandidate(
+        container_name="c2",
+        app_label="WhatsApp Business",
+        account_name="15550101",
+        backup_dir=tmp_path / "b2",
+        materialized_files=(),
+        placeholders=(),
+        estimated_date=None,
+        date_source="unknown",
+        estimated_bytes=200,
+    )
+    outputs: list[str] = []
+    # U+0662 (Arabic-Indic digit 2) and U+00B2 (superscript 2) must be rejected.
+    answers = iter(["\u0662", "\u00b2", "2"])
+    selected = helper.select_candidate([c1, c2], lambda _: next(answers), outputs.append)
+    assert selected == c2
+    assert sum("Please enter a number between 1 and 2." in line for line in outputs) == 2
+
+
+def test_parse_icloud_placeholder_and_scan_handle_toctou_race(tmp_path: Path) -> None:
+    ph = tmp_path / ".Media.tar.icloud"
+    _write_icloud_placeholder(ph, "Media.tar", 4096)
+
+    with (
+        patch.object(Path, "open", side_effect=FileNotFoundError("vanished")),
+        pytest.raises(FileNotFoundError),
+    ):
+        helper.parse_icloud_placeholder(ph)
+
+    (tmp_path / "ChatStorage.sqlite.enc").write_bytes(b"db-bytes")
+    orig_parse = helper.parse_icloud_placeholder
+
+    def flaky_parse(path: Path) -> helper.PlaceholderInfo:
+        if path.name == ".Media.tar.icloud":
+            raise FileNotFoundError("materialized mid-scan")
+        return orig_parse(path)
+
+    with patch.object(helper, "parse_icloud_placeholder", side_effect=flaky_parse):
+        remaining, ready_files, ready_bytes, in_progress = helper._scan_materialization_state(
+            tmp_path, {"ChatStorage.sqlite.enc": 8, "Media.tar": 4096}
+        )
+
+    assert remaining == []
+    assert ready_files == 1
+    assert ready_bytes == 8
+    assert in_progress == 0
+
+
+def test_copy_and_verify_backup_raises_helper_error_if_source_vanishes(tmp_path: Path) -> None:
+    mobile_docs = tmp_path / "Mobile Documents"
+    backup_dir = _create_backup_dir(
+        mobile_docs,
+        "57T9237FN3~net~whatsapp~WhatsApp",
+        "15550100",
+        files={"ChatStorage.sqlite.enc": b"db-bytes"},
+    )
+    cand = helper.discover_backups(mobile_docs)[0]
+    snapshots = helper.snapshot_backup_dir(backup_dir)
+
+    with (
+        patch.object(helper, "_copy_file_with_sha256", side_effect=FileNotFoundError("gone")),
+        pytest.raises(helper.HelperError, match="Source file disappeared during copy"),
+    ):
+        helper.copy_and_verify_backup(cand, snapshots, tmp_path / "OutVanished", lambda _: None)

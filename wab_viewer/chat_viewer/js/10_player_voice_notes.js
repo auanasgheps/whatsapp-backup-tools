@@ -188,6 +188,9 @@ function getSharedAudioContext() {
       ? (totalSec > 0 ? `${_formatAudioTime(totalSec)} (${t('common.unavailable').toLowerCase()})` : t('common.unavailable'))
       : (totalSec > 0 ? _formatAudioTime(totalSec) : '0:00');
 
+    const subRight = document.createElement('div');
+    subRight.className = 'voice-sub-right';
+
     const speedPill = document.createElement('button');
     speedPill.type = 'button';
     speedPill.className = 'voice-speed-pill';
@@ -195,10 +198,30 @@ function getSharedAudioContext() {
     speedPill.setAttribute('aria-label', t('msg.playback_speed_aria', { rate: savedRate }));
 
     subRow.appendChild(timeText);
-    subRow.appendChild(speedPill);
+    if (hasAudioFile && typeof buildVoiceTranscribeControl === 'function') {
+      subRight.appendChild(buildVoiceTranscribeControl(wrap, msg));
+    }
+    subRight.appendChild(speedPill);
+    subRow.appendChild(subRight);
 
     wrap.appendChild(mainRow);
     wrap.appendChild(subRow);
+    if (
+      typeof STATIC_EXPORT !== 'undefined' &&
+      STATIC_EXPORT &&
+      msg.transcription &&
+      msg.transcription.status === 'done'
+    ) {
+      const vtText = (msg.transcription.cleaned_text || msg.transcription.raw_text || '').trim();
+      if (vtText) {
+        const vtEl = document.createElement('div');
+        vtEl.className = 'vt-static-caption';
+        vtEl.textContent = vtText;
+        wrap.appendChild(vtEl);
+      }
+    }
+    wrap._vtAudio = audio;
+    wrap._vtMsg = msg;
 
     function applyWaveformHeights(arr) {
       if (!Array.isArray(arr) || arr.length === 0) return;
@@ -269,6 +292,9 @@ function getSharedAudioContext() {
       if (activeVoiceNoteStop === pausePlayback) {
         activeVoiceNoteStop = null;
       }
+      if (typeof wrap._vtSyncPlayState === 'function') {
+        wrap._vtSyncPlayState(false);
+      }
     }
 
     function startPlayback() {
@@ -287,15 +313,20 @@ function getSharedAudioContext() {
       }
       activeVoiceNoteStop = pausePlayback;
 
-      if (currentGalleryAudio && !currentGalleryAudio.paused) {
+      if (typeof currentGalleryAudio !== 'undefined' && currentGalleryAudio && !currentGalleryAudio.paused) {
         currentGalleryAudio.pause();
-        if (currentGalleryAudioCell) currentGalleryAudioCell.classList.remove('is-playing');
+        if (typeof currentGalleryAudioCell !== 'undefined' && currentGalleryAudioCell) {
+          currentGalleryAudioCell.classList.remove('is-playing');
+        }
       }
 
       audio.play().then(() => {
         wrap.classList.add('is-playing');
         playBtn.innerHTML = VOICE_PAUSE_SVG;
         playBtn.setAttribute('aria-label', t('msg.pause_voice_aria'));
+        if (typeof wrap._vtSyncPlayState === 'function') {
+          wrap._vtSyncPlayState(true);
+        }
       }).catch((err) => {
         console.warn('Voice playback failed:', err);
         pausePlayback();
@@ -325,6 +356,9 @@ function getSharedAudioContext() {
     audio.addEventListener('timeupdate', () => {
       if (!isScrubbing) {
         updateProgress(audio.currentTime, audio.duration || totalSec);
+        if (typeof wrap._vtSyncTime === 'function') {
+          wrap._vtSyncTime(audio.currentTime);
+        }
       }
     });
 
@@ -433,6 +467,15 @@ function getSharedAudioContext() {
         togglePlayback();
       }
     });
+
+    wrap._vtUpdateProgress = (sec) => {
+      const dur = (Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : totalSec;
+      updateProgress(sec, dur);
+    };
+    wrap._vtStartPlayback = startPlayback;
+    if (typeof attachVoiceCaption === 'function') {
+      attachVoiceCaption(wrap, msg);
+    }
 
     return wrap;
   }

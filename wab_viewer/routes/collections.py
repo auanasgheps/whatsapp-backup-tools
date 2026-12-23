@@ -10,7 +10,12 @@ from flask import Blueprint, jsonify, request
 
 from ..context import get_viewer_context
 from ..db_cache import _find_ios_call_history_db, _find_ios_db
-from ..hydration import _hydrate_link_preview_rows, _hydrate_live_photos, _hydrate_mentions
+from ..hydration import (
+    _hydrate_link_preview_rows,
+    _hydrate_live_photos,
+    _hydrate_mentions,
+    _hydrate_transcriptions,
+)
 from ..locales_loader import SUPPORTED_LANGUAGES, load_locale
 from ..queries.calls import (
     _query_android_calls,
@@ -26,6 +31,7 @@ from ..queries.starred_pinned import (
     _query_preserved_pinned,
     _query_preserved_starred,
 )
+from ..web_enrichment import enrich_calls_list, enrich_message_senders, enrich_starred_pinned
 
 bp = Blueprint("collections", __name__)
 
@@ -75,6 +81,7 @@ def api_calls():
             merged.append(c)
 
     if search_q:
+        enrich_calls_list(ctx, merged)
         merged = [
             c
             for c in merged
@@ -86,6 +93,8 @@ def api_calls():
     merged.sort(key=lambda x: x.get("timestamp_ms") or (x["timestamp"] * 1000), reverse=True)
     has_more = len(merged) > offset + limit
     paged = merged[offset : offset + limit]
+    if not search_q:
+        enrich_calls_list(ctx, paged)
     return jsonify(
         {
             "calls": paged,
@@ -134,6 +143,7 @@ def api_starred():
             merged.append(m)
 
     if search_q:
+        enrich_starred_pinned(ctx, merged)
         merged = [
             m
             for m in merged
@@ -148,6 +158,8 @@ def api_starred():
     has_more = len(merged) > offset + limit
     paged = merged[offset : offset + limit]
     _hydrate_mentions(paged, ctx.source_type, conn, ctx.get_preserved())
+    if not search_q:
+        enrich_starred_pinned(ctx, paged)
     for item in paged:
         item.pop("_raw_metadata", None)
     return jsonify(
@@ -207,6 +219,7 @@ def api_chat_starred(chat_id: str):
     has_more = total_count > offset + limit
     paged = merged[offset : offset + limit]
     _hydrate_mentions(paged, ctx.source_type, conn, pres)
+    enrich_starred_pinned(ctx, paged)
     for item in paged:
         item.pop("_raw_metadata", None)
     return jsonify(
@@ -257,6 +270,7 @@ def api_chat_pinned(chat_id: str):
             merged.append(p)
 
     _hydrate_mentions(merged, ctx.source_type, conn, ctx.get_preserved())
+    enrich_starred_pinned(ctx, merged)
     for item in merged:
         item.pop("_raw_metadata", None)
     first_pin = merged[0] if merged else None
@@ -278,15 +292,22 @@ def _get_localized_all_mention_re() -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9_])@(?:{alts})(?!\w)", re.IGNORECASE)
 
 
-_FTS_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
+_FTS_OPERATORS = frozenset({"AND", "OR", "NOT"})
 
 
 def _sanitize_fts_query(fts_q: str) -> str:
-    """Quote tokens as safe FTS5 literals while preserving operators and trailing '*' prefix."""
+    """Quote tokens as safe FTS5 literals while preserving binary operators and trailing '*' prefix."""
     cleaned = fts_q.replace("\x00", "")
+    tokens = cleaned.split()
     parts: list[str] = []
-    for tok in cleaned.split():
-        if tok in _FTS_OPERATORS:
+    last_idx = len(tokens) - 1
+    for i, tok in enumerate(tokens):
+        if (
+            tok in _FTS_OPERATORS
+            and 0 < i < last_idx
+            and tokens[i - 1] not in _FTS_OPERATORS
+            and tokens[i + 1] not in _FTS_OPERATORS
+        ):
             parts.append(tok)
             continue
         if tok.endswith("*") and len(tok) > 1:
@@ -422,12 +443,21 @@ def api_search():
             _hydrate_mentions(pres_results, ctx.source_type, wa, pres)
             results.extend(pres_results)
 
+    _hydrate_transcriptions(results, fts_conn, None, None)
     for r in results:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+        if (
+            r.get("media_type") == "audio"
+            and not (r.get("text_body") or "").strip()
+            and r.get("transcription")
+        ):
+            vt = r["transcription"]
+            r["text_body"] = vt.get("cleaned_text") or vt.get("raw_text") or ""
     if has_all_mention:
         results = [r for r in results if _GROUP_ALL_BODY_RE.search(r.get("text_body") or "")]
     results.sort(key=lambda r: (r.get("timestamp_ms", 0), r.get("msg_id", 0)))
+    enrich_message_senders(ctx, results)
     indexed_count = ctx.get_cache().execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0]
     return jsonify({"results": results, "indexed_count": indexed_count})

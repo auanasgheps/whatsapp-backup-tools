@@ -2,6 +2,10 @@ import logging
 import os
 import re
 import sqlite3
+import unicodedata
+
+from shared.adb import join_adb_query_rows
+from shared.db import query_android_number_change_map
 
 # ==============================================================================
 # android_handler.py — WhatsApp Android schema handling
@@ -119,36 +123,14 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
     Chains are resolved: if A->B and B->C, A maps to C.
     """
     try:
-        cursor.execute("""
-            SELECT jid_old.user, jid_new.user
-            FROM message_system_number_change mnc
-            LEFT JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
-            LEFT JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
-            WHERE jid_old.user IS NOT NULL
-            AND jid_new.user IS NOT NULL
-        """)
-        raw_pairs = cursor.fetchall()
+        consolidated = query_android_number_change_map(cursor)
     except sqlite3.OperationalError as e:
         logger.warning(f"Number-change table unavailable ({e}); skipping consolidation.")
         return {}
 
-    direct = {old: new for old, new in raw_pairs}
-    cyclic: set[str] = set()
-
-    def resolve(number, visited=None):
-        if visited is None:
-            visited = set()
-        if number in visited:
-            cyclic.add(number)
-            return number
-        visited.add(number)
-        if number in direct:
-            return resolve(direct[number], visited)
-        return number
-
-    consolidated = {old: resolve(old) for old in direct}
+    cyclic = sum(1 for old, new in consolidated.items() if old == new)
     if cyclic:
-        logger.debug(f"Number change chains: {len(cyclic)} cycle(s) ignored.")
+        logger.debug(f"Number change chains: {cyclic} cycle entry/entries kept self-mapped.")
     logger.info(
         f"Number consolidation map built: {len(consolidated)} "
         f"old number(s) mapped to current numbers."
@@ -156,23 +138,49 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
     return consolidated
 
 
-def build_group_subjects_query() -> str:
+def get_jid_group_caps(cursor: sqlite3.Cursor) -> tuple[bool, bool]:
+    """Return (has_server, has_raw_string) column flags for Android `jid`."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(jid)").fetchall()}
+    return ("server" in cols, "raw_string" in cols)
+
+
+def _group_pred(has_jid_server: bool, has_jid_raw: bool, chat_alias: str, jid_alias: str) -> str:
+    parts = [f"{chat_alias}.subject IS NOT NULL"]
+    if has_jid_server:
+        parts.append(f"COALESCE({jid_alias}.server, '') = 'g.us'")
+    if has_jid_raw:
+        parts.append(f"COALESCE({jid_alias}.raw_string, '') LIKE '%@g.us'")
+    return f"({' OR '.join(parts)})"
+
+
+def build_group_subjects_query(
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Lightweight query returning the current subject for every group chat.
     Used to detect renames before processing begins.
     Intentionally unfiltered — rename detection must cover all known groups,
     not just those active since --since.
     """
-    return """
-        SELECT DISTINCT CAST(message_media.chat_row_id AS TEXT), chat.subject
+    is_grp = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    return f"""
+        SELECT DISTINCT CAST(message_media.chat_row_id AS TEXT), COALESCE(chat.subject, '')
         FROM message_media
         JOIN chat    ON message_media.chat_row_id    = chat._id
         JOIN message ON message_media.message_row_id = message._id
-        WHERE chat.subject IS NOT NULL
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
+        WHERE {is_grp}
     """
 
 
-def build_query(limit: int | None, since_ms: int | None, hd_dedup: bool) -> str:
+def build_query(
+    limit: int | None,
+    since_ms: int | None,
+    hd_dedup: bool,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build the main media extraction query.
     If limit is provided, it is split evenly between the group chats and
@@ -183,6 +191,8 @@ def build_query(limit: int | None, since_ms: int | None, hd_dedup: bool) -> str:
     If hd_dedup is True, LQ parent rows are excluded when an HD child with a
     valid file_path exists (requires message_association table).
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
     hd_dedup_clause = (
@@ -208,7 +218,7 @@ SELECT * FROM (
             message_media.file_path             AS file_path,
             message_media.mime_type             AS mime_type,
             message_media.chat_row_id           AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             message_media.message_url           AS message_url,
@@ -217,6 +227,7 @@ SELECT * FROM (
         FROM message_media
         LEFT JOIN chat    ON message_media.chat_row_id    = chat._id
         LEFT JOIN message ON message_media.message_row_id = message._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -228,7 +239,7 @@ SELECT * FROM (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NOT NULL
+        AND {is_grp_g}
         {since_clause}
         {hd_dedup_clause}
         {block_limit_clause}
@@ -258,7 +269,7 @@ SELECT * FROM (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NULL
+        AND NOT {is_grp_c}
         {since_clause}
         {hd_dedup_clause}
         {block_limit_clause}
@@ -272,13 +283,14 @@ def get_media_file_paths(cursor: sqlite3.Cursor, since_ms: int | None, hd_dedup:
     Return distinct relative media file paths (e.g. 'Media/WhatsApp Images/...')
     referenced by messages on or after since_ms.
     """
-    query = build_query(None, since_ms, hd_dedup)
+    has_jid_server, has_jid_raw = get_jid_group_caps(cursor)
+    query = build_query(None, since_ms, hd_dedup, has_jid_server, has_jid_raw)
     rows = cursor.execute(
         f"SELECT DISTINCT file_path FROM ({query}) WHERE file_path IS NOT NULL"
     ).fetchall()
     paths = {row[0].replace("\\", "/") for row in rows if row[0]}
     if has_extended_media_support(cursor):
-        ext_query = build_extended_media_query(None, since_ms)
+        ext_query = build_extended_media_query(None, since_ms, has_jid_server, has_jid_raw)
         ext_rows = cursor.execute(
             f"SELECT DISTINCT file_path FROM ({ext_query}) WHERE file_path IS NOT NULL"
         ).fetchall()
@@ -295,10 +307,17 @@ def has_extended_media_support(cursor: sqlite3.Cursor) -> bool:
     return row is not None
 
 
-def build_extended_media_query(limit: int | None, since_ms: int | None) -> str:
+def build_extended_media_query(
+    limit: int | None,
+    since_ms: int | None,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build query to extract extended media items mapped via message_media_map.
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -312,7 +331,7 @@ SELECT * FROM (
             emd.file_path                       AS file_path,
             emd.mime_type                       AS mime_type,
             mmm.chat_row_id                     AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             emd.external_url                    AS message_url,
@@ -322,6 +341,7 @@ SELECT * FROM (
         JOIN extended_media_data emd ON emd.row_id = mmm.media_row_id
         LEFT JOIN chat    ON mmm.chat_row_id    = chat._id
         LEFT JOIN message ON mmm.message_row_id = message._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -333,7 +353,7 @@ SELECT * FROM (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NOT NULL
+        AND {is_grp_g}
         {since_clause}
         {block_limit_clause}
     )
@@ -363,7 +383,7 @@ SELECT * FROM (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
         )
-        AND chat.subject IS NULL
+        AND NOT {is_grp_c}
         {since_clause}
         {block_limit_clause}
     )
@@ -377,7 +397,12 @@ def has_vcard_support(cursor: sqlite3.Cursor) -> bool:
     return "message_vcard" in tables
 
 
-def build_vcard_query(limit: int | None, since_ms: int | None) -> str:
+def build_vcard_query(
+    limit: int | None,
+    since_ms: int | None,
+    has_jid_server: bool = True,
+    has_jid_raw: bool = True,
+) -> str:
     """
     Build query to extract vCard contacts from Android msgstore.db.
     Returns:
@@ -390,6 +415,8 @@ def build_vcard_query(limit: int | None, since_ms: int | None) -> str:
         contact_name — message.text_data
         vcard_text   — concatenated vCard text(s)
     """
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -401,7 +428,7 @@ SELECT * FROM (
             message._id                         AS message_id,
             message.timestamp                   AS timestamp_ms,
             CAST(message.chat_row_id AS TEXT)   AS chat_row_id,
-            chat.subject                        AS chat_subject,
+            COALESCE(chat.subject, '')            AS chat_subject,
             ifnull(jid2.user, jid.user)         AS sender,
             message.from_me                     AS key_from_me,
             message.text_data                   AS contact_name,
@@ -409,6 +436,7 @@ SELECT * FROM (
         FROM message_vcard
         JOIN message ON message_vcard.message_row_id = message._id
         JOIN chat    ON message.chat_row_id          = chat._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid ON jid._id = message.sender_jid_row_id
         LEFT JOIN (
             SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
@@ -417,7 +445,7 @@ SELECT * FROM (
         ) jid_map ON jid_map.lid_row_id = message.sender_jid_row_id
         LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id
         WHERE message.message_type IN (4, 14)
-          AND chat.subject IS NOT NULL
+          AND {is_grp_g}
           {since_clause}
         GROUP BY message._id
         {block_limit_clause}
@@ -441,7 +469,7 @@ SELECT * FROM (
         JOIN chat    ON message.chat_row_id          = chat._id
         LEFT JOIN jid ON jid._id = chat.jid_row_id
         WHERE message.message_type IN (4, 14)
-          AND chat.subject IS NULL
+          AND NOT {is_grp_c}
           {since_clause}
         GROUP BY message._id
         {block_limit_clause}
@@ -451,20 +479,39 @@ ORDER BY timestamp_ms ASC
 """
 
 
+_KNOWN_ADB_ROW_KEY_RE = re.compile(
+    r"(?:^Row:\s+(?:\d+\s+)?|,\s+|^)(display_name|data1|data4|mimetype)="
+)
+_GENERIC_ADB_ROW_KEY_RE = re.compile(r"([a-zA-Z0-9_]+)=")
+_PHONE_SEPARATORS_RE = re.compile(r"[\s\-\(\)\.\+/\u2010-\u2015\u2212]")
+
+
 def _clean_phone_number(raw: str) -> str:
-    """Strip formatting characters and return clean numeric string."""
-    cleaned = re.sub(r"[\s\-\(\)\.\+]", "", raw)
-    if cleaned.startswith("00"):
-        cleaned = cleaned[2:]
-    if cleaned.isdigit():
-        return cleaned
-    return ""
+    """Strip formatting/invisible Unicode chars, normalize decimal digits, and return ASCII digits."""
+    without_cf = "".join(ch for ch in raw if unicodedata.category(ch) != "Cf")
+    cleaned = _PHONE_SEPARATORS_RE.sub("", without_cf)
+    if not cleaned:
+        return ""
+    digits: list[str] = []
+    for ch in cleaned:
+        if "0" <= ch <= "9":
+            digits.append(ch)
+        else:
+            try:
+                digits.append(str(unicodedata.decimal(ch)))
+            except ValueError:
+                return ""
+    normalized = "".join(digits)
+    if normalized.startswith("00"):
+        normalized = normalized[2:]
+    return normalized
 
 
 def _parse_adb_row(line: str) -> dict[str, str]:
     """Parse key=value columns from an ADB content query row."""
-    pattern = re.compile(r"([a-zA-Z0-9_]+)=")
-    matches = list(pattern.finditer(line))
+    matches = list(_KNOWN_ADB_ROW_KEY_RE.finditer(line))
+    if not matches:
+        matches = list(_GENERIC_ADB_ROW_KEY_RE.finditer(line))
     if not matches:
         return {}
     fields = {}
@@ -529,11 +576,11 @@ def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
     wa_contacts = {}
     phone_contacts = {}
 
-    for line in content.splitlines():
+    for line in join_adb_query_rows(content):
         fields = _parse_adb_row(line)
         if fields and "display_name" in fields and ("data1" in fields or "data4" in fields):
             name = fields["display_name"].strip()
-            if not name:
+            if not name or name in ("NULL", "null"):
                 continue
             data1 = fields.get("data1", "").strip()
             data4 = fields.get("data4", "").strip()
@@ -599,3 +646,63 @@ def load_contacts(file_path: str, logger: logging.Logger) -> dict[str, str]:
         )
     contacts.setdefault("0", "WhatsApp")
     return contacts
+
+
+def bridge_local_contacts(
+    contacts: dict[str, str], cursor: sqlite3.Cursor, logger: logging.Logger
+) -> dict[str, str]:
+    """Bridge local-format contact numbers (when Android data4 is NULL) to E.164 WhatsApp JIDs.
+
+    Only unambiguous matches (exactly one jid.user ending with the core national digits,
+    with 1 to 4 leading country-code digits) are added. Existing exact matches are untouched.
+    """
+    if not contacts:
+        return contacts
+
+    try:
+        jid_cols = {r[1] for r in cursor.execute("PRAGMA table_info(jid)").fetchall()}
+        phone_filter = (
+            "AND (server = 's.whatsapp.net' OR server IS NULL)" if "server" in jid_cols else ""
+        )
+        rows = cursor.execute(
+            f"SELECT DISTINCT user FROM jid WHERE user IS NOT NULL AND user != '' {phone_filter}"
+        ).fetchall()
+    except sqlite3.OperationalError as e:
+        logger.debug(f"Skipping local contact bridging ({e}).")
+        return contacts
+
+    jid_users = {
+        str(row[0]).split(":", 1)[0].split(".", 1)[0] for row in rows if row[0] is not None
+    }
+    jid_by_suffix: dict[str, list[str]] = {}
+    for ju in jid_users:
+        if ju.isdigit() and len(ju) >= 9:
+            max_trim = min(4, len(ju) - 8)
+            for trim in range(1, max_trim + 1):
+                suf = ju[trim:]
+                jid_by_suffix.setdefault(suf, []).append(ju)
+
+    result = dict(contacts)
+    bridged = 0
+    for num, name in contacts.items():
+        if not name or num == "0" or num in jid_users or not num.isdigit():
+            continue
+        candidate_suffixes: list[str] = []
+        if len(num) >= 8:
+            candidate_suffixes.append(num)
+        if num.startswith("0") and len(num) >= 9:
+            candidate_suffixes.append(num[1:])
+        matched: set[str] = set()
+        for suf in candidate_suffixes:
+            matched.update(jid_by_suffix.get(suf, ()))
+        if len(matched) == 1:
+            target = next(iter(matched))
+            if target not in result:
+                result[target] = name
+                bridged += 1
+
+    if bridged:
+        logger.info(
+            f"Bridged {bridged} local-format contact number(s) to international WhatsApp JID(s)."
+        )
+    return result

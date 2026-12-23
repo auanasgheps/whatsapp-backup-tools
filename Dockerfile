@@ -5,6 +5,11 @@ FROM python:3.13-slim
 
 ENV PYTHONUNBUFFERED=1
 
+# adb: Android Debug Bridge for Wi-Fi / USB ADB workflows (wab-archiver --from-adb, wab-sweeper)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends adb \
+    && rm -rf /var/lib/apt/lists/*
+
 # tzdata: IANA timezones for --timezone (slim images ship none)
 COPY . /src
 RUN pip install --no-cache-dir /src tzdata \

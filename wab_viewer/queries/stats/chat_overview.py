@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import statistics
 from pathlib import Path
 from typing import Any
+
+from shared.db import open_readonly_sqlite
 
 from ..group_members import _group_members_android, _group_members_ios
 from ..sql_builder import (
@@ -256,9 +259,8 @@ def _query_preserved_counts(
     if not preserved_db_path or not preserved_db_path.exists():
         return preserved_count, non_revoked_preserved
     try:
-        p_conn = sqlite3.connect(f"file:{preserved_db_path.resolve().as_posix()}?mode=ro", uri=True)
-        p_conn.row_factory = sqlite3.Row
-        try:
+        with contextlib.closing(open_readonly_sqlite(preserved_db_path)) as p_conn:
+            p_conn.row_factory = sqlite3.Row
             if table_exists(p_conn, "preserved_messages"):
                 p_cols = table_columns(p_conn, "preserved_messages")
                 if "preservation_reason" in p_cols:
@@ -291,8 +293,6 @@ def _query_preserved_counts(
                 if p_row:
                     preserved_count = int(p_row["total_preserved"] or 0)
                     non_revoked_preserved = int(p_row["non_revoked_preserved"] or 0)
-        finally:
-            p_conn.close()
     except sqlite3.OperationalError:
         pass
     return preserved_count, non_revoked_preserved
@@ -309,7 +309,9 @@ def _query_android_chat_overview(
     )
     if not row_ids:
         return None
-    mm_cols = table_columns(conn, "message_media") if table_exists(conn, "message_media") else set()
+    has_mm = table_exists(conn, "message_media")
+    mm_cols = table_columns(conn, "message_media") if has_mm else set()
+    mm_join = "LEFT JOIN message_media mm ON mm.message_row_id = m._id" if has_mm else ""
     dur_expr = "COALESCE(mm.media_duration, 0)" if "media_duration" in mm_cols else "0"
 
     agg = conn.execute(
@@ -322,7 +324,7 @@ def _query_android_chat_overview(
             COALESCE(SUM(CASE WHEN m.message_type = 15 THEN 1 ELSE 0 END), 0) AS deleted_count,
             COALESCE(SUM(CASE WHEN m.message_type = 2 THEN {dur_expr} ELSE 0 END), 0) AS voice_duration_s
         FROM message m
-        LEFT JOIN message_media mm ON mm.message_row_id = m._id
+        {mm_join}
         WHERE {chat_pred} AND m.message_type != 7
         """,
         chat_params,
@@ -450,7 +452,9 @@ def _query_ios_chat_overview(
     ctx: Any, conn: sqlite3.Connection, chat_id: str, chat_type: str
 ) -> dict[str, Any]:
     chat_pred, chat_params = _ios_chat_filter(chat_id)
-    mi_cols = table_columns(conn, "ZWAMEDIAITEM") if table_exists(conn, "ZWAMEDIAITEM") else set()
+    has_mi = table_exists(conn, "ZWAMEDIAITEM")
+    mi_cols = table_columns(conn, "ZWAMEDIAITEM") if has_mi else set()
+    mi_join = "LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM" if has_mi else ""
     dur_expr = "COALESCE(mi.ZMOVIEDURATION, 0)" if "ZMOVIEDURATION" in mi_cols else "0"
     ts_expr = f"(m.ZMESSAGEDATE + {APPLE_EPOCH_OFFSET_S})"
 
@@ -464,7 +468,7 @@ def _query_ios_chat_overview(
             COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 14 THEN 1 ELSE 0 END), 0) AS deleted_count,
             COALESCE(SUM(CASE WHEN m.ZMESSAGETYPE = 3 THEN {dur_expr} ELSE 0 END), 0) AS voice_duration_s
         FROM ZWAMESSAGE m
-        LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+        {mi_join}
         WHERE {chat_pred} AND m.ZMESSAGETYPE != 6
         """,
         chat_params,

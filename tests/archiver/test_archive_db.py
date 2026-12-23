@@ -75,7 +75,7 @@ class TestCheckDbHealth:
     def test_archive_db_user_version_and_reactions_cache(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
         user_version = conn.execute("PRAGMA user_version").fetchone()[0]
-        assert user_version == 4
+        assert user_version == 5
         auto_vacuum = conn.execute("PRAGMA auto_vacuum").fetchone()[0]
         assert auto_vacuum == 2  # INCREMENTAL
         tables = {
@@ -84,6 +84,7 @@ class TestCheckDbHealth:
         }
         assert "reactions_cache" in tables
         assert "recent_messages" in tables
+        assert "archiver_meta" in tables
         conn.close()
 
 
@@ -141,7 +142,7 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated_conn = arc.open_archive_db(str(tmp_path))
-        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert migrated_conn.execute("PRAGMA user_version").fetchone()[0] == 5
         cols = {r[1] for r in migrated_conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {
@@ -155,13 +156,18 @@ class TestArchiveDbMigrationV2:
         assert row == ("Media/1.jpg", "Contacts/Alice/1.jpg", 0)
         migrated_conn.close()
 
-    def test_fresh_db_is_v3_with_is_hardlink_and_view_once(self, tmp_path):
+    def test_fresh_db_is_v5_with_is_hardlink_view_once_and_archiver_meta(self, tmp_path):
         conn = arc.open_archive_db(str(tmp_path))
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
         cols = {r[1] for r in conn.execute("PRAGMA table_info(archive_copies)").fetchall()}
         assert "is_hardlink" in cols
         recent_cols = {r[1] for r in conn.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert "is_view_once" in recent_cols
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        assert "archiver_meta" in tables
         conn.close()
 
     def test_archive_db_migration_v2_to_v3_adds_is_view_once(self, tmp_path):
@@ -208,13 +214,76 @@ class TestArchiveDbMigrationV2:
         conn.close()
 
         migrated = arc.open_archive_db(str(tmp_path))
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 5
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert "is_view_once" in cols
         row = migrated.execute(
             "SELECT msg_id, is_view_once FROM recent_messages WHERE msg_id = 1"
         ).fetchone()
         assert row == (1, 0)
+        migrated.close()
+
+    def test_archive_db_migration_v4_to_v5_adds_archiver_meta(self, tmp_path):
+        db_path = tmp_path / ".wa_media_archiver.db"
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript("""
+            CREATE TABLE contacts (
+                number TEXT PRIMARY KEY,
+                folder TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                is_user_locked INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER
+            );
+            CREATE TABLE files (
+                original_path TEXT PRIMARY KEY,
+                md5 BLOB NOT NULL,
+                size INTEGER
+            );
+            CREATE TABLE archive_copies (
+                original_path TEXT NOT NULL REFERENCES files(original_path),
+                archive_path TEXT NOT NULL,
+                is_hardlink INTEGER NOT NULL DEFAULT 0,
+                timestamp_ms INTEGER,
+                exif_stamped INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (original_path, archive_path)
+            );
+            CREATE TABLE recent_messages (
+                chat_id TEXT NOT NULL,
+                chat_type TEXT NOT NULL,
+                msg_id INTEGER NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                sender TEXT NOT NULL,
+                from_me INTEGER NOT NULL,
+                archive_path TEXT,
+                media_type TEXT NOT NULL DEFAULT 'text',
+                media_name TEXT,
+                text_body TEXT NOT NULL,
+                quoted_text TEXT,
+                quoted_sender TEXT,
+                quoted_ts INTEGER,
+                reactions TEXT,
+                is_edited INTEGER NOT NULL DEFAULT 0,
+                edited_ts INTEGER,
+                is_view_once INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, chat_type, msg_id)
+            );
+            PRAGMA user_version = 4;
+        """)
+        conn.close()
+
+        migrated = arc.open_archive_db(str(tmp_path))
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 5
+        tables = {
+            r[0]
+            for r in migrated.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        assert "archiver_meta" in tables
+        assert arc.is_opus_backfill_done(migrated) is False
+        arc.mark_opus_backfill_done(migrated.cursor())
+        migrated.commit()
+        assert arc.is_opus_backfill_done(migrated) is True
         migrated.close()
 
     def test_load_canonical_copies_retrieves_existing_files(self, tmp_path):

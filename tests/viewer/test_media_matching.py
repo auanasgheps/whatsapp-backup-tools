@@ -1438,6 +1438,109 @@ class TestStickerSupport:
             assert chats[0]["last_msg_type"] == "deleted"
             assert chats[0]["last_msg_preview"] == "This message was deleted"
 
+    def test_android_contact_legitimate_service_message_preserved(self, tmp_path):
+        """Legitimate 1:1 Android service messages (e.g. action_type=69) stay service, never rewritten to deleted."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute("INSERT INTO jid (_id, user) VALUES (1, '15550199')")
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+            "VALUES (40, 1, NULL, 0, 1700000002000, 1)"
+        )
+        wa_conn.execute(
+            "CREATE TABLE IF NOT EXISTS message_system ("
+            "message_row_id INTEGER PRIMARY KEY, action_type INTEGER NOT NULL)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) VALUES "
+            "(1, 40, 0, 0, 1700000001000, 'Hello Alice', 0),"
+            "(2, 40, 1, 0, 1700000002000, NULL, 7)"
+        )
+        wa_conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (2, 69)")
+        wa_conn.commit()
+
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550199', 'Alice', 'Alice')"
+        )
+        archive_conn.execute(
+            "INSERT OR REPLACE INTO recent_messages "
+            "(chat_id, chat_type, msg_id, timestamp_ms, sender, from_me, media_type, text_body) VALUES "
+            "('15550199', 'contact', 1, 1700000001000, '', 0, 'text', 'Hello Alice'),"
+            "('15550199', 'contact', 2, 1700000002000, '', 1, 'service', 'This chat is now with a WhatsApp Business account.')"
+        )
+        archive_conn.execute("PRAGMA user_version = 11")
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        with app.test_client() as client:
+            resp = client.get("/api/messages?chat_id=15550199&chat_type=contact")
+            assert resp.status_code == 200
+            msgs = {m["msg_id"]: m for m in resp.get_json()}
+            assert msgs[2]["media_type"] == "service"
+            assert msgs[2]["text_body"] == "This chat is now with a WhatsApp Business account."
+
+        arch_chk = sqlite3.connect(archive_path)
+        row = arch_chk.execute(
+            "SELECT media_type, text_body FROM recent_messages WHERE msg_id = 2"
+        ).fetchone()
+        arch_chk.close()
+        assert row == ("service", "This chat is now with a WhatsApp Business account.")
+
+    def test_android_business_state_privacy_type_1_renders_e2e_notice(self, tmp_path):
+        """Android message_system_business_state privacy_message_type=1 hydrates as e2e_notice."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute("INSERT INTO jid (_id, user) VALUES (1, '15550198')")
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp, display_message_row_id) "
+            "VALUES (41, 1, NULL, 0, 1700000001000, 1)"
+        )
+        wa_conn.execute(
+            "CREATE TABLE IF NOT EXISTS message_system ("
+            "message_row_id INTEGER PRIMARY KEY, action_type INTEGER NOT NULL)"
+        )
+        wa_conn.execute(
+            "CREATE TABLE IF NOT EXISTS message_system_business_state ("
+            "message_row_id INTEGER PRIMARY KEY, privacy_message_type INTEGER, "
+            "business_name TEXT, is_deprecated INTEGER)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type) VALUES "
+            "(1, 41, 0, 0, 1700000001000, 'Hello Bob', 0),"
+            "(2, 41, 1, 0, 1700000002000, NULL, 7)"
+        )
+        wa_conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (2, 69)")
+        wa_conn.execute(
+            "INSERT INTO message_system_business_state "
+            "(message_row_id, privacy_message_type, business_name, is_deprecated) "
+            "VALUES (2, 1, NULL, 0)"
+        )
+        wa_conn.commit()
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550198', 'Bob', 'Bob')"
+        )
+        archive_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        with app.test_client() as client:
+            resp = client.get("/api/messages?chat_id=15550198&chat_type=contact")
+            assert resp.status_code == 200
+            msgs = {m["msg_id"]: m for m in resp.get_json()}
+            assert msgs[2]["media_type"] == "service"
+            assert msgs[2]["system_event"] == {"key": "system.e2e_notice", "params": {}}
+            assert "end-to-end encrypted" in msgs[2]["text_body"]
+            assert "Business account" not in msgs[2]["text_body"]
+
     def test_android_recent_messages_missing_revoked_cache_hole_self_healing(self, tmp_path):
         """When a revoked message was missing from recent_messages, live DB query heals the cache hole."""
         wa_path = tmp_path / "msgstore.db"

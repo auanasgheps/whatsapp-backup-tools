@@ -6,6 +6,7 @@ import sqlite3
 from typing import Any
 
 from ..sql_builder import (
+    _android_original_path_variants,
     _clean_user_sql,
     _ios_chat_filter,
     _resolve_android_chat_filter,
@@ -176,11 +177,11 @@ def _query_android_chat_storage(
     missing_files = 0
     archived_bytes: int | None = None
     if has_archive_copies(conn) and "file_path" in mm_cols:
-        norm_path = "REPLACE(mm.file_path, '\\', '/')"
         path_exists_sql = f"""
             EXISTS (
                 SELECT 1 FROM arch.archive_copies ac
-                WHERE ac.original_path IN (mm.file_path, {norm_path}, 'WhatsApp/' || {norm_path})
+                WHERE ac.original_path IN ({_android_original_path_variants("mm.file_path")})
+                  AND ac.archive_path IS NOT NULL AND ac.archive_path != ''
             )
         """
         m_row = conn.execute(
@@ -197,7 +198,7 @@ def _query_android_chat_storage(
                         AND {path_exists_sql}
                     ) THEN 1 ELSE 0 END AS has_copy
                 FROM message m
-                LEFT JOIN message_media mm ON mm.message_row_id = m._id
+                JOIN message_media mm ON mm.message_row_id = m._id
                 WHERE {chat_pred} AND m.message_type IN {ANDROID_MEDIA_TYPES}
             )
             """,
@@ -278,10 +279,11 @@ def _query_ios_chat_storage(
                         AND EXISTS (
                             SELECT 1 FROM arch.archive_copies ac
                             WHERE ac.original_path = 'Message/' || mi.ZMEDIALOCALPATH
+                              AND ac.archive_path IS NOT NULL AND ac.archive_path != ''
                         )
                     ) THEN 1 ELSE 0 END AS has_copy
                 FROM ZWAMESSAGE m
-                LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+                JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
                 WHERE {chat_pred} AND m.ZMESSAGETYPE IN {IOS_MEDIA_TYPES}
             )
             """,

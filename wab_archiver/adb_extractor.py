@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
+from shared import hashing
 from shared.adb import (
     _ADB_RETRIES as _ADB_RETRIES,
 )
@@ -51,6 +52,9 @@ from shared.adb import (
 )
 from shared.adb import (
     get_device_serial as get_device_serial,
+)
+from shared.adb import (
+    join_adb_query_rows as join_adb_query_rows,
 )
 from shared.adb import (
     probe_md5_binary as probe_md5_binary,
@@ -134,34 +138,43 @@ def enumerate_remote_backup_files(
         return None, []
 
     lines = result.stdout.decode(errors="replace").splitlines()
-    base_file = None
-    rotated_base_candidates: list[tuple[str, int, str]] = []
+    base_crypt15 = None
+    base_crypt14 = None
+    rotated_base_candidates: list[tuple[str, int, int, str]] = []
     remote_inc_candidates = []
     inc_pattern = re.compile(r"msgstore-increment-(\d+)")
     rotated_base_pattern = re.compile(
-        r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$"
+        r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(14|15)$"
     )
 
     for raw_line in lines:
         line = raw_line.strip()
         if not line:
             continue
-        if line in ("msgstore.db.crypt15", "msgstore.db.crypt14"):
-            base_file = f"{remote_dir}/{line}"
+        if line == "msgstore.db.crypt15":
+            base_crypt15 = f"{remote_dir}/{line}"
+        elif line == "msgstore.db.crypt14":
+            base_crypt14 = f"{remote_dir}/{line}"
         else:
             rot_match = rotated_base_pattern.match(line)
             if rot_match:
                 rotated_base_candidates.append(
-                    (rot_match.group(1), int(rot_match.group(2) or 0), f"{remote_dir}/{line}")
+                    (
+                        rot_match.group(1),
+                        int(rot_match.group(2) or 0),
+                        int(rot_match.group(3)),
+                        f"{remote_dir}/{line}",
+                    )
                 )
             elif inc_pattern.search(line) and (
                 line.endswith(".crypt15") or line.endswith(".crypt14")
             ):
                 remote_inc_candidates.append(f"{remote_dir}/{line}")
 
+    base_file = base_crypt15 or base_crypt14
     if base_file is None and rotated_base_candidates:
-        rotated_base_candidates.sort(key=lambda item: (item[0], item[1]))
-        base_file = rotated_base_candidates[-1][2]
+        rotated_base_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        base_file = rotated_base_candidates[-1][3]
 
     sorted_inc_paths = filter_active_increments(remote_inc_candidates, base_file)
 
@@ -170,6 +183,15 @@ def enumerate_remote_backup_files(
             f"Filtered {len(remote_inc_candidates)} remote increments down to "
             f"{len(sorted_inc_paths)} active generation increment(s)."
         )
+
+    if base_file is not None and base_file.endswith(".crypt15"):
+        skipped_c14 = sum(1 for p in remote_inc_candidates if p.endswith(".crypt14"))
+        if skipped_c14:
+            logger.warning(
+                f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
+                "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
+                "encrypting the backup; re-run once WhatsApp reports the backup finished."
+            )
 
     if base_file is None:
         logger.warning(f"Base msgstore backup not found in {remote_dir}.")
@@ -280,7 +302,7 @@ def pull_contacts(output_dir: str, logger=None) -> str:
             )
         raise
 
-    lines = result.stdout.decode(errors="replace").splitlines()
+    lines = join_adb_query_rows(result.stdout.decode(errors="replace"))
     relevant_lines = [
         line
         for line in lines
@@ -315,6 +337,36 @@ def _is_done_path_valid(
     """Return True if a 'done' remote_path still exists in staging with matching size."""
     local = _staging_path(remote_path, wa_media_root, staging_dir)
     return os.path.exists(local) and os.path.getsize(local) == remote_size
+
+
+def _stamped_archive_candidates_by_size(
+    basename: str,
+    remote_size: int,
+    stamped_paths_by_name: dict[str, list[str]],
+) -> list[str]:
+    """Return on-disk EXIF-stamped archive paths whose size matches remote_size."""
+    candidates = stamped_paths_by_name.get(basename)
+    if not candidates:
+        return []
+    matched = []
+    for path in candidates:
+        try:
+            if os.path.getsize(path) == remote_size:
+                matched.append(path)
+        except OSError:
+            continue
+    return matched
+
+
+def _matches_archive_md5(remote_md5: bytes, candidate_paths: list[str]) -> bool:
+    """Return True if remote_md5 matches the MD5 of any on-disk archive candidate."""
+    for path in candidate_paths:
+        try:
+            if hashing.file_md5(path) == remote_md5:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def pull_media(
@@ -358,6 +410,7 @@ def pull_media(
     db_file = db_rows[0][2] if db_rows else ""
     output_root = os.path.dirname(db_file) if db_file else ""
     filename_index = _arc.build_verified_archive_filename_index(conn, output_root)
+    stamped_paths_by_name = _arc.build_verified_exif_stamped_paths(conn, output_root)
 
     # Enumerate remote files
     remote_files = enumerate_remote_files(wa_media_root, logger)
@@ -419,13 +472,17 @@ def pull_media(
             )
             continue
         db_size, db_md5 = filename_index[basename]
-        if db_size is not None and db_size != remote_size:
+        stamped_candidates = _stamped_archive_candidates_by_size(
+            basename, remote_size, stamped_paths_by_name
+        )
+        size_matches_db = db_size is None or db_size == remote_size
+        if not size_matches_db and not stamped_candidates:
             pull_list.append((remote_path, remote_size))
             progress_eval.update(
                 i, {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)}
             )
             continue
-        # Size matches (or DB has no size for old record): verify via remote md5
+        # Size matches (or DB has no size, or EXIF-stamped copy matches): verify via remote md5
         try:
             remote_md5 = _remote_md5(remote_path, md5_binary, logger)
         except Exception as e:
@@ -435,9 +492,15 @@ def pull_media(
                 i, {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)}
             )
             continue
-        if remote_md5 == db_md5:
+        if size_matches_db and remote_md5 == db_md5:
             skip_count += 1
             _arc.upsert_adb_pull_state(conn, remote_path, device_serial, "done")
+        elif stamped_candidates and _matches_archive_md5(remote_md5, stamped_candidates):
+            logger.debug(f"Remote {basename} matches EXIF-stamped archive copy on disk — skipped")
+            skip_count += 1
+            _arc.upsert_adb_pull_state(conn, remote_path, device_serial, "done")
+        elif not size_matches_db:
+            pull_list.append((remote_path, remote_size))
         else:
             conflicts.append(
                 {

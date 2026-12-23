@@ -58,59 +58,63 @@
     const abortSignal = _jumpAbortController.signal;
     const gen = ++_loadGen;
     loading = true;
-
-    let chat = _findChatInList(chatId, chatType);
-    if (!chat) {
-      try {
-        await loadChats();
-        chat = _findChatInList(chatId, chatType);
-      } catch (err) {
-        if (err.name === 'AbortError') return null;
-      }
-    }
-    if (!chat) {
-      if (chatId !== undefined && chatId !== null && String(chatId) !== '') {
-        chat = {
-          id: String(chatId),
-          type: chatType || 'contact',
-          display_name: chatName || String(chatId),
-          phone_number: '',
-          is_archived: 0,
-          is_preserved_only: false
-        };
-      } else {
-        loading = false;
-        showJumpHudError('Unable to locate chat for this message');
-        return null;
-      }
-    }
-
-    if (currentNavTab === 'starred') {
-      _activeStarredMsgId = String(messageId);
-      document.querySelectorAll('.chat-item').forEach(e => {
-        const match = e.dataset.msgId === String(messageId);
-        e.classList.toggle('active', match);
-        if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-    } else {
-      _activeStarredMsgId = null;
-      document.querySelectorAll('.chat-item').forEach(e => {
-        const match = e.dataset.id === String(chat.id) && e.dataset.type === chat.type;
-        e.classList.toggle('active', match);
-        if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      });
-    }
-
-    const scroll = _prepareChatPane(chat, true);
-    if (!_chatPinsCache.has(String(chat.id))) {
-      await loadChatPinnedBanner(chat.id, chat.type);
-    }
-
+    let scroll = null;
     const loadingEl = document.getElementById('chat-loading');
-    loadingEl.style.display = 'flex';
-    showJumpHud(t('chat.jumping_context'));
 
     try {
+      let chat = _findChatInList(chatId, chatType);
+      if (!chat) {
+        try {
+          await loadChats();
+          if (gen !== _loadGen) return null;
+          chat = _findChatInList(chatId, chatType);
+        } catch (err) {
+          if (err.name === 'AbortError') return null;
+        }
+      }
+      if (!chat) {
+        if (chatId !== undefined && chatId !== null && String(chatId) !== '') {
+          chat = {
+            id: String(chatId),
+            type: chatType || 'contact',
+            display_name: chatName || String(chatId),
+            phone_number: '',
+            is_archived: 0,
+            is_preserved_only: false
+          };
+        } else {
+          if (gen === _loadGen) {
+            showJumpHudError('Unable to locate chat for this message');
+          }
+          return null;
+        }
+      }
+
+      if (currentNavTab === 'starred') {
+        _activeStarredMsgId = String(messageId);
+        document.querySelectorAll('.chat-item').forEach(e => {
+          const match = e.dataset.msgId === String(messageId);
+          e.classList.toggle('active', match);
+          if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      } else {
+        _activeStarredMsgId = null;
+        document.querySelectorAll('.chat-item').forEach(e => {
+          const match = e.dataset.id === String(chat.id) && e.dataset.type === chat.type;
+          e.classList.toggle('active', match);
+          if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      }
+
+      scroll = _prepareChatPane(chat, true);
+      if (!_chatPinsCache.has(String(chat.id))) {
+        await loadChatPinnedBanner(chat.id, chat.type);
+        if (gen !== _loadGen) return null;
+      }
+
+      if (loadingEl) loadingEl.style.display = 'flex';
+      showJumpHud(t('chat.jumping_context'));
+
       const params = new URLSearchParams({
         chat_id: chat.id,
         chat_type: chat.type,
@@ -130,6 +134,7 @@
       let targetEl = rowForMsgId(messageId);
       if (targetEl) {
         await _pinToMsg(targetEl, gen);
+        if (gen !== _loadGen) return null;
         flashHighlightRow(targetEl, 'gold');
       }
 
@@ -151,12 +156,14 @@
       return targetEl || null;
     } catch (err) {
       if (err.name === 'AbortError') return null;
-      showJumpHudError(t('chat.unable_to_load'));
+      if (gen === _loadGen) {
+        showJumpHudError(t('chat.unable_to_load'));
+      }
       throw err;
     } finally {
-      if (scroll) scroll.classList.remove('is-navigating');
       if (gen === _loadGen) {
-        loadingEl.style.display = 'none';
+        if (scroll) scroll.classList.remove('is-navigating');
+        if (loadingEl) loadingEl.style.display = 'none';
         loading = false;
       }
     }
@@ -172,34 +179,38 @@
     const abortSignal = _jumpAbortController.signal;
     const gen = ++_loadGen;
     loading = true;
-
-    let chat = allChats.find(c => String(c.id) === String(chatId) || c.jid === chatId);
-    if (!chat) {
-      await loadChats();
-      chat = allChats.find(c => String(c.id) === String(chatId) || c.jid === chatId);
-    }
-    if (!chat) {
-      loading = false;
-      showJumpHudError(t('calls.no_chat_found'));
-      return null;
-    }
-
-    document.querySelectorAll('.chat-item').forEach(e => {
-      const match = e.dataset.id === String(chat.id) && e.dataset.type === chat.type;
-      e.classList.toggle('active', match);
-      if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-
-    const scroll = _prepareChatPane(chat, true);
-    if (!_chatPinsCache.has(String(chat.id))) {
-      await loadChatPinnedBanner(chat.id, chat.type);
-    }
-
+    let scroll = null;
     const loadingEl = document.getElementById('chat-loading');
-    loadingEl.style.display = 'flex';
-    showJumpHud(t('chat.jumping_moment'));
 
     try {
+      let chat = allChats.find(c => String(c.id) === String(chatId) || c.jid === chatId);
+      if (!chat) {
+        await loadChats();
+        if (gen !== _loadGen) return null;
+        chat = allChats.find(c => String(c.id) === String(chatId) || c.jid === chatId);
+      }
+      if (!chat) {
+        if (gen === _loadGen) {
+          showJumpHudError(t('calls.no_chat_found'));
+        }
+        return null;
+      }
+
+      document.querySelectorAll('.chat-item').forEach(e => {
+        const match = e.dataset.id === String(chat.id) && e.dataset.type === chat.type;
+        e.classList.toggle('active', match);
+        if (match) e.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+
+      scroll = _prepareChatPane(chat, true);
+      if (!_chatPinsCache.has(String(chat.id))) {
+        await loadChatPinnedBanner(chat.id, chat.type);
+        if (gen !== _loadGen) return null;
+      }
+
+      if (loadingEl) loadingEl.style.display = 'flex';
+      showJumpHud(t('chat.jumping_moment'));
+
       const params = new URLSearchParams({
         chat_id: chat.id,
         chat_type: chat.type,
@@ -235,6 +246,7 @@
 
       if (targetEl) {
         await _pinToMsg(targetEl, gen);
+        if (gen !== _loadGen) return null;
         flashHighlightRow(targetEl, 'emerald');
       }
 
@@ -256,12 +268,14 @@
       return targetEl || null;
     } catch (err) {
       if (err.name === 'AbortError') return null;
-      showJumpHudError('Unable to load moment');
+      if (gen === _loadGen) {
+        showJumpHudError('Unable to load moment');
+      }
       throw err;
     } finally {
-      if (scroll) scroll.classList.remove('is-navigating');
       if (gen === _loadGen) {
-        loadingEl.style.display = 'none';
+        if (scroll) scroll.classList.remove('is-navigating');
+        if (loadingEl) loadingEl.style.display = 'none';
         loading = false;
       }
     }

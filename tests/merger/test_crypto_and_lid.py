@@ -364,6 +364,109 @@ class TestPostRestoreLidMigration:
         assert q_chats == (100, 100)
         conn.close()
 
+    def test_step_a_and_b_respect_unique_account_jid_row_id(self) -> None:
+        """Verify Step A and Step B never raise IntegrityError on UNIQUE(chat.account_jid_row_id)."""
+        conn = sqlite3.connect(":memory:")
+        cur = conn.cursor()
+        cur.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL, device INTEGER DEFAULT 0, raw_string TEXT);
+            CREATE TABLE jid_map (lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
+            CREATE UNIQUE INDEX chat_account_jid_row_id_index ON chat (account_jid_row_id);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, text_data TEXT);
+        """)
+
+        cur.execute(
+            "INSERT INTO jid VALUES (1, '5550101', 's.whatsapp.net', 0, '5550101@s.whatsapp.net')"
+        )
+        cur.execute("INSERT INTO jid VALUES (2, '9990101', 'lid', 0, '9990101@lid')")
+        cur.execute(
+            "INSERT INTO jid VALUES (3, '5550102', 's.whatsapp.net', 0, '5550102@s.whatsapp.net')"
+        )
+        cur.execute("INSERT INTO jid VALUES (4, '9990102', 'lid', 0, '9990102@lid')")
+        cur.execute("INSERT INTO jid_map VALUES (2, 1)")
+        cur.execute("INSERT INTO jid_map VALUES (4, 3)")
+
+        # Case 1: shadow LID chat 200 already holds account_jid_row_id = 2
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (100, 1, NULL)")
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (200, 2, 2)")
+        cur.execute("INSERT INTO message (chat_row_id, text_data) VALUES (200, 'From shadow LID')")
+
+        # Case 2: unrelated chat 400 (different jid_row_id) already holds account_jid_row_id = 4
+        cur.execute(
+            "INSERT INTO jid VALUES (5, '5550105', 's.whatsapp.net', 0, '5550105@s.whatsapp.net')"
+        )
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (300, 3, NULL)")
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (350, 4, NULL)")
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (400, 5, 4)")
+        cur.execute(
+            "INSERT INTO message (chat_row_id, text_data) VALUES (350, 'From split LID 350')"
+        )
+        conn.commit()
+
+        increment_merger.migrate_restored_backup_to_lid(conn, logger)
+        conn.commit()
+
+        # Case 1 transferred ownership cleanly from shadow chat 200 to phone chat 100
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 100").fetchone()[0] == 2
+        assert (
+            cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 200").fetchone()[0] is None
+        )
+        assert cur.execute("SELECT hidden FROM chat WHERE _id = 200").fetchone()[0] == 1
+        assert (
+            cur.execute(
+                "SELECT chat_row_id FROM message WHERE text_data = 'From shadow LID'"
+            ).fetchone()[0]
+            == 100
+        )
+
+        # Case 2 consolidated messages without stealing account_jid_row_id from chat 400
+        assert (
+            cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 300").fetchone()[0] is None
+        )
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 400").fetchone()[0] == 4
+        assert (
+            cur.execute(
+                "SELECT chat_row_id FROM message WHERE text_data = 'From split LID 350'"
+            ).fetchone()[0]
+            == 300
+        )
+        conn.close()
+
+    def test_step_a_multi_lid_jid_map_falls_back_to_unclaimed_lid(self) -> None:
+        """When a phone jid has multiple jid_map LIDs and the first is already claimed, pick the unclaimed one."""
+        conn = sqlite3.connect(":memory:")
+        cur = conn.cursor()
+        cur.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL, device INTEGER DEFAULT 0, raw_string TEXT);
+            CREATE TABLE jid_map (lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
+            CREATE UNIQUE INDEX chat_account_jid_row_id_index ON chat (account_jid_row_id);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, text_data TEXT);
+        """)
+
+        cur.executemany(
+            "INSERT INTO jid VALUES (?, ?, ?, 0, ?)",
+            [
+                (1, "15550101001", "s.whatsapp.net", "15550101001@s.whatsapp.net"),
+                (2, "15550101002", "s.whatsapp.net", "15550101002@s.whatsapp.net"),
+                (10, "9990101001", "lid", "9990101001@lid"),
+                (11, "9990101002", "lid", "9990101002@lid"),
+            ],
+        )
+        # Phone jid 1 maps to both lid 10 (already claimed by chat 50) and lid 11 (unclaimed)
+        cur.executemany("INSERT INTO jid_map VALUES (?, ?)", [(10, 1), (11, 1)])
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (50, 2, 10)")
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (60, 1, NULL)")
+        conn.commit()
+
+        increment_merger.migrate_restored_backup_to_lid(conn, logger)
+        conn.commit()
+
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 50").fetchone()[0] == 10
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 60").fetchone()[0] == 11
+        conn.close()
+
 
 class TestArchiveDecryptionAndUnpack:
     """Tests for decrypt_increment_archive and unpack_increment_archive."""

@@ -301,7 +301,10 @@ def _apply_cli_overrides(cfg: SweeperConfig, args: argparse.Namespace) -> Sweepe
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wab-sweeper",
-        description="Android WhatsApp Media Management & Precision Restitution CLI",
+        description=(
+            "Safely free up Android storage by removing WhatsApp media already verified "
+            "in your archive, with full restore and undo support."
+        ),
     )
     parser.add_argument(
         "--version",
@@ -322,7 +325,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_sweep = sub.add_parser("sweep", help="Scan and optionally delete archived media from device")
-    p_sweep.add_argument("--config", required=True, help="Path to config.toml")
+    p_sweep.add_argument("--config", required=True, help="Path to sweeper-config.toml")
     p_sweep.add_argument(
         "--execute", action="store_true", help="Actually delete files (default: dry-run)"
     )
@@ -339,12 +342,12 @@ def build_parser() -> argparse.ArgumentParser:
         "restore",
         help="Push missing/filtered archived media back to a connected Android device via ADB",
         description=(
-            "Push archived media matching config.toml filters back to a connected Android "
+            "Push archived media matching your sweeper config filters back to a connected Android "
             "device via ADB if missing on the phone. For offline local reconstruction of the "
             "full Media/ tree and Databases/msgstore.db without ADB, use 'wab-archiver restore'."
         ),
     )
-    p_restore.add_argument("--config", required=True, help="Path to config.toml")
+    p_restore.add_argument("--config", required=True, help="Path to sweeper-config.toml")
     p_restore.add_argument(
         "--execute", action="store_true", help="Actually push files (default: dry-run)"
     )
@@ -358,7 +361,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--last", action="store_true", required=True, help="Undo the most recent sweep"
     )
     p_undo.add_argument("--archive", default=".", help="Path to archive directory")
-    p_undo.add_argument("--config", default=None, help="Optional config.toml to resolve archive")
+    p_undo.add_argument(
+        "--config", default=None, help="Optional sweeper-config.toml to resolve archive"
+    )
     p_undo.add_argument(
         "--execute", action="store_true", help="Actually restore files (default: dry-run)"
     )
@@ -381,7 +386,7 @@ def _generate_config(output_dir: str) -> int:
     with open(dest, "w", encoding="utf-8") as f:
         f.write(render_default_config())
     print(f"Written: {dest}")
-    print("Rename it to config.toml and edit the values to activate it.")
+    print("Rename it to sweeper-config.toml and edit the values to activate it.")
     return 0
 
 
@@ -419,11 +424,11 @@ def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         print(_render_sweep_summary(cfg, plan, do_execute))
 
         if not do_execute:
+            write_dry_run_skipped_report(cfg.archive_dir, plan)
             if not cfg.dry_run:
                 logger.info(
-                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                    "Note: 'dry_run = false' in your config file requires '--execute' on the CLI."
                 )
-            write_dry_run_skipped_report(cfg.archive_dir, plan)
             print("Dry-run complete. Re-run with '--execute' to delete eligible files.")
             return 0
 
@@ -454,7 +459,7 @@ def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         if not do_execute:
             if not cfg.dry_run:
                 logger.info(
-                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                    "Note: 'dry_run = false' in your config file requires '--execute' on the CLI."
                 )
             print("Dry-run complete. Re-run with '--execute' to push files to device.")
             return 0
@@ -496,7 +501,7 @@ def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         if not do_execute:
             if not cfg_dry_run:
                 logger.info(
-                    "Note: 'dry_run = false' in config.toml requires '--execute' on the CLI."
+                    "Note: 'dry_run = false' in your config file requires '--execute' on the CLI."
                 )
             result = execute_undo_last(
                 archive_dir,

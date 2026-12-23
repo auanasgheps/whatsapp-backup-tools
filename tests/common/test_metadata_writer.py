@@ -6,6 +6,7 @@ import os
 import struct
 from datetime import UTC
 
+import pytest
 from shared import metadata_writer
 
 
@@ -287,6 +288,16 @@ def test_copy_or_skip_exif_integration_and_incremental_no_collision(tmp_path):
     assert res1 == (1, 0, 0)
     assert dest_path.exists()
     assert b"Exif\x00\x00" in dest_path.read_bytes()
+    assert dest_path.stat().st_size > src.stat().st_size
+
+    # files.size matches the pre-EXIF source bytes alongside files.md5
+    row = conn.execute(
+        "SELECT size, md5 FROM files WHERE original_path = ?",
+        ("Media/WhatsApp Images/IMG-001.jpg",),
+    ).fetchone()
+    assert row is not None
+    assert row[0] == src.stat().st_size
+    assert row[1] == wa.file_md5(str(src))
 
     # Run 2: Incremental run with the exact same file
     res2 = wa._copy_or_skip(
@@ -837,3 +848,510 @@ def test_write_media_timestamp_tmp_cleanup_on_error(tmp_path, monkeypatch):
     res = metadata_writer.write_media_timestamp(str(jpeg_path), 1778416200000, UTC, False)
     assert res is False
     assert not tmp_file.exists()  # .tmp must be removed by finally block!
+
+
+# ---------------------------------------------------------------------------
+# Ogg Opus Voice Note Timestamp Tagging Tests
+# ---------------------------------------------------------------------------
+
+
+def _build_ogg_page_for_test(
+    header_type: int,
+    granule_pos: int,
+    serial: int,
+    seq_num: int,
+    payload: bytes,
+    segment_table: bytes | None = None,
+) -> bytes:
+    if segment_table is None:
+        segment_table = b"\xff" * (len(payload) // 255) + bytes([len(payload) % 255])
+    header = b"OggS\x00" + struct.pack("<BQIII", header_type, granule_pos, serial, seq_num, 0)
+    page_zero = header + bytes([len(segment_table)]) + segment_table + payload
+    crc = metadata_writer.ogg_crc32(page_zero)
+    return page_zero[:22] + struct.pack("<I", crc) + page_zero[26:]
+
+
+def _build_synthetic_ogg_opus(
+    vendor: bytes = b"libopus 1.4",
+    comments: list[bytes] | None = None,
+    audio_payload: bytes = b"\xfc\xff\xfe\x01\x02\x03\x04",
+) -> bytes:
+    comments = comments or []
+    # Page 0: BOS OpusHead (19 bytes minimal RFC 7845 header)
+    opus_head = b"OpusHead" + struct.pack("<BBHIhB", 1, 1, 312, 48000, 0, 0)
+    page0 = _build_ogg_page_for_test(0x02, 0, 0x12345678, 0, opus_head)
+
+    # Page 1: OpusTags
+    parts = [
+        b"OpusTags",
+        struct.pack("<I", len(vendor)),
+        vendor,
+        struct.pack("<I", len(comments)),
+    ]
+    for c in comments:
+        parts.append(struct.pack("<I", len(c)))
+        parts.append(c)
+    opus_tags = b"".join(parts)
+    page1 = _build_ogg_page_for_test(0x00, 0, 0x12345678, 1, opus_tags)
+
+    # Page 2: EOS audio packet
+    page2 = _build_ogg_page_for_test(0x04, 960, 0x12345678, 2, audio_payload)
+    return page0 + page1 + page2
+
+
+def _parse_and_verify_ogg_opus(data: bytes) -> tuple[bytes, list[bytes], bytes]:
+    """Verify all Ogg page CRCs and return (vendor_bytes, comments_list, audio_payload)."""
+    pages = []
+    offset = 0
+    while offset < len(data):
+        parsed = metadata_writer._parse_ogg_page(data, offset)
+        assert parsed is not None, f"Invalid Ogg page at offset {offset}"
+        page, next_offset = parsed
+        raw_page = data[offset:next_offset]
+        zeroed = raw_page[:22] + b"\x00\x00\x00\x00" + raw_page[26:]
+        assert page["crc"] == metadata_writer.ogg_crc32(zeroed), "Ogg CRC-32 mismatch"
+        pages.append(page)
+        offset = next_offset
+
+    assert len(pages) == 3
+    assert pages[0]["payload"].startswith(b"OpusHead")
+    tags = pages[1]["payload"]
+    assert tags.startswith(b"OpusTags")
+
+    v_len = struct.unpack("<I", tags[8:12])[0]
+    vendor = tags[12 : 12 + v_len]
+    pos = 12 + v_len
+    c_count = struct.unpack("<I", tags[pos : pos + 4])[0]
+    pos += 4
+    comments = []
+    for _ in range(c_count):
+        c_len = struct.unpack("<I", tags[pos : pos + 4])[0]
+        pos += 4
+        comments.append(tags[pos : pos + c_len])
+        pos += c_len
+    return vendor, comments, pages[2]["payload"]
+
+
+def test_ogg_crc32_matches_bitwise_reference():
+    sample = b"OggS\x00\x02" + bytes(range(32))
+    # Bit-by-bit RFC 3533 non-reflected CRC-32 (poly 0x04C11DB7, init 0)
+    expected = 0
+    for byte in sample:
+        expected ^= byte << 24
+        for _ in range(8):
+            if expected & 0x80000000:
+                expected = ((expected << 1) ^ 0x04C11DB7) & 0xFFFFFFFF
+            else:
+                expected = (expected << 1) & 0xFFFFFFFF
+    assert metadata_writer.ogg_crc32(sample) == expected
+
+
+def test_format_iso_datetime():
+    ts_ms = 1778416200000  # 2026-05-10 12:30:00 UTC
+    assert metadata_writer.format_iso_datetime(ts_ms, UTC) == "2026-05-10T12:30:00+00:00"
+    naive = metadata_writer.format_iso_datetime(ts_ms, None)
+    assert len(naive) == 19
+    assert "T" in naive
+
+
+def test_inject_ogg_opus_timestamp_clean_roundtrip():
+    audio = b"\xfc\xaa\xbb\xcc\xdd"
+    raw = _build_synthetic_ogg_opus(vendor=b"WhatsApp", comments=[], audio_payload=audio)
+    modified = metadata_writer.inject_ogg_opus_timestamp(raw, "2026-05-10T12:30:00+00:00")
+    assert modified is not None
+
+    vendor, comments, out_audio = _parse_and_verify_ogg_opus(modified)
+    assert vendor == b"WhatsApp"
+    assert comments == [b"DATE=2026-05-10T12:30:00+00:00"]
+    assert out_audio == audio
+
+
+def test_inject_ogg_opus_preserves_existing_encoder_and_other_tags():
+    raw = _build_synthetic_ogg_opus(
+        vendor=b"Lavf58.76.100",
+        comments=[b"ENCODER=Lavc58.134.100 libopus", b"COMMENT=voice memo"],
+    )
+    modified = metadata_writer.inject_ogg_opus_timestamp(raw, "2026-05-10T14:30:00+02:00")
+    assert modified is not None
+
+    vendor, comments, _ = _parse_and_verify_ogg_opus(modified)
+    assert vendor == b"Lavf58.76.100"
+    assert comments == [
+        b"ENCODER=Lavc58.134.100 libopus",
+        b"COMMENT=voice memo",
+        b"DATE=2026-05-10T14:30:00+02:00",
+    ]
+
+
+@pytest.mark.parametrize(
+    "existing_comment",
+    [
+        b"DATE=2024-01-15",
+        b"date=2024-01-15T10:00:00Z",
+        b"CREATION_TIME=2024-01-15T10:00:00+00:00",
+        b"ORIGINALDATE=2024-01-15",
+        b"YEAR=2024",
+    ],
+)
+def test_inject_ogg_opus_skips_existing_date_tag(existing_comment):
+    raw = _build_synthetic_ogg_opus(comments=[b"ENCODER=libopus", existing_comment])
+    assert metadata_writer.inject_ogg_opus_timestamp(raw, "2026-05-10T12:30:00+00:00") is None
+
+
+def test_inject_ogg_opus_skips_non_opus_multipage_muxed_and_corrupt():
+    # 1. Ogg Vorbis (not Opus)
+    vorbis_head = b"\x01vorbis" + b"\x00" * 23
+    vorbis_tags = b"\x03vorbis" + struct.pack("<I", 4) + b"test" + struct.pack("<I", 0) + b"\x01"
+    vorbis_file = _build_ogg_page_for_test(0x02, 0, 1, 0, vorbis_head) + _build_ogg_page_for_test(
+        0x00, 0, 1, 1, vorbis_tags
+    )
+    assert (
+        metadata_writer.inject_ogg_opus_timestamp(vorbis_file, "2026-05-10T12:30:00+00:00") is None
+    )
+
+    # 2. Multi-page OpusTags (segment table ends in 255)
+    opus_head = b"OpusHead" + struct.pack("<BBHIhB", 1, 1, 312, 48000, 0, 0)
+    page0 = _build_ogg_page_for_test(0x02, 0, 0x1111, 0, opus_head)
+    multipage_payload = b"OpusTags" + b"\x00" * (255 - 8)
+    page1_multi = _build_ogg_page_for_test(
+        0x00, 0, 0x1111, 1, multipage_payload, segment_table=b"\xff"
+    )
+    assert (
+        metadata_writer.inject_ogg_opus_timestamp(page0 + page1_multi, "2026-05-10T12:30:00+00:00")
+        is None
+    )
+
+    # 3. Non-compliant muxed Page 1 (two packets on Page 1)
+    tags_pkt = b"OpusTags" + struct.pack("<II", 0, 0)
+    muxed_payload = tags_pkt + b"\x01\x02\x03"
+    page1_muxed = _build_ogg_page_for_test(
+        0x00, 0, 0x1111, 1, muxed_payload, segment_table=bytes([len(tags_pkt), 3])
+    )
+    assert (
+        metadata_writer.inject_ogg_opus_timestamp(page0 + page1_muxed, "2026-05-10T12:30:00+00:00")
+        is None
+    )
+
+    # 4. Corrupt / non-Ogg bytes
+    assert (
+        metadata_writer.inject_ogg_opus_timestamp(b"not an ogg file", "2026-05-10T12:30:00") is None
+    )
+
+
+def test_write_media_timestamp_opus_e2e_hardlink_and_tmp_cleanup(tmp_path, monkeypatch):
+    ts_ms = 1778416200000
+
+    # .opus and .ogg files both succeed
+    for ext in (".opus", ".ogg"):
+        p = tmp_path / f"PTT-001{ext}"
+        p.write_bytes(_build_synthetic_ogg_opus(comments=[b"ENCODER=libopus"]))
+        assert metadata_writer.write_media_timestamp(str(p), ts_ms, UTC, False) is True
+        _, comments, _ = _parse_and_verify_ogg_opus(p.read_bytes())
+        assert b"DATE=2026-05-10T12:30:00+00:00" in comments
+        assert b"ENCODER=libopus" in comments
+        # Second run skips because DATE now exists
+        assert metadata_writer.write_media_timestamp(str(p), ts_ms, UTC, False) is False
+
+    # Hardlink guard skips modification
+    p_hl = tmp_path / "PTT-hardlink.opus"
+    raw_hl = _build_synthetic_ogg_opus()
+    p_hl.write_bytes(raw_hl)
+    assert metadata_writer.write_media_timestamp(str(p_hl), ts_ms, UTC, True) is False
+    assert p_hl.read_bytes() == raw_hl
+
+    # Cleanup .tmp on os.replace error
+    p_err = tmp_path / "PTT-fail.opus"
+    p_err.write_bytes(_build_synthetic_ogg_opus())
+    tmp_file = tmp_path / "PTT-fail.opus.tmp"
+
+    def _failing_replace(src, dst):
+        assert os.path.exists(src)
+        raise PermissionError("Access denied")
+
+    monkeypatch.setattr(os, "replace", _failing_replace)
+    assert metadata_writer.write_media_timestamp(str(p_err), ts_ms, UTC, False) is False
+    assert not tmp_file.exists()
+
+
+def test_is_android_shared_audio_path():
+    assert metadata_writer.is_android_shared_audio_path("Media/WhatsApp Audio/AUD-001.opus") is True
+    assert metadata_writer.is_android_shared_audio_path("Media\\WhatsApp Audio\\song.ogg") is True
+    assert metadata_writer.is_android_shared_audio_path("/media/whatsapp audio/track.opus") is True
+    assert (
+        metadata_writer.is_android_shared_audio_path("Media/WhatsApp Business Audio/AUD-BIZ.opus")
+        is True
+    )
+    assert (
+        metadata_writer.is_android_shared_audio_path(
+            "Media/WhatsApp Voice Notes/202605/PTT-001.opus"
+        )
+        is False
+    )
+    assert (
+        metadata_writer.is_android_shared_audio_path("Message/Media/15550100@s.whatsapp.net/a.opus")
+        is False
+    )
+    assert metadata_writer.is_android_shared_audio_path(None) is False
+
+
+def test_copy_or_skip_skips_android_shared_opus_but_stamps_voice_note(tmp_path):
+    import logging
+
+    from wab_archiver import archive_db as arc
+    from wab_archiver import main as wa
+
+    logger = logging.getLogger("test_opus_guard")
+    out = tmp_path / "out"
+    out.mkdir()
+    conn = arc.open_archive_db(str(out))
+    cursor = conn.cursor()
+
+    raw_opus = _build_synthetic_ogg_opus(comments=[b"ENCODER=libopus"])
+    ts_ms = 1778416200000
+
+    # 1. Android voice note -> stamped (exif_stamped = 1)
+    src_ptt = tmp_path / "PTT-001.opus"
+    src_ptt.write_bytes(raw_opus)
+    dest_ptt = out / "PTT-001.opus"
+    wa._copy_or_skip(
+        str(src_ptt),
+        str(dest_ptt),
+        str(out),
+        "Media/WhatsApp Voice Notes/202605/PTT-001.opus",
+        ts_ms,
+        str(out),
+        False,
+        logger,
+        cursor,
+        False,
+        {},
+        True,
+        UTC,
+    )
+
+    # 2. Android shared audio .opus -> NOT stamped (exif_stamped = 2, bytes unchanged)
+    src_aud = tmp_path / "AUD-001.opus"
+    src_aud.write_bytes(raw_opus)
+    dest_aud = out / "AUD-001.opus"
+    wa._copy_or_skip(
+        str(src_aud),
+        str(dest_aud),
+        str(out),
+        "Media/WhatsApp Audio/AUD-001.opus",
+        ts_ms,
+        str(out),
+        False,
+        logger,
+        cursor,
+        False,
+        {},
+        True,
+        UTC,
+    )
+    conn.commit()
+
+    _, ptt_comments, _ = _parse_and_verify_ogg_opus(dest_ptt.read_bytes())
+    assert b"DATE=2026-05-10T12:30:00+00:00" in ptt_comments
+    assert dest_aud.read_bytes() == raw_opus
+
+    statuses = dict(
+        conn.execute("SELECT archive_path, exif_stamped FROM archive_copies").fetchall()
+    )
+    assert statuses["PTT-001.opus"] == 1
+    assert statuses["AUD-001.opus"] == 2
+    conn.close()
+
+
+class TestMetadataWriterEdgeCases:
+    def test_has_valid_camera_datetime_edge_cases(self):
+        # Truncated TIFF header
+        assert metadata_writer.has_valid_camera_datetime(b"II\x2a\x00") is False
+        # Invalid byte order
+        assert metadata_writer.has_valid_camera_datetime(b"XX\x2a\x00\x08\x00\x00\x00") is False
+        # Bad magic number
+        assert metadata_writer.has_valid_camera_datetime(b"II\x99\x00\x08\x00\x00\x00") is False
+        # IFD0 offset out of bounds
+        assert metadata_writer.has_valid_camera_datetime(b"II\x2a\x00\xff\x00\x00\x00") is False
+
+        # IFD0 missing ExifOffset (0x8769)
+        header = b"II\x2a\x00\x08\x00\x00\x00"
+        ifd0_no_exif = struct.pack("<H", 1) + struct.pack("<HHI I", 0x0112, 3, 1, 1) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_no_exif) is False
+
+        # Exif Sub-IFD out of bounds (triggers offset + 2 > len)
+        ifd0_oob = struct.pack("<H", 1) + struct.pack("<HHI I", 0x8769, 4, 1, 999) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_oob) is False
+
+        # Exif Sub-IFD truncated entry (triggers curr + 12 > len)
+        ifd0_trunc = struct.pack("<H", 1) + struct.pack("<HHI I", 0x8769, 4, 1, 26) + b"\x00" * 4
+        exif_trunc = struct.pack("<H", 1) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_trunc) is False
+
+        # Exif Sub-IFD missing 0x9003
+        exif_no_dt = struct.pack("<H", 1) + struct.pack("<HHI I", 0x9004, 2, 20, 44) + b"\x00" * 4
+        assert metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_no_dt) is False
+
+        # 0x9003 wrong type / short count
+        exif_bad_typ = struct.pack("<H", 1) + struct.pack("<HHI I", 0x9003, 4, 20, 44) + b"\x00" * 4
+        assert (
+            metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_bad_typ) is False
+        )
+
+        # 0x9003 non-digit year string
+        bad_dt = b"abcd:01:02 03:04:05\x00"
+        exif_nondigit = (
+            struct.pack("<H", 1) + struct.pack("<HHI I", 0x9003, 2, len(bad_dt), 44) + b"\x00" * 4
+        )
+        assert (
+            metadata_writer.has_valid_camera_datetime(header + ifd0_trunc + exif_nondigit + bad_dt)
+            is False
+        )
+
+        # Valid big-endian (MM) TIFF with DateTimeOriginal >= 1970
+        mm_dt = b"2026:05:10 12:30:00\x00"
+        mm_header = b"MM\x00\x2a\x00\x00\x00\x08"
+        mm_ifd0 = struct.pack(">H", 1) + struct.pack(">HHI I", 0x8769, 4, 1, 26) + b"\x00" * 4
+        mm_exif = (
+            struct.pack(">H", 1) + struct.pack(">HHI I", 0x9003, 2, len(mm_dt), 44) + b"\x00" * 4
+        )
+        assert (
+            metadata_writer.has_valid_camera_datetime(mm_header + mm_ifd0 + mm_exif + mm_dt) is True
+        )
+
+    def test_has_orientation_tag_edge_cases(self):
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00") is False
+        assert metadata_writer.has_orientation_tag(b"XX\x2a\x00\x08\x00\x00\x00") is False
+        assert metadata_writer.has_orientation_tag(b"II\x99\x00\x08\x00\x00\x00") is False
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00\xff\x00\x00\x00") is False
+
+        # Truncated IFD0 header (count missing)
+        assert metadata_writer.has_orientation_tag(b"II\x2a\x00\x08\x00\x00\x00\x01") is False
+
+        # Truncated IFD0 entry
+        assert (
+            metadata_writer.has_orientation_tag(b"II\x2a\x00\x08\x00\x00\x00\x01\x00\x00\x00")
+            is False
+        )
+
+        # Big-endian TIFF with orientation tag 0x0112
+        mm_header = b"MM\x00\x2a\x00\x00\x00\x08"
+        mm_ifd0 = struct.pack(">H", 1) + struct.pack(">HHI I", 0x0112, 3, 1, 6) + b"\x00" * 4
+        assert metadata_writer.has_orientation_tag(mm_header + mm_ifd0) is True
+
+        # Big-endian TIFF without orientation tag
+        mm_no_orient = struct.pack(">H", 1) + struct.pack(">HHI I", 0x0132, 2, 20, 26) + b"\x00" * 4
+        assert metadata_writer.has_orientation_tag(mm_header + mm_no_orient) is False
+
+    def test_inject_jpeg_exif_malformed_markers(self):
+        # Non-FF marker byte right after SOI stops scan and injects at offset 2
+        res_non_ff = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\x00\x01", "2026:05:10 12:30:00", None
+        )
+        assert res_non_ff is not None
+        assert res_non_ff[2:4] == b"\xff\xe1"
+
+        # Standalone SOI/EOI markers skipped cleanly
+        res_standalone = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\xff\xd8\xff\xd9\xff\xda\x00\x08", "2026:05:10 12:30:00", None
+        )
+        assert res_standalone is not None
+        assert res_standalone[2:4] == b"\xff\xe1"
+
+        # Truncated segment header stops scan cleanly
+        res_trunc = metadata_writer.inject_jpeg_exif(
+            b"\xff\xd8\xff\xe0\x00", "2026:05:10 12:30:00", None
+        )
+        assert res_trunc is not None
+        assert res_trunc[2:4] == b"\xff\xe1"
+
+    def test_patch_mp4_timestamps_edge_cases(self, tmp_path):
+        p = tmp_path / "edge.mp4"
+        p.write_bytes(_build_synthetic_mp4(version=0))
+
+        # Negative QuickTime epoch timestamp rejected
+        negative_ms = -(metadata_writer.EPOCH_1904 + 100) * 1000
+        assert metadata_writer.patch_mp4_timestamps(str(p), negative_ms) is False
+
+        # Missing file returns False cleanly
+        assert (
+            metadata_writer.patch_mp4_timestamps(str(tmp_path / "missing.mp4"), 1778414400000)
+            is False
+        )
+
+        # Extended 64-bit box size (box_size == 1) wrapping moov
+        mvhd = _make_fullbox(b"mvhd", 0, 0, struct.pack(">IIII", 0, 0, 1000, 5000) + b"\x00" * 80)
+        ext_moov = struct.pack(">I", 1) + b"moov" + struct.pack(">Q", 16 + len(mvhd)) + mvhd
+        ext_path = tmp_path / "ext_size.mp4"
+        ext_path.write_bytes(ext_moov)
+        assert metadata_writer.patch_mp4_timestamps(str(ext_path), 1778414400000) is True
+
+        # box_size == 0 (extends to EOF) wrapping moov
+        eof_moov = struct.pack(">I", 0) + b"moov" + mvhd
+        eof_path = tmp_path / "eof_size.mp4"
+        eof_path.write_bytes(eof_moov)
+        assert metadata_writer.patch_mp4_timestamps(str(eof_path), 1778414400000) is True
+
+        # Truncated extended size header stops cleanly
+        trunc_ext = tmp_path / "trunc_ext.mp4"
+        trunc_ext.write_bytes(struct.pack(">I", 1) + b"moov" + b"\x00\x01")
+        assert metadata_writer.patch_mp4_timestamps(str(trunc_ext), 1778414400000) is False
+
+        # Corrupt box_size < header_len stops cleanly
+        bad_size = tmp_path / "bad_size.mp4"
+        bad_size.write_bytes(struct.pack(">I", 4) + b"moov")
+        assert metadata_writer.patch_mp4_timestamps(str(bad_size), 1778414400000) is False
+
+        # Truncated child/trak/mdia headers stop cleanly without error
+        bad_child = _make_box(b"moov", struct.pack(">I", 2) + b"mvhd")
+        bad_child_path = tmp_path / "bad_child.mp4"
+        bad_child_path.write_bytes(bad_child)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_child_path), 1778414400000) is False
+
+        bad_trak = _make_box(b"moov", _make_box(b"trak", struct.pack(">I", 2) + b"tkhd"))
+        bad_trak_path = tmp_path / "bad_trak.mp4"
+        bad_trak_path.write_bytes(bad_trak)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_trak_path), 1778414400000) is False
+
+        bad_mdia = _make_box(
+            b"moov", _make_box(b"trak", _make_box(b"mdia", struct.pack(">I", 2) + b"mdhd"))
+        )
+        bad_mdia_path = tmp_path / "bad_mdia.mp4"
+        bad_mdia_path.write_bytes(bad_mdia)
+        assert metadata_writer.patch_mp4_timestamps(str(bad_mdia_path), 1778414400000) is False
+
+    def test_atomic_write_bytes_cleans_tmp_on_replace_error(self, tmp_path):
+        from unittest.mock import patch
+
+        dest = tmp_path / "file.jpg"
+        dest.write_bytes(b"original")
+        with (
+            patch("shared.metadata_writer.os.replace", side_effect=OSError("disk full")),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            metadata_writer._atomic_write_bytes(str(dest), b"updated")
+        assert not (tmp_path / "file.jpg.tmp").exists()
+        assert dest.read_bytes() == b"original"
+
+    def test_write_media_timestamp_opus_error_handling(self, tmp_path):
+        from unittest.mock import patch
+
+        opus_path = tmp_path / "PTT-err.opus"
+        opus_path.write_bytes(b"OggS" + b"\x00" * 40)
+
+        with patch(
+            "shared.metadata_writer.inject_ogg_opus_timestamp",
+            side_effect=ValueError("bad opus"),
+        ):
+            assert (
+                metadata_writer.write_media_timestamp(str(opus_path), 1778416200000, UTC, False)
+                is False
+            )
+
+        with patch(
+            "shared.metadata_writer.inject_ogg_opus_timestamp",
+            side_effect=PermissionError("locked"),
+        ):
+            assert (
+                metadata_writer.write_media_timestamp(str(opus_path), 1778416200000, UTC, False)
+                is False
+            )

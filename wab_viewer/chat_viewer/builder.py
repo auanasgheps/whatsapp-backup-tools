@@ -43,6 +43,12 @@ MODULE_ORDER = [
     "32_stats.js",
     "33_contacts.js",
     "34_stats_media_pie.js",
+    "35a_vt_controls_and_stream.js",
+    "35b_vt_captions.js",
+    "35c_vt_drawer_and_batch.js",
+    "35d_vt_drawer_actions.js",
+    "35e_vt_settings_and_tasks.js",
+    "36_export.js",
 ]
 
 CSS_MODULE_ORDER = [
@@ -71,6 +77,10 @@ CSS_MODULE_ORDER = [
     "22_stats_timeline.css",
     "23_contacts.css",
     "24_stats_pie.css",
+    "25_voice_transcription.css",
+    "26_voice_transcription_schedule.css",
+    "27_export_modal.css",
+    "28_stats_sections.css",
 ]
 
 _CACHED_BUNDLE: str | None = None
@@ -139,3 +149,68 @@ def get_css_bundle_content(debug: bool) -> str:
     if debug or _CACHED_CSS_BUNDLE is None:
         _CACHED_CSS_BUNDLE = assemble_app_css()
     return _CACHED_CSS_BUNDLE
+
+
+_STATIC_EXPORT_DIR = _CHAT_VIEWER_DIR / "static_export"
+
+STATIC_EXPORT_CSS_MODULES = [
+    "00_tokens_and_resets.css",
+    "05_messages.css",
+    "06_player_voice.css",
+    "07_media_bubbles.css",
+    "08_cards_vcard_polls.css",
+    "09_lightbox_and_empty.css",
+    "13_search_and_msg_details.css",
+    "14_location_and_previews.css",
+    "16_alerts_and_highlights.css",
+    "17_calls.css",
+]
+
+STATIC_EXPORT_JS_MODULES = [
+    "01_utils_text.js",
+    "02_utils_ui.js",
+    "05_grouping.js",
+    "07_bubble_render.js",
+    "08_bubble_media.js",
+    "09_player_video_notes.js",
+    "10_player_voice_notes.js",
+    "11_bubble_media_archived.js",
+    "12_lightbox.js",
+    "29_modal_map.js",
+]
+
+
+def assemble_static_export_css() -> str:
+    """Assemble the CSS subset and shell stylesheet for offline static HTML exports."""
+    parts = ["/* Static Chat Export Stylesheet */\n\n"]
+    for mod_name in STATIC_EXPORT_CSS_MODULES:
+        file_path = _CSS_DIR / mod_name
+        if not file_path.is_file():
+            raise FileNotFoundError(f"Missing required CSS module: {mod_name}")
+        parts.append(file_path.read_text(encoding="utf-8").strip())
+        parts.append("\n\n")
+    shell_css = _STATIC_EXPORT_DIR / "static_export_shell.css"
+    parts.append(shell_css.read_text(encoding="utf-8").strip())
+    parts.append("\n")
+    return "".join(parts)
+
+
+def assemble_static_export_js() -> str:
+    """Assemble the offline runtime shim and reused bubble/media/lightbox JS modules."""
+    parts = [
+        "// Static Chat Export Bundle\n",
+        "(function () {\n  'use strict';\n\n",
+        (_STATIC_EXPORT_DIR / "static_export_i18n.js").read_text(encoding="utf-8").strip(),
+        "\n\n",
+        (_STATIC_EXPORT_DIR / "static_export_runtime.js").read_text(encoding="utf-8").strip(),
+        "\n\n",
+    ]
+    for mod_name in STATIC_EXPORT_JS_MODULES:
+        file_path = _JS_DIR / mod_name
+        if not file_path.is_file():
+            raise FileNotFoundError(f"Missing required JS module: {mod_name}")
+        parts.append(f"  // MODULE: {mod_name}\n")
+        parts.append(file_path.read_text(encoding="utf-8").strip())
+        parts.append("\n\n")
+    parts.append("  initStaticExport();\n})();\n")
+    return "".join(parts)

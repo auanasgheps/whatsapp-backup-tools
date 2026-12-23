@@ -30,9 +30,9 @@ HTML_TEMPLATE = (
       <div class="schema-alert-text">
         {% if schema_alert.is_legacy %}
         <strong>{{ t('schema_alert.legacy_title') if t is defined else 'Legacy WhatsApp Database Detected:' }}</strong>
-        {{ schema_alert.summary }}. {{ t('schema_alert.legacy_body') if t is defined else 'Only modern WhatsApp database backups (Android 2019+ and iOS CoreData) are supported.' }}
+        {{ schema_alert.summary }}. {{ t('schema_alert.legacy_body') if t is defined else 'Only modern WhatsApp database backups (Android 2019+ and modern iOS) are supported.' }}
         {% else %}
-        <strong>{{ t('schema_alert.incompat_title') if t is defined else 'WhatsApp Database Schema Incompatibility Detected:' }}</strong>
+        <strong>{{ t('schema_alert.incompat_title') if t is defined else 'Unsupported WhatsApp Backup Format:' }}</strong>
         {{ schema_alert.summary }}. {{ t('schema_alert.incompat_body') if t is defined else 'Chats could not be read. Please check for updates:' }} <code>pip install --upgrade whatsapp-backup-tools</code>
         {% endif %}
       </div>
@@ -122,6 +122,20 @@ HTML_TEMPLATE = (
           </div>
         </div>
         <div id="chat-toolbar">
+          <button id="vt-toolbar-pill" type="button" class="vt-toolbar-pill" style="display:none;" title="Voice transcription" aria-label="Voice transcription" data-i18n-title="vt.drawer_title" data-i18n-aria="vt.drawer_title">
+            <span class="vt-toolbar-ring-wrap" aria-hidden="true">
+              <svg class="vt-toolbar-ring" width="20" height="20" viewBox="0 0 24 24">
+                <circle class="vt-toolbar-ring-bg" cx="12" cy="12" r="9.5"/>
+                <circle id="vt-toolbar-ring-arc" class="vt-toolbar-ring-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="59.69"/>
+              </svg>
+              <svg class="vt-toolbar-ring-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="M7 10h4"/><path d="M15 10h2"/>
+                <path d="M7 14h2"/><path d="M13 14h4"/>
+              </svg>
+            </span>
+            <span id="vt-toolbar-pill-pct" class="vt-toolbar-pill-pct">0%</span>
+          </button>
           <button id="toolbar-toggle" class="chat-toolbar-btn" title="Search &amp; date" aria-label="Search in chat" data-i18n-title="chat.search_and_date" data-i18n-aria="chat.search_in_chat_aria">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8"/>
@@ -159,6 +173,24 @@ HTML_TEMPLATE = (
                   <line x1="6" y1="20" x2="6" y2="14"/>
                 </svg>
                 <span class="chat-menu-item-text" data-i18n="chat.chat_statistics">Chat statistics</span>
+              </button>
+              <button id="chat-transcription-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
+                <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="2" y="4" width="20" height="16" rx="2"/>
+                  <path d="M7 10h4"/>
+                  <path d="M15 10h2"/>
+                  <path d="M7 14h2"/>
+                  <path d="M13 14h4"/>
+                </svg>
+                <span class="chat-menu-item-text" data-i18n="vt.menu_item">Voice transcription</span>
+              </button>
+              <button id="chat-export-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
+                <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="7 10 12 15 17 10"/>
+                  <line x1="12" y1="15" x2="12" y2="3"/>
+                </svg>
+                <span class="chat-menu-item-text" data-i18n="chat.export_chat">Export chat</span>
               </button>
               <button id="chat-info-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
                 <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -292,6 +324,27 @@ HTML_TEMPLATE = (
                 <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
               </select>
             </label>
+            <div id="global-stats-sections-dropdown" class="stats-sections-dropdown">
+              <button id="global-stats-sections-btn" class="stats-sections-btn" type="button" aria-expanded="false" aria-controls="global-stats-sections-menu">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="4" y1="6" x2="20" y2="6"></line>
+                  <line x1="4" y1="12" x2="20" y2="12"></line>
+                  <line x1="4" y1="18" x2="20" y2="18"></line>
+                  <circle cx="9" cy="6" r="2" fill="currentColor"></circle>
+                  <circle cx="15" cy="12" r="2" fill="currentColor"></circle>
+                  <circle cx="11" cy="18" r="2" fill="currentColor"></circle>
+                </svg>
+                <span data-i18n="stats.sections_btn">Sections</span>
+                <span id="global-stats-sections-badge" class="stats-sections-badge" style="display:none;"></span>
+              </button>
+              <div id="global-stats-sections-menu" class="stats-sections-menu" role="region" aria-label="Visible sections" data-i18n-aria="settings.global_stats_sections" style="display:none;">
+                <div class="stats-sections-menu-header">
+                  <span class="stats-sections-menu-title" data-i18n="settings.global_stats_sections">Global statistics sections</span>
+                  <button type="button" id="global-stats-sections-show-all" class="stats-sections-reset-btn" data-i18n="stats.sections_show_all">Show all</button>
+                </div>
+                <div id="global-stats-sections-list" class="stats-sections-menu-list"></div>
+              </div>
+            </div>
             <button id="global-stats-close-btn" class="stats-close-btn" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
           </div>
         </div>
@@ -351,7 +404,7 @@ HTML_TEMPLATE = (
             <span class="chat-drawer-title" data-i18n="starred.title">Starred Messages</span>
             <span id="chat-starred-header-count" class="chat-drawer-count-badge">0</span>
           </div>
-          <button id="chat-starred-close" class="chat-drawer-close-btn" title="Close flyout" aria-label="Close flyout" data-i18n-title="starred.close_aria" data-i18n-aria="starred.close_aria">&#10005;</button>
+          <button id="chat-starred-close" class="chat-drawer-close-btn" title="Close starred messages" aria-label="Close starred messages" data-i18n-title="starred.close_aria" data-i18n-aria="starred.close_aria">&#10005;</button>
         </div>
         <div id="chat-starred-body" class="chat-drawer-body"></div>
       </aside>
@@ -372,6 +425,188 @@ HTML_TEMPLATE = (
             <div id="chat-info-desc" class="chat-info-desc" style="display:none"></div>
           </div>
           <div id="chat-info-details" class="chat-info-details"></div>
+        </div>
+      </aside>
+
+      <!-- Per-Chat Voice Transcription Drawer -->
+      <aside id="chat-transcription-drawer" class="chat-drawer" role="region" aria-label="Voice transcription" data-i18n-aria="vt.drawer_title" style="display:none;">
+        <div class="chat-drawer-header">
+          <div class="chat-drawer-header-left">
+            <span class="chat-drawer-title" data-i18n="vt.drawer_title">Voice Transcription</span>
+          </div>
+          <button id="chat-transcription-close" class="chat-drawer-close-btn" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+        </div>
+        <div id="chat-transcription-body" class="chat-drawer-body vt-drawer-body">
+          <div class="vt-drawer-section">
+            <div class="vt-summary-grid" id="vt-drawer-summary">
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-done">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_done">Transcribed</span></div>
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-pending">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_pending">Pending</span></div>
+              <div class="vt-summary-stat"><span class="vt-summary-val" id="vt-sum-missing">0</span><span class="vt-summary-lbl" data-i18n="vt.sum_missing">Not archived</span></div>
+            </div>
+            <div id="vt-drawer-coverage" class="vt-drawer-coverage" style="display:none;">
+              <div class="vt-drawer-coverage-row">
+                <span id="vt-drawer-coverage-text" class="vt-drawer-coverage-text"></span>
+                <span id="vt-drawer-coverage-pct" class="vt-drawer-coverage-pct"></span>
+              </div>
+              <div id="vt-drawer-coverage-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="vt-drawer-coverage-fill" class="vt-progress-fill" style="width:0%"></div>
+              </div>
+            </div>
+            <div id="vt-drawer-live-progress" class="vt-drawer-live-card" style="display:none;">
+              <div class="vt-drawer-coverage-row">
+                <span id="vt-drawer-live-text" class="vt-drawer-coverage-text"></span>
+                <span id="vt-drawer-live-pct" class="vt-drawer-coverage-pct"></span>
+              </div>
+              <div id="vt-drawer-live-track" class="vt-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div id="vt-drawer-live-fill" class="vt-progress-fill" style="width:0%"></div>
+              </div>
+              <div class="vt-drawer-live-controls">
+                <button id="vt-drawer-pause-btn" type="button" class="pref-btn" data-i18n="vt.pause">Pause</button>
+                <button id="vt-drawer-cancel-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="common.cancel">Cancel</button>
+              </div>
+            </div>
+            <div class="vt-drawer-actions">
+              <button id="vt-batch-transcribe-btn" type="button" class="pref-btn vt-primary-btn" data-i18n="vt.transcribe_pending">Transcribe pending</button>
+              <button id="vt-retry-failed-chat-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.retry_failed">Retry failed</button>
+              <button id="vt-batch-cleanup-btn" type="button" class="pref-btn" style="display:none;" data-i18n="vt.cleanup_existing">Summarize existing transcripts</button>
+              <button id="vt-clear-chat-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_chat">Clear transcribed text</button>
+            </div>
+            <div id="vt-drawer-unconfigured-note" class="vt-drawer-note" style="display:none;">
+              <span data-i18n="vt.unconfigured_hint">Connect a local AI server in Settings to transcribe voice notes.</span>
+              <button id="vt-drawer-open-settings" type="button" class="vt-link-btn" data-i18n="vt.open_settings">Open Settings →</button>
+            </div>
+          </div>
+          <div class="vt-drawer-section" id="vt-chat-auto-transcribe-section">
+            <label class="vt-toggle-row" id="vt-chat-auto-transcribe-row">
+              <input type="checkbox" id="vt-chat-auto-transcribe">
+              <span data-i18n="vt.auto_transcribe_chat">Keep chat transcribed automatically</span>
+            </label>
+            <div class="settings-hint" data-i18n="vt.auto_transcribe_chat_hint">Automatically transcribes new archived voice notes when future archives update this chat. Respects the transcription schedule window when enabled.</div>
+            <div id="vt-drawer-schedule-note" class="vt-drawer-schedule-note" style="display:none;"></div>
+          </div>
+          <div class="vt-drawer-section" id="vt-chat-auto-cleanup-section">
+            <label class="vt-toggle-row" id="vt-chat-auto-cleanup-row">
+              <input type="checkbox" id="vt-chat-auto-cleanup">
+              <span data-i18n="vt.auto_cleanup_chat">Auto-summarize transcripts</span>
+            </label>
+            <div class="settings-hint" data-i18n="vt.auto_cleanup_chat_hint">Automatically create a short summary for new voice transcripts in this chat</div>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-language" data-i18n="vt.chat_language">Language for this chat</label>
+            <select id="vt-chat-language" class="pref-select">
+              <option value="" data-i18n="vt.inherit_global">Same as default</option>
+              <option value="auto" data-i18n="vt.lang_auto">Auto detect</option>
+              <option value="en">English (en)</option>
+              <option value="de">Deutsch (de)</option>
+              <option value="fr">Français (fr)</option>
+              <option value="it">Italiano (it)</option>
+              <option value="es">Español (es)</option>
+              <option value="pt">Português (pt)</option>
+              <option value="nl">Nederlands (nl)</option>
+              <option value="pl">Polski (pl)</option>
+              <option value="ru">Русский (ru)</option>
+              <option value="uk">Українська (uk)</option>
+              <option value="tr">Türkçe (tr)</option>
+              <option value="ar">العربية (ar)</option>
+              <option value="zh">中文 (zh)</option>
+              <option value="ja">日本語 (ja)</option>
+              <option value="ko">한국어 (ko)</option>
+            </select>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-prompt" data-i18n="vt.chat_prompt">Custom vocabulary (optional)</label>
+            <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, nicknames, or terms (e.g. Alice, Bob, abbreviations)</div>
+            <textarea id="vt-chat-prompt" class="vt-textarea" rows="3" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder"></textarea>
+          </div>
+          <div class="vt-drawer-section">
+            <label class="settings-label" for="vt-chat-replacements" data-i18n="vt.chat_replacements">Auto-corrections for this chat</label>
+            <div class="settings-hint" data-i18n="vt.chat_replacements_hint">One per line: wrong -&gt; right (advanced: start with re: for patterns). Runs after your global rules.</div>
+            <textarea id="vt-chat-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;team -&gt; Team" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
+            <div class="vt-drawer-save-row">
+              <button id="vt-chat-prefs-save" type="button" class="pref-btn vt-primary-btn" data-i18n="common.save">Save</button>
+              <span id="vt-chat-prefs-status" class="vt-inline-status"></span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Per-Chat Export Flyout Drawer -->
+      <aside id="chat-export-drawer" class="chat-drawer" role="region" aria-label="Export Chat" data-i18n-aria="export.title" style="display:none;">
+        <div class="chat-drawer-header">
+          <div class="chat-drawer-header-left">
+            <span id="export-drawer-title" class="chat-drawer-title" data-i18n="export.title">Export Chat</span>
+          </div>
+          <button id="export-drawer-close" type="button" class="chat-drawer-close-btn" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
+        </div>
+        <div class="chat-drawer-body export-drawer-body">
+          <div id="export-drawer-subtitle" class="export-drawer-subtitle"></div>
+
+          <div>
+            <div class="export-section-label" data-i18n="export.format_label">Format</div>
+            <div class="export-format-grid">
+              <label class="export-format-card is-selected">
+                <input type="radio" name="export-format" value="md" checked>
+                <span class="export-format-title" data-i18n="export.format_md">Markdown (.md)</span>
+                <span class="export-format-desc" data-i18n="export.format_md_desc">Clean text for reading or sharing with AI tools. No media, system events, or reactions.</span>
+              </label>
+              <label class="export-format-card">
+                <input type="radio" name="export-format" value="html">
+                <span class="export-format-title" data-i18n="export.format_html">Web page (.html / .zip)</span>
+                <span class="export-format-desc" data-i18n="export.format_html_desc">Opens offline in any browser with optional media.</span>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <div class="export-section-label" data-i18n="export.timespan_label">Time Span</div>
+            <div class="export-span-row">
+              <label class="export-radio-label">
+                <input type="radio" name="export-span" value="all" checked>
+                <span data-i18n="export.span_all">All conversation</span>
+              </label>
+              <label class="export-radio-label">
+                <input type="radio" name="export-span" value="custom">
+                <span data-i18n="export.span_custom">Custom date range</span>
+              </label>
+            </div>
+            <div id="export-custom-dates" class="export-custom-dates">
+              <label>
+                <span data-i18n="export.date_from">From</span>
+                <input id="export-date-from" type="date">
+              </label>
+              <label>
+                <span data-i18n="export.date_to">To</span>
+                <input id="export-date-to" type="date">
+              </label>
+            </div>
+          </div>
+
+          <div id="export-html-options" class="export-html-options">
+            <label class="export-check-label">
+              <input id="export-include-media" type="checkbox">
+              <span data-i18n="export.include_media">Include media files (creates .zip archive)</span>
+            </label>
+            <label id="export-include-videos-wrap" class="export-check-label export-sub-check">
+              <input id="export-include-videos" type="checkbox" checked>
+              <span data-i18n="export.include_videos">Include videos</span>
+            </label>
+          </div>
+
+          <div id="export-estimate-summary" class="export-estimate-box"></div>
+
+          <div id="export-progress-wrap" class="export-progress-wrap">
+            <div class="export-progress-track">
+              <div id="export-progress-bar" class="export-progress-bar"></div>
+            </div>
+            <div id="export-progress-text" class="export-progress-text"></div>
+          </div>
+
+          <div id="export-error-msg" class="export-error-msg"></div>
+        </div>
+        <div class="export-drawer-footer">
+          <button id="export-drawer-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
+          <button id="export-job-cancel" type="button" class="contacts-btn" style="display:none;" data-i18n="export.cancel_export">Cancel export</button>
+          <button id="export-drawer-start" type="button" class="contacts-btn is-primary" data-i18n="export.start_btn">Export</button>
         </div>
       </aside>
     </div>
@@ -404,68 +639,213 @@ HTML_TEMPLATE = (
   </div>
 </div>
 
-<div id="settings-modal">
+<div id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
   <div id="settings-panel">
     <div id="settings-header">
-      <span data-i18n="settings.title">Settings</span>
-      <button id="settings-close">&#10005;</button>
+      <div class="settings-header-title-wrap">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="settings-header-icon" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span id="settings-modal-title" data-i18n="settings.title">Settings</span>
+      </div>
+      <button id="settings-close" type="button" title="Close" aria-label="Close" data-i18n-title="common.close" data-i18n-aria="common.close">&#10005;</button>
     </div>
-    <div id="settings-body">
-      <div class="settings-grid">
-        <div class="settings-col">
-          <div class="settings-group">
-            <div class="settings-group-title" data-i18n="settings.group_appearance">Appearance</div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.theme">Theme</div>
-              <div class="settings-row">
-                <button class="pref-btn" data-pref="theme" data-value="dark" data-i18n="settings.theme_dark">Dark</button>
-                <button class="pref-btn" data-pref="theme" data-value="light" data-i18n="settings.theme_light">Light</button>
-              </div>
-            </div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.chat_bg">Chat background</div>
-              <div class="settings-hint" data-i18n="settings.chat_bg_hint">Pattern and tint behind chat messages</div>
-              <div class="settings-row">
-                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="tinted"><span class="chat-bg-swatch swatch-tinted" aria-hidden="true"></span><span data-i18n="settings.chat_bg_tinted">Teal / Sand</span></button>
-                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="doodles"><span class="chat-bg-swatch swatch-doodles" aria-hidden="true"></span><span data-i18n="settings.chat_bg_doodles">Doodles</span></button>
-                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="geometric"><span class="chat-bg-swatch swatch-geometric" aria-hidden="true"></span><span data-i18n="settings.chat_bg_geometric">Geometric</span></button>
-                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="botanical"><span class="chat-bg-swatch swatch-botanical" aria-hidden="true"></span><span data-i18n="settings.chat_bg_botanical">Botanical</span></button>
-                <button class="pref-btn chat-bg-btn" data-pref="chat_bg" data-value="solid"><span class="chat-bg-swatch swatch-solid" aria-hidden="true"></span><span data-i18n="settings.chat_bg_solid">Solid</span></button>
-              </div>
-            </div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.display_scale">Display scale</div>
-              <div class="settings-hint" data-i18n="settings.display_scale_hint">Scales text, sidebar, and media</div>
-              <div class="settings-row">
-                <button class="pref-btn" data-pref="font_size" data-value="small" data-i18n="settings.scale_small">Small</button>
-                <button class="pref-btn" data-pref="font_size" data-value="medium" data-i18n="settings.scale_medium">Medium</button>
-                <button class="pref-btn" data-pref="font_size" data-value="large" data-i18n="settings.scale_large">Large</button>
-              </div>
-            </div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
-              <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
-              <div class="settings-row stats-palette-settings-row">
-                <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
-                <select id="pref-stats-palette" class="pref-select stats-palette-select" data-pref="stats_palette" aria-label="Statistics colors" data-i18n-aria="settings.stats_palette">
-                  <option value="default" data-i18n="settings.palette_default">Default</option>
-                  <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
-                  <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
-                  <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
-                  <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
-                </select>
-              </div>
-            </div>
+
+    <div class="settings-layout">
+      <aside id="settings-rail" class="settings-rail" aria-label="Settings categories" data-i18n-aria="settings.nav_aria">
+        <div class="settings-rail-search-wrap">
+          <div class="settings-rail-search-box">
+            <svg class="settings-rail-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="settings-search-input" type="search" class="settings-search-input" placeholder="Search settings…" data-i18n-placeholder="settings.search_placeholder" autocomplete="off">
+            <button id="settings-search-clear" type="button" class="settings-search-clear is-hidden" title="Clear search" aria-label="Clear search" data-i18n-title="sidebar.clear_search" data-i18n-aria="sidebar.clear_search">&#10005;</button>
           </div>
         </div>
-        <div class="settings-col">
-          <div class="settings-group">
-            <div class="settings-group-title" data-i18n="settings.group_regional">Language &amp; Format</div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.language">Language</div>
-              <div class="settings-hint" data-i18n="settings.language_hint">Auto detects your browser language</div>
-              <div class="settings-row">
-                <select id="pref-language" class="pref-select" data-pref="language" aria-label="Language" data-i18n-aria="settings.language">
+
+        <div id="settings-search-results" class="settings-rail-nav is-hidden"></div>
+
+        <nav id="settings-rail-nav" class="settings-rail-nav" role="tablist" aria-orientation="vertical">
+          <div class="settings-rail-section-label" role="presentation" data-i18n="settings.nav_group_viewer">Viewer</div>
+
+          <button id="settings-tab-appearance" type="button" class="settings-rail-item active" role="tab" aria-selected="true" aria-controls="settings-page-appearance" data-settings-tab="appearance">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.group_appearance">Appearance</span>
+              <span id="settings-sub-appearance" class="settings-rail-sub"></span>
+            </span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <button id="settings-tab-language" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-language" data-settings-tab="language">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.group_regional">Language &amp; Format</span>
+              <span id="settings-sub-language" class="settings-rail-sub"></span>
+            </span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <button id="settings-tab-storage" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-storage" data-settings-tab="storage">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.group_database">Search &amp; Database</span>
+              <span id="settings-sub-storage" class="settings-rail-sub" data-i18n="settings.sub_storage">Search index &amp; database</span>
+            </span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <div class="settings-rail-section-label" role="presentation" data-i18n="vt.settings_title">Voice Transcription</div>
+
+          <button id="settings-tab-voice-ai" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-voice-ai" data-settings-tab="voice-ai">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.nav_voice_ai">Voice &amp; AI</span>
+              <span id="settings-sub-voice-ai" class="settings-rail-sub"></span>
+            </span>
+            <span id="settings-rail-vt-badge" class="settings-rail-badge" data-i18n="vt.off">Off</span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <button id="settings-tab-vt-schedule" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-vt-schedule" data-settings-tab="vt-schedule">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.nav_schedule_tasks">Schedule &amp; Tasks</span>
+              <span id="settings-sub-vt-schedule" class="settings-rail-sub"></span>
+            </span>
+            <span id="settings-rail-tasks-badge" class="settings-rail-badge is-hidden">0</span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+
+          <div class="settings-rail-section-label" role="presentation" data-i18n="settings.nav_group_system">System</div>
+
+          <button id="settings-tab-about" type="button" class="settings-rail-item" role="tab" aria-selected="false" aria-controls="settings-page-about" data-settings-tab="about">
+            <svg class="settings-rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+            <span class="settings-rail-text">
+              <span class="settings-rail-title" data-i18n="settings.nav_about">About &amp; Shortcuts</span>
+              <span class="settings-rail-sub" data-i18n="settings.sub_about">Version, repository &amp; shortcuts</span>
+            </span>
+            <svg class="settings-rail-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </nav>
+
+        <div id="settings-rail-footer">
+          <div id="settings-app-info">
+            <img id="settings-app-logo" src="{{ base_path }}/static/favicon.svg" alt="" width="20" height="20">
+            <span id="settings-app-name" data-i18n="app.title">WhatsApp Backup Viewer</span>
+          </div>
+          <div class="settings-rail-footer-meta">
+            <span id="settings-version">v{{ version }}</span>
+            <a id="settings-repo-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" data-i18n="app.repository">Info &amp; Repository</a>
+          </div>
+        </div>
+      </aside>
+
+      <div class="settings-content">
+        <div class="settings-page-header">
+          <div class="settings-page-header-left">
+            <button id="settings-mobile-back" type="button" class="settings-mobile-back" title="Back to settings" aria-label="Back to settings" data-i18n-title="settings.back_to_settings" data-i18n-aria="settings.back_to_settings">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <div class="settings-page-titles">
+              <h3 id="settings-page-title" class="settings-page-title" data-i18n="settings.group_appearance">Appearance</h3>
+              <div id="settings-page-subtitle" class="settings-page-subtitle" data-i18n="settings.page_desc_appearance">Theme, chat wallpaper, display size, and chart colors</div>
+            </div>
+          </div>
+          <span id="settings-vt-header-badge" class="vt-status-pill is-hidden"></span>
+        </div>
+
+        <div id="settings-body">
+          <!-- TAB: Appearance -->
+          <section id="settings-page-appearance" class="settings-tab-page" role="tabpanel" aria-labelledby="settings-tab-appearance" data-settings-page="appearance">
+            <div class="settings-group" data-settings-item="appearance" data-search-keywords="preview wallpaper theme bubbles">
+              <div class="settings-group-title" data-i18n="settings.live_preview">Live preview</div>
+              <div id="settings-live-preview" class="settings-live-preview" aria-hidden="true">
+                <div class="settings-preview-bubble is-in">
+                  <span data-i18n="settings.preview_msg_in">Hey! Did you check the archived photos?</span>
+                  <span class="settings-preview-meta">10:14</span>
+                </div>
+                <div class="settings-preview-bubble is-out">
+                  <span data-i18n="settings.preview_msg_out">Yes, this theme and wallpaper look crisp!</span>
+                  <span class="settings-preview-meta">10:15 &#10003;&#10003;</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <div class="settings-group-title" data-i18n="settings.theme_scaling">Theme &amp; Scaling</div>
+              <div class="settings-setting-row" data-settings-item="appearance" data-search-keywords="theme dark light appearance mode">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.theme">Theme</div>
+                  <div class="settings-hint" data-i18n="settings.theme_hint">Switch between dark and light mode</div>
+                </div>
+                <div class="settings-segmented">
+                  <button type="button" class="pref-btn" data-pref="theme" data-value="dark" data-i18n="settings.theme_dark">Dark</button>
+                  <button type="button" class="pref-btn" data-pref="theme" data-value="light" data-i18n="settings.theme_light">Light</button>
+                </div>
+              </div>
+              <div class="settings-setting-row" data-settings-item="appearance" data-search-keywords="display scale font size small medium large zoom">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.display_scale">Display scale</div>
+                  <div class="settings-hint" data-i18n="settings.display_scale_hint">Scales text, sidebar, and media</div>
+                </div>
+                <div class="settings-segmented">
+                  <button type="button" class="pref-btn" data-pref="font_size" data-value="small" data-i18n="settings.scale_small">Small</button>
+                  <button type="button" class="pref-btn" data-pref="font_size" data-value="medium" data-i18n="settings.scale_medium">Medium</button>
+                  <button type="button" class="pref-btn" data-pref="font_size" data-value="large" data-i18n="settings.scale_large">Large</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="appearance" data-search-keywords="chat background wallpaper pattern doodles geometric botanical solid teal sand">
+              <div class="settings-group-title" data-i18n="settings.chat_bg">Chat background</div>
+              <div class="settings-label sr-only" data-i18n="settings.chat_bg">Chat background</div>
+              <div class="settings-hint" data-i18n="settings.chat_bg_hint">Pattern and tint behind chat messages</div>
+              <div class="settings-bg-grid">
+                <button type="button" class="pref-btn chat-bg-tile" data-pref="chat_bg" data-value="tinted"><span class="chat-bg-swatch swatch-tinted" aria-hidden="true"></span><span data-i18n="settings.chat_bg_tinted">Teal / Sand</span></button>
+                <button type="button" class="pref-btn chat-bg-tile" data-pref="chat_bg" data-value="doodles"><span class="chat-bg-swatch swatch-doodles" aria-hidden="true"></span><span data-i18n="settings.chat_bg_doodles">Doodles</span></button>
+                <button type="button" class="pref-btn chat-bg-tile" data-pref="chat_bg" data-value="geometric"><span class="chat-bg-swatch swatch-geometric" aria-hidden="true"></span><span data-i18n="settings.chat_bg_geometric">Geometric</span></button>
+                <button type="button" class="pref-btn chat-bg-tile" data-pref="chat_bg" data-value="botanical"><span class="chat-bg-swatch swatch-botanical" aria-hidden="true"></span><span data-i18n="settings.chat_bg_botanical">Botanical</span></button>
+                <button type="button" class="pref-btn chat-bg-tile" data-pref="chat_bg" data-value="solid"><span class="chat-bg-swatch swatch-solid" aria-hidden="true"></span><span data-i18n="settings.chat_bg_solid">Solid</span></button>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="appearance" data-search-keywords="statistics colors palette charts colorblind accessibility">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.stats_palette">Statistics colors</div>
+                  <div class="settings-hint" data-i18n="settings.stats_palette_hint">Color pair used in statistics charts</div>
+                </div>
+                <div class="settings-row stats-palette-settings-row">
+                  <span class="stats-palette-swatch" aria-hidden="true"><i class="sp-c1"></i><i class="sp-c2"></i></span>
+                  <select id="pref-stats-palette" class="pref-select stats-palette-select" data-pref="stats_palette" aria-label="Statistics colors" data-i18n-aria="settings.stats_palette">
+                    <option value="default" data-i18n="settings.palette_default">Default</option>
+                    <option value="blue_orange" data-i18n="settings.palette_blue_orange">Blue &amp; Orange</option>
+                    <option value="teal_magenta" data-i18n="settings.palette_teal_magenta">Teal &amp; Magenta</option>
+                    <option value="violet_gold" data-i18n="settings.palette_violet_gold">Violet &amp; Gold</option>
+                    <option value="high_contrast" data-i18n="settings.palette_high_contrast">High Contrast</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="appearance" data-search-keywords="global statistics sections visible hide show cards customize kpi charts">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.global_stats_sections">Global statistics sections</div>
+                  <div class="settings-hint" data-i18n="settings.global_stats_sections_hint">Choose which cards appear in archive statistics</div>
+                </div>
+                <button type="button" id="settings-stats-sections-show-all" class="stats-sections-settings-reset-btn" data-i18n="stats.sections_show_all">Show all</button>
+              </div>
+              <div id="settings-global-stats-sections" class="settings-stats-sections-box"></div>
+            </div>
+          </section>
+
+          <!-- TAB: Language & Format -->
+          <section id="settings-page-language" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-language" data-settings-page="language">
+            <div class="settings-group" data-settings-item="language" data-search-keywords="language locale english deutsch french italian spanish auto">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <label class="settings-label" for="pref-language" data-i18n="settings.language">Language</label>
+                  <div class="settings-hint" data-i18n="settings.language_hint">Auto detects your browser language</div>
+                </div>
+                <select id="pref-language" class="pref-select settings-compact-select" data-pref="language" aria-label="Language" data-i18n-aria="settings.language">
                   <option value="auto" data-i18n="settings.language_auto">Auto (Browser)</option>
                   <option value="en">English</option>
                   <option value="de">Deutsch</option>
@@ -475,52 +855,306 @@ HTML_TEMPLATE = (
                 </select>
               </div>
             </div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.date_format">Date format</div>
-              <div class="settings-row">
-                <button class="pref-btn" data-pref="date_format" data-value="DD/MM/YYYY">DD/MM/YYYY &nbsp;<em>25/07/2026</em></button>
-                <button class="pref-btn" data-pref="date_format" data-value="MM/DD/YYYY">MM/DD/YYYY &nbsp;<em>07/25/2026</em></button>
-                <button class="pref-btn" data-pref="date_format" data-value="YYYY/MM/DD">YYYY/MM/DD &nbsp;<em>2026/07/25</em></button>
+
+            <div class="settings-group" data-settings-item="language" data-search-keywords="date format day month year ddmmyyyy mmddyyyy yyyymmdd">
+              <div class="settings-group-title settings-group-title-row">
+                <span data-i18n="settings.date_format">Date format</span>
+                <span id="settings-date-preview" class="vt-status-pill is-active">Preview: 25/07/2026</span>
+              </div>
+              <div class="settings-label sr-only" data-i18n="settings.date_format">Date format</div>
+              <div class="settings-hint" data-i18n="settings.date_format_hint">Applied to date dividers, date picker, call logs, and exports</div>
+              <div class="settings-segmented settings-segmented-full">
+                <button type="button" class="pref-btn" data-pref="date_format" data-value="DD/MM/YYYY">DD/MM/YYYY &nbsp;<em>25/07/2026</em></button>
+                <button type="button" class="pref-btn" data-pref="date_format" data-value="MM/DD/YYYY">MM/DD/YYYY &nbsp;<em>07/25/2026</em></button>
+                <button type="button" class="pref-btn" data-pref="date_format" data-value="YYYY/MM/DD">YYYY/MM/DD &nbsp;<em>2026/07/25</em></button>
               </div>
             </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-title" data-i18n="settings.group_database">Search &amp; Database</div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.search_index">Full-text search index</div>
-              <div class="settings-hint" data-i18n="settings.search_index_hint">Pre-index all chats or reset cached index</div>
-              <div class="settings-row">
-                <button id="index-all-btn" class="pref-btn" data-i18n="settings.index_all">Index all chats for search</button>
-                <button id="clear-index-btn" class="pref-btn pref-btn-danger" data-i18n="settings.clear_index">Clear search index</button>
+          </section>
+
+          <!-- TAB: Search & Database -->
+          <section id="settings-page-storage" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-storage" data-settings-page="storage">
+            <div class="settings-group" id="settings-web-import-group" data-settings-item="storage" data-search-keywords="whatsapp web browser import bio pushname business avatar profile picture zip">
+              <div class="settings-group-title settings-title-with-help">
+                <span data-i18n="settings.web_import_title">WhatsApp Web Data</span>
+                <a class="settings-help-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" title="Need help exporting from WhatsApp Web? See the documentation on GitHub" aria-label="Need help exporting from WhatsApp Web? See the documentation on GitHub" data-i18n-title="settings.web_import_help_title" data-i18n-aria="settings.web_import_help_title">?</a>
               </div>
-              <div id="index-all-progress" style="display:none;width:100%;margin-top:8px">
+              <div class="settings-label sr-only" data-i18n="settings.web_import_title">WhatsApp Web Data</div>
+              <div class="settings-hint" data-i18n="settings.web_import_hint">Add profile pictures, profile bios, display names and business info by uploading a WhatsApp Web .zip export</div>
+              <div id="web-import-dropzone" class="web-import-dropzone">
+                <span class="web-import-drop-hint" data-i18n="settings.web_import_drop_hint">Drag &amp; drop your file here</span>
+                <input id="web-import-file-input" type="file" accept=".zip,application/zip" style="display:none;" />
+                <button id="web-import-pick-btn" type="button" class="pref-btn" data-i18n="settings.web_import_choose_btn">Choose file…</button>
+              </div>
+              <div id="web-import-warning" class="web-import-warning" style="display:none;" role="status"></div>
+              <div id="web-import-feedback" class="web-import-feedback" style="display:none;" role="status"></div>
+              <div class="web-import-status-row">
+                <div id="web-import-summary" class="index-progress-label" data-i18n="settings.web_import_none">No WhatsApp Web data imported yet.</div>
+                <button id="web-import-clear-btn" type="button" class="pref-btn pref-btn-danger" style="display:none;" data-i18n="settings.web_import_clear">Clear imported data</button>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="storage" data-search-keywords="full-text search index fts chats clear">
+              <div class="settings-group-title" data-i18n="settings.search_index">Search index</div>
+              <div class="settings-label sr-only" data-i18n="settings.search_index">Search index</div>
+              <div class="settings-hint" data-i18n="settings.search_index_hint">Prepare all chats for instant search, or reset the saved index</div>
+              <div class="settings-row">
+                <button id="index-all-btn" type="button" class="pref-btn" data-i18n="settings.index_all">Index all chats for search</button>
+                <button id="clear-index-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="settings.clear_index">Clear search index</button>
+              </div>
+              <div id="index-all-progress" style="display:none;width:100%;margin-top:10px">
                 <div class="index-progress-bar-wrap">
                   <div id="index-progress-bar" class="index-progress-bar"></div>
                 </div>
                 <div id="index-progress-label" class="index-progress-label"></div>
               </div>
             </div>
-            <div class="settings-section">
-              <div class="settings-label" data-i18n="settings.storage">Storage maintenance</div>
-              <div class="settings-row" style="flex-direction:column;gap:8px;align-items:flex-start">
-                <button id="optimize-db-btn" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
-                <div id="optimize-db-status" class="index-progress-label" style="display:none"></div>
+
+            <div class="settings-group" data-settings-item="storage" data-search-keywords="storage maintenance compact optimize vacuum database">
+              <div class="settings-group-title" data-i18n="settings.storage">Storage maintenance</div>
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="settings.database">Database</div>
+                  <div class="settings-hint" data-i18n="settings.database_hint">Frees up disk space and keeps the viewer responsive</div>
+                  <div id="optimize-db-status" class="index-progress-label" style="display:none;margin-top:4px;"></div>
+                </div>
+                <button id="optimize-db-btn" type="button" class="pref-btn" data-i18n="settings.compact_db">Compact &amp; optimize database</button>
               </div>
             </div>
-          </div>
+          </section>
+
+          <!-- TAB: Voice & AI -->
+          <section id="settings-page-voice-ai" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-voice-ai" data-settings-page="voice-ai">
+            <div class="settings-group" id="settings-vt-section" data-settings-item="voice-ai" data-search-keywords="voice transcription enable stt speaches whisper ollama lm studio">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-title-with-help settings-label-help-row">
+                    <span class="settings-label" data-i18n="vt.settings_title">Voice Transcription</span>
+                    <a class="settings-help-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" title="Need help setting up a local AI server? See the documentation on GitHub" aria-label="Need help setting up a local AI server? See the documentation on GitHub" data-i18n-title="vt.help_title" data-i18n-aria="vt.help_title">?</a>
+                  </div>
+                  <div class="settings-hint" data-i18n="vt.settings_master_hint">Turn voice messages into text using a local transcription app (e.g., Speaches, whisper.cpp, Ollama, or LM Studio)</div>
+                </div>
+                <div class="settings-segmented" style="flex-shrink:0;">
+                  <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                  <button type="button" class="pref-btn" data-pref="vt_enabled" data-value="1" data-i18n="vt.on">On</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group" id="settings-vt-stt-card" data-settings-item="voice-ai" data-search-keywords="stt speech to text server url api key model language vocabulary prompt replacements timeout wav ffmpeg stream streaming live">
+              <div class="settings-group-title" data-i18n="vt.stt_group_title">1. Transcription (Voice to Text)</div>
+              <div class="settings-form-grid">
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-stt-url" data-i18n="vt.stt_url">Server URL</label>
+                  <input id="vt-stt-url" type="url" class="vt-input" placeholder="http://localhost:8000" autocomplete="off">
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-stt-model" data-i18n="vt.stt_model">Model name (optional)</label>
+                  <input id="vt-stt-model" type="text" class="vt-input" placeholder="whisper-1" autocomplete="off">
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-stt-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
+                  <input id="vt-stt-api-key" type="password" class="vt-input" placeholder="Leave blank if not required" data-i18n-placeholder="vt.api_key_placeholder" autocomplete="off">
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-language" data-i18n="vt.default_language">Default Language</label>
+                  <select id="vt-language" class="pref-select" data-pref="vt_language">
+                    <option value="auto" data-i18n="vt.lang_auto">Auto detect</option>
+                    <option value="en">English (en)</option>
+                    <option value="de">Deutsch (de)</option>
+                    <option value="fr">Français (fr)</option>
+                    <option value="it">Italiano (it)</option>
+                    <option value="es">Español (es)</option>
+                    <option value="pt">Português (pt)</option>
+                    <option value="nl">Nederlands (nl)</option>
+                    <option value="pl">Polski (pl)</option>
+                    <option value="ru">Русский (ru)</option>
+                    <option value="uk">Українська (uk)</option>
+                    <option value="tr">Türkçe (tr)</option>
+                    <option value="ar">العربية (ar)</option>
+                    <option value="zh">中文 (zh)</option>
+                    <option value="ja">日本語 (ja)</option>
+                    <option value="ko">한국어 (ko)</option>
+                  </select>
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-convert-wav" data-i18n="vt.convert_wav">Convert Audio to WAV</label>
+                  <select id="vt-convert-wav" class="vt-select">
+                    <option value="auto" data-i18n="vt.convert_wav_auto">Auto (only when needed)</option>
+                    <option value="always" data-i18n="vt.convert_wav_always">Always convert</option>
+                    <option value="off" data-i18n="vt.convert_wav_off">Off</option>
+                  </select>
+                  <div class="settings-hint" data-i18n="vt.convert_wav_hint">Converts voice notes to standard WAV format before sending. Needs ffmpeg installed (required for parakeet.cpp and basic whisper.cpp servers).</div>
+                  <div id="vt-ffmpeg-hint" class="settings-hint vt-inline-status is-error" style="display:none;" data-i18n="vt.ffmpeg_missing_hint">ffmpeg wasn't found. Install it to enable automatic audio conversion.</div>
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-timeout" data-i18n="vt.read_timeout">Timeout (seconds)</label>
+                  <input id="vt-timeout" type="number" min="5" max="3600" class="vt-input" value="300">
+                </div>
+                <div class="settings-field is-full">
+                  <label class="settings-label" for="vt-prompt" data-i18n="vt.default_prompt">Custom vocabulary (optional)</label>
+                  <div class="settings-hint" data-i18n="vt.prompt_hint">Comma-separated names, nicknames, or terms (e.g. Alice, Bob, abbreviations)</div>
+                  <input id="vt-prompt" type="text" class="vt-input" placeholder="Names, local slang, technical terms…" data-i18n-placeholder="vt.prompt_placeholder" autocomplete="off">
+                </div>
+                <div class="settings-field is-full">
+                  <label class="settings-label" for="vt-replacements" data-i18n="vt.default_replacements">Auto-corrections</label>
+                  <div class="settings-hint" data-i18n="vt.replacements_hint">Fix repeated mistakes after transcription. One per line: wrong -&gt; right (advanced: start with re: for patterns)</div>
+                  <textarea id="vt-replacements" class="vt-textarea" rows="3" placeholder="jon -&gt; John&#10;team -&gt; Team" data-i18n-placeholder="vt.replacements_placeholder"></textarea>
+                </div>
+              </div>
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="vt.stream_toggle">Show text as it transcribes</div>
+                  <div class="settings-hint" data-i18n="vt.stream_toggle_hint">Shows words as a voice note is being processed. Keep Off for parakeet.cpp or whisper.cpp.</div>
+                </div>
+                <div class="settings-segmented" style="flex-shrink:0;">
+                  <button type="button" class="pref-btn" data-pref="vt_stream_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                  <button type="button" class="pref-btn" data-pref="vt_stream_enabled" data-value="1" data-i18n="vt.on">On</button>
+                </div>
+              </div>
+              <div class="vt-master-footer">
+                <button id="vt-test-stt-btn" type="button" class="pref-btn" data-i18n="vt.test_stt">Test connection</button>
+                <div id="vt-test-stt-status" class="index-progress-label" style="display:none;"></div>
+              </div>
+            </div>
+
+            <div class="settings-group" id="settings-vt-llm-card" data-settings-item="voice-ai" data-search-keywords="summary summarize ai llm ollama server url api key model">
+              <div class="settings-group-title" data-i18n="vt.llm_group_title">2. AI Summary (Optional)</div>
+              <div class="settings-setting-row" style="margin-bottom:12px;">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="vt.cleanup_toggle">Enable AI summary</div>
+                  <div class="settings-hint" data-i18n="vt.cleanup_toggle_hint">Creates a short summary alongside the full transcript</div>
+                </div>
+                <div class="settings-segmented" style="flex-shrink:0;">
+                  <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                  <button type="button" class="pref-btn" data-pref="vt_cleanup_enabled" data-value="1" data-i18n="vt.on">On</button>
+                </div>
+              </div>
+              <div id="vt-llm-fields" class="settings-form-grid">
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-llm-url" data-i18n="vt.llm_url">Server URL</label>
+                  <input id="vt-llm-url" type="url" class="vt-input" placeholder="http://localhost:11434" autocomplete="off">
+                </div>
+                <div class="settings-field">
+                  <label class="settings-label" for="vt-llm-model" data-i18n="vt.llm_model">Model name</label>
+                  <input id="vt-llm-model" type="text" class="vt-input" placeholder="llama3.2" autocomplete="off">
+                </div>
+                <div class="settings-field is-full">
+                  <label class="settings-label" for="vt-llm-api-key" data-i18n="vt.api_key_optional">API Key (optional)</label>
+                  <input id="vt-llm-api-key" type="password" class="vt-input" placeholder="Leave blank if not required" data-i18n-placeholder="vt.api_key_placeholder" autocomplete="off">
+                </div>
+              </div>
+              <div class="vt-master-footer">
+                <button id="vt-test-llm-btn" type="button" class="pref-btn" data-i18n="vt.test_llm">Test connection</button>
+                <div id="vt-test-llm-status" class="index-progress-label" style="display:none;"></div>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="voice-ai" data-search-keywords="clear delete all voice transcriptions">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="vt.clear_all">Clear all transcribed text</div>
+                  <div class="settings-hint" data-i18n="vt.clear_all_hint">Delete all saved voice transcriptions across all chats</div>
+                </div>
+                <button id="vt-clear-all-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_all_btn">Clear all</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB: Schedule & Tasks -->
+          <section id="settings-page-vt-schedule" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-vt-schedule" data-settings-page="vt-schedule">
+            <div class="settings-group" id="settings-vt-schedule" data-settings-item="vt-schedule" data-search-keywords="schedule quiet window start end days automatic transcription flagged">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.schedule_title">Transcription Schedule</div>
+                  <div class="settings-hint" style="margin:0;" data-i18n="vt.schedule_hint">Only run auto-transcription during quiet hours (e.g., overnight) for chats you've enabled it on</div>
+                </div>
+                <div class="settings-segmented" style="flex-shrink:0;">
+                  <button type="button" class="pref-btn" data-pref="vt_schedule_enabled" data-value="0" data-i18n="vt.off">Off</button>
+                  <button type="button" class="pref-btn" data-pref="vt_schedule_enabled" data-value="1" data-i18n="vt.on">On</button>
+                </div>
+              </div>
+              <div id="vt-schedule-fields" class="vt-schedule-grid">
+                <div class="vt-schedule-time-field">
+                  <label class="settings-label" for="vt-schedule-start" data-i18n="vt.schedule_start">Start time</label>
+                  <input id="vt-schedule-start" type="time" class="vt-input" value="02:00">
+                </div>
+                <div class="vt-schedule-time-field">
+                  <label class="settings-label" for="vt-schedule-end" data-i18n="vt.schedule_end">End time</label>
+                  <input id="vt-schedule-end" type="time" class="vt-input" value="06:00">
+                </div>
+                <div class="vt-schedule-days-field">
+                  <div class="settings-label" data-i18n="vt.schedule_days">Active Days</div>
+                  <div id="vt-schedule-days" class="vt-day-pills" role="group" aria-label="Active Days" data-i18n-aria="vt.schedule_days">
+                    <button type="button" class="vt-day-pill" data-day="0" data-i18n="vt.day_mon">Mon</button>
+                    <button type="button" class="vt-day-pill" data-day="1" data-i18n="vt.day_tue">Tue</button>
+                    <button type="button" class="vt-day-pill" data-day="2" data-i18n="vt.day_wed">Wed</button>
+                    <button type="button" class="vt-day-pill" data-day="3" data-i18n="vt.day_thu">Thu</button>
+                    <button type="button" class="vt-day-pill" data-day="4" data-i18n="vt.day_fri">Fri</button>
+                    <button type="button" class="vt-day-pill" data-day="5" data-i18n="vt.day_sat">Sat</button>
+                    <button type="button" class="vt-day-pill" data-day="6" data-i18n="vt.day_sun">Sun</button>
+                  </div>
+                </div>
+              </div>
+              <div class="vt-master-footer">
+                <div class="vt-schedule-status-wrap">
+                  <span id="vt-schedule-status-badge" class="vt-status-pill"></span>
+                  <span id="vt-schedule-flagged-count" class="settings-hint" style="margin:0;"></span>
+                </div>
+                <button id="vt-run-scheduled-btn" type="button" class="pref-btn" data-i18n="vt.run_scheduled_now">Run auto-transcribe now</button>
+              </div>
+            </div>
+
+            <div class="settings-group" id="settings-vt-tasks" data-settings-item="vt-schedule" data-search-keywords="task log history retry failed refresh clear">
+              <div class="vt-master-bar">
+                <div>
+                  <div class="settings-group-title" style="margin-bottom:4px;" data-i18n="vt.task_log_title">Transcription history</div>
+                  <div class="settings-hint" style="margin:0;" data-i18n="vt.task_log_hint">See recent transcription runs and retry any that failed</div>
+                </div>
+                <div class="settings-row" style="flex-shrink:0;">
+                  <button id="vt-tasks-retry-all-btn" type="button" class="pref-btn vt-primary-btn" style="display:none;" data-i18n="vt.retry_all_failed">Retry failed</button>
+                  <button id="vt-tasks-refresh-btn" type="button" class="pref-btn" data-i18n="vt.refresh_log">Refresh</button>
+                  <button id="vt-tasks-clear-btn" type="button" class="pref-btn pref-btn-danger" data-i18n="vt.clear_log">Clear history</button>
+                </div>
+              </div>
+              <div id="vt-tasks-list" class="vt-tasks-list">
+                <div id="vt-tasks-empty" class="vt-tasks-empty" data-i18n="vt.task_log_empty">No transcription activity yet.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB: About & Shortcuts -->
+          <section id="settings-page-about" class="settings-tab-page is-hidden" role="tabpanel" aria-labelledby="settings-tab-about" data-settings-page="about">
+            <div class="settings-group" data-settings-item="about" data-search-keywords="about version repository github whatsapp backup viewer">
+              <div class="settings-about-hero">
+                <img src="{{ base_path }}/static/favicon.svg" alt="" width="36" height="36" class="settings-about-logo">
+                <div class="settings-about-meta">
+                  <div class="settings-about-title" data-i18n="app.title">WhatsApp Backup Viewer</div>
+                  <div class="settings-hint" style="margin:0;"><span data-i18n="app.subtitle_tools">from WhatsApp Backup Tools</span> &middot; v{{ version }}</div>
+                </div>
+                <a class="pref-btn settings-about-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" data-i18n="app.repository">Info &amp; Repository</a>
+              </div>
+            </div>
+
+            <div class="settings-group" data-settings-item="about" data-search-keywords="keyboard shortcuts esc arrows search navigation">
+              <div class="settings-group-title" data-i18n="settings.shortcuts_title">Keyboard Shortcuts</div>
+              <div class="settings-shortcuts-grid">
+                <div class="settings-shortcut-row">
+                  <span data-i18n="settings.shortcut_close">Close settings</span>
+                  <kbd class="settings-kbd">Esc</kbd>
+                </div>
+                <div class="settings-shortcut-row">
+                  <span data-i18n="settings.shortcut_tabs">Switch categories</span>
+                  <kbd class="settings-kbd">&uarr; / &darr;</kbd>
+                </div>
+                <div class="settings-shortcut-row">
+                  <span data-i18n="settings.shortcut_search">Focus settings search</span>
+                  <kbd class="settings-kbd">/</kbd>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
-    </div>
-    <div id="settings-footer">
-      <div id="settings-app-info">
-        <img id="settings-app-logo" src="{{ base_path }}/static/favicon.svg" alt="" width="24" height="24">
-        <span id="settings-app-name" data-i18n="app.title">WhatsApp Backup Viewer</span>
-        <span class="settings-footer-sep" aria-hidden="true">-</span>
-        <span id="settings-app-subtitle" data-i18n="app.subtitle_tools">from WhatsApp Backup Tools</span>
-        <span class="settings-footer-sep" aria-hidden="true">-</span>
-        <span id="settings-version">v{{ version }}</span>
-      </div>
-      <a id="settings-repo-link" href="https://github.com/auanasgheps/whatsapp-backup-tools" target="_blank" rel="noopener noreferrer" data-i18n="app.repository">Info &amp; Repository</a>
     </div>
   </div>
 </div>

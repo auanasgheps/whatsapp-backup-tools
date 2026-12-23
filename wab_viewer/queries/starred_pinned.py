@@ -303,12 +303,11 @@ def _query_android_starred(
     )
 
     if has_chat:
-        group_c_parts = ["c.subject IS NOT NULL"]
-        if has_jid and has_jid_server:
-            group_c_parts.append("(j_c.server IS NOT NULL AND j_c.server = 'g.us')")
-        if has_jid and has_jid_raw_string:
-            group_c_parts.append("(j_c.raw_string IS NOT NULL AND j_c.raw_string LIKE '%@g.us')")
-        is_group_chat = " OR ".join(group_c_parts)
+        from .sql_builder import android_is_group_pred
+
+        is_group_chat = android_is_group_pred(
+            has_jid and has_jid_server, has_jid and has_jid_raw_string, "c", "j_c"
+        )
     else:
         is_group_chat = "0"
 
@@ -317,14 +316,14 @@ def _query_android_starred(
         lid_c_parts.append("(j_c.server IS NOT NULL AND j_c.server = 'lid')")
     if has_jid_raw_string:
         lid_c_parts.append("(j_c.raw_string IS NOT NULL AND j_c.raw_string LIKE '%@lid')")
-    j_c_is_lid = " OR ".join(lid_c_parts) if (has_chat and has_jid and lid_c_parts) else "0"
+    j_c_is_lid = f"({' OR '.join(lid_c_parts)})" if (has_chat and has_jid and lid_c_parts) else "0"
 
     lid_s_parts = []
     if has_jid_server:
         lid_s_parts.append("(j_s.server IS NOT NULL AND j_s.server = 'lid')")
     if has_jid_raw_string:
         lid_s_parts.append("(j_s.raw_string IS NOT NULL AND j_s.raw_string LIKE '%@lid')")
-    j_s_is_lid = " OR ".join(lid_s_parts) if (has_jid and lid_s_parts) else "0"
+    j_s_is_lid = f"({' OR '.join(lid_s_parts)})" if (has_jid and lid_s_parts) else "0"
 
     where_clauses = ["m.starred = 1"]
     params: list = []
@@ -441,7 +440,7 @@ def _query_android_starred(
         {limit_sql}
     """
     rows = conn.execute(sql, params).fetchall()
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, conn)
     groups_map: dict[str, str] = {}
     if arch_conn is not None:
         try:
@@ -767,7 +766,7 @@ def _query_ios_starred(
             all_jids.add(ci)
 
     temp_contacts = _fetch_ios_contacts_map(conn, all_jids)
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, None)
     results = []
     for r in rows:
         row_dict = dict(r)
@@ -1176,14 +1175,14 @@ def _query_android_pinned(
         lid_c_parts.append("(j_c.server IS NOT NULL AND j_c.server = 'lid')")
     if has_jid_raw_string:
         lid_c_parts.append("(j_c.raw_string IS NOT NULL AND j_c.raw_string LIKE '%@lid')")
-    j_c_is_lid = " OR ".join(lid_c_parts) if (has_chat and has_jid and lid_c_parts) else "0"
+    j_c_is_lid = f"({' OR '.join(lid_c_parts)})" if (has_chat and has_jid and lid_c_parts) else "0"
 
     lid_s_parts = []
     if has_jid_server:
         lid_s_parts.append("(j_s.server IS NOT NULL AND j_s.server = 'lid')")
     if has_jid_raw_string:
         lid_s_parts.append("(j_s.raw_string IS NOT NULL AND j_s.raw_string LIKE '%@lid')")
-    j_s_is_lid = " OR ".join(lid_s_parts) if (has_jid and lid_s_parts) else "0"
+    j_s_is_lid = f"({' OR '.join(lid_s_parts)})" if (has_jid and lid_s_parts) else "0"
 
     if has_chat and has_jid:
         chat_user_expr = (
@@ -1311,7 +1310,7 @@ def _query_android_pinned(
 
     pins = []
     seen_ids = set()
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, conn)
     is_grp = chat_type == "group"
     for r in rows:
         row_dict = dict(r)
@@ -1436,7 +1435,7 @@ def _query_ios_pinned(
         return []
 
     zwa_cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAMESSAGE)").fetchall()}
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, None)
 
     session_pks = _resolve_ios_chat_session_pks(conn, chat_id)
     cand_jids = _resolve_ios_chat_jids(conn, chat_id)

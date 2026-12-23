@@ -9,6 +9,7 @@ from ..sql_builder import _clean_user_sql
 from ._common import table_columns, table_exists
 from ._dialects import (
     android_chat_id_expr,
+    android_is_group_expr,
     ios_archived_col_name,
     ios_is_group_expr,
 )
@@ -53,13 +54,15 @@ def _load_live_chat_maps(
 
     if ctx.source_type == "android":
         chat_cols = table_columns(conn, "chat")
+        jid_cols = table_columns(conn, "jid")
+        is_grp_expr = android_is_group_expr(jid_cols, "c", "j_chat")
         arch_expr = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
         clean_num = _clean_user_sql("COALESCE(j_real.user, j_chat.user)")
         rows = conn.execute(
             f"""
             SELECT
-                {android_chat_id_expr()} AS chat_id,
-                CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+                {android_chat_id_expr(is_grp_expr)} AS chat_id,
+                CASE WHEN {is_grp_expr} THEN 'group' ELSE 'contact' END AS chat_type,
                 {arch_expr} AS is_archived,
                 COALESCE(
                     NULLIF(c.subject, ''),

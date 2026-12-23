@@ -158,6 +158,7 @@ function renderVideoNote(msg) {
     actions.appendChild(enlargeBtn);
 
     let rafId = null;
+    let playGen = 0;
 
     function updateRingAndTimer() {
       const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : totalSec;
@@ -173,6 +174,7 @@ function renderVideoNote(msg) {
     }
 
     function pauseVideoNote() {
+      playGen++;
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
@@ -192,14 +194,24 @@ function renderVideoNote(msg) {
       if (activeVideoNotePause && activeVideoNotePause !== pauseVideoNote) {
         activeVideoNotePause();
       }
+      const myGen = ++playGen;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       activeVideoNotePause = pauseVideoNote;
       vid.play().then(() => {
+        if (myGen !== playGen || vid.paused || activeVideoNotePause !== pauseVideoNote) {
+          if (!vid.paused) vid.pause();
+          return;
+        }
         wrap.classList.add('is-playing', 'has-played');
         posterImg.style.display = 'none';
         wrap.setAttribute('aria-label', `${baseAriaLabel}, click to pause`);
+        if (rafId !== null) cancelAnimationFrame(rafId);
         rafId = requestAnimationFrame(updateRingAndTimer);
       }).catch(() => {
-        if (activeVideoNotePause === pauseVideoNote) {
+        if (myGen === playGen && activeVideoNotePause === pauseVideoNote) {
           activeVideoNotePause = null;
         }
       });
@@ -212,6 +224,28 @@ function renderVideoNote(msg) {
         pauseVideoNote();
       }
     }
+
+    vid.addEventListener('error', () => {
+      pauseVideoNote();
+      msg.is_missing = 1;
+      const missingCard = renderMissingMedia(msg);
+      if (wrap.isConnected) {
+        wrap.replaceWith(missingCard);
+      } else {
+        wrap.innerHTML = '';
+        wrap.className = missingCard.className;
+        wrap.style.cssText = missingCard.style.cssText;
+        while (missingCard.firstChild) {
+          wrap.appendChild(missingCard.firstChild);
+        }
+      }
+      const scroll = document.getElementById('message-scroll');
+      if (scroll && isUserAtBottom) {
+        suppressScroll = true;
+        scroll.scrollTop = scroll.scrollHeight;
+        suppressScroll = false;
+      }
+    }, { once: true });
 
     vid.addEventListener('ended', () => {
       pauseVideoNote();

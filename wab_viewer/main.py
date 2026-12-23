@@ -6,7 +6,7 @@ Usage:
     python -m wab_viewer <output_root> [--port PORT] [--host HOST] [--no-browser] [--rescan] [--verbose]
 
 Dependencies:
-    pip install flask
+    pip install flask waitress
 """
 
 from __future__ import annotations
@@ -24,9 +24,15 @@ from pathlib import Path
 from shared.schema_validator import validate_viewer_schema
 
 try:
-    from flask import Flask
+    from flask import Flask, Request
 except ImportError:
     Flask = None
+    Request = None
+
+try:
+    import waitress
+except ImportError:
+    waitress = None
 
 from .context import ViewerContext, get_version
 from .db_cache import (
@@ -76,7 +82,9 @@ def parse_args():
     p.add_argument(
         "--no-browser", action="store_true", help="Do not open the browser automatically"
     )
-    p.add_argument("--rescan", action="store_true", help="Force rebuild of the FTS index")
+    p.add_argument(
+        "--rescan", action="store_true", help="Force rebuild of the viewer cache and search index"
+    )
     p.add_argument(
         "--base-path",
         default=os.environ.get("WAB_BASE_PATH", ""),
@@ -141,9 +149,25 @@ class BasePathMiddleware:
 
 
 def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
-    if Flask is None:
+    if Flask is None or Request is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
+
+    class WebViewerRequest(Request):
+        """Flask Request allowing larger streamed ZIP imports on /api/web-import/upload."""
+
+        @property
+        def max_content_length(self) -> int | None:
+            if self.path == "/api/web-import/upload":
+                return 256 * 1024 * 1024
+            return super().max_content_length
+
+        @max_content_length.setter
+        def max_content_length(self, value: int | None) -> None:
+            if Request is not None and Request.max_content_length.fset is not None:
+                Request.max_content_length.fset(self, value)
+
     app = Flask(__name__)
+    app.request_class = WebViewerRequest
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MiB upload cap
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
@@ -240,18 +264,28 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import chats as chats_routes
     from .routes import collections as collections_routes
     from .routes import contacts as contacts_routes
+    from .routes import export as export_routes
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
     from .routes import stats as stats_routes
+    from .routes import transcription as transcription_routes
+    from .routes import web_import as web_import_routes
 
     app.register_blueprint(chats_routes.bp)
     app.register_blueprint(collections_routes.bp)
     app.register_blueprint(contacts_routes.bp)
+    app.register_blueprint(export_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)
     app.register_blueprint(stats_routes.bp)
+    app.register_blueprint(transcription_routes.bp)
+    app.register_blueprint(web_import_routes.bp)
+
+    from .transcription_scheduler import start_transcription_scheduler
+
+    start_transcription_scheduler(ctx)
 
     return app
 
@@ -302,6 +336,8 @@ def main():
                 with contextlib.suppress(Exception):
                     reconfigure(encoding="utf-8", errors="replace")
     args = parse_args()
+    if waitress is None:
+        raise ImportError("Waitress is not installed. Run: pip install waitress")
     print(f"=== WhatsApp Backup Tools - Viewer v{get_version()} ===")
     raw_path = args.output_root
     output_root = Path(raw_path).expanduser().resolve()
@@ -309,7 +345,7 @@ def main():
     validate_output_root(output_root)
 
     log_level = logging.INFO if args.verbose else logging.ERROR
-    logging.getLogger("werkzeug").setLevel(log_level)
+    logging.getLogger("waitress").setLevel(log_level)
 
     print(f"[wab_viewer] Opening archive: {output_root}")
 
@@ -323,7 +359,7 @@ def main():
     if not args.no_browser:
         browser_url = resolve_browser_url(args.host, args.port) + base_path
         webbrowser.open(browser_url)
-    app.run(host=args.host, port=args.port, debug=False, threaded=True)
+    waitress.serve(app, host=args.host, port=args.port, threads=16, ident=None)
 
 
 if __name__ == "__main__":

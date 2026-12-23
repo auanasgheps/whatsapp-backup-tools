@@ -167,7 +167,7 @@
       }
 
       // 6. Phone layout: back from the open chat or call to the list (the sidebar search is hidden behind it)
-      if (phoneLayout.matches && document.body.classList.contains('pane-open')) {
+      if (typeof phoneLayout !== 'undefined' && phoneLayout.matches && document.body.classList.contains('pane-open')) {
         closeDetailPane();
         e.preventDefault();
         return;
@@ -185,8 +185,14 @@
     }
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const settingsModal = document.getElementById('settings-modal');
+      const mapModalEl = document.getElementById('map-chooser-modal');
+      if ((settingsModal && settingsModal.classList.contains('open'))
+          || (mapModalEl && mapModalEl.classList.contains('open'))) {
+        return;
+      }
       e.preventDefault();
-      if (phoneLayout.matches) closeDetailPane();
+      if (typeof phoneLayout !== 'undefined' && phoneLayout.matches) closeDetailPane();
       const searchInput = document.getElementById('search-input');
       if (searchInput) {
         searchInput.focus();
@@ -196,11 +202,17 @@
     }
 
     if (e.key === '/') {
+      const settingsModal = document.getElementById('settings-modal');
+      const mapModalEl = document.getElementById('map-chooser-modal');
+      if ((settingsModal && settingsModal.classList.contains('open'))
+          || (mapModalEl && mapModalEl.classList.contains('open'))) {
+        return;
+      }
       const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-      const isEditable = document.activeElement && (document.activeElement.isContentEditable || tag === 'input' || tag === 'textarea');
+      const isEditable = document.activeElement && (document.activeElement.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select');
       if (!isEditable) {
         e.preventDefault();
-        if (phoneLayout.matches) closeDetailPane();
+        if (typeof phoneLayout !== 'undefined' && phoneLayout.matches) closeDetailPane();
         const searchInput = document.getElementById('search-input');
         if (searchInput) {
           searchInput.focus();

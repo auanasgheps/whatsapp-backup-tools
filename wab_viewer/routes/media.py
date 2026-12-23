@@ -21,8 +21,6 @@ from flask import (
 
 from ..chat_viewer.template import HTML_TEMPLATE
 from ..context import (
-    _ALLOWED_MEDIA_CONTAINERS,
-    _discover_allowed_media_roots,
     get_version,
     get_viewer_context,
 )
@@ -31,6 +29,7 @@ from ..hydration import (
     _hydrate_link_preview_rows,
     _hydrate_live_photos,
     _hydrate_quoted_rows,
+    _hydrate_transcriptions,
 )
 from ..locales_loader import DEFAULT_LANGUAGE, load_locale, resolve_request_lang, server_t
 from ..preserved import (
@@ -429,6 +428,7 @@ def api_media():
         else:
             r["is_missing"] = 0
 
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 
@@ -518,6 +518,7 @@ def api_media_links():
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 
@@ -550,6 +551,7 @@ def api_media_documents():
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
         r.pop("_raw_metadata", None)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
     return jsonify(rows)
 
 
@@ -564,8 +566,9 @@ def api_media_count():
         return jsonify({})
 
     cache_key = (chat_id, chat_type)
-    if cache_key in ctx.media_counts_cache:
-        return jsonify(ctx.media_counts_cache[cache_key])
+    with ctx.cache_dict_lock:
+        if cache_key in ctx.media_counts_cache:
+            return jsonify(ctx.media_counts_cache[cache_key])
 
     by_type: dict = {}
     archived = 0
@@ -804,30 +807,17 @@ def api_media_count():
 
     total = sum(d["count"] for d in by_type.values())
     result = {"total": total, "archived": archived, "by_type": by_type}
-    ctx.media_counts_cache[cache_key] = result
+    with ctx.cache_dict_lock:
+        ctx.media_counts_cache[cache_key] = result
     return jsonify(result)
 
 
 @bp.route("/media/<path:p>")
 def serve_media(p):
+    """Serve an archived media file within allowed roots with HTTP Range support."""
     ctx = get_viewer_context()
-    try:
-        safe = (ctx.output_root / p).resolve()
-        allowed_roots = getattr(ctx, "allowed_media_roots", None)
-        if allowed_roots is None:
-            allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-            ctx.allowed_media_roots = allowed_roots
-
-        if not any(safe.is_relative_to(root) for root in allowed_roots):
-            first_part = Path(p).parts[0] if Path(p).parts else ""
-            if first_part in _ALLOWED_MEDIA_CONTAINERS:
-                allowed_roots = _discover_allowed_media_roots(ctx.output_root)
-                ctx.allowed_media_roots = allowed_roots
-                if not any(safe.is_relative_to(root) for root in allowed_roots):
-                    return "Forbidden", 403
-            else:
-                return "Forbidden", 403
-    except (OSError, ValueError):
+    safe = ctx.resolve_media_path(p)
+    if safe is None:
         return "Forbidden", 403
     if not safe.is_file():
         return "Not found", 404
@@ -891,9 +881,11 @@ def serve_media(p):
 def _fail_thumb_404(ctx, msg_id: str | int) -> tuple[str, int]:
     cache = getattr(ctx, "thumbnail_404_cache", None)
     if cache is not None:
-        if len(cache) > 3000:
-            cache.clear()
-        cache.add(str(msg_id))
+        lock = getattr(ctx, "cache_dict_lock", None)
+        with lock if lock is not None else contextlib.nullcontext():
+            if len(cache) > 3000:
+                cache.clear()
+            cache.add(str(msg_id))
     return "Thumbnail not found", 404
 
 
@@ -901,8 +893,12 @@ def _fail_thumb_404(ctx, msg_id: str | int) -> tuple[str, int]:
 def api_thumbnail(msg_id):
     ctx = get_viewer_context()
     cache = getattr(ctx, "thumbnail_404_cache", None)
-    if cache is not None and str(msg_id) in cache:
-        return "Thumbnail not found", 404
+    if cache is not None:
+        lock = getattr(ctx, "cache_dict_lock", None)
+        with lock if lock is not None else contextlib.nullcontext():
+            is_cached_404 = str(msg_id) in cache
+        if is_cached_404:
+            return "Thumbnail not found", 404
     conn = ctx.get_wa()
     int_msg_id: int | None = None
     with contextlib.suppress(ValueError, TypeError):

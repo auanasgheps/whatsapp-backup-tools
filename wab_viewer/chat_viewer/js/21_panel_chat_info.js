@@ -58,7 +58,15 @@
     return s;
   }
 
+  let _chatInfoGen = 0;
+  let _chatInfoAbortController = null;
+
   function closeChatInfo() {
+    _chatInfoGen++;
+    if (_chatInfoAbortController) {
+      _chatInfoAbortController.abort();
+      _chatInfoAbortController = null;
+    }
     const panel = document.getElementById('chat-info-panel');
     if (panel) {
       panel.classList.remove('open');
@@ -76,6 +84,8 @@
     closeChatMenu();
     closeMediaGallery();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     const panel = document.getElementById('chat-info-panel');
     const heading = document.getElementById('chat-info-header-heading');
     const avatar = document.getElementById('chat-info-avatar');
@@ -93,6 +103,14 @@
       const avatarKey = currentChat.phone_number || currentChat.id || currentChat.display_name;
       avatar.style.backgroundColor = getAvatarColor(avatarKey);
       avatar.textContent = getInitials(currentChat.display_name);
+      const isAnn = currentChat.type === 'group' && Number(currentChat.group_type) === 2;
+      applyAvatarMedia(avatar, {
+        chatType: currentChat.type,
+        chatId: currentChat.id,
+        phone: currentChat.phone_number,
+        avatarV: currentChat.avatar_v,
+        hasAvatar: Boolean(currentChat.has_avatar) && !isAnn,
+      });
     }
     if (title) {
       title.textContent = currentChat.display_name || '';
@@ -123,32 +141,53 @@
 
     const params = new URLSearchParams({ chat_id: currentChat.id, chat_type: currentChat.type });
     const chatAtOpen = currentChat;
+    if (_chatInfoAbortController) {
+      _chatInfoAbortController.abort();
+    }
+    const controller = new AbortController();
+    _chatInfoAbortController = controller;
+    const gen = ++_chatInfoGen;
 
     // Kick off requests in parallel
-    const sizePromise = fetch(API + '/chat-info/media-size?' + params)
+    const sizePromise = fetch(API + '/chat-info/media-size?' + params, { signal: controller.signal })
       .then(r => r.ok ? r.json() : { bytes: 0 })
-      .catch(() => ({ bytes: 0 }));
+      .catch(err => (err && err.name === 'AbortError' ? null : { bytes: 0 }));
     const commonGroupsPromise = currentChat.type === 'contact'
-      ? fetch(API + '/chat-info/common-groups?' + new URLSearchParams({ chat_id: currentChat.id }))
+      ? fetch(API + '/chat-info/common-groups?' + new URLSearchParams({ chat_id: currentChat.id }), { signal: controller.signal })
           .then(r => r.ok ? r.json() : { groups: [] })
-          .catch(() => ({ groups: [] }))
+          .catch(err => (err && err.name === 'AbortError' ? null : { groups: [] }))
       : Promise.resolve({ groups: [] });
 
     let info;
     try {
-      const infoResp = await fetch(API + '/chat-info?' + params);
+      const infoResp = await fetch(API + '/chat-info?' + params, { signal: controller.signal });
+      if (!infoResp.ok) {
+        throw new Error(`HTTP ${infoResp.status}`);
+      }
       info = await infoResp.json();
-    } catch (_) {
-      if (currentChat === chatAtOpen && panel.classList.contains('open')) {
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (gen === _chatInfoGen && currentChat === chatAtOpen && panel.classList.contains('open')) {
         details.innerHTML = `<div class="chat-info-row" style="color:var(--text-muted)">${esc(t('chat_info.load_failed'))}</div>`;
       }
       return;
     }
 
     // Panel may have been closed or chat switched while awaiting
-    if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+    if (gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
 
     details.innerHTML = '';
+
+    if (avatar) {
+      const isAnnLoaded = currentChat.type === 'group' && Number(currentChat.group_type) === 2;
+      applyAvatarMedia(avatar, {
+        chatType: currentChat.type,
+        chatId: currentChat.id,
+        phone: info.number || currentChat.phone_number,
+        avatarV: info.avatar_v || currentChat.avatar_v,
+        hasAvatar: Boolean(info.has_avatar) && !isAnnLoaded,
+      });
+    }
 
     if (currentChat.type === 'group' && info.members && info.members.length) {
       const partLabel = tp('chat.participants', info.members.length);
@@ -251,6 +290,12 @@
     }
     overviewCard.appendChild(_infoRow(t('chat_info.disappearing_messages'), ephemVal).row);
 
+    if (currentChat.type === 'contact' && info.pushname) {
+      overviewCard.appendChild(
+        _infoRow(t('chat_info.pushname'), '~' + info.pushname).row
+      );
+    }
+
     if (currentChat.type === 'contact' && info.is_business) {
       overviewCard.appendChild(
         _infoRow(t('chat_info.business_account'), info.business_name || t('chat.business_badge')).row
@@ -267,9 +312,8 @@
     const sizeRowObj = _infoRow(t('chat_info.media_size'), t('chat_info.calculating'));
     overviewCard.appendChild(sizeRowObj.row);
     sizePromise.then(sizeData => {
-      if (currentChat === chatAtOpen && panel.classList.contains('open')) {
-        sizeRowObj.val.textContent = _formatBytes(sizeData.bytes || 0);
-      }
+      if (!sizeData || gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+      sizeRowObj.val.textContent = _formatBytes(sizeData.bytes || 0);
     });
 
     // Gallery link row (last button/row of the overview section)
@@ -336,6 +380,12 @@
               av.style.backgroundColor = getAvatarColor(sib.id || sib.name);
             }
             av.textContent = getInitials(sib.name);
+            applyAvatarMedia(av, {
+              chatType: 'group',
+              chatId: sib.id,
+              avatarV: sib.avatar_v,
+              hasAvatar: Boolean(sib.has_avatar),
+            });
           }
 
           const metaWrap = document.createElement('span');
@@ -429,7 +479,7 @@
       details.appendChild(commonCard);
 
       commonGroupsPromise.then(data => {
-        if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+        if (!data || gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
         const groups = Array.isArray(data && data.groups) ? data.groups : [];
         commonTitle.textContent = t('chat_info.groups_in_common_count', { count: groups.length });
         commonBody.innerHTML = '';
@@ -452,6 +502,12 @@
           av.className = 'chat-info-common-avatar';
           av.style.backgroundColor = getAvatarColor(g.id || g.display_name);
           av.textContent = getInitials(g.display_name);
+          applyAvatarMedia(av, {
+            chatType: 'group',
+            chatId: g.id,
+            avatarV: g.avatar_v,
+            hasAvatar: Boolean(g.has_avatar),
+          });
 
           const metaWrap = document.createElement('span');
           metaWrap.className = 'chat-info-common-meta';
@@ -696,6 +752,25 @@
       const isTrigger = starredBtn && starredBtn.contains(e.target);
       if (!starredDrawer.contains(e.target) && !isTrigger) {
         closeChatStarred();
+      }
+    }
+
+    const vtDrawer = document.getElementById('chat-transcription-drawer');
+    if (vtDrawer && vtDrawer.classList.contains('open')) {
+      const vtMenuBtn = document.getElementById('chat-transcription-btn');
+      const vtPillBtn = document.getElementById('vt-toolbar-pill');
+      const isTrigger = (vtMenuBtn && vtMenuBtn.contains(e.target)) || (vtPillBtn && vtPillBtn.contains(e.target));
+      if (!vtDrawer.contains(e.target) && !isTrigger && typeof closeChatTranscriptionDrawer === 'function') {
+        closeChatTranscriptionDrawer();
+      }
+    }
+
+    const exportDrawer = document.getElementById('chat-export-drawer');
+    if (exportDrawer && exportDrawer.classList.contains('open')) {
+      const exportBtn = document.getElementById('chat-export-btn');
+      const isTrigger = exportBtn && exportBtn.contains(e.target);
+      if (!exportDrawer.contains(e.target) && !isTrigger && typeof closeChatExportDrawer === 'function') {
+        closeChatExportDrawer();
       }
     }
   });

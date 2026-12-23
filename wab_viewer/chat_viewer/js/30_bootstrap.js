@@ -1,4 +1,7 @@
 loadPrefs().then(() => loadChats()).then(() => {
+  if (typeof resumeVtProgressPollIfRunning === 'function') {
+    resumeVtProgressPollIfRunning();
+  }
   try {
     const raw = sessionStorage.getItem('wab_reopen_chat');
     if (raw) {

@@ -1684,7 +1684,9 @@ def decrypt_increment_archive(
 
     if not payload.startswith(b"PK\x03\x04"):
         raise ValueError(
-            f"Decrypted payload for '{encrypted_path}' is not a valid ZIP archive (magic bytes mismatch)."
+            f"Decrypted payload for '{encrypted_path}' is not a valid ZIP archive (magic bytes mismatch). "
+            "This usually means the encryption key or backup format (.crypt14 vs .crypt15) does not match "
+            "this increment, or the file was still being written during backup."
         )
 
     os.makedirs(os.path.dirname(os.path.abspath(dest_zip_path)), exist_ok=True)
@@ -1728,56 +1730,67 @@ _INCREMENT_REGEX = re.compile(r"msgstore-increment-(\d+)(?:-([\d\.\-]+))?")
 def filter_active_increments(paths: list[str], base_filename: str | None) -> list[str]:
     """Filter and sort increment paths belonging to the active backup generation.
 
-    If multiple backup cycles exist (e.g. duplicate increment IDs across different tags),
-    selects the generation that matches the base database or the latest active generation.
+    When base_filename is provided, enforces strict matching on both encryption
+    format (.crypt14 vs .crypt15) and generation tag: an undated base only owns
+    undated increments, and a dated base only owns increments with that exact tag.
+    When base_filename is None, selects the undated generation if present or the
+    latest dated generation when multiple generations exist.
     """
-    pattern = re.compile(r"msgstore-increment-(\d+)(?:-([a-zA-Z0-9_\-\.]+?))?(?:\.db)?\.crypt\d+$")
+    pattern = re.compile(
+        r"msgstore-increment-(\d+)(?:-([a-zA-Z0-9_\-\.]+?))?(?:\.db)?\.(crypt\d+)$"
+    )
     fallback_pattern = re.compile(r"msgstore-increment-(\d+)")
 
-    candidates: list[tuple[int, str, str]] = []
+    base_crypt: str | None = None
+    target_tag: str | None = None
+    if base_filename:
+        base_entry = os.path.basename(base_filename.replace("\\", "/"))
+        base_crypt_match = re.search(r"\.(crypt\d+)$", base_entry)
+        if base_crypt_match:
+            base_crypt = base_crypt_match.group(1)
+
+        base_match = re.search(
+            r"msgstore-(?!increment-)([a-zA-Z0-9_\-\.]+?)(?:\.db)?(?:\.crypt\d+)?$", base_entry
+        )
+        if base_match:
+            target_tag = base_match.group(1)
+        elif re.fullmatch(r"msgstore(?:\.db)?(?:\.crypt\d+)?", base_entry):
+            target_tag = ""
+
+    candidates: list[tuple[int, int, str, str]] = []
     for path in paths:
         entry = os.path.basename(path.replace("\\", "/"))
         if entry.endswith(".old") or entry.endswith(".tmp") or entry.endswith(".incoming"):
             continue
         m = pattern.search(entry)
         if m:
-            candidates.append((int(m.group(1)), m.group(2) or "", path))
+            inc_crypt = m.group(3)
+            if base_crypt is not None and inc_crypt != base_crypt:
+                continue
+            crypt_ver = int(inc_crypt[5:])
+            candidates.append((int(m.group(1)), crypt_ver, m.group(2) or "", path))
         else:
             m_fb = fallback_pattern.search(entry)
-            if m_fb:
-                candidates.append((int(m_fb.group(1)), "", path))
+            if m_fb and base_crypt is None:
+                candidates.append((int(m_fb.group(1)), 0, "", path))
 
     if not candidates:
         return []
 
     seen_ids: set[int] = set()
     has_duplicate_ids = False
-    for inc_id, _, _ in candidates:
+    for inc_id, _, _, _ in candidates:
         if inc_id in seen_ids:
             has_duplicate_ids = True
             break
         seen_ids.add(inc_id)
 
-    by_tag: dict[str, list[tuple[int, str]]] = {}
-    for inc_id, tag, path in candidates:
-        by_tag.setdefault(tag, []).append((inc_id, path))
+    by_tag: dict[str, list[tuple[int, int, str]]] = {}
+    for inc_id, crypt_ver, tag, path in candidates:
+        by_tag.setdefault(tag, []).append((inc_id, crypt_ver, path))
 
-    matched_base_tag: str | None = None
-    if base_filename:
-        base_entry = os.path.basename(base_filename.replace("\\", "/"))
-        base_match = re.search(r"msgstore-([a-zA-Z0-9_\-\.]+?)(?:\.db)?\.crypt\d+$", base_entry)
-        if base_match:
-            candidate_base_tag = base_match.group(1)
-            if candidate_base_tag in by_tag:
-                matched_base_tag = candidate_base_tag
-        else:
-            # Base filename has no date tag (e.g. msgstore.db.crypt15, msgstore.db)
-            # In WhatsApp's lifecycle, untagged increments ('') belong to the active untagged base.
-            if "" in by_tag:
-                matched_base_tag = ""
-
-    if matched_base_tag is not None:
-        selected = by_tag[matched_base_tag]
+    if target_tag is not None:
+        selected = by_tag.get(target_tag, [])
     elif "" in by_tag and len(by_tag) > 1:
         # Active undated cycle ('') supersedes historical dated cycles
         selected = by_tag[""]
@@ -1793,13 +1806,18 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
             latest_tag = max(tagged_keys) if tagged_keys else ""
         selected = by_tag[latest_tag]
     else:
-        selected = [(inc_id, path) for inc_id, _, path in candidates]
+        selected = [(inc_id, crypt_ver, path) for inc_id, crypt_ver, _, path in candidates]
 
-    # Deduplicate by inc_id if any duplicates remain in selected
-    seen: dict[int, str] = {}
-    for inc_id, path in selected:
-        seen[inc_id] = path
-    return [seen[inc_id] for inc_id in sorted(seen.keys())]
+    if not selected:
+        return []
+
+    # Deduplicate by inc_id, preferring higher crypt version deterministically
+    seen: dict[int, tuple[int, str]] = {}
+    for inc_id, crypt_ver, path in selected:
+        prev = seen.get(inc_id)
+        if prev is None or crypt_ver > prev[0]:
+            seen[inc_id] = (crypt_ver, path)
+    return [seen[inc_id][1] for inc_id in sorted(seen.keys())]
 
 
 def validate_increment_sequence(
@@ -2112,7 +2130,12 @@ def apply_entity_modifications(
                     if c not in ("_id", "jid_row_id") and c not in chat_pointer_cols
                 ]
                 if update_cols:
-                    set_clause = ", ".join(f"{c} = ?" for c in update_cols)
+                    set_clause = ", ".join(
+                        "subject = COALESCE(NULLIF(?, ''), subject)"
+                        if c == "subject"
+                        else f"{c} = ?"
+                        for c in update_cols
+                    )
                     params = [filtered[c] for c in update_cols] + [chat_id]
                     cur.execute(f"UPDATE chat SET {set_clause} WHERE _id = ?", params)
                 # Ensure account_jid_row_id is linked if mapped_jid_id was a LID
@@ -5061,10 +5084,17 @@ def apply_messages_bin(
                         pass
             elif is_stub and has_message_system_table and msg_row_id and msg["message_type"] == 7:
                 try:
+                    stub_action = int(msg["stub_type"])
                     cur.execute(
                         "INSERT OR REPLACE INTO message_system (message_row_id, action_type) VALUES (?, ?)",
-                        (msg_row_id, int(msg["stub_type"])),
+                        (msg_row_id, stub_action),
                     )
+                    subj_text = (msg.get("text_data") or "").strip()
+                    if is_group and stub_action in (1, 11, 122) and subj_text:
+                        cur.execute(
+                            "UPDATE chat SET subject = ? WHERE _id = ? AND (subject IS NULL OR subject = '')",
+                            (subj_text, chat_row_id),
+                        )
                 except sqlite3.OperationalError:
                     pass
 
@@ -6263,24 +6293,42 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
     has_account_jid = "account_jid_row_id" in chat_cols
     has_hidden = "hidden" in chat_cols
 
-    # Step A: Link phone chats to their LID in account_jid_row_id
+    # Step A: Link phone chats to their LID in account_jid_row_id.
+    # Resolve deterministically in Python so multi-row jid_map entries or pre-existing
+    # holders never violate UNIQUE(chat.account_jid_row_id).
     if has_account_jid:
-        cur.execute(
+        claimed_lids = {
+            int(r[0])
+            for r in cur.execute(
+                "SELECT account_jid_row_id FROM chat "
+                "WHERE account_jid_row_id IS NOT NULL AND account_jid_row_id != 0"
+            ).fetchall()
+        }
+        candidates = cur.execute(
             """
-            UPDATE chat
-            SET account_jid_row_id = (
-                SELECT jm.lid_row_id
-                FROM jid_map jm
-                WHERE jm.jid_row_id = chat.jid_row_id
+            SELECT c._id, jm.lid_row_id
+            FROM chat c
+            JOIN jid_map jm ON jm.jid_row_id = c.jid_row_id
+            WHERE c.account_jid_row_id IS NULL OR c.account_jid_row_id = 0
+            ORDER BY c._id ASC, jm.lid_row_id ASC
+            """
+        ).fetchall()
+        assigned_chats: set[int] = set()
+        updated_count = 0
+        for chat_id, lid_row_id in candidates:
+            cid = int(chat_id)
+            lid = int(lid_row_id)
+            if cid in assigned_chats or lid in claimed_lids:
+                continue
+            cur.execute(
+                "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
+                (lid, cid),
             )
-            WHERE (account_jid_row_id IS NULL OR account_jid_row_id = 0)
-              AND EXISTS (
-                  SELECT 1 FROM jid_map jm WHERE jm.jid_row_id = chat.jid_row_id
-              )
-            """
-        )
-        if cur.rowcount > 0:
-            logger.debug(f"Updated account_jid_row_id for {cur.rowcount} chat(s) from jid_map")
+            claimed_lids.add(lid)
+            assigned_chats.add(cid)
+            updated_count += 1
+        if updated_count > 0:
+            logger.debug(f"Updated account_jid_row_id for {updated_count} chat(s) from jid_map")
 
     # Step B: Identify and consolidate duplicate split chats (phone chat + LID chat)
     query = """
@@ -6337,10 +6385,26 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
                 cur.execute("UPDATE chat SET hidden = 0 WHERE _id = ?", (phone_chat_id,))
                 cur.execute("UPDATE chat SET hidden = 1 WHERE _id = ?", (lid_chat_id,))
             if has_account_jid:
+                # Release lid_row_id from the shadow LID chat if it held it, then link
+                # phone_chat_id only if no other chat already owns account_jid_row_id.
                 cur.execute(
-                    "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
-                    (lid_row_id, phone_chat_id),
+                    "UPDATE chat SET account_jid_row_id = NULL WHERE _id = ? AND account_jid_row_id = ?",
+                    (lid_chat_id, lid_row_id),
                 )
+                holder = cur.execute(
+                    "SELECT _id FROM chat WHERE account_jid_row_id = ? AND _id != ? LIMIT 1",
+                    (lid_row_id, phone_chat_id),
+                ).fetchone()
+                if holder is None:
+                    cur.execute(
+                        "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
+                        (lid_row_id, phone_chat_id),
+                    )
+                else:
+                    logger.debug(
+                        f"Skipping account_jid_row_id={lid_row_id} update on chat {phone_chat_id}: "
+                        f"already assigned to chat {holder[0]}."
+                    )
 
             if "sort_timestamp" in chat_cols:
                 cur.execute(

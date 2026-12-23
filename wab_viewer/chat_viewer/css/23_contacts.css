@@ -189,6 +189,8 @@
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;
+  position: relative;
+  overflow: hidden;
 }
 
 .contacts-avatar.is-group {
@@ -302,7 +304,7 @@
 .contacts-btn.is-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--bubble-out-text);
+  color: #fff;
 }
 
 .contacts-btn.is-primary:hover {

@@ -195,6 +195,16 @@ class TestHtmlTemplate:
             "clampPan must use stage bounding dimensions rather than pure window dimensions"
         )
 
+    def test_link_preview_bubble_width_limit(self):
+        """Bubbles with link previews must tag .has-link-preview and cap width."""
+        script = _get_app_js()
+        css = _get_app_css()
+
+        assert "bubble.classList.add('has-link-preview')" in script
+        assert ".msg-bubble.has-link-preview" in css
+        assert "min(calc(var(--media-w-land) + 20px), 70%)" in css
+        assert "min(calc(var(--media-w-land) + 20px), 85%)" in css
+
 
 class TestReactionsFrontendLayout:
     def test_reactions_css_corner_alignment(self):
@@ -1602,3 +1612,23 @@ def test_chat_video_first_frame_poster_wiring():
     assert "function enqueueVideoFrameProbe(probeItem)" in js
     assert "video-note-poster" in js
     assert js.count("attachVideoPoster(") >= 3
+
+
+def test_voice_transcription_bubble_header_and_unified_status():
+    """Voice transcription bubble must use segmented header switcher and single unified status bar."""
+    js = _get_app_js()
+    css = _get_app_css()
+    for cls in (
+        "vt-caption-header",
+        "vt-seg-control",
+        "vt-seg-btn",
+        "vt-version-badge",
+        "vt-cleanup-pill",
+        "vt-status-bar",
+        "vt-actions-left",
+    ):
+        assert cls in js, f"Missing {cls} in assembled app.js"
+        assert f".{cls}" in css, f"Missing .{cls} in assembled app.css"
+    assert "vt-caption-loading" not in js
+    assert "vt-caption-loading" not in css
+    assert "_vtBusyStage" in js

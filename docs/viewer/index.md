@@ -16,13 +16,13 @@ Browse and search your archived WhatsApp chats offline through a local web UI re
 
 ## Quick Start
 
-Point `wab-viewer` to your archive output folder:
+Run `wab-archiver` first to create your archive folder, then point `wab-viewer` at that output folder:
 
 ```bash
 wab-viewer /path/to/archive
 ```
 
-The viewer opens your browser at `http://127.0.0.1:5000`. Use `--rescan` to force a cache rebuild.
+Your browser opens automatically at `http://127.0.0.1:5000`. Keep the terminal window open while browsing, and press `Ctrl+C` in the terminal when you are done. When you update your archive later with `wab-archiver`, `wab-viewer` automatically detects the new database on its next launch (pass `--rescan` only if you want to force a full cache and search-index rebuild).
 
 ```bash
 # Example
@@ -62,23 +62,6 @@ On first run (or with `--rescan`), the viewer builds a local cache database (`.w
 
 The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`) is strictly required in `Whatsapp Databases/` (or directly in the archive root) for the viewer to launch and resolve chat messages and media paths.
 
-### Storing Media on External Storage (Symlinks & Junctions)
-
-If you have a large archive and prefer to keep heavy media folders (`Contacts/` and `Groups/`) on an external drive or secondary disk while keeping database files on your main drive, you can link them into your archive folder:
-
-- **Linux & macOS (Symbolic Links)**:
-  ```bash
-  ln -s /path/to/external/Contacts /path/to/archive/Contacts
-  ln -s /path/to/external/Groups /path/to/archive/Groups
-  ```
-- **Windows (NTFS Directory Junctions - no admin rights required)**:
-  ```cmd
-  mklink /J "C:\path\to\archive\Contacts" "D:\WhatsApp\Contacts"
-  mklink /J "C:\path\to\archive\Groups" "D:\WhatsApp\Groups"
-  ```
-
-`wab-viewer` automatically recognizes whitelisted `Contacts/` and `Groups/` links and serves full-size photos, videos, and audio securely from external storage.
-
 ## Features
 
 ### 🖥️ WhatsApp Web Experience & Navigation
@@ -86,7 +69,7 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 - **Multi-Language Interface**: Available in English, German, French, Italian, and Spanish. Automatically detects your browser language (`Auto`) or can be switched anytime in **Settings**.
 - **Dedicated Navigation Tabs & Filters**: Browse **Chats**, **Communities** (expandable tree nesting Announcement groups, joined sub-groups, and unjoined sub-groups), **Call History**, **Starred Bookmarks**, and **Archived Chats**, with **Unread** / **Groups** filter pills and pinned chat indicators.
 - **Two-Level Phone Layout**: On narrow screens ($\le 600\text{px}$), the chat list and detail conversation open as two responsive levels like the WhatsApp mobile app, with header back navigation and support for native swipe gestures.
-- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info, Chat Statistics), keeping the chat bar uncluttered.
+- **Chat Header Overflow Menu**: A clean 3-dot dropdown menu in the conversation header tucks away secondary actions (Media Gallery, Starred Messages drawer, Chat Info, Chat Statistics, Export Chat), keeping the chat bar uncluttered.
 
 ### 💬 Rich Timeline & Interactive Messaging
 - **In-Chat Call Bubbles**: Voice and video calls rendered chronologically in chat timelines with outcome, duration, and metadata popovers.
@@ -105,19 +88,29 @@ If you have a large archive and prefer to keep heavy media folders (`Contacts/` 
 
 ### 🎙️ Media, Waveforms & Video Notes
 - **Voice Message Waveforms & Audio Player**: Interactive 64-bar sound waveforms with tap/drag scrubbing, adjustable playback speeds (`1x`, `1.2x`, `1.5x`, `2x`), and duration counters (Android amplitude extraction and iOS client-side Web Audio API).
+- **Voice Note Transcription & AI Summary**: Transcribe voice notes locally via external OpenAI-compatible servers (Speaches, `whisper.cpp`) with word-level playback highlighting, click-to-seek, full-text search indexing, per-chat language/vocabulary hints, and optional Stage 2 AI summaries (Ollama, LM Studio). See the **[Voice Transcription Guide](voice-transcription.md)** for setup and model recommendations.
 - **Circular Video Notes (Push-to-Video)**: Round video messages render in authentic circular bubbles with duration rings, play/pause controls, fullscreen viewing, and viewport-aware pausing.
 - **In-Browser Gallery & Lightbox**: Full-screen photo/video lightbox with smooth slide transitions, image pre-loading, pan, and zoom. Categorized media browsing across Photos, Videos, Voice notes, Audio, Documents, Links, Stickers, and Contact cards (.vcf).
-- **Dynamic Missing Media Placeholders**: When media is absent from disk, styled placeholder cards (`.media-missing-card`) display blurred thumbnail previews extracted from database blobs.
+- **Dynamic Missing Media Placeholders**: When media is absent from disk, styled placeholder cards display blurred thumbnail previews saved inside your WhatsApp database.
 - **Audio & Voice Note Differentiation**: Voice notes (PTT) and audio tracks are differentiated with dedicated gallery cards, duration badges, and built-in inline audio playback.
 - **Media Streaming**: Videos and audio stream directly with HTTP Range support and video seeking; animated GIFs loop cleanly with click-to-play controls.
 
 ### 📊 Statistics & Contact Management
-- **Global & Per-Chat Statistics**: Explore archive-wide and per-chat analytics—message/media/call totals, archived vs. expected media space, hardlink deduplication savings, **Media Share by Conversation** donut chart, 7×24 activity heatmaps, interactive time-series charts (`6M`–`All`) with hover tooltips, conversation streaks/starters, top active group members, largest groups, and accessible chart palettes in **Settings**.
+- **Global & Per-Chat Statistics**: Explore archive-wide and per-chat analytics—message/media/call totals, archived vs. expected media space, hardlink deduplication savings, **Media Share by Chat** donut chart, 7×24 activity heatmaps, interactive time-series charts (`6M`–`All`) with hover tooltips, conversation streaks/starters, top active group members, largest groups, and accessible chart palettes in **Settings**.
 - **Contact Management & Address Book Import**: Browse saved and unsaved contacts (with iOS push name hints), open 1-to-1 chats directly, rename contacts or group multi-number identities (automatically renaming media folders across databases), and import `.vcf` (vCard) or `.csv` address books with user-lock persistence across future archive runs.
+- **WhatsApp Web Data Import**: Enrich your archive offline with contact & group avatars, unsaved contact push names (`~Name`), About bios, and verified Business profiles exported from a local Chromium WhatsApp Web session (`wab-helper web-export` or standalone `wab-helper.pyz`), imported via **Settings → Search & Database**. See the **[WhatsApp Web Import Guide](whatsapp-web-import.md)**.
 
 ### 🔍 Search & Keyboard Shortcuts
 - **Tab-Aware Universal Search**: Seamlessly adapts to the active tab—server-side full-text search across message bodies on Chats (including localized `@all` mentions), or instant filtering across Communities, Call History, Starred messages, and Archived chats. Matches formatted phone numbers and group descriptions.
 - **Global Keyboard Shortcuts**: Instant focus via `/` or `Ctrl+K` / `Cmd+K`, and layered `Escape` dismissal for lightboxes, drawers, and panels.
+
+### 📤 Per-Chat Static Export
+Export any individual or group conversation directly from the chat header's 3-dot menu (`⋮` → **Export Chat**) in a slide-over flyout drawer, with a live pre-flight estimate of message count, word count, and media size:
+- **Markdown (`.md`)**: A clean, low-token transcript optimized for both reading and LLM analysis. Groups messages under date headings, converts WhatsApp formatting (`*bold*`, `_italic_`, `~strike~`) while preserving code blocks, keeps document filenames while omitting noisy auto-generated media filenames, embeds saved voice note transcripts inline, formats replies as blockquotes, and omits system events and reactions.
+- **Web page (`.html` / `.zip`)**: An offline, standalone WhatsApp-style archive that works directly from `file://` without running `wab-viewer`. Includes client-side pagination (500 messages per page) to keep huge chats responsive, a **Jump to month** selector, offline search, light/dark theme toggle, media lightbox, voice note playback (with saved transcripts inline), polls, calls, and location cards:
+  - **Without media**: Downloads as a single self-contained `.html` file.
+  - **With media**: Downloads as a `.zip` containing `index.html` and `media/`, with an **Include videos** sub-toggle if you want to keep photos, voice notes, stickers, GIFs, and documents while excluding large video files. Chats with more than 5,000 messages automatically split message data into `data/page_NNN.js` chunks for fast browser loading.
+- **Configurable Time Span**: Export the full conversation (default) or narrow it to a custom **From** / **To** date range across both formats.
 
 ### 🛡️ Privacy, Storage & Deployment
 - **100% Local & Offline**: All databases and assets run locally; no external network requests or analytics.
@@ -133,9 +126,26 @@ The cache database (`.wa_viewer.db`) is rebuilt automatically when:
 - The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`) has changed (detected via file modification timestamp, file size, or inode)
 - An internal viewer database schema upgrade occurs
 
-## Privacy & Network Access
+## Privacy, Network Access & Self-Hosting *(Advanced)*
 
 The server binds to `127.0.0.1` by default — it is not accessible from other machines on your network. No data leaves your machine. To access the viewer from another device on your LAN, pass `--host 0.0.0.0` (make sure your firewall allows the port).
+
+### Storing Media on External Storage (Symlinks & Junctions)
+
+If you have a large archive and prefer to keep heavy media folders (`Contacts/` and `Groups/`) on an external drive or secondary disk while keeping database files on your main drive, you can link them into your archive folder:
+
+- **Linux & macOS (Symbolic Links)**:
+  ```bash
+  ln -s /path/to/external/Contacts /path/to/archive/Contacts
+  ln -s /path/to/external/Groups /path/to/archive/Groups
+  ```
+- **Windows (NTFS Directory Junctions — no admin rights required)**:
+  ```cmd
+  mklink /J "C:\path\to\archive\Contacts" "D:\WhatsApp\Contacts"
+  mklink /J "C:\path\to\archive\Groups" "D:\WhatsApp\Groups"
+  ```
+
+`wab-viewer` automatically recognizes `Contacts/` and `Groups/` links and serves full-size photos, videos, and audio securely from external storage.
 
 ### Reverse Proxy & Sub-Path Hosting
 
@@ -192,8 +202,8 @@ handle_path /whatsapp/* {
 
 ## Known Limitations
 
-- **Profile pictures are not displayed.** On Android this requires extracting `wa.db` (not yet implemented). On iOS no local image data is available in the backup.
-- **Friendly profile push names, About/Bio text, and full Business profiles are not available on Android without root.** On Android, user-chosen friendly push names (`wa_name`), contact "About" / bio text (`status`, `status_timestamp`), and full WhatsApp Business profile details (`wa_biz_profiles`) reside exclusively in `/data/data/com.whatsapp/databases/wa.db` within WhatsApp's private application sandbox. WhatsApp excludes contact records from local backups (`WhatsApp/Backups/wa.db.crypt14/15`), so extracting `wa.db` requires root access on the device, which is not implemented in the Viewer or Archiver. Unsaved contacts on Android will therefore display their phone number, and contact bios are omitted. On iOS, WhatsApp stores push names in `ChatStorage.sqlite` (`ZWAPROFILEPUSHNAME`) and About/Business metadata in `ContactsV2.sqlite` (`ZWAADDRESSBOOKCONTACT`), so they are displayed when present in the backup.
+- **Profile pictures are not included in local backups** — neither Android nor iOS backups store contact or group avatar image files. **Addressed by the WhatsApp Web importer:** exporting from a local Chromium WhatsApp Web session (`wab-helper web-export` or standalone `wab-helper.pyz`) restores them offline (see the **[WhatsApp Web Import Guide](whatsapp-web-import.md)**).
+- **Android push names, About/Bio text, and Business profiles are not included in local backups** — they live inside WhatsApp's private `wa.db`, which requires root to extract. **Addressed by the WhatsApp Web importer:** exporting from a local Chromium WhatsApp Web session restores them offline without root (see the **[WhatsApp Web Import Guide](whatsapp-web-import.md)**). On iOS, this metadata is included in `ChatStorage.sqlite` and `ContactsV2.sqlite` when present.
 - **iOS read and played receipts require `MessagingInfraDatabase.sqlite`.** On modern iOS backups (v2.24+), delivery, read, and voice message played timestamps are read directly from `MessagingInfraDatabase.sqlite`. For older backups or messages not recorded in it (such as those sent via web or companion devices), the viewer falls back to `ChatStorage.sqlite`'s `ZRECEIPTINFO`, which shows "Read (time not stored)" when a read state is confirmed without a timestamp.
 - **Recent Android link and media previews**: If messages were imported from WhatsApp's daily incremental backups, link previews and quoted media thumbnails will not show an image preview yet. WhatsApp omits image previews from these small updates to save mobile data. They will appear automatically once WhatsApp runs its next full base backup on your phone (typically created every 5 to 7 days, or via a manual backup in WhatsApp settings) and you update your archive, as the viewer operates completely offline and never connects to the internet to download missing files.
 
@@ -201,6 +211,7 @@ handle_path /whatsapp/* {
 
 ## Navigation
 
+- **Guides**: [Voice Transcription & AI Summary](voice-transcription.md) • [WhatsApp Web Data Import](whatsapp-web-import.md)
 - **Previous**: [Archiver Guide & Workflow](../archiver/index.md)
 - **Next**: [Sweeper Guide (`wab-sweeper`)](../sweeper/index.md)
 - **Home**: [Main Project Readme](../../README.md)

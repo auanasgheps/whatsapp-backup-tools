@@ -1896,3 +1896,37 @@ def test_resolve_or_create_chat_unhides_existing_hidden_chat(tmp_path):
     assert chat_id == 3
     assert chat_cache[5] == 3
     conn.close()
+
+
+def test_apply_entity_updates_preserves_existing_chat_subject_when_null_or_empty(tmp_path):
+    """Auxiliary chat updates must not overwrite a non-empty subject with NULL or ''."""
+    db_path = tmp_path / "chat_subject_guard.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL, server TEXT NOT NULL, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, subject TEXT, hidden INTEGER DEFAULT 0);
+        INSERT INTO jid (_id, user, server, raw_string) VALUES (1, '120363000000000099', 'g.us', '120363000000000099@g.us');
+        INSERT INTO chat (_id, jid_row_id, subject, hidden) VALUES (1, 1, 'Keep This Name', 0);
+    """)
+    conn.commit()
+
+    updates_json = tmp_path / "chat_updates.json"
+    updates_json.write_text(
+        json.dumps([{"_id": 1, "jid_row_id": 1, "subject": None, "hidden": 0}]),
+        encoding="utf-8",
+    )
+    count = increment_merger.apply_entity_modifications(
+        conn, "chat", str(updates_json), logger, {1: 1}
+    )
+    conn.commit()
+    assert count == 1
+    assert conn.execute("SELECT subject FROM chat WHERE _id = 1").fetchone()[0] == "Keep This Name"
+
+    updates_json.write_text(
+        json.dumps([{"_id": 1, "jid_row_id": 1, "subject": "", "hidden": 0}]),
+        encoding="utf-8",
+    )
+    increment_merger.apply_entity_modifications(conn, "chat", str(updates_json), logger, {1: 1})
+    conn.commit()
+    assert conn.execute("SELECT subject FROM chat WHERE _id = 1").fetchone()[0] == "Keep This Name"
+    conn.close()

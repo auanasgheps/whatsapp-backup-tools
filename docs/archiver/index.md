@@ -6,6 +6,19 @@
 
 ---
 
+## Key Features
+
+- **Structured & Human-Readable**: Organizes media into `Contacts/` and `Groups/` sorted by year and `Sent/` / `Received/`, with original WhatsApp message timestamps preserved.
+- **Supported Media**: Images, videos, audio, voice notes, video messages, animated GIFs, documents, stickers, and contact cards (`.vcf`).
+- **EXIF & Media Metadata**: Embeds original WhatsApp message timestamps directly into JPEG/PNG EXIF headers, MP4/MOV/3GP/M4A/M4V containers, `.opus`/`.ogg` voice notes, and `.mp3` files (never overriding existing metadata) so photo managers (Google Photos, Immich, Apple Photos) place media accurately on timelines, plus `update-metadata` to backfill existing archives in-place.
+- **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
+- **Cross-Platform & Restore Mode**: Works with Android (USB/ADB or local backup folder) and iOS (local device backups & E2E iCloud), with an optional `restore` mode to reconstruct Android `Media/` layouts.
+- **Smart Identity Tracking**: Detects contact renames, phone number migrations, and groups with identical names across runs so folders stay consolidated.
+- **Deleted Message & Chat Preservation**: Retains messages and chats deleted from your phone or revoked by senders across backup cycles (`-P`/`--preserve-deleted`), including call logs, polls, shared locations, and edit history.
+- **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), exports CSV audit reports, and supports webhook monitoring (`--ping-url`).
+
+---
+
 ## The 5-Step Archiving Journey
 
 ```text
@@ -63,8 +76,57 @@ wab-archiver archive
 
 Your output folder will contain:
 - **`Contacts/`** & **`Groups/`**: Media organized by contact/group, year, and `Sent/` / `Received/`.
-- **`WhatsApp Databases/`** & **`.wa_media_archiver.db`**: Decrypted databases and archive state (plus `preserved_messages.db` when using `-P`).
-- **CSV Audit Reports**: `missing_media_report.csv`, `duplicate_media_report.csv`, and `source_conflicts_report.csv` (see the [Main Readme](../../README.md#archive-structure) for the full layout).
+- **`_Orphaned/`**: Unreferenced Android `WhatsApp/Media/` files preserved by subfolder (when using `--archive-orphans`).
+- **`Whatsapp Databases/`** & **`.wa_media_archiver.db`**: Decrypted databases and archive state (plus `preserved_messages.db` when using `-P`).
+- **CSV Audit Reports**: `missing_media_report.csv`, `duplicate_media_report.csv`, `source_conflicts_report.csv`, and `orphaned_media_report.csv`.
+
+> ⚠️ **Do not delete `Whatsapp Databases/`, `.wa_media_archiver.db`, or `preserved_messages.db`.** These files are required by `wab-viewer` to display your chats and by `wab-archiver` to keep future runs fast and accurate. The `.csv` reports and `.log` file are informational and safe to inspect or archive separately.
+
+#### Archive Structure
+
+After a successful run, the archive is organized into a clean, human-readable hierarchy:
+
+```text
+📁 <output>/
+├── 👤 Contacts/
+│   ├── John Doe (0039123456789)/
+│   │   ├── 2023/
+│   │   │   ├── 📥 Received/
+│   │   │   └── 📤 Sent/
+│   │   └── 2024/
+│   │       ├── 📥 Received/
+│   │       └── 📤 Sent/
+│   └── Unknown (0044987654321)/
+│       └── 2022/
+│           └── 📥 Received/
+├── 👥 Groups/
+│   ├── Family Chat/
+│   │   ├── 2023/
+│   │   │   └── 🖼️ IMG-20230115-WA0001_JohnDoe.jpg
+│   │   └── 2024/
+│   │       └── 🎥 VID-20240115-WA0002_Me.mp4
+│   └── Work Team/
+│       └── 2024/
+├── 🗂️ _Orphaned/                   # Unreferenced Android media (when using --archive-orphans)
+│   ├── WhatsApp Images/
+│   │   └── Sent/
+│   └── WhatsApp Documents/
+├── 🗄️ Whatsapp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
+├── 🛡️ preserved_messages.db        # Deleted messages, polls & edits (when using -P)
+├── ⚙️ .wa_media_archiver.db        # Archive cache & state tracking
+├── 📝 wab-archiver.log             # Execution audit log
+├── 📊 missing_media_report.csv     # Missing media report
+├── 📊 duplicate_media_report.csv   # Deduplicated media audit
+├── 📊 source_conflicts_report.csv  # Conflicting copies across backup roots (--wa-root)
+└── 📊 orphaned_media_report.csv    # Orphaned media audit (when using --archive-orphans)
+```
+*Please note: the actual output does not contain these emojis, they have been added here only for readability purposes.*
+
+- Files in **Contacts** folders retain their original filename
+- Files in **Groups** folders have the sender name appended: `IMG-20230115-WA0001_JohnDoe.jpg`
+- Your own sent media in groups is appended with `_Me`
+- All copied files have their **modified date set to the original WhatsApp timestamp** (optionally, embedded metadata timestamps can also be written to supported image, video, and audio formats using `--exif-timestamps`)
+- Contact folder names use the `00` prefix for phone numbers (e.g. `0039...`), not `+`
 
 ---
 
@@ -78,8 +140,37 @@ wab-viewer /path/to/archive
 
 See the **[WhatsApp Backup Viewer Guide](../viewer/index.md)** for browsing, search, and media playback.
 
+> 💡 **Optional — Enrich Avatars, Bios & Push Names:** Mobile backups omit profile pictures (and Android backups omit push names, bios, and Business profiles without root). After archiving, you can run `wab-helper web-export` (or standalone `python3 wab-helper.pyz web-export`) on a closed Chromium browser with WhatsApp Web and import the `.zip` in `wab-viewer` (**Settings → Search & Database**) — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
+
 > 🧹 **Optional (Android): Reclaim Phone Storage**  
 > Once your archive is verified, you can safely remove older archived media from your Android device via ADB (with `restore` and `undo` support). See the **[Sweeper Guide](../sweeper/index.md)**.
+
+---
+
+## Re-running the Archiver
+
+The archiver is **safe to re-run** on an existing archive:
+
+- Files already copied with identical content are **silently skipped**.
+- Files with the same name but different content are **renamed with a numeric suffix** and logged as a warning.
+- New media not yet in the archive is **copied normally**.
+- If a contact has been **renamed** since the last run, their folder on disk is **automatically renamed** to match, keeping the archive consolidated.
+- Using `config.toml` keeps settings consistent for easy re-runs.
+
+### How to Update Your Archive Later
+
+- **Android (USB / ADB):** Plug in your phone and run `wab-archiver archive`.
+- **Android (Syncthing):** Wait for Syncthing to finish syncing, then run `wab-archiver archive`.
+- **iOS (Local backup):** Plug in your iPhone, click **Back Up Now** in Finder / Apple Devices, then run `wab-archiver archive`.
+- **Viewer:** Open (or restart) `wab-viewer` — it automatically detects the updated database without needing `--rescan`.
+
+---
+
+## Known Limitations
+
+- **iOS restore mode cannot exist**: Restore mode reconstructs the Android `Media/` folder layout, which is not possible on iOS because Apple locks down app storage.
+- **iOS number change tracking is best-effort**: Unlike Android, iOS backups do not record an explicit number-change table. Saved address book contacts with a single number change consolidate automatically; unsaved contacts or contacts with multiple number changes appear as separate folders.
+- **iOS E2E encrypted backup extraction is macOS-only**: Collecting the iCloud backup requires macOS via `wab-helper icloud-backup` (since the iCloud Drive backup folder is only exposed there).
 
 ---
 

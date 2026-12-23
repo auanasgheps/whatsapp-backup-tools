@@ -9,6 +9,13 @@ import stat
 import sys
 import time
 from pathlib import Path
+from typing import Any
+
+from shared.db import (
+    is_named_contact_label,
+    query_android_number_change_map,
+    resolve_number_change_family_donors,
+)
 
 
 def get_cache_db_path(output_root: Path) -> Path:
@@ -78,6 +85,84 @@ CREATE TABLE IF NOT EXISTS stats_cache (
     payload_json TEXT NOT NULL,
     updated_at   INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS voice_transcriptions (
+    msg_id           INTEGER NOT NULL,
+    chat_id          TEXT NOT NULL,
+    chat_type        TEXT NOT NULL,
+    archive_path     TEXT NOT NULL,
+    raw_text         TEXT NOT NULL DEFAULT '',
+    cleaned_text     TEXT,
+    raw_words_json   TEXT,
+    clean_words_json TEXT,
+    timing_kind      TEXT NOT NULL DEFAULT 'word',
+    language         TEXT,
+    stt_model        TEXT,
+    cleanup_model    TEXT,
+    status           TEXT NOT NULL DEFAULT 'done',
+    error_msg        TEXT,
+    fts_indexed      INTEGER NOT NULL DEFAULT 0,
+    fts_text         TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    PRIMARY KEY (msg_id, chat_id, chat_type)
+);
+CREATE INDEX IF NOT EXISTS idx_vt_chat ON voice_transcriptions(chat_id, chat_type);
+CREATE INDEX IF NOT EXISTS idx_vt_path ON voice_transcriptions(archive_path);
+
+CREATE TABLE IF NOT EXISTS chat_transcription_prefs (
+    chat_id         TEXT NOT NULL,
+    chat_type       TEXT NOT NULL,
+    auto_cleanup    INTEGER NOT NULL DEFAULT 0,
+    auto_transcribe INTEGER NOT NULL DEFAULT 0,
+    language        TEXT,
+    prompt          TEXT,
+    replacements    TEXT,
+    PRIMARY KEY (chat_id, chat_type)
+);
+
+CREATE TABLE IF NOT EXISTS transcription_tasks (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    trigger             TEXT NOT NULL,
+    mode                TEXT NOT NULL DEFAULT 'transcribe',
+    chat_id             TEXT NOT NULL,
+    chat_type           TEXT NOT NULL,
+    chat_name           TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL,
+    total               INTEGER NOT NULL DEFAULT 0,
+    completed           INTEGER NOT NULL DEFAULT 0,
+    failed              INTEGER NOT NULL DEFAULT 0,
+    skipped_missing     INTEGER NOT NULL DEFAULT 0,
+    error_msg           TEXT,
+    failed_msg_ids_json TEXT,
+    started_at          INTEGER NOT NULL,
+    finished_at         INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_vt_tasks_started ON transcription_tasks(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS web_enrichment (
+    entity_type       TEXT NOT NULL,
+    entity_id         TEXT NOT NULL,
+    pushname          TEXT,
+    about             TEXT,
+    about_ts          INTEGER,
+    is_business       INTEGER NOT NULL DEFAULT 0,
+    verified_name     TEXT,
+    business_level    TEXT,
+    is_smb            INTEGER NOT NULL DEFAULT 0,
+    is_api            INTEGER NOT NULL DEFAULT 0,
+    avatar_filename   TEXT,
+    source_updated_at INTEGER NOT NULL DEFAULT 0,
+    imported_at       INTEGER NOT NULL,
+    PRIMARY KEY (entity_type, entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS web_lid_mappings (
+    lid          TEXT PRIMARY KEY,
+    phone_digits TEXT NOT NULL,
+    imported_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_web_lid_phone ON web_lid_mappings(phone_digits);
 """
 
 
@@ -88,7 +173,117 @@ VALID_PREF_VALUES = {
     "font_size": {"small", "medium", "large"},
     "language": {"auto", "en", "de", "fr", "it", "es"},
     "stats_palette": {"default", "blue_orange", "teal_magenta", "violet_gold", "high_contrast"},
+    "vt_enabled": {"0", "1"},
+    "vt_language": {
+        "auto",
+        "ar",
+        "de",
+        "en",
+        "es",
+        "fr",
+        "it",
+        "ja",
+        "ko",
+        "nl",
+        "pl",
+        "pt",
+        "ru",
+        "tr",
+        "uk",
+        "zh",
+    },
+    "vt_cleanup_enabled": {"0", "1"},
+    "vt_stream_enabled": {"0", "1"},
+    "vt_convert_wav": {"off", "auto", "always"},
+    "vt_schedule_enabled": {"0", "1"},
 }
+
+GLOBAL_STATS_SECTION_IDS = frozenset(
+    {
+        "kpi_messages",
+        "kpi_storage",
+        "kpi_media",
+        "kpi_calls",
+        "yearly",
+        "media_types",
+        "top_chats",
+        "group_users",
+        "largest_groups",
+        "heaviest_files",
+        "media_share",
+        "top_contacts",
+        "preserved_chats",
+    }
+)
+
+FREEFORM_PREF_KEYS = frozenset(
+    {
+        "global_stats_hidden",
+        "vt_stt_url",
+        "vt_stt_api_key",
+        "vt_stt_model",
+        "vt_prompt",
+        "vt_replacements",
+        "vt_timeout",
+        "vt_llm_url",
+        "vt_llm_api_key",
+        "vt_llm_model",
+        "vt_schedule_start",
+        "vt_schedule_end",
+        "vt_schedule_days",
+    }
+)
+
+MASKED_SECRET_PLACEHOLDER = "••••••••"
+SECRET_PREF_KEYS = frozenset({"vt_stt_api_key", "vt_llm_api_key"})
+URL_PREF_KEYS = frozenset({"vt_stt_url", "vt_llm_url"})
+
+
+def _is_link_local_ip(ip: Any) -> bool:
+    """Return True if an IPv4/IPv6 object (or its IPv4-mapped form) is link-local."""
+    if ip.is_link_local:
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return bool(mapped is not None and mapped.is_link_local)
+
+
+def validate_endpoint_url(raw_url: str) -> str | None:
+    """Return an error message if raw_url is not a safe http/https URL, else None."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    url = (raw_url or "").strip()
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return "URL must use http:// or https://"
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return "URL must include a hostname"
+    if host in ("169.254.169.254", "metadata.google.internal", "metadata"):
+        return "Link-local or cloud metadata hosts are not allowed"
+    try:
+        ip = ipaddress.ip_address(host)
+        if _is_link_local_ip(ip):
+            return "Link-local IP addresses are not allowed"
+        return None
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    for info in infos:
+        addr = str(info[4][0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if _is_link_local_ip(resolved_ip):
+            return "Host resolves to a disallowed link-local IP address"
+    return None
 
 
 GALLERY_PAGE_SIZE = 100
@@ -186,7 +381,11 @@ def _ensure_wa_indexes(wa_db_path: Path) -> None:
                         "CREATE INDEX IF NOT EXISTS idx_zwamessage_chat_type_date "
                         "ON ZWAMESSAGE(ZCHATSESSION, ZMESSAGETYPE, ZMESSAGEDATE)"
                     )
-        if "idx_zwamessage_pin_lookup" not in existing or "idx_zwamessage_stanza" not in existing:
+        if (
+            "idx_zwamessage_pin_lookup" not in existing
+            or "idx_zwamessage_stanza" not in existing
+            or "idx_zwamessage_biz_event" not in existing
+        ):
             has_ios = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ZWAMESSAGE'"
             ).fetchone()
@@ -204,6 +403,16 @@ def _ensure_wa_indexes(wa_db_path: Path) -> None:
                 if "idx_zwamessage_stanza" not in existing and "ZSTANZAID" in zwa_cols:
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_zwamessage_stanza ON ZWAMESSAGE(ZSTANZAID)"
+                    )
+                if (
+                    "idx_zwamessage_biz_event" not in existing
+                    and {"ZCHATSESSION", "ZMESSAGETYPE", "ZGROUPEVENTTYPE", "ZMESSAGEDATE"}
+                    <= zwa_cols
+                ):
+                    conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_zwamessage_biz_event "
+                        "ON ZWAMESSAGE(ZCHATSESSION, ZMESSAGEDATE) "
+                        "WHERE ZMESSAGETYPE IN (6, 10) AND ZGROUPEVENTTYPE IN (38, 61, 69)"
                     )
         if "idx_message_key_id" not in existing:
             has_android = conn.execute(
@@ -348,8 +557,30 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA cache_size = -8000")
         conn.executescript(CACHE_SCHEMA)
         conn.execute("SELECT 1 FROM message_index_fts LIMIT 0")
-        if conn.execute("PRAGMA user_version").fetchone()[0] < 2:
-            conn.execute("PRAGMA user_version = 2")
+        pref_cols = {
+            r[1] for r in conn.execute("PRAGMA table_info(chat_transcription_prefs)").fetchall()
+        }
+        if "auto_transcribe" not in pref_cols:
+            conn.execute(
+                "ALTER TABLE chat_transcription_prefs "
+                "ADD COLUMN auto_transcribe INTEGER NOT NULL DEFAULT 0"
+            )
+        if "replacements" not in pref_cols:
+            conn.execute("ALTER TABLE chat_transcription_prefs ADD COLUMN replacements TEXT")
+        vt_cols = {r[1] for r in conn.execute("PRAGMA table_info(voice_transcriptions)").fetchall()}
+        if "fts_text" not in vt_cols:
+            conn.execute("ALTER TABLE voice_transcriptions ADD COLUMN fts_text TEXT")
+        we_cols = {r[1] for r in conn.execute("PRAGMA table_info(web_enrichment)").fetchall()}
+        if "business_level" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN business_level TEXT")
+        if "is_smb" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN is_smb INTEGER NOT NULL DEFAULT 0")
+        if "is_api" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN is_api INTEGER NOT NULL DEFAULT 0")
+        if "avatar_filename" not in we_cols:
+            conn.execute("ALTER TABLE web_enrichment ADD COLUMN avatar_filename TEXT")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 5:
+            conn.execute("PRAGMA user_version = 5")
         conn.row_factory = sqlite3.Row
         conn.execute("INSERT OR IGNORE INTO user_preferences (key, value) VALUES ('theme', 'dark')")
         conn.execute(
@@ -374,6 +605,7 @@ def _open_cache_db(output_root: Path) -> sqlite3.Connection:
                 cache_path,
                 cache_path.with_name(cache_path.name + "-wal"),
                 cache_path.with_name(cache_path.name + "-shm"),
+                cache_path.with_name(cache_path.name + "-journal"),
             ):
                 try:
                     p.unlink(missing_ok=True)
@@ -448,6 +680,14 @@ def _save_source_stamp(cache_conn: sqlite3.Connection, source_path: str):
         (str(int(time.time())),),
     )
     cache_conn.commit()
+
+
+def load_android_number_change_map(conn: sqlite3.Connection) -> dict[str, str]:
+    """Return {old_number: canonical_number} resolved from message_system_number_change."""
+    try:
+        return query_android_number_change_map(conn.cursor())
+    except sqlite3.OperationalError:
+        return {}
 
 
 def _ensure_jid_map_resolved(
@@ -566,6 +806,24 @@ def _ensure_jid_map_resolved(
             pass
 
         if contacts_to_insert:
+            number_change_map = load_android_number_change_map(conn)
+            if number_change_map:
+                resolved_by_num: dict[str, tuple[str, str]] = {}
+                for num, disp, fld in contacts_to_insert:
+                    existing = resolved_by_num.get(num)
+                    if existing is None or (
+                        not is_named_contact_label(existing[0]) and is_named_contact_label(disp)
+                    ):
+                        resolved_by_num[num] = (disp, fld)
+                donors = resolve_number_change_family_donors(
+                    number_change_map, {num: vals[0] for num, vals in resolved_by_num.items()}
+                )
+                propagated = [
+                    (m, resolved_by_num[donor_num][0], resolved_by_num[donor_num][1])
+                    for m, donor_num in donors.items()
+                ]
+                if propagated:
+                    contacts_to_insert.extend(propagated)
             conn.executemany(
                 "INSERT OR REPLACE INTO _contacts_resolved (clean_number, display_name, folder) VALUES (?, ?, ?)",
                 contacts_to_insert,
@@ -872,6 +1130,7 @@ def open_and_migrate_archive_db(
     _ensure_writable(archive_db_path)
     archive_conn = sqlite3.connect(str(archive_db_path), check_same_thread=False)
     archive_conn.execute("PRAGMA busy_timeout = 5000")
+    archive_conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
     archive_conn.execute("PRAGMA journal_mode = WAL")
     archive_conn.row_factory = sqlite3.Row
     archive_conn.executescript("""
@@ -992,8 +1251,28 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 9:
-        archive_conn.execute("PRAGMA user_version = 9")
+    if arch_user_ver < 11:
+        if arch_user_ver >= 7 and not cleared_cache:
+            if arch_user_ver < 10:
+                archive_conn.execute(
+                    """DELETE FROM recent_messages
+                       WHERE chat_type = 'contact'
+                         AND chat_id IN (
+                             SELECT DISTINCT chat_id FROM recent_messages
+                             WHERE chat_type = 'contact' AND media_type = 'deleted'
+                         )"""
+                )
+            archive_conn.execute(
+                """DELETE FROM recent_messages
+                   WHERE chat_type = 'contact'
+                     AND chat_id IN (
+                         SELECT DISTINCT chat_id FROM recent_messages
+                         WHERE chat_type = 'contact'
+                           AND media_type = 'service'
+                           AND text_body = 'This chat is now with a WhatsApp Business account.'
+                     )"""
+            )
+        archive_conn.execute("PRAGMA user_version = 11")
     try:
         archive_conn.execute(
             """UPDATE recent_messages
@@ -1001,7 +1280,10 @@ def open_and_migrate_archive_db(
                    text_body = CASE WHEN from_me = 1 THEN 'You deleted this message' ELSE 'This message was deleted' END
                WHERE chat_type = 'contact'
                  AND (
-                     media_type = 'service'
+                     (media_type = 'service' AND (
+                         TRIM(COALESCE(text_body, '')) = ''
+                         OR text_body IN ('You deleted this message', 'This message was deleted')
+                     ))
                      OR text_body LIKE '%group subject%'
                      OR text_body LIKE '%group description%'
                  )"""

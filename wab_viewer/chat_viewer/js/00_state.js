@@ -11,16 +11,71 @@ const outputRoot = window.OUTPUT_ROOT;
   let currentChat = null;
   let msgList = [];
   let suppressScroll = false;
-  let prefs = { theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' };
+  let prefs = {
+    theme: 'dark',
+    chat_bg: 'tinted',
+    date_format: 'DD/MM/YYYY',
+    font_size: 'medium',
+    language: 'auto',
+    stats_palette: 'default',
+    global_stats_hidden: '',
+    vt_enabled: '0',
+    vt_stt_url: '',
+    vt_stt_api_key: '',
+    vt_stt_model: '',
+    vt_language: 'auto',
+    vt_prompt: '',
+    vt_replacements: '',
+    vt_convert_wav: 'auto',
+    vt_stream_enabled: '0',
+    vt_timeout: '300',
+    vt_cleanup_enabled: '0',
+    vt_llm_url: '',
+    vt_llm_api_key: '',
+    vt_llm_model: '',
+    vt_schedule_enabled: '0',
+    vt_schedule_start: '02:00',
+    vt_schedule_end: '06:00',
+    vt_schedule_days: '0,1,2,3,4,5,6'
+  };
 
   async function loadPrefs() {
     const res = await fetch(API + '/preferences');
     const loaded = await res.json();
-    prefs = Object.assign({ theme: 'dark', chat_bg: 'tinted', date_format: 'DD/MM/YYYY', font_size: 'medium', language: 'auto', stats_palette: 'default' }, loaded);
+    prefs = Object.assign({
+      theme: 'dark',
+      chat_bg: 'tinted',
+      date_format: 'DD/MM/YYYY',
+      font_size: 'medium',
+      language: 'auto',
+      stats_palette: 'default',
+      global_stats_hidden: '',
+      vt_enabled: '0',
+      vt_stt_url: '',
+      vt_stt_api_key: '',
+      vt_stt_model: '',
+      vt_language: 'auto',
+      vt_prompt: '',
+      vt_replacements: '',
+      vt_convert_wav: 'auto',
+      vt_stream_enabled: '0',
+      vt_timeout: '300',
+      vt_cleanup_enabled: '0',
+      vt_llm_url: '',
+      vt_llm_api_key: '',
+      vt_llm_model: '',
+      vt_schedule_enabled: '0',
+      vt_schedule_start: '02:00',
+      vt_schedule_end: '06:00',
+      vt_schedule_days: '0,1,2,3,4,5,6'
+    }, loaded);
     const resolvedLang = resolveLanguage(prefs.language);
     await ensureLocaleLoaded(resolvedLang);
     applyPrefs();
     applyDOMTranslations();
+    if (typeof syncSettingsUI === 'function') {
+      syncSettingsUI();
+    }
   }
 
   function applyPrefs() {
@@ -49,6 +104,47 @@ const outputRoot = window.OUTPUT_ROOT;
     const langSelect = document.getElementById('pref-language');
     if (langSelect) {
       langSelect.value = prefs.language || 'auto';
+    }
+    const vtFieldMap = {
+      'vt-stt-url': 'vt_stt_url',
+      'vt-stt-api-key': 'vt_stt_api_key',
+      'vt-stt-model': 'vt_stt_model',
+      'vt-language': 'vt_language',
+      'vt-prompt': 'vt_prompt',
+      'vt-replacements': 'vt_replacements',
+      'vt-convert-wav': 'vt_convert_wav',
+      'vt-timeout': 'vt_timeout',
+      'vt-llm-url': 'vt_llm_url',
+      'vt-llm-api-key': 'vt_llm_api_key',
+      'vt-llm-model': 'vt_llm_model',
+      'vt-schedule-start': 'vt_schedule_start',
+      'vt-schedule-end': 'vt_schedule_end'
+    };
+    const vtFieldDefaults = {
+      vt_language: 'auto',
+      vt_convert_wav: 'auto',
+      vt_stream_enabled: '0',
+      vt_timeout: '300',
+      vt_schedule_start: '02:00',
+      vt_schedule_end: '06:00'
+    };
+    Object.entries(vtFieldMap).forEach(([elId, key]) => {
+      const el = document.getElementById(elId);
+      if (el && document.activeElement !== el) {
+        el.value = prefs[key] || vtFieldDefaults[key] || '';
+      }
+    });
+    if (typeof syncVtScheduleDaysUI === 'function') {
+      syncVtScheduleDaysUI();
+    }
+    if (typeof syncSettingsUI === 'function') {
+      syncSettingsUI();
+    }
+    if (typeof syncGlobalStatsVisibilityUI === 'function') {
+      syncGlobalStatsVisibilityUI();
+    }
+    if (typeof refreshVoiceTranscribeButtons === 'function') {
+      refreshVoiceTranscribeButtons();
     }
   }
   const MAX_WINDOW = 150;

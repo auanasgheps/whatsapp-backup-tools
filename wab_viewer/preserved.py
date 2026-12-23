@@ -28,32 +28,29 @@ def _query_preserved_messages(
     after_inclusive: bool,
     limit: int,
 ) -> list[dict]:
-    type_clause = " AND chat_type = ?" if chat_type else ""
-    type_params = [chat_type] if chat_type else []
-
+    clauses = ["chat_id = ?"]
+    params: list[Any] = [chat_id]
+    if chat_type:
+        clauses.append("chat_type = ?")
+        params.append(chat_type)
     if before is not None:
         b_op = "<=" if before_inclusive else "<"
-        sql = f"""
-            SELECT rowid, * FROM preserved_messages
-            WHERE chat_id = ?{type_clause} AND timestamp_ms {b_op} ?
-            ORDER BY timestamp_ms DESC, rowid DESC LIMIT ?
-        """
-        rows = pres_conn.execute(sql, [chat_id] + type_params + [before, limit]).fetchall()
-    elif after is not None:
+        clauses.append(f"timestamp_ms {b_op} ?")
+        params.append(before)
+    if after is not None:
         a_op = ">=" if after_inclusive else ">"
-        sql = f"""
-            SELECT rowid, * FROM preserved_messages
-            WHERE chat_id = ?{type_clause} AND timestamp_ms {a_op} ?
-            ORDER BY timestamp_ms ASC, rowid ASC LIMIT ?
-        """
-        rows = pres_conn.execute(sql, [chat_id] + type_params + [after, limit]).fetchall()
-    else:
-        sql = f"""
-            SELECT rowid, * FROM preserved_messages
-            WHERE chat_id = ?{type_clause}
-            ORDER BY timestamp_ms DESC, rowid DESC LIMIT ?
-        """
-        rows = pres_conn.execute(sql, [chat_id] + type_params + [limit]).fetchall()
+        clauses.append(f"timestamp_ms {a_op} ?")
+        params.append(after)
+
+    order_dir = "ASC" if (after is not None and before is None) else "DESC"
+    where_sql = " AND ".join(clauses)
+    sql = f"""
+        SELECT rowid, * FROM preserved_messages
+        WHERE {where_sql}
+        ORDER BY timestamp_ms {order_dir}, rowid {order_dir} LIMIT ?
+    """
+    params.append(limit)
+    rows = pres_conn.execute(sql, params).fetchall()
 
     return _hydrate_preserved_rows(rows)
 
@@ -459,7 +456,12 @@ def _merge_messages(
     if not pres_rows:
         return live_rows[:limit]
     if not live_rows:
-        return [p for p in pres_rows if _has_preserved_content(p)][:limit]
+        filtered = [p for p in pres_rows if _has_preserved_content(p)]
+        filtered.sort(
+            key=lambda r: (r.get("timestamp_ms") or 0, abs(r.get("msg_id") or 0)),
+            reverse=descending,
+        )
+        return filtered[:limit]
 
     merged = list(live_rows)
     used_pres_indexes = set()

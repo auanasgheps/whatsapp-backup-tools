@@ -116,7 +116,7 @@ function renderMedia(msg) {
       _applyMediaOrientationBox(wrap, ratio);
       const vid = document.createElement('video');
       vid.controls = true;
-      vid.preload = 'metadata';
+      vid.preload = (typeof STATIC_EXPORT !== 'undefined' && STATIC_EXPORT) ? 'none' : 'metadata';
       vid.src = src.includes('#') ? src : `${src}#t=0.001`;
       const thumbUrl = msg.has_thumbnail && msg.msg_id
         ? API + '/thumbnail/' + encodeURIComponent(msg.msg_id)
@@ -515,16 +515,18 @@ function renderMedia(msg) {
     totalEl.textContent = tp('msg.votes', vCount);
     footer.appendChild(totalEl);
 
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'msg-poll-view-votes-btn';
-    btn.textContent = t('msg.view_votes');
-    btn.setAttribute('aria-haspopup', 'dialog');
-    btn.addEventListener('click', e => {
-      e.stopPropagation();
-      showPollDetails(msg.msg_id, btn);
-    });
-    footer.appendChild(btn);
+    if (typeof STATIC_EXPORT === 'undefined' || !STATIC_EXPORT) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'msg-poll-view-votes-btn';
+      btn.textContent = t('msg.view_votes');
+      btn.setAttribute('aria-haspopup', 'dialog');
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        showPollDetails(msg.msg_id, btn);
+      });
+      footer.appendChild(btn);
+    }
 
     container.appendChild(footer);
     return container;

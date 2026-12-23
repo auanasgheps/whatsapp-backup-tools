@@ -20,6 +20,7 @@ from ..hydration import (
     _hydrate_mentions,
     _hydrate_poll_rows,
     _hydrate_quoted_rows,
+    _hydrate_transcriptions,
     _ios_reactions,
     _ios_read_without_timestamp,
     _merge_receipt_timestamps,
@@ -47,20 +48,19 @@ from ..queries.sql_builder import (
     _clean_user_sql,
     _ios_chat_filter,
     _resolve_android_chat_filter,
+    ios_apple_lower_bound,
+    ios_apple_upper_bound,
 )
+from ..web_enrichment import enrich_message_senders
 
 bp = Blueprint("messages", __name__)
-
-_APPLE_EPOCH_OFFSET = 978307200.0
 
 
 def _ios_apple_bound(ms_val: int, inclusive: bool, is_upper: bool) -> tuple[str, float]:
     """Return (SQLite operator, Apple CoreData timestamp) for a Unix-ms boundary."""
     if is_upper:
-        adj_ms = ms_val + 1 if inclusive else ms_val
-        return "<", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
-    adj_ms = ms_val if inclusive else ms_val + 1
-    return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+        return ios_apple_upper_bound(ms_val, inclusive)
+    return ios_apple_lower_bound(ms_val, inclusive)
 
 
 def _parse_limit_param(raw: str | None, default: int, max_limit: int) -> int:
@@ -74,6 +74,16 @@ def _parse_limit_param(raw: str | None, default: int, max_limit: int) -> int:
     return max(1, min(val, max_limit))
 
 
+def _parse_cursor_id(raw: str | None) -> int | None:
+    """Parse the optional tie-breaking message id of a pagination cursor."""
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(f"cursor_id must be an integer, got {raw!r}") from None
+
+
 @bp.route("/api/messages")
 def api_messages():
     ctx = get_viewer_context()
@@ -83,6 +93,10 @@ def api_messages():
     after = request.args.get("after")
     inclusive = request.args.get("inclusive") in ("1", "true")
     limit = _parse_limit_param(request.args.get("limit"), 50, 200)
+    try:
+        cursor_id = _parse_cursor_id(request.args.get("cursor_id"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
     b_val = None
     if before:
@@ -103,7 +117,7 @@ def api_messages():
         rows = arch_conn.execute(
             """SELECT * FROM recent_messages
                WHERE chat_id = ? AND chat_type = ?
-               ORDER BY timestamp_ms DESC LIMIT ?""",
+               ORDER BY timestamp_ms DESC, msg_id DESC LIMIT ?""",
             (chat_id, chat_type, limit),
         ).fetchall()
         if rows:
@@ -117,6 +131,7 @@ def api_messages():
                     ctx.output_root,
                     ctx.indexing_state,
                     ctx.indexing_lock,
+                    ctx.cache_write_lock,
                 )
             if ctx.source_type == "android" and rows:
                 rows = [dict(r) for r in rows]
@@ -126,12 +141,19 @@ def api_messages():
                     r.setdefault("is_forwarded", 0)
                     r.setdefault("is_frequently_forwarded", 0)
                     if r.get("chat_type") == "contact" and r.get("media_type") == "service":
-                        r["media_type"] = "deleted"
-                        r["text_body"] = (
-                            "You deleted this message"
-                            if r.get("from_me") == 1
-                            else "This message was deleted"
-                        )
+                        tb_low = (r.get("text_body") or "").strip().lower()
+                        if (
+                            not tb_low
+                            or "group subject" in tb_low
+                            or "group description" in tb_low
+                            or tb_low in ("you deleted this message", "this message was deleted")
+                        ):
+                            r["media_type"] = "deleted"
+                            r["text_body"] = (
+                                "You deleted this message"
+                                if r.get("from_me") == 1
+                                else "This message was deleted"
+                            )
                 needs_refresh = False
                 wa_conn = ctx.get_wa()
                 if wa_conn is not None and ctx.caps.has_message_revoked and rows:
@@ -174,6 +196,20 @@ def api_messages():
                                     rows = [r for r in rows if r["msg_id"] not in hd_parents]
                             except sqlite3.OperationalError:
                                 pass
+                    call_after_ms = None
+                    if len(rows) < limit and wa_conn is not None and rows:
+                        chat_pred, chat_params = _resolve_android_chat_filter(
+                            wa_conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+                        )
+                        has_older = wa_conn.execute(
+                            f"""SELECT 1 FROM message m
+                                WHERE {chat_pred} AND m.timestamp < ?
+                                LIMIT 1""",
+                            chat_params + [rows[-1]["timestamp_ms"]],
+                        ).fetchone()
+                        if has_older:
+                            call_after_ms = rows[-1]["timestamp_ms"]
+                if not needs_refresh:
                     unresolved_media = [
                         r
                         for r in rows
@@ -206,14 +242,15 @@ def api_messages():
                             ).fetchall()
                             if found_copies:
                                 copy_map = {r[0]: r[1] for r in found_copies}
-                                for r in rows:
-                                    if r["msg_id"] in copy_map:
-                                        r["archive_path"] = copy_map[r["msg_id"]]
-                                        arch_conn.execute(
-                                            "UPDATE recent_messages SET archive_path = ? WHERE msg_id = ?",
-                                            (copy_map[r["msg_id"]], r["msg_id"]),
-                                        )
-                                arch_conn.commit()
+                                with ctx.archive_lock:
+                                    for r in rows:
+                                        if r["msg_id"] in copy_map:
+                                            r["archive_path"] = copy_map[r["msg_id"]]
+                                            arch_conn.execute(
+                                                "UPDATE recent_messages SET archive_path = ? WHERE msg_id = ?",
+                                                (copy_map[r["msg_id"]], r["msg_id"]),
+                                            )
+                                    arch_conn.commit()
                         except sqlite3.OperationalError:
                             pass
                     missing_rx = [r["msg_id"] for r in rows if r.get("reactions") is None]
@@ -227,6 +264,7 @@ def api_messages():
                         ).fetchall()
                         rx_map = {r["msg_id"]: r["reactions"] for r in rx_cache}
                         still_missing = [mid for mid in missing_rx if mid not in rx_map]
+                        cache_inserts: list[tuple[str, int, str]] = []
                         if still_missing and wa_conn is not None and ctx.caps.has_reactions:
                             wa_rows = wa_conn.execute(
                                 f"""
@@ -240,7 +278,6 @@ def api_messages():
                                 still_missing,
                             ).fetchall()
                             found_ids = set()
-                            cache_inserts = []
                             for wr in wa_rows:
                                 rx_map[wr["msg_id"]] = wr["reactions"]
                                 found_ids.add(wr["msg_id"])
@@ -249,20 +286,26 @@ def api_messages():
                                 if mid not in found_ids:
                                     rx_map[mid] = ""
                                     cache_inserts.append((chat_id, mid, ""))
+                        with ctx.archive_lock:
                             if cache_inserts:
                                 arch_conn.executemany(
-                                    "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) VALUES (?, ?, ?)",
+                                    "INSERT INTO reactions_cache (chat_id, msg_id, reactions) "
+                                    "VALUES (?, ?, ?) "
+                                    "ON CONFLICT(chat_id, msg_id) DO UPDATE SET reactions = excluded.reactions",
                                     cache_inserts,
                                 )
-                        for row in rows:
-                            if row["msg_id"] in rx_map:
-                                val = rx_map[row["msg_id"]]
-                                row["reactions"] = val if val else None
-                                arch_conn.execute(
-                                    "UPDATE recent_messages SET reactions = ? WHERE chat_id = ? AND msg_id = ?",
-                                    (row["reactions"], chat_id, row["msg_id"]),
-                                )
-                        arch_conn.commit()
+                            updated_recent = False
+                            for row in rows:
+                                if row["msg_id"] in rx_map:
+                                    val = rx_map[row["msg_id"]]
+                                    row["reactions"] = val if val else None
+                                    arch_conn.execute(
+                                        "UPDATE recent_messages SET reactions = ? WHERE chat_id = ? AND msg_id = ?",
+                                        (row["reactions"], chat_id, row["msg_id"]),
+                                    )
+                                    updated_recent = True
+                            if cache_inserts or updated_recent:
+                                arch_conn.commit()
                     if wa_conn is not None:
                         _hydrate_poll_rows(rows, ctx.source_type, wa_conn)
                     _hydrate_quoted_rows(rows, ctx.source_type, wa_conn)
@@ -273,6 +316,8 @@ def api_messages():
                         pres_rows = _query_preserved_messages(
                             pres, chat_id, chat_type, None, None, False, False, limit
                         )
+                        if call_after_ms is not None and pres_rows:
+                            pres_rows = [r for r in pres_rows if r["timestamp_ms"] >= call_after_ms]
                         if pres_rows:
                             rows = _merge_messages(rows, pres_rows, True, limit)
                     _hydrate_mentions(rows, ctx.source_type, ctx.get_wa(), pres)
@@ -287,15 +332,17 @@ def api_messages():
                         chat_id,
                         chat_type,
                         None,
-                        None,
+                        call_after_ms,
                         False,
-                        False,
+                        call_after_ms is not None,
                         limit,
                         ctx.android_chat_row_ids_cache,
                     )
                     rows = _merge_chat_calls_with_messages(
                         rows, live_calls, pres_calls, True, limit
                     )
+                    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
+                    enrich_message_senders(ctx, rows)
                     return jsonify(_normalize_message_rows(rows))
 
     conn = ctx.get_wa()
@@ -326,6 +373,8 @@ def api_messages():
             ctx.android_chat_row_ids_cache,
         )
         merged = _merge_chat_calls_with_messages(pres_rows, [], pres_calls, descending, limit)
+        _hydrate_transcriptions(merged, ctx.get_cache(), chat_id, chat_type)
+        enrich_message_senders(ctx, merged)
         return jsonify(_normalize_message_rows(merged))
 
     assert ctx.source_type is not None
@@ -339,6 +388,7 @@ def api_messages():
             ctx.output_root,
             ctx.indexing_state,
             ctx.indexing_lock,
+            ctx.cache_write_lock,
         )
 
     select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
@@ -355,7 +405,14 @@ def api_messages():
         ts_col = "m.ZMESSAGEDATE"
         sort_phys_col = "m.Z_PK"
 
-    if b_val is not None:
+    if b_val is not None and cursor_id is not None and ctx.source_type == "android":
+        # Composite (timestamp, _id) cursor: pages through messages sharing one timestamp.
+        sql = f"{select} WHERE {chat_pred} AND ({ts_col}, {sort_phys_col}) < (?, ?) {extra} ORDER BY {ts_col} DESC, {sort_phys_col} DESC LIMIT ?"
+        rows = conn.execute(sql, chat_params + [b_val, cursor_id, limit]).fetchall()
+    elif a_val is not None and cursor_id is not None and ctx.source_type == "android":
+        sql = f"{select} WHERE {chat_pred} AND ({ts_col}, {sort_phys_col}) > (?, ?) {extra} ORDER BY {ts_col} ASC, {sort_phys_col} ASC LIMIT ?"
+        rows = conn.execute(sql, chat_params + [a_val, cursor_id, limit]).fetchall()
+    elif b_val is not None:
         if ctx.source_type == "ios":
             b_op, b_param = _ios_apple_bound(b_val, inclusive, True)
         else:
@@ -411,12 +468,14 @@ def api_messages():
             wa_map = {r["msg_id"]: r["reactions"] for r in from_wa}
             cache_inserts = [(chat_id, mid, wa_map.get(mid, "")) for mid in missing]
             if cache_inserts:
-                arch_conn.executemany(
-                    "INSERT OR REPLACE INTO reactions_cache (chat_id, msg_id, reactions) "
-                    "VALUES (?, ?, ?)",
-                    cache_inserts,
-                )
-                arch_conn.commit()
+                with ctx.archive_lock:
+                    arch_conn.executemany(
+                        "INSERT INTO reactions_cache (chat_id, msg_id, reactions) "
+                        "VALUES (?, ?, ?) "
+                        "ON CONFLICT(chat_id, msg_id) DO UPDATE SET reactions = excluded.reactions",
+                        cache_inserts,
+                    )
+                    arch_conn.commit()
             cached_map.update({mid: wa_map.get(mid, "") for mid in missing})
         for row in rows:
             rx_val = cached_map.get(row["msg_id"])
@@ -465,6 +524,7 @@ def api_messages():
         threading.Thread(
             target=_backfill_recent_messages,
             args=(ctx.archive_db_path, [dict(r) for r in rows]),
+            kwargs={"archive_lock": ctx.archive_lock},
             daemon=True,
         ).start()
 
@@ -486,6 +546,8 @@ def api_messages():
         ctx.android_chat_row_ids_cache,
     )
     rows = _merge_chat_calls_with_messages(rows, live_calls, pres_calls, descending, limit)
+    _hydrate_transcriptions(rows, ctx.get_cache(), chat_id, chat_type)
+    enrich_message_senders(ctx, rows)
     return jsonify(_normalize_message_rows(rows))
 
 
@@ -542,9 +604,14 @@ def api_messages_at():
                 ).fetchone()
             )
             if has_msg_tbl:
+                from ..queries.sql_builder import android_is_group_pred
+
+                is_grp_pred = android_is_group_pred(
+                    ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, "c", "j"
+                )
                 row = conn.execute(
-                    """SELECT m.timestamp, m.chat_row_id,
-                              CASE WHEN j.raw_string LIKE '%@g.us' OR c.subject IS NOT NULL THEN 'group' ELSE 'contact' END
+                    f"""SELECT m.timestamp, m.chat_row_id,
+                              CASE WHEN {is_grp_pred} THEN 'group' ELSE 'contact' END
                        FROM message m
                        LEFT JOIN chat c ON c._id = m.chat_row_id
                        LEFT JOIN jid j ON j._id = c.jid_row_id
@@ -645,6 +712,8 @@ def api_messages_at():
             merged_after, pres_after + pres_calls_after, target_key
         )
         combined = list(reversed(merged_before)) + merged_after
+        _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
+        enrich_message_senders(ctx, combined)
         return jsonify(_normalize_message_rows(combined))
 
     assert ctx.source_type is not None
@@ -700,7 +769,13 @@ def api_messages_at():
         ctx.caps.has_jid_raw_string,
     )
     if ctx.source_type == "android" and combined and ctx.caps.has_reactions:
-        _resolve_and_cache_reactions(ctx.source_type, conn, ctx.get_archive(), combined)
+        _resolve_and_cache_reactions(
+            ctx.source_type,
+            conn,
+            ctx.get_archive(),
+            combined,
+            archive_lock=ctx.archive_lock,
+        )
     elif ctx.source_type == "ios" and combined and ctx.caps.has_ios_reactions:
         msg_ids = [r["msg_id"] for r in combined]
         ios_rx = _ios_reactions(conn, chat_id, msg_ids)
@@ -799,6 +874,8 @@ def api_messages_at():
         target_key,
     )
     combined = list(reversed(final_before)) + final_after
+    _hydrate_transcriptions(combined, ctx.get_cache(), chat_id, chat_type)
+    enrich_message_senders(ctx, combined)
     return jsonify(_strip_none_reactions(_normalize_message_rows(combined)))
 
 

@@ -1,0 +1,138 @@
+# =============================================================================
+# wab-archiver Docker config
+#
+# Quick start:
+#   1. Copy this file to your config directory as config.toml:
+#        mkdir -p config && cp config.toml.example config/config.toml
+#      (or place it in the host folder set by WAB_CONFIG_HOST_PATH in .env)
+#   2. Remove the leading '#' from any optional setting you want to change.
+#
+# IMPORTANT — Container paths:
+#   /archive and /source/WhatsApp are mapped to your host folders by
+#   docker-compose.yml (configured via .env). Do NOT replace them with host paths.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Archive Destination & General Settings
+# -----------------------------------------------------------------------------
+
+# [Required] Archive folder inside the container (mapped via WAB_ARCHIVE_HOST_PATH in .env).
+# Holds Contacts/, Groups/, Whatsapp Databases/, logs, and reports.
+output = "/archive"
+
+# Timezone used to group media into year folders and format report dates.
+# Default: the container's local timezone (usually UTC unless TZ is set).
+# Examples: "Europe/Rome", "America/New_York", "UTC"
+# timezone = ""
+
+# Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
+# business = false
+
+# -----------------------------------------------------------------------------
+# Archiving Features & Filtering
+# -----------------------------------------------------------------------------
+
+# Keep a copy of messages and chats that are later deleted on your phone or
+# revoked ("deleted for everyone") by the sender across archive runs.
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+preserve_deleted = true
+
+# Save disk space by hardlinking identical media shared across multiple chats
+# (the same photo sent to 3 chats is stored once on disk and linked into all 3 folders).
+# Enabled below by default in this config file (CLI flag default is off).
+# Automatically falls back to copying on filesystems without hardlink support (FAT32 / exFAT).
+link_duplicates = true
+
+# Write WhatsApp message timestamps into image/video EXIF and metadata headers
+# so gallery apps (Google Photos, Immich, Apple Photos) sort them by message date
+# instead of the date they were copied.
+# Enabled below by default in this config file (CLI flag default is off). Set to false to disable.
+exif_timestamps = true
+
+# Copy media files found in Android's WhatsApp/Media folder that are not linked
+# to any message in the database (e.g. old leftovers or deleted messages) into
+# an _Orphaned/ folder in the archive.
+# Default: false (off to avoid cluttering the archive).
+# archive_orphans = false
+
+# Only archive media files from messages on or after this date.
+# Messages themselves are still imported into the database.
+# Format: quoted "YYYY-MM-DD" (for example, "2024-01-01").
+# since = ""
+
+# -----------------------------------------------------------------------------
+# Source: Android / E2E Backup (Container Path)
+# -----------------------------------------------------------------------------
+
+# Source folder inside the container (mapped via WAB_SOURCE_HOST_PATH in .env).
+# Should point to the folder containing Media/ (and usually Databases/).
+wa_root = "/source/WhatsApp"
+
+# Multiple source folders (add extra volume mounts in docker-compose.yml if needed).
+# Folders are searched in order and the best copy of each file wins.
+# wa_root = ["/source/old-archive", "/source/WhatsApp"]
+
+# Path to msgstore.db, msgstore.db.crypt15, ChatStorage.sqlite, or the folder
+# containing it (inside the container).
+# Optional: if omitted, the archiver automatically looks inside wa_root.
+# msgstore = ""
+
+# 64-character hex encryption key for encrypted .crypt15 Android backups
+# or iOS end-to-end encrypted iCloud backups. Leave blank for plain databases.
+# e2e_key = ""
+
+# Optional contacts CSV or exported wa_contacts file (inside the container) so
+# chats are named using your saved contact names instead of raw phone numbers.
+# contacts = ""
+
+# -----------------------------------------------------------------------------
+# Source: Android (ADB Mode — Wi-Fi or USB Pull)
+# Requires pairing/connecting via `docker-entrypoint.sh adb` — see docs/docker.md
+# -----------------------------------------------------------------------------
+
+# Pull msgstore and contacts automatically from the paired Android phone via ADB.
+# from_adb = false
+
+# Also pull media files (photos, videos, voice notes, documents) via ADB.
+# The first run can take a while; later runs only fetch new files.
+# pull_media = false
+
+# Required when pull_media = true: permanent container path (mount as a host volume
+# so it persists across container recreates) mirroring pulled phone media, separate from 'output'.
+# staging = ""
+
+# -----------------------------------------------------------------------------
+# Source: iOS (iPhone Backup or E2E iCloud Backup)
+# Mount your iPhone backup folder into the container if using iOS backups.
+# -----------------------------------------------------------------------------
+
+# Path inside the container to your iPhone backup folder (containing Manifest.db).
+# Also works alongside an E2E iCloud wa_root just to pull iPhone contact names.
+# ios_backup = ""
+
+# Password used to encrypt your iPhone backup in Finder / iTunes / Apple Devices.
+# Leave blank if your iPhone backup is unencrypted.
+# ios_password = ""
+
+# Optional path inside the container to ContactsV2.sqlite for resolving contact names.
+# Auto-extracted from ios_backup when omitted.
+# ios_contacts = ""
+
+# -----------------------------------------------------------------------------
+# Advanced & Automation (Optional)
+# -----------------------------------------------------------------------------
+
+# Custom path for the log file inside the container.
+# Default: /archive/wab-archiver.log
+# log = ""
+
+# Write extra troubleshooting details to the log file (default: false).
+# Console output stays concise; enable this when diagnosing errors or reporting bugs.
+# debug = false
+
+# Optional webhook URL pinged when an archive run finishes (useful for scheduled runs).
+# Supports Uptime Kuma push URLs and Healthchecks.io ping URLs.
+# ping_url = ""
+
+# Payload format sent to ping_url: "uptime-kuma" (default) or "healthchecks".
+# ping_format = "uptime-kuma"

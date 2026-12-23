@@ -1,7 +1,10 @@
 """Tests for wab_archiver.ping (--ping-url). No real network access."""
 
+import email.message
 import http.client
+import logging
 import urllib.error
+import urllib.request
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -21,6 +24,27 @@ class TestBuildUrl:
 
     def test_uptime_kuma_existing_query_kept(self):
         assert ping.build_url(f"{URL}?ping=", 0, "uptime-kuma") == f"{URL}?ping=&status=up&msg=OK"
+
+    def test_uptime_kuma_upserts_status_and_msg_without_duplicates(self):
+        existing = f"{URL}?status=up&msg=OK&ping="
+        assert (
+            ping.build_url(existing, 2, "uptime-kuma")
+            == f"{URL}?ping=&status=down&msg=wab-archiver+exit+2"
+        )
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://kuma.example.com/api/push/TOK EN",
+            "http://kuma.example.com/api/push/TOKEN\r\nX-Injected: 1",
+            " http://kuma.example.com/api/push/TOKEN",
+            "http://kuma.example.com/api/push/TOKEN\x00",
+            "http://kuma.example.com/api/push/TOKEN\x7f",
+        ],
+    )
+    def test_whitespace_and_control_chars_rejected(self, url):
+        with pytest.raises(ValueError, match="whitespace or control"):
+            ping.validate_url(url)
 
     def test_healthchecks_success(self):
         assert ping.build_url(HC_URL, 0, "healthchecks") == HC_URL
@@ -69,7 +93,7 @@ class TestSend:
     def test_ok(self, logger):
         resp = MagicMock(status=200)
         resp.__enter__.return_value = resp
-        with patch("urllib.request.urlopen", return_value=resp) as op:
+        with patch.object(ping._OPENER, "open", return_value=resp) as op:
             assert ping.send(URL, 0, "uptime-kuma", logger) is True
         assert op.call_args.args[0] == f"{URL}?status=up&msg=OK"
         assert op.call_args.kwargs["timeout"] == ping.TIMEOUT
@@ -77,7 +101,7 @@ class TestSend:
     def test_healthchecks_failure(self, logger):
         resp = MagicMock(status=200)
         resp.__enter__.return_value = resp
-        with patch("urllib.request.urlopen", return_value=resp) as op:
+        with patch.object(ping._OPENER, "open", return_value=resp) as op:
             assert ping.send(HC_URL, 1, "healthchecks", logger) is True
         assert op.call_args.args[0] == f"{HC_URL}/1"
 
@@ -91,13 +115,75 @@ class TestSend:
         ],
     )
     def test_network_error_is_logged_not_raised(self, logger, error):
-        with patch("urllib.request.urlopen", side_effect=error):
+        with (
+            patch.object(ping._OPENER, "open", side_effect=error) as op,
+            patch("wab_archiver.ping.time.sleep"),
+        ):
             assert ping.send(URL, 0, "uptime-kuma", logger) is False
+        assert op.call_count == ping._MAX_RETRIES + 1
 
     def test_bad_url_is_logged_not_raised(self, logger):
-        with patch("urllib.request.urlopen") as op:
+        with patch.object(ping._OPENER, "open") as op:
             assert ping.send("ftp://example.com/push", 0, "uptime-kuma", logger) is False
         op.assert_not_called()
+
+    @pytest.mark.parametrize("status_code", [400, 401, 403, 404])
+    def test_permanent_4xx_not_retried(self, logger, status_code):
+        err = urllib.error.HTTPError(
+            URL, status_code, "Client Error", email.message.Message(), None
+        )
+        with (
+            patch.object(ping._OPENER, "open", side_effect=err) as op,
+            patch("wab_archiver.ping.time.sleep") as mock_sleep,
+        ):
+            assert ping.send(URL, 0, "uptime-kuma", logger) is False
+        assert op.call_count == 1
+        mock_sleep.assert_not_called()
+
+    @pytest.mark.parametrize("status_code", [408, 429, 500, 503])
+    def test_transient_http_errors_are_retried(self, logger, status_code):
+        err = urllib.error.HTTPError(URL, status_code, "Transient", email.message.Message(), None)
+        with (
+            patch.object(ping._OPENER, "open", side_effect=err) as op,
+            patch("wab_archiver.ping.time.sleep") as mock_sleep,
+        ):
+            assert ping.send(URL, 0, "uptime-kuma", logger) is False
+        assert op.call_count == ping._MAX_RETRIES + 1
+        assert mock_sleep.call_count == ping._MAX_RETRIES
+
+    def test_error_logs_do_not_leak_push_token(self, caplog):
+        secret_url = "https://kuma.example.com/api/push/SUPER_SECRET_TOKEN_999"
+        err = urllib.error.URLError(f"failed reaching {secret_url}")
+        test_logger = logging.getLogger("test_ping_sanitize")
+        with (
+            caplog.at_level(logging.WARNING, logger="test_ping_sanitize"),
+            patch.object(ping._OPENER, "open", side_effect=err),
+            patch("wab_archiver.ping.time.sleep"),
+        ):
+            assert ping.send(secret_url, 0, "uptime-kuma", test_logger) is False
+        assert caplog.records
+        for rec in caplog.records:
+            assert "SUPER_SECRET_TOKEN_999" not in rec.getMessage()
+
+    def test_opener_restricts_handlers_and_blocks_non_http_redirects(self):
+        handler_types = {type(h) for h in getattr(ping._OPENER, "handlers", ())}
+        assert urllib.request.FileHandler not in handler_types
+        assert urllib.request.FTPHandler not in handler_types
+        assert urllib.request.DataHandler not in handler_types
+
+        redir = ping._HttpOnlyRedirectHandler()
+        req = urllib.request.Request(URL)
+        hdrs = email.message.Message()
+        with pytest.raises(urllib.error.URLError, match="blocked redirect"):
+            redir.redirect_request(req, None, 302, "Found", hdrs, "file:///etc/passwd")
+        with pytest.raises(urllib.error.URLError, match="blocked redirect"):
+            redir.redirect_request(req, None, 302, "Found", hdrs, "ftp://example.com/a")
+
+        allowed = redir.redirect_request(
+            req, None, 302, "Found", hdrs, "https://kuma.example.com/api/push/NEW"
+        )
+        assert allowed is not None
+        assert allowed.full_url == "https://kuma.example.com/api/push/NEW"
 
 
 def _argv(tmp_path, *extra):

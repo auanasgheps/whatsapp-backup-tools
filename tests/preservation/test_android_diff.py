@@ -1228,3 +1228,49 @@ def test_diff_android_calls_schema_variants_and_empty(tmp_path: Path) -> None:
         )
         == []
     )
+
+
+def test_diff_and_extract_android_unnamed_gus_group_classified_as_group(tmp_path: Path) -> None:
+    """Deleted messages in a @g.us group with subject=NULL must preserve chat_type='group'."""
+    old_db = tmp_path / "old_unnamed_grp.db"
+    new_db = tmp_path / "new_unnamed_grp.db"
+    arch_db = tmp_path / "arch_unnamed_grp.db"
+    _make_dummy_archive_db(arch_db)
+
+    with sqlite3.connect(old_db) as conn:
+        conn.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            INSERT INTO jid VALUES
+                (1, '120363000000000055', 'g.us', '120363000000000055@g.us'),
+                (2, '15550100055', 's.whatsapp.net', '15550100055@s.whatsapp.net');
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT);
+            INSERT INTO chat VALUES (42, 1, NULL);
+            CREATE TABLE message (
+                _id INTEGER PRIMARY KEY, chat_row_id INTEGER, key_id TEXT,
+                from_me INTEGER, sender_jid_row_id INTEGER, timestamp INTEGER,
+                message_type INTEGER, text_data TEXT
+            );
+            INSERT INTO message VALUES (1, 42, 'k_unnamed_1', 0, 2, 100001, 0, 'Gone');
+        """)
+
+    with sqlite3.connect(new_db) as conn:
+        conn.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+            INSERT INTO jid VALUES
+                (1, '120363000000000055', 'g.us', '120363000000000055@g.us'),
+                (2, '15550100055', 's.whatsapp.net', '15550100055@s.whatsapp.net');
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT);
+            INSERT INTO chat VALUES (42, 1, NULL);
+            CREATE TABLE message (
+                _id INTEGER PRIMARY KEY, chat_row_id INTEGER, key_id TEXT,
+                from_me INTEGER, sender_jid_row_id INTEGER, timestamp INTEGER,
+                message_type INTEGER, text_data TEXT
+            );
+        """)
+
+    extracted = preservation.diff_and_extract_android(
+        str(old_db), str(new_db), str(arch_db), _TEST_LOGGER
+    )
+    assert len(extracted) == 1
+    assert extracted[0]["chat_type"] == "group"
+    assert extracted[0]["chat_id"] == "42"

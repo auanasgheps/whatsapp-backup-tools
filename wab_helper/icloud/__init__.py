@@ -1,0 +1,58 @@
+"""macOS helper to materialize and collect WhatsApp iOS E2E iCloud backups."""
+
+from __future__ import annotations
+
+from .cli import register_subparser, run_from_args
+from .collector import (
+    BackupCandidate,
+    CollectedFile,
+    FileSnapshot,
+    HelperError,
+    PlaceholderInfo,
+    check_free_space,
+    copy_and_verify_backup,
+    default_output_dir,
+    discover_backups,
+    ensure_macos,
+    format_bytes,
+    format_header,
+    is_icloud_placeholder,
+    is_ignored_entry,
+    main,
+    materialize_backup,
+    parse_icloud_placeholder,
+    print_next_steps,
+    prompt_output_dir,
+    run_interactive,
+    select_candidate,
+    snapshot_backup_dir,
+    trigger_brctl_download,
+)
+
+__all__ = [
+    "BackupCandidate",
+    "CollectedFile",
+    "FileSnapshot",
+    "HelperError",
+    "PlaceholderInfo",
+    "check_free_space",
+    "copy_and_verify_backup",
+    "default_output_dir",
+    "discover_backups",
+    "ensure_macos",
+    "format_bytes",
+    "format_header",
+    "is_icloud_placeholder",
+    "is_ignored_entry",
+    "main",
+    "materialize_backup",
+    "parse_icloud_placeholder",
+    "print_next_steps",
+    "prompt_output_dir",
+    "register_subparser",
+    "run_from_args",
+    "run_interactive",
+    "select_candidate",
+    "snapshot_backup_dir",
+    "trigger_brctl_download",
+]

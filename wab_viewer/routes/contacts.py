@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
-from shared.db import build_contact_folder_name
+from shared.db import build_contact_folder_name, resolve_number_change_family_donors
 
 from ..contacts_io import (
     match_imported_contacts,
@@ -17,6 +17,8 @@ from ..contacts_io import (
     parse_contact_file,
 )
 from ..context import ViewerContext, get_viewer_context
+from ..db_cache import load_android_number_change_map
+from ..web_enrichment import enrich_contacts_list
 
 bp = Blueprint("contacts", __name__)
 
@@ -224,12 +226,11 @@ def _load_1on1_chat_counts(ctx: ViewerContext) -> dict[str, tuple[str, int]]:
                 else "j.raw_string LIKE '%@s.whatsapp.net'"
             )
 
-        group_parts = ["c.subject IS NOT NULL"]
-        if ctx.caps.has_jid_server:
-            group_parts.append("(j.server IS NOT NULL AND j.server = 'g.us')")
-        if ctx.caps.has_jid_raw_string:
-            group_parts.append("(j.raw_string IS NOT NULL AND j.raw_string LIKE '%@g.us')")
-        is_group_chat = " OR ".join(group_parts)
+        from ..queries.sql_builder import android_is_group_pred
+
+        is_group_chat = android_is_group_pred(
+            ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, "c", "j"
+        )
 
         hidden_filter = "AND COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else ""
         archived_col = "COALESCE(c.archived, 0)" if ctx.caps.has_chat_archived else "0"
@@ -415,10 +416,27 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
         if existing is not None and not existing["display_name"]:
             existing["display_name"] = disp
 
+    number_change_name_by_num: dict[str, str] = {}
+    if ctx.source_type == "android":
+        wa_conn = ctx.get_wa()
+        if wa_conn is not None:
+            number_change_map = load_android_number_change_map(wa_conn)
+            donors = resolve_number_change_family_donors(
+                number_change_map,
+                {num: entry["display_name"] for num, entry in contacts_by_num.items()},
+            )
+            for m, donor_num in donors.items():
+                donor_name = contacts_by_num[donor_num]["display_name"]
+                number_change_name_by_num[m] = donor_name
+                if m in contacts_by_num:
+                    contacts_by_num[m]["display_name"] = donor_name
+
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:
             continue
         ab_name = ios_ab_names.get(canonical, "")
+        if not ab_name:
+            ab_name = number_change_name_by_num.get(canonical, "")
         default_folder = build_contact_folder_name(ab_name, canonical)
         has_folder = (contacts_root / default_folder).is_dir()
         contacts_by_num[canonical] = {
@@ -489,6 +507,7 @@ def api_contacts_list():
     """Return unified contact list, summary counts, and sweeper presence."""
     ctx = get_viewer_context()
     items = _build_unified_contacts(ctx)
+    enrich_contacts_list(ctx, items, [])
     unsaved_1on1 = sum(1 for c in items if not c["display_name"] and c["has_1on1_chat"])
     locked = sum(1 for c in items if c["is_user_locked"])
     saved = sum(1 for c in items if bool(c["display_name"]))
@@ -679,6 +698,7 @@ def api_contacts_apply():
             sweeper_conn = _open_optional_rw_db(ctx.output_root / ".wab-sweeper.db")
 
             try:
+                renamed_prefixes: list[tuple[str, str]] = []
                 archive_conn.execute("BEGIN IMMEDIATE")
                 if pres_conn is not None:
                     pres_conn.execute("BEGIN IMMEDIATE")
@@ -713,6 +733,7 @@ def api_contacts_apply():
                     if old_folder and old_folder != new_folder:
                         old_prefix = f"Contacts/{old_folder}/"
                         new_prefix = f"Contacts/{new_folder}/"
+                        renamed_prefixes.append((old_prefix, new_prefix))
 
                         _rewrite_archive_path_prefix(
                             archive_conn, "archive_copies", old_prefix, new_prefix, "", ()
@@ -751,6 +772,24 @@ def api_contacts_apply():
                     pres_conn.commit()
                 if sweeper_conn is not None:
                     sweeper_conn.commit()
+                if renamed_prefixes:
+                    with ctx.cache_write_lock:
+                        cache_conn = ctx.get_cache()
+                        has_vt = cache_conn.execute(
+                            "SELECT 1 FROM sqlite_master "
+                            "WHERE type='table' AND name='voice_transcriptions'"
+                        ).fetchone()
+                        if has_vt:
+                            for old_prefix, new_prefix in renamed_prefixes:
+                                _rewrite_archive_path_prefix(
+                                    cache_conn,
+                                    "voice_transcriptions",
+                                    old_prefix,
+                                    new_prefix,
+                                    "",
+                                    (),
+                                )
+                            cache_conn.commit()
             except Exception:
                 if not archive_committed:
                     try:

@@ -8,8 +8,15 @@
   let _contactsGroupMembers = {};
   let _contactsPendingUpdates = [];
   let _contactsImportParsed = null;
+  let _contactsLoadGen = 0;
+  let _contactsLoadAbortController = null;
 
   function closeContactsPane() {
+    _contactsLoadGen++;
+    if (_contactsLoadAbortController) {
+      _contactsLoadAbortController.abort();
+      _contactsLoadAbortController = null;
+    }
     const pane = document.getElementById('pane-contacts');
     const btn = document.getElementById('contacts-mgmt-btn');
     if (pane) pane.style.display = 'none';
@@ -82,6 +89,8 @@
     if (typeof closeChatMenu === 'function') closeChatMenu();
     if (typeof closeChatInfo === 'function') closeChatInfo();
     if (typeof closeChatStarred === 'function') closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     if (typeof closeMediaGallery === 'function') closeMediaGallery();
     if (typeof hideMsgDetails === 'function') hideMsgDetails();
 
@@ -104,9 +113,16 @@
   async function _loadContactsData(autoSelectTab) {
     const body = document.getElementById('contacts-pane-body');
     const sub = document.getElementById('contacts-pane-subtitle');
+    if (_contactsLoadAbortController) {
+      _contactsLoadAbortController.abort();
+    }
+    const controller = new AbortController();
+    _contactsLoadAbortController = controller;
+    const gen = ++_contactsLoadGen;
     try {
-      const res = await fetch(API + '/contacts');
+      const res = await fetch(API + '/contacts', { signal: controller.signal });
       const data = await res.json();
+      if (gen !== _contactsLoadGen) return;
       if (!res.ok) throw new Error(data.error || t('contacts.load_failed'));
       _contactsData = data.contacts || [];
       _contactsSummary = data.summary || { total: 0, saved: 0, unsaved_1on1: 0, locked: 0 };
@@ -122,8 +138,14 @@
       }
       _renderContactsPane();
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (gen !== _contactsLoadGen) return;
       if (body) {
         body.innerHTML = `<div class="contacts-error-box">${esc(err.message)}</div>`;
+      }
+    } finally {
+      if (_contactsLoadAbortController === controller) {
+        _contactsLoadAbortController = null;
       }
     }
   }
@@ -141,7 +163,7 @@
     const rowCls = isSubRow ? 'contacts-row is-subrow' : 'contacts-row';
     const avatarHtml = isSubRow
       ? ''
-      : `<div class="contacts-avatar">${esc(initials)}</div>`;
+      : `<div class="contacts-avatar"${c.has_avatar ? ` data-has-avatar="1" data-avatar-phone="${esc(c.number)}" data-avatar-v="${esc(c.avatar_v || '')}"` : ''}>${esc(initials)}</div>`;
     const nameLineHtml = isSubRow
       ? ''
       : `<div class="contacts-name-line">
@@ -201,11 +223,13 @@
          </div>`
       : `<button type="button" class="contacts-btn" data-edit-group="${esc(group.key)}">${esc(t('contacts.rename_all'))}</button>`;
 
+    const avMember = items.find(x => x.has_avatar);
+
     return `
       <div class="contacts-card">
         <div class="contacts-row is-group-header">
           <div class="contacts-row-left">
-            <div class="contacts-avatar is-group">${esc(initials)}</div>
+            <div class="contacts-avatar is-group"${avMember ? ` data-has-avatar="1" data-avatar-phone="${esc(avMember.number)}" data-avatar-v="${esc(avMember.avatar_v || '')}"` : ''}>${esc(initials)}</div>
             <div class="contacts-meta">
               <div class="contacts-name-line">
                 <span class="contacts-name">${esc(name)}</span>
@@ -338,7 +362,28 @@
     if (listEl) _bindContactsListEvents(listEl);
   }
 
+  function _mountContactsAvatars(container) {
+    container.querySelectorAll('.contacts-avatar[data-has-avatar="1"]').forEach(el => {
+      applyAvatarMedia(el, {
+        chatType: 'contact',
+        chatId: '',
+        phone: el.dataset.avatarPhone || '',
+        avatarV: el.dataset.avatarV || '',
+        hasAvatar: true,
+      });
+    });
+  }
+
+  function _invalidateContactsCacheAndRefresh() {
+    _contactsData = [];
+    const pane = document.getElementById('pane-contacts');
+    if (pane && pane.style.display === 'flex') {
+      _loadContactsData(false);
+    }
+  }
+
   function _bindContactsListEvents(body) {
+    _mountContactsAvatars(body);
 
     function _openContactChat(el) {
       const cid = el.getAttribute('data-open-chat');

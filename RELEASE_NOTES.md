@@ -1,64 +1,49 @@
-# WhatsApp Backup Tools v0.90
+# WhatsApp Backup Tools v0.100
 
-Version 0.90 is another packed release for _WhatsApp Backup Tools_!
+Version 0.100 is here and is the icing on the cake!
 
-The suite welcomes a new tool: **WhatsApp Sweeper** (`wab-sweeper`) which assist you to safely reclaim storage on your Android phone.
+This version brings many new features that enhance your experience: **support for voice note transcription**, **offline WhatsApp Web data enrichment**, and **standalone per-chat exports**!
 
-E2E encrypted backups on iOS are now supported, albeit the extraction procedure requires more steps than regular backups and is limited to MacOS.
+Connect **your own local** speech-to-text server to transcribe and search voice messages with word-synced highlighting, import cached profile pictures and bios from a local WhatsApp Web browser session without rooting your phone, and export any conversation to AI-friendly Markdown or a self-contained offline HTML archive.
 
-The Viewer now features Global & Per-Chat Statistics, Contact Management with vCard/CSV import, Communities & Group Hierarchies, and Multi-Language Support. 
-The Viewer has reached complete feature parity with WhatsApp Web (where possible)!
+On the archiving side, `wab-archiver` adds orphaned Android media recovery and expanded non-destructive media timestamp tagging (`.png`, `.m4v`, `.opus`, `.ogg`, and `.mp3`), while `wab-viewer` introduces a redesigned Settings experience, richer search results, and a faster, more responsive local server.
 
-Finally, _WhatsApp Backup Tools_ can be easily hosted on your server using the official Docker Images and Compose template.
+As usual, your feedback is highly appreciated!
 
 ---
 
 #### **Release highlights:**
 
-> 🧹 **WhatsApp Sweeper (`wab-sweeper`) — Reclaim Android Storage**:
-> Free up gigabytes on your Android phone by removing media files that are already safely verified in your archive, with checksum verification, dry-run mode by default, cross-chat and starred-message protection, one-command undo, and precision restoration back to your phone whenever you need them.
+> 🎙️ **Local Voice Note Transcription & AI Summary**:
+> Transcribe WhatsApp voice notes locally using your own OpenAI-compatible speech-to-text server (such as Speaches, LocalAI, `whisper.cpp`, or `parakeet.cpp`) with optional AI Summary (via Ollama or LM Studio). Follow along with word-by-word playback highlighting, optionally stream live transcripts as they generate, click any word to seek, search spoken audio across your archive, and automate new voice notes on a quiet-hours schedule. See the [Voice Transcription Guide](docs/viewer/voice-transcription.md).
 
-> 🔐 **iOS End-to-End Encrypted iCloud Backups**:
-> Extract and archive WhatsApp data directly from End-to-End Encrypted iCloud backups using your 64-character encryption key, assisted by an interactive macOS helper that downloads and verifies your backup files.
+<img src="docs/images/release-notes-v0.100/voice-note-transcript.png" alt="Voice Note Transcript" width="30%" />
 
-> 📊 **Global & Per-Chat Statistics Dashboards**:
-> Dive into your messaging history with rich analytics across your entire archive or individual conversations. Featuring 7×24 activity heatmaps, conversation streaks, top active group members, largest groups, preserved chats breakdowns, call summaries, and storage savings from duplicate media linking.
+> 🖼️ **WhatsApp Web Data Import (Avatars, Push Names & Bios)**:
+> Your regular WhatsApp backups are missing some data. You can now get it back, by enriching your offline archive with contact and group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles extracted locally from a WhatsApp Web session on a browser. Bundle your browser's cached data with `wab-helper web-export` (or the standalone `wab-helper.pyz` download) and upload it in **Settings → Search & Database**. See the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 
-<p align="left">
-<img src="docs/images/release-notes/image1.png" alt="Archive Statistics" width="49%" />
-<img src="docs/images/release-notes/image2.png" alt="Chat Statistics" width="49%" />
-</p>
+<img src="docs/images/release-notes-v0.100/chat-list-avatars.png" alt="Chat List Avatars" height="49%" />
+<img src="docs/images/release-notes-v0.100/web-data-import.png" alt="Web Data Import" width="49%" />
 
-> 📇 **Contact Management & Address Book Import**:
-> Manage saved and unsaved contacts directly in the Viewer, jump straight into 1-to-1 conversations, rename contacts or group multiple numbers together (with automatic media folder renaming), and import `.vcf` (vCard) or `.csv` address books while keeping your edits locked across future backups.
+> 📤 **Per-Chat Static Export (Markdown & Offline HTML/ZIP)**:
+> Export any 1-to-1 or group chat—full history or a custom date range—from the chat menu (`⋮` → **Export Chat**). Save a clean, compact **Markdown (`.md`)** transcript ready for reading or AI analysis, or generate a standalone **Static HTML** archive (`.html` without media, or `.zip` with media and an optional video toggle) that opens directly in any browser without running `wab-viewer`.
 
-<img src="docs/images/release-notes/image3.png" alt="Contacts Management" width="49%" />
+<img src="docs/images/release-notes-v0.100/chat-export.png" alt="Chat Export" height="49%" />
 
+> ⚙️ **Redesigned Settings with Cross-Tab Search & Live Previews**:
+> Navigate a new two-pane Settings layout organized into clear categories (**Appearance**, **Language & Format**, **Search & Database**, **Voice & AI**, **Schedule & Tasks**, and **About & Shortcuts**). Search across every setting in real time, preview chat backgrounds and chart color palettes live, and browse comfortably on mobile screens.
 
-> 🏘️ **Communities & Group Hierarchies**:
-> Browse WhatsApp Communities in a dedicated filter tab with an expandable tree view showing Announcement groups, joined sub-groups, and unjoined sub-groups, plus quick links between sibling groups in Chat Info.
+<img src="docs/images/release-notes-v0.100/settings.png" alt="Settings" width="49%" />
 
-<img src="docs/images/release-notes/image4.png" alt="Communities" width="49%" />
+> 🗂️ **Orphaned Android Media Recovery & Expanded Media Timestamps**:
+> Recover unreferenced photos, videos, and documents left behind in `WhatsApp/Media/` into `_Orphaned/` using `--archive-orphans`, and preserve original message timestamps directly inside `.png` images, `.m4v` videos, `.opus`/`.ogg` voice notes, and `.mp3` audio files—without re-encoding or overwriting existing dates—for accurate chronological sorting in photo and media libraries.
 
-> 🌍 **_Guten Morgen, Bonjour, Buonasera, Buenas Noches!_**: 
-> In addition to English, you can enjoy the WhatsApp Viewer in German, French, Italian, or Spanish with automatic browser language detection.
+> 📝 **Platform-Specific & Better-Guided Config Templates**:
+> Generate cleaner starter configs with `wab-archiver config generate android` or `wab-archiver config generate ios` to include only the settings relevant to your phone, or omit the platform for the full template. Every config template (for the archiver, sweeper, and Docker) now includes clearer, plain-language explanations, quick-start steps, defaults, and examples so setup is effortless.
 
-<img src="docs/images/release-notes/image5.png" alt="Viewer Languages" width="25%" />
-
-> ⚙️ **Redesigned Viewer Settings & Customization**:
-> Personalize your reading experience in the new 2-column Settings modal—choose from 5 chat background presets (`Teal / Sand`, `Doodles`, `Geometric`, `Botanical`, and `Solid`), adjust display scale, pick an accessible Statistics color palette with live preview, switch languages or date formats, and manage search indexing and database optimization.
-
-<img src="docs/images/release-notes/image6.png" alt="Viewer Settings" width="40%" />
-
-> 📌 **Offline Chat Parity & Richer Chat Info**:
-> See pinned chats, unread counts and an **Unread** filter, disappearing message timers, Business badges, forwarded tags, group role pills (`Creator`, `Group Admin`), contact "About" bios (iOS), and **Groups in Common** right inside your offline archive.
-
-<img src="docs/images/release-notes/image7.png" alt="Pinned and unread messages" width="40%" />
-
-_Pinned and unread messages_
-
-> 🐳 **Official Docker Images & Backup Monitoring**:
-> Run the Viewer or Archiver in Docker with zero-config environment variables, a ready-to-use `docker-compose.yml`, schedule automated runs with Ofelia, and get instant success/failure alerts via Uptime Kuma or Healthchecks.io (`--ping-url`).
+> 🛠️ **Notable Fixes**:
+> - **Better Android Contact Resolution**: Historical chats, calls, and contacts from people who changed phone numbers now show their saved name automatically, and contact imports handle special formatting and local numbers cleanly.
+> - **No More "Unknown Group" Entries on Android**: Hidden empty group placeholders no longer appear at the bottom of the Groups list, unnamed active groups and Community Announcement channels show proper names, and Community General chats and announcement badges are displayed accurately.
 
 ---
 
@@ -88,70 +73,93 @@ docker compose pull && docker compose up -d
 
 See the [Docker Guide](docs/docker.md) for full setup instructions.
 
+#### Standalone Desktop Helper (Optional)
+
+If you want to collect WhatsApp Web data or macOS iCloud backups from your desktop without installing the full package, download **`wab-helper.pyz`** from the release assets below and run it with Python 3.11+:
+
+```bash
+python3 wab-helper.pyz web-export
+python3 wab-helper.pyz icloud-backup
+```
+
+See the [Helper Guide](docs/helper/index.md) for details.
+
 ---
 
 ### 📁 WhatsApp Archiver
 
 #### ✨ New Features
-- **Backup Monitoring Notifications (`--ping-url` & `--ping-format`)**: Automatically send success or failure status pings to Uptime Kuma or Healthchecks.io when an archive run completes, making it easy to monitor scheduled backups.
-- **Contact Lock Persistence**: Preserves contact names and folder mappings you edit or import in the Viewer across future archive runs until you explicitly unlock them.
-- **Docker Image & Environment Configuration**: Official Docker images are now published on every release, supporting `WAB_MODE`, `WAB_CONFIG`, `WAB_ARCHIVE_DIR`, and `WAB_PORT` environment variables along with `docker-compose.yml`, `env.example`, and Ofelia sidecar scheduling examples.
-- **Enhanced Deleted Message Preservation**: Preserves even more context when messages are deleted or revoked—including forwarded and frequently forwarded labels, broadcast indicators, grouped photo albums, quoted reply thumbnails, view-once status (opened/unopened), pinned status, and disappearing chat timers.
-- **Android Pinned Chat Settings Sync**: Automatically pulls and decrypts your Android chat settings backup when available so pinned chats appear accurately in the viewer.
-- **iOS End-to-End Encrypted iCloud Backup Support**: Decrypt and archive WhatsApp chats and media directly from End-to-End Encrypted iCloud backups, complete with an interactive macOS collection helper to download, verify, and export your iCloud backup files.
-- **iOS System Address Book Contact Matching**: Automatically extracts your iPhone's system Address Book from iTunes/Finder backups so saved contact names appear accurately even when WhatsApp's own contact list is incomplete.
+- **Platform-Specific Config Templates (`config generate android|ios`)**: Generate a focused starter `example-config.toml` tailored to either Android or iOS instead of sorting through unrelated settings. Omit the platform (`wab-archiver config generate`) to continue generating the full template.
+- **Expanded Media Timestamp Tagging (`.png`, `.m4v`, `.opus`, `.ogg`, `.mp3`)**: `wab-archiver --exif-timestamps` and `wab-archiver update-metadata` now write original WhatsApp message timestamps directly into `.png` images, `.m4v` videos, `.opus`/`.ogg` voice notes, and `.mp3` audio files without re-encoding or re-compressing. Existing embedded dates (including camera capture dates, embedded photo and audio tags, and video timestamps) are strictly preserved, linked duplicate files are never modified, and Android's shared audio folders (`Media/WhatsApp Audio/` and `Media/WhatsApp Business Audio/`) are skipped for both voice notes and `.mp3` files.
+- **Android Orphaned Media Archiving (`--archive-orphans`)**: Scans `WhatsApp/Media/` after archiving active chats to copy unreferenced media files (such as media from deleted chats) into `<output>/_Orphaned/` with subfolder structure preserved and a summary written to `orphaned_media_report.csv`, automatically skipping cache folders, stickers, profile photos, temp files, and empty files.
+- **Android Wi-Fi & USB ADB Support in Docker**: The official Docker image now includes ADB, so you can pull backups directly with `wab-archiver --from-adb` and run `wab-sweeper` over Wi-Fi (Wireless Debugging) or Linux USB passthrough without needing a separate sync tool. Set `ANDROID_USER_HOME` to a writable mounted folder (such as `/config/.android`) to keep your phone paired across container updates—see the [Docker Guide](docs/docker.md#using-adb-wi-fi--usb).
 
 #### ⚡ Improvements
-- **Automatic Database Discovery (`--msgstore` & `--wa-root`)**: `--msgstore` now accepts a folder path and is automatically detected inside your `--wa-root` backup folder when omitted, making CLI commands and config files shorter.
-- **Clearer Restore Command Descriptions**: Updated CLI help and guides to clearly distinguish offline archive reconstruction (`wab-archiver restore`) from restoring media back to a connected Android phone (`wab-sweeper restore`).
-- **iOS Saved Contacts & Push Name Separation**: Keeps iOS display/push names separate from your saved address book so group media filenames stay readable without adding unsaved contacts to your 1-to-1 folders or saved contact list.
+- **Clearer Config & Docker Template Comments**: Expanded every generated `config.toml` template, the Docker example config, and the Docker `.env` template with plain-language explanations, quick-start checklists, and examples, pre-enabling recommended options (deleted message preservation, duplicate space saving, and media date tagging) out of the box while grouping advanced automation settings neatly at the bottom.
+- **Redesigned Android & iOS Setup Guides**: Reworked the setup guides, prerequisites, and README into plain-language walkthroughs using `config.toml` (`wab-archiver config generate android` or `ios`), adding step-by-step Android USB Debugging instructions, macOS Finder shortcuts for finding iPhone backups, Windows/macOS install tips, and a quick guide for updating your archive later.
+- **iOS Clearer Non-Encrypted iCloud Backup Errors**: When pointed at a regular (non-End-to-End Encrypted) iCloud backup, `wab-archiver` now fails with a clear message explaining why it cannot be decrypted and guiding you to enable End-to-End Encrypted Backup or use a local iTunes/Finder backup (`--ios-backup`).
+- **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
 
 #### 🐛 Bug Fixes
-- **Configuration Template Location (`config generate`)**: Fixed `wab-archiver config generate` to write `example-config.toml` in your current working folder instead of the package installation directory.
-- **Folder Rename Database Sync**: Fixed duplicate and stale archive path entries that could occur when renaming contact or group folders across runs.
-- **Android ADB Staging & Pull Sync**: Fixed an issue where files removed from ADB staging could be skipped during pulls or reported as missing even when already safely archived on disk.
-- **Android Incremental Update False Preservation**: Fixed an issue where live messages updated with link previews or reactions during an incremental backup could be mistakenly treated as deleted and marked as preserved.
-- **Android Pinned Message Preservation**: Fixed an issue where pinned-in-chat status and expiry timestamps could be missed when preserving deleted Android messages.
-- **Android UTF-16 Contacts Support**: Added automatic encoding detection so contacts files exported from Windows PowerShell (`UTF-16` / `BOM`) load cleanly.
-- **iOS Encrypted Backup Unlock Compatibility**: Fixed an issue where unlocking encrypted iPhone backups could fail with an unexpected error when using newer versions of the iPhone backup decryption library.
+- **Config Loader & Monitoring Webhook Reliability**: Automatic Windows path fixing in `config.toml` now only touches path fields (never passwords or other values) and works cleanly on read-only Docker config mounts. Uptime Kuma failure alerts now update status parameters cleanly without duplicating them or logging secret webhook tokens.
+- **Legacy Media Metadata Backfill (`update-metadata`)**: Automatically picks up previously skipped `.png`, `.m4v`, `.opus`/`.ogg`, and non-shared `.mp3` files on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted. Also ensures existing creation or modification dates inside MP4/MOV/M4V/3GP/M4A videos are never overwritten.
+- **Android End-to-End Encrypted Backup Transition Crash**: Fixed a crash when running an archive shortly after enabling End-to-End Encrypted Backup on Android while older backup files from before the switch were still on the device. Outdated incremental backup files from the previous backup format or date are now safely ignored with a clear warning advising you to re-run once WhatsApp finishes creating the new backup.
+- **Android Unnamed Group Routing & Name Retention**: Media and shared contacts from Android groups without a saved group name are now correctly archived under `Groups/` instead of `Contacts/`, and incremental backup updates no longer clear existing group names.
+- **iOS Encrypted Backup Streaming, Journal Extraction & View-Once Audio**: Local iPhone backup extraction now captures pending database updates alongside WhatsApp databases so recent messages and contacts are never missed, archives iOS view-once audio messages, and streams large encrypted iCloud backups directly to disk with significantly lower memory usage.
+
+---
+
+### 🛠️ WhatsApp Helper
+
+#### ✨ New Features
+- **Rich Browser Profile Identification**: `wab-helper web-export` displays each browser profile's linked WhatsApp phone number, push name, signed-in browser account email, and recent activity to make choosing the right profile effortless.
+- **Unified Desktop Helper (`wab-helper` & Standalone `wab-helper.pyz`)**: Consolidates desktop-side data collection into one standalone command-line tool (`wab-helper web-export` for extracting WhatsApp Web avatars and metadata, and `wab-helper icloud-backup` for collecting encrypted iOS iCloud backups on macOS). Included with `pip install` and attached as a standalone `wab-helper.pyz` file on GitHub Releases. See the [Helper Guide](docs/helper/index.md).
+
+#### 🐛 Bug Fixes
+- **Browser Lock Detection & iCloud Download Stability**: `wab-helper icloud-backup` now handles actively finishing macOS iCloud downloads without crashing, while `wab-helper web-export` more reliably detects running browsers on macOS/Linux, supports newer browser data formats and non-standard home paths, and avoids bundling duplicate preview avatars.
 
 ---
 
 ### 🧹 WhatsApp Sweeper
 
-#### ✨ New Tool
-- **Android Media Sweeper & Precision Restitution (`wab-sweeper`)**: Safely reclaim storage on your Android device by removing media files that are verified in your archive—and restore them back to your phone anytime. Includes a 4-gate verification pipeline with checksum checks, dry-run mode by default, interactive safety confirmations, cross-chat forwarding protection, starred and preserved message protection, filters by chat/age/size/media type, target free-space quotas, and one-command undo (`wab-sweeper undo --last`).
+#### ⚡ Improvements
+- **Clearer Config Template & Help Guidance**: Generated sweeper templates now explain dry-run safety, time cutoffs, space quotas, valid media types, protection flags, and single-chat targeting in plain language, recommend saving the file as `sweeper-config.toml` so it never overwrites your archiver `config.toml`, and pair with simpler CLI help text and documentation.
+
+#### 🐛 Bug Fixes
+- **Android Deletion Safety, Crash Recovery & Undo Reliability**: Hardened retention and protection checks so unknown-age orphan files never bypass age cutoffs, `exclude_sent` and preserved-message protections cover shared and orphan media, interrupted sweeps are reconciled before `undo --last`, failed or partial restores are cleaned up and retried properly, and dry-run previews write skipped-file audit reports without creating a sweeper database.
 
 ---
 
 ### 🌐 WhatsApp Viewer
 
 #### ✨ New Features
-- **Broadcast & View-Once Preserved Badges**: Preserved messages now display broadcast indicators and view-once status badges (`Opened` / `Unopened`) in the chat timeline.
-- **Chat Info Drawer, Contact Bio & Groups in Common**: Expanded the Chat Info panel with group role pills (`Creator & Admin`, `Creator`, `Group Admin`), inline participant search, one-click copying for phone numbers and message text, and a **Groups in Common** list with instant navigation. For iPhone backups, Contact Info also shows the contact's "About" bio and business details.
-- **Communities & Group Hierarchies**: Browse WhatsApp Communities in a dedicated **Communities** filter tab with an expandable tree nesting Announcement groups, joined sub-groups, and unjoined sub-groups, plus a clickable Community header and sibling group list in Chat Info.
-- **Contact Management & vCard/CSV Import**: Browse all saved and unsaved contacts (with push name hints for iOS), click any contact with an active 1-to-1 chat to open it immediately, rename contacts or group multi-number contacts with automatic media folder renaming, and import `.vcf` (vCard) or `.csv` address books with conflict preview.
-- **Customizable Chat Backgrounds**: Personalize your conversation view in Settings with 5 dual-theme WhatsApp-style background presets (`Tinted`, `Doodles`, `Geometric`, `Botanical`, and `Solid`).
-- **Docker Container Hosting**: Run the viewer in Docker with out-of-the-box defaults (`WAB_MODE=viewer`, `WAB_PORT`, `WAB_ARCHIVE_DIR`) and the included `docker-compose.yml` and `env.example` templates.
-- **Forwarded & Frequently Forwarded Tags**: Messages forwarded from other conversations now show an authentic "Forwarded" or "Forwarded many times" indicator above the message content.
-- **Global & Per-Chat Statistics Dashboards**: View detailed analytics across your entire archive or individual conversations—including message, media, and call totals, archived vs. expected media space, an interactive **Media Share by Conversation** donut chart (by size or file count), 7×24 activity heatmaps, interactive time-series charts with instant hover tooltips, range presets (`6M`, `1Y`, `2Y`, `5Y`, `All`), and grouping (`Auto`, `Months`, `Quarters`, `Years`), conversation streaks, conversation starters, voice note and call duration breakdowns (with averages and medians), top active group members with time-window filters (`All`, `12M`, `3M`, `1M`), largest groups (with an option to include or exclude Communities), a **Preserved Chats** breakdown with click-to-open navigation, storage saved by duplicate linking, and an accessible color palette selector in Settings—with click-through links to jump straight to chats or messages.
-- **Group `@all` Mention Highlighting & Search**: `@all` mentions in group chats are highlighted, bolded, and localized in your selected language (`@all`, `@alle`, `@tous`, `@tutti`, `@todos`), and can be searched directly in the search bar.
-- **Multi-Language Interface (`en`, `de`, `fr`, `it`, `es`)**: Full viewer localization in English, German, French, Italian, and Spanish using official WhatsApp terminology, with automatic browser language detection and a manual language selector in Settings.
-- **Pinned Chats, Unread Badges, Disappearing Clocks & Business Pills**: Chat lists now display pinned chat icons, an **Unread** filter pill with unread message counts, disappearing message clock badges on avatars, and a **Business** badge in the chat header and Chat Info panel.
+- **Offline Voice Note Transcription & AI Summary**: Transcribe voice notes locally with your own OpenAI-compatible server (**Speaches**, **LocalAI**, **`whisper.cpp`**, or **`parakeet.cpp`**) and optional AI Summary (**Ollama** or **LM Studio**), complete with optional live streaming captions for visible messages, segmented **Summary / Original** switching, word-synced playback highlighting and click-to-seek, search indexing, per-chat batch controls (**Pause / Resume**, **Cancel**, **Retry failed**) with a compact toolbar progress pill, **Keep chat transcribed automatically** with a configurable quiet-hours **Transcription Schedule** and **Task Log**, vocabulary hints and find-and-replace rules (plain words or patterns) for **Transcript Replacements**, optional automatic WAV conversion via `ffmpeg` for WAV-only servers, and per-chat or global transcript clearing.
+- **Per-Chat Static Export (Markdown & Offline HTML/ZIP)**: Export any conversation from `⋮` → **Export Chat** in a slide-over drawer showing live message, word, and media size estimates across your full history or a custom date range. Choose **Markdown (`.md`)** for clean, compact transcripts with inline voice transcriptions and reply blockquotes, or **Static HTML** (single `.html` without media, or `.zip` with media and an **Include videos** option) featuring 500-message pagination, a month jumper, offline search, light/dark themes, media lightbox, polls, and call cards.
+- **Redesigned Settings Modal with Search & Live Previews**: Reorganized **Settings** into a two-pane layout with grouped tabs, live cross-tab search (`/` shortcut), instant previews for chat backgrounds, chart palettes, and date formats, and a two-level navigation layout on mobile screens.
+- **Richer Chat & Group Search Results**: Chat and group matches in sidebar search now show circular avatars (or announcement icons), formatted phone numbers inline next to contact names, and last message previews.
+- **WhatsApp Web Data Import (Avatars, Push Names, Bios & Business Profiles)**: Extract cached contact/group profile pictures, unsaved contact push names (`~Name`), "About" bios, and verified Business profiles locally from a closed browser profile using `wab-helper web-export` (or the standalone `wab-helper.pyz`), and import the resulting `.zip` bundle in **Settings → Search & Database** (with account-overlap warnings and one-click clearing) without ever overwriting your saved or manually renamed contacts.
 
 #### ⚡ Improvements
-- **Faster Chat Scrolling & Background Search Indexing**: Improved message rendering and scroll handling so loaded photos and videos stay smooth without flickering while scrolling. Background full-text search indexing now runs in a prioritized queue so switching chats stays responsive.
-- **Faster Global Statistics & Responsive Layout**: Accelerated Global Statistics loading on large archives and improved header wrapping and tooltip placement on narrower windows and mobile screens.
-- **Instant Contact Chat Opening**: Removed redundant background lookups when opening 1-to-1 chats by loading business details directly with the chat list.
-- **Interactive Chart Tooltips & Settings Layout**: Added instant, theme-aware hover and keyboard tooltips to activity charts (with 1:1 vs. group breakdowns), helpful info tooltips across Statistics cards, and a cleaner 2-column Settings modal with a dropdown statistics palette preview.
+- **Clearer, Plain-Language Interface & Documentation**: Rewrote technical labels, tooltips, and descriptions across Settings, Statistics, Contacts, Export, Voice Transcription, and the accompanying user guides into clear, everyday language.
+- **Customizable Archive Statistics**: Choose which summary cards and charts appear in **Archive Statistics** from the new **Sections** menu in the statistics header or under **Settings → Appearance**, with hidden sections skipped automatically so the dashboard loads faster.
+- **Faster Chat Info & Business Status Loading**: Accelerated Chat Info drawer opening and Business status detection across large archives.
+- **Faster Concurrent Local Server**: Upgraded the built-in web server for smoother media streaming and better responsiveness across tabs.
+- **Media Share Limit & Scrollable Statistics Cards**: Pick **Top 5**, **Top 10**, **Top 20**, or **All** chats in **Media Share by Chat** (with automatic fallback to **By Count** when size data is unavailable), and scroll smoothly inside long ranked lists and chart legends without stretching the page.
+- **Single-Line Global Search Snippets**: Multi-line messages and long voice note transcripts in global search results now collapse onto a single compact line centered around the matched search term.
+- **Streamlined Voice Transcription Controls**: Added a unified status bar during transcription and AI summarization, updated the inline transcribe button to a captions icon that disables once transcribed to prevent accidental re-runs, and improved error messages when a selected speech-to-text model is missing on the server.
 
 #### 🐛 Bug Fixes
-- **Avatar Initials Cleanup**: Stripped punctuation and decorative symbols when generating chat avatar initials, falling back cleanly for emoji-only or punctuation-only names.
-- **Chat Info Alignment & Localization**: Fixed vertical alignment of long labels (such as "Disappearing messages") in Contact Info and localized all remaining labels in Chat Info, in-chat search status, and call event descriptions.
-- **Chat List Preview Mentions**: Mentioned contacts and `@all` tags now display their resolved names in sidebar conversation previews instead of raw internal IDs.
-- **First-Frame Video Previews in Chat View**: Videos and circular video notes in the chat timeline now reliably show their first-frame preview before playback.
-- **Group Active Member Accuracy**: Excluded former group members from active participation totals so group participation percentages remain accurate.
-- **Group Read Receipt Deduplication**: Fixed duplicate participant entries in group message read and delivery receipts across both Android and iOS backups.
-- **Media Gallery & Archive View**: Fixed archived media counts and category pills (including per-tab Received/Sent counts), light-theme archive year header contrast, lightbox navigation across collapsed years, and localized gallery status notices.
-- **Android Business Badge Detection**: Fixed an issue where standard personal Android chats could be mistakenly marked as Business accounts.
-- **iOS Pinned Chat Detection**: Fixed detection of pinned chats in iPhone backups that use WhatsApp's far-future timestamp sentinel.
+- **Archived Chat Navigation & Pane Restoration**: Fixed opening archived chats from global search (with an **Archived** badge on results), **Communities**, **Groups in Common**, **Contacts**, and **Calls**/**Starred** jumps, and ensured closing Statistics or Contacts restores the active archived conversation cleanly.
+- **Contact Button Contrast & Modal Accessibility**: Fixed light-theme text readability on primary buttons in **Contacts Management**, and added proper keyboard focus trapping and shortcut isolation (`/` and `Ctrl+K` / `Cmd+K`) inside open Settings and map dialogs.
+- **Contacts Import, Emoji Reactions & Search Reliability**: Contact imports now handle older Windows and international contact files, long entries, and multi-line vCard names cleanly; complex emoji reactions (such as skin tones, flags, and combined emojis) display intact; and searching for words like `AND` or `OR` no longer triggers search errors.
+- **Gallery, Chat Info, Contacts Refresh & Voice Playback Stability**: Fixed a crash when long voice transcripts auto-expand during word-synced playback, stopped gallery load errors from triggering continuous retries or stuck spinners, ensured **Contacts** refreshes instead of closing after edits, and prevented stale data from overwriting panels when switching chats quickly.
+- **Link Preview Bubble Width**: Capped the width of message bubbles containing link previews so wide preview banners stay aligned with media bubbles instead of stretching across the conversation pane.
+- **Preserved Search Index Across Transcription Edits**: Deleting or updating voice note transcriptions now updates the search index incrementally without wiping and rebuilding the full archive search index.
+- **Reaction Details Localization**: Translated remaining untranslated labels and reaction counts in the message reaction details popup across all supported languages.
+- **Static Export Layout & Media Folder Privacy**: Fixed `You` sender badge spacing, date separators, and media size estimates (`KB`/`MB`/`GB`) in static HTML exports, and organized exported `.zip` media folders by year and direction (`Sent`/`Received`) so internal archive paths from other chats are never exposed.
+- **Upward Pagination & Scroll Stability**: Fixed edge cases where incomplete recent caches, older call logs, or multiple messages sharing the exact same timestamp could prevent upward scrolling or cause unexpected scroll jumps.
+- **Voice Transcription Accuracy, Recovery & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit partial words so karaoke highlighting aligns accurately, surfaced stuck, repeating transcription errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, prevented batch or streaming transcription jobs from getting stuck after unexpected errors, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
+- **WhatsApp Web Import Reliability**: Fixed an issue where WhatsApp Web exports could return zero contacts on newer browser versions or updated WhatsApp Business data, and ensured imported avatars display properly on 1-to-1 calls without a phone number.
+- **Android Migrated Contact Names**: Fixed historical chats, calls, starred messages, and **Contacts** entries from contacts who changed their phone number showing up as raw numbers or **Unknown**. They now automatically inherit the contact's saved name—working immediately on existing archives without needing to re-run `wab-archiver`.
+- **Android Unknown Groups & Community Channels**: Removed hidden empty group placeholders from the bottom of the **Groups** tab, added automatic name detection for active unnamed groups (via group history and participant names), and fixed Community **Announcements** badges, naming, and **General** chat nesting.
+- **iOS Search Accuracy**: Fixed iOS search indexing so links, documents, GIFs, and stickers are indexed accurately.

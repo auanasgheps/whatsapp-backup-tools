@@ -144,6 +144,28 @@
     return tip;
   }
 
+  function _createChatAvatar(chat) {
+    const isAnn = Number(chat.group_type) === 2;
+    const avatar = document.createElement('div');
+    avatar.className = 'chat-item-avatar' + (isAnn ? ' announcement-avatar' : '');
+    const avatarKey = chat.phone_number || chat.id || chat.display_name;
+    if (isAnn) {
+      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
+    } else {
+      avatar.style.backgroundColor = getAvatarColor(avatarKey);
+      avatar.textContent = getInitials(chat.display_name);
+      applyAvatarMedia(avatar, {
+        chatType: chat.type,
+        chatId: chat.id,
+        phone: chat.phone_number,
+        avatarV: chat.avatar_v,
+        hasAvatar: Boolean(chat.has_avatar),
+      });
+    }
+    avatar.setAttribute('aria-hidden', 'true');
+    return avatar;
+  }
+
   function _createChatListItem(chat, opts) {
     const nested = Boolean(opts && opts.nested);
     const el = document.createElement('div');
@@ -159,18 +181,7 @@
 
     const avatarWrap = document.createElement('div');
     avatarWrap.className = 'chat-item-avatar-wrap';
-
-    const avatar = document.createElement('div');
-    avatar.className = 'chat-item-avatar' + (isAnn ? ' announcement-avatar' : '');
-    const avatarKey = chat.phone_number || chat.id || chat.display_name;
-    if (isAnn) {
-      avatar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>';
-    } else {
-      avatar.style.backgroundColor = getAvatarColor(avatarKey);
-      avatar.textContent = getInitials(chat.display_name);
-    }
-    avatar.setAttribute('aria-hidden', 'true');
-    avatarWrap.appendChild(avatar);
+    avatarWrap.appendChild(_createChatAvatar(chat));
 
     const ephemSec = Number(chat.ephemeral_duration) || 0;
     if (ephemSec > 0) {
@@ -332,6 +343,8 @@
       ['msg-details-popup', 'visible', hideMsgDetails],
       ['map-chooser-modal', 'open', closeMapChooser],
       ['chat-menu-dropdown', 'open', closeChatMenu],
+      ['chat-export-drawer', 'open', () => { if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer(); }],
+      ['chat-transcription-drawer', 'open', () => { if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer(); }],
       ['chat-starred-drawer', 'open', closeChatStarred],
       ['chat-info-panel', 'open', closeChatInfo],
       ['media-gallery', 'open', closeMediaGallery],
@@ -411,6 +424,10 @@
     if (contextBanner) contextBanner.style.display = 'none';
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof abortVtRequests === 'function') abortVtRequests();
+    if (typeof activeVideoNotePause === 'function') activeVideoNotePause();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();
 
@@ -560,6 +577,10 @@
     showDetailPane();
     closeChatInfo();
     closeChatStarred();
+    if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
+    if (typeof abortVtRequests === 'function') abortVtRequests();
+    if (typeof activeVideoNotePause === 'function') activeVideoNotePause();
+    if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
     closeMediaGallery();
     if (typeof closeContactsPane === 'function') closeContactsPane();
@@ -600,6 +621,14 @@
       const avatarKey = chat.phone_number || chat.id || chat.display_name;
       avatarEl.style.backgroundColor = getAvatarColor(avatarKey);
       avatarEl.textContent = getInitials(chat.display_name);
+      const isAnnHeader = chat.type === 'group' && Number(chat.group_type) === 2;
+      applyAvatarMedia(avatarEl, {
+        chatType: chat.type,
+        chatId: chat.id,
+        phone: chat.phone_number,
+        avatarV: chat.avatar_v,
+        hasAvatar: Boolean(chat.has_avatar) && !isAnnHeader,
+      });
     }
 
     const commBadge = document.getElementById('chat-header-community-badge');
@@ -701,6 +730,7 @@
 
     try {
       await loadMessages('older');
+      await fillInitialViewport(scroll, gen);
       if (gen !== _loadGen) return;
       suppressScroll = true;
       scroll.scrollTop = scroll.scrollHeight;

@@ -143,7 +143,7 @@ function renderBubble(unit) {
       qContent.appendChild(qText);
       quote.appendChild(qContent);
 
-      if (msg.quoted_has_thumb && (msg.quoted_msg_id || msg.msg_id)) {
+      if ((typeof STATIC_EXPORT === 'undefined' || !STATIC_EXPORT) && msg.quoted_has_thumb && (msg.quoted_msg_id || msg.msg_id)) {
         const qThumb = document.createElement('img');
         qThumb.className = 'msg-quote-thumb';
         qThumb.alt = '';
@@ -199,7 +199,7 @@ function renderBubble(unit) {
       meta.appendChild(badge);
     }
     const isCallEvent = msg.media_type === 'call' && !!msg.call;
-    const showInfo = isCallEvent || msg.media_type !== 'deleted';
+    const showInfo = (typeof STATIC_EXPORT === 'undefined' || !STATIC_EXPORT) && (isCallEvent || msg.media_type !== 'deleted');
     if (showInfo) {
       const infoBtn = document.createElement('button');
       infoBtn.type = 'button';
@@ -341,6 +341,7 @@ function renderBubble(unit) {
         renderCollapsibleMessageText(txt, msg.text_body, msg.msg_id, msg.mentions, isGroupChat);
         bubble.appendChild(txt);
         if (msg.link_title || msg.link_url || msg.link_desc) {
+          bubble.classList.add('has-link-preview');
           bubble.appendChild(renderLinkPreview(msg));
         }
       }
@@ -482,7 +483,7 @@ function renderBubble(unit) {
       card.style.aspectRatio = '4 / 3';
     }
 
-    if (msg.has_thumbnail) {
+    if (msg.has_thumbnail && (typeof STATIC_EXPORT === 'undefined' || !STATIC_EXPORT)) {
       const img = document.createElement('img');
       img.className = 'media-blurred-bg';
       img.src = API + '/thumbnail/' + encodeURIComponent(msg.msg_id);

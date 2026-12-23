@@ -25,7 +25,7 @@ If no subcommand is specified, `archive` is invoked by default.
 | `archive` *(default)* | Ingest, decrypt, organize, and archive WhatsApp media and databases |
 | `restore` | Reconstruct the flat `Media/` tree and `Databases/msgstore.db` from an archive |
 | `update-metadata` | Retroactively inject EXIF and container timestamps into existing archived media |
-| `config generate` | Write an `example-config.toml` template to the current working folder |
+| `config generate [android\|ios]` | Write an `example-config.toml` template (full, Android-only, or iOS-only) to the current working folder |
 
 ---
 
@@ -67,11 +67,12 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | `--timezone TZ` | String | No | [IANA timezone name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) (e.g. `Europe/Rome`, `UTC`) for folder timestamps and reports. Windows requires `pip install tzdata`. |
 | `--config PATH` | Path | No | Path to a TOML config file. Auto-detects `config.toml` in package or current folder if omitted. |
 | `--dry-run` | Flag | No | Simulate the run without copying files, writing reports, or modifying archive state. Decrypts database in memory/temp to allow schema queries. |
-| `--limit N` | Integer | No | Cap rows processed per chat type. Total rows ≤ N. Useful for quick smoke tests. |
+| `--limit N` | Integer | No | Limit how many media items to process (useful for quick test runs, e.g. `--limit 250`). |
 | `--since DATE` | Date | No | Only archive media from messages sent or received on or after this date (`YYYY-MM-DD`). |
-| `--link-duplicates` | Flag | No | Hardlink duplicate media across chats instead of copying bytes to save disk space. Automatically falls back to standard copy on unsupported filesystems (e.g. exFAT, FAT32). |
-| `-P`, `--preserve-deleted` | Flag | No | Retain messages deleted on the phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), and deleted chats into `preserved_messages.db`. |
-| `--exif-timestamps` | Flag | No | Inject WhatsApp message timestamps directly into media headers (EXIF `DateTimeOriginal` for JPEG, QuickTime `creation_time` for MP4/MOV) for chronological cloud gallery indexing. |
+| `--link-duplicates` | Flag | No | Hardlink duplicate media across chats instead of copying bytes to save disk space. Automatically falls back to standard copy on unsupported filesystems (e.g. exFAT, FAT32). *(Off by default on the CLI; pre-enabled in generated `example-config.toml`.)* |
+| `-P`, `--preserve-deleted` | Flag | No | Retain messages deleted on the phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), and deleted chats into `preserved_messages.db`. *(Off by default on the CLI; pre-enabled in generated `example-config.toml`.)* |
+| `--exif-timestamps` | Flag | No | Embed original WhatsApp message dates into photos, videos, and audio so gallery apps sort them chronologically *(off by default on the CLI; pre-enabled in generated `example-config.toml`)*. Writes EXIF `DateTimeOriginal` for JPEG and PNG `eXIf`, QuickTime `creation_time` for MP4/MOV/3GP/M4A/M4V when absent, `OpusTags` `DATE` for `.opus`/`.ogg`, and ID3v2 `TDRC` / `TYER`+`TDAT`+`TIME` for `.mp3`; existing metadata and Android shared audio folders are preserved/skipped. |
+| `--archive-orphans` | Flag | No | **Android only.** After archiving active chats, copy unreferenced media files from `WhatsApp/Media/` into `<output>/_Orphaned/` (preserving subfolder structure) and write `orphaned_media_report.csv`. Excludes cache/system folders (`.*` such as `.Links`, `.Statuses`, `.Shared`, `.thumbs`), `WhatsApp [Business] Profile Photos`, `WhatsApp [Business] Stickers`, `WhatsApp [Business] Backup Excluded Stickers`, junk/temp/encrypted files (`.nomedia`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.mcrypt1`, `*.crypt14`, `*.crypt15`, `*.tmp`, `*.part`), and 0-byte files. |
 | `--ping-url URL` | URL | No | When the run ends, send an HTTP GET to this push URL to report success or failure (supports [Uptime Kuma](https://github.com/louislam/uptime-kuma) and [Healthchecks.io](https://healthchecks.io/)). Only the status is sent, never archive data. Skipped on `--dry-run`; a failed ping is logged and does not change the exit code. |
 | `--ping-format FORMAT` | String | No | Set payload format for `--ping-url`: `uptime-kuma` (for [Uptime Kuma](https://uptimekuma.co/)) or `healthchecks` (for [Healthchecks.io](https://healthchecks.io/)); both support success and failure reporting. |
 
@@ -136,10 +137,10 @@ Generates an annotated example configuration file template.
 ### Syntax
 
 ```bash
-wab-archiver config generate
+wab-archiver config generate [android|ios]
 ```
 
-Writes `example-config.toml` to the current working folder and exits. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
+Writes `example-config.toml` to the current working folder and exits. Pass `android` or `ios` to generate a platform-specific template containing only relevant settings; omit the argument for the full template. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
 
 ---
 
@@ -153,6 +154,7 @@ After execution, the following files and reports are created or updated inside y
 | `missing_media_report.csv` | Audit CSV | Media files referenced in the database but not found on disk. Useful for manual recovery from older backups. |
 | `duplicate_media_report.csv` | Audit CSV | Media files with identical MD5 hashes shared across chats, organized into visual sections by media type. Includes columns `media_type`, `group_id`, `file_count`, `archived_path`, `md5_hex`, `link_status`, and `original_timestamp`. Written only when duplicates exist. |
 | `source_conflicts_report.csv` | Audit CSV | Discrepancies encountered when multiple `--wa-root` roots contain conflicting versions of the same file. Written only when conflicts exist. |
+| `orphaned_media_report.csv` | Audit CSV | Unreferenced Android media files archived into `_Orphaned/` when `--archive-orphans` is enabled (`original_path`, `archive_path`, `category`, `size_bytes`, `mtime_human`, `md5`, `status`). Written only when orphans are found. |
 | `adb_conflicts_report.csv` | Audit CSV | Discrepancies when `--pull-media` finds a file with the same name but different content on device vs archive. Written only when conflicts exist. |
 | `restore_report.csv` | Audit CSV | Issues encountered during `restore` mode (e.g. missing files). Written only when issues occur. |
 | `.wa_media_archiver.db` | SQLite DB | Persistent archiver state database: contact folder map, group folder map, file archive index, and metadata stamping flags. Self-heals and verifies integrity on every open. |

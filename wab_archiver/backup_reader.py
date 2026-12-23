@@ -2,6 +2,7 @@ import atexit
 import contextlib
 import io
 import logging
+import ntpath
 import os
 import plistlib
 import shutil
@@ -69,6 +70,76 @@ def _extract_file_safely(
         logger.debug(f"iphone_backup_decrypt output for {relative_path}: {output}")
 
 
+def _extract_sqlite_with_sidecars_unencrypted(
+    manifest_map: dict[str, str], relative_path: str, logger: logging.Logger
+) -> str:
+    """Extract a SQLite DB and any optional ``-wal`` / ``-shm`` sidecars to temp files."""
+    tmp_db = extract_to_temp(manifest_map, relative_path, logger)
+    for ext in ("-wal", "-shm"):
+        sidecar_rel = relative_path + ext
+        sidecar_src = manifest_map.get(sidecar_rel)
+        if sidecar_src and os.path.isfile(sidecar_src):
+            try:
+                shutil.copy2(sidecar_src, tmp_db + ext)
+            except OSError as exc:
+                logger.warning(f"Could not copy sidecar '{sidecar_rel}': {exc}")
+    return tmp_db
+
+
+def _extract_sqlite_with_sidecars_encrypted(
+    backup: typing.Any,
+    relative_path: str,
+    domain_like: str,
+    output_filename: str,
+    logger: logging.Logger,
+) -> None:
+    """Decrypt a SQLite DB and any optional ``-wal`` / ``-shm`` sidecars."""
+    _extract_file_safely(
+        backup=backup,
+        relative_path=relative_path,
+        domain_like=domain_like,
+        output_filename=output_filename,
+        logger=logger,
+    )
+    for ext in ("-wal", "-shm"):
+        sidecar_path = output_filename + ext
+        try:
+            _extract_file_safely(
+                backup=backup,
+                relative_path=relative_path + ext,
+                domain_like=domain_like,
+                output_filename=sidecar_path,
+                logger=logger,
+            )
+        except FileNotFoundError:
+            with contextlib.suppress(OSError):
+                if os.path.exists(sidecar_path):
+                    os.unlink(sidecar_path)
+
+
+def _checkpoint_sqlite_db(sqlite_path: str, logger: logging.Logger) -> None:
+    """Checkpoint and truncate a SQLite WAL sidecar into the main DB file if present."""
+    wal_path = sqlite_path + "-wal"
+    shm_path = sqlite_path + "-shm"
+    if not os.path.isfile(wal_path):
+        return
+    try:
+        with open(sqlite_path, "rb") as f:
+            if not f.read(16).startswith(b"SQLite format 3\x00"):
+                return
+    except OSError:
+        return
+    try:
+        with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for sidecar in (wal_path, shm_path):
+            if os.path.isfile(sidecar) and (sidecar == shm_path or os.path.getsize(sidecar) == 0):
+                with contextlib.suppress(OSError):
+                    os.unlink(sidecar)
+    except sqlite3.Error as exc:
+        logger.warning(f"Could not checkpoint WAL for '{sqlite_path}': {exc}")
+
+
 def _extract_auxiliary_databases_unencrypted(
     manifest_map: dict[str, str], output_dir: str, logger: logging.Logger
 ) -> None:
@@ -82,9 +153,11 @@ def _extract_auxiliary_databases_unencrypted(
                 break
         if found_path is not None:
             logger.debug(f"Extracting {target_name} from backup...")
-            tmp = extract_to_temp(manifest_map, found_path, logger)
-            _save_db_to_output(tmp, output_dir, target_name, logger)
-            os.unlink(tmp)
+            tmp = _extract_sqlite_with_sidecars_unencrypted(manifest_map, found_path, logger)
+            try:
+                _save_db_to_output(tmp, output_dir, target_name, logger)
+            finally:
+                shared_db.clean_sqlite_files(tmp)
             extracted_names.append(target_name)
     if extracted_names:
         logger.info(
@@ -103,7 +176,7 @@ def _extract_auxiliary_databases_encrypted(
             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite")
             tmp.close()
             try:
-                _extract_file_safely(
+                _extract_sqlite_with_sidecars_encrypted(
                     backup=backup,
                     relative_path=cand,
                     domain_like=domain_like,
@@ -111,13 +184,14 @@ def _extract_auxiliary_databases_encrypted(
                     logger=logger,
                 )
                 _save_db_to_output(tmp.name, output_dir, target_name, logger)
-                os.unlink(tmp.name)
                 logger.debug(f"Decrypted auxiliary database: {target_name}.")
                 extracted_names.append(target_name)
                 extracted = True
                 break
             except FileNotFoundError:
-                os.unlink(tmp.name)
+                pass
+            finally:
+                shared_db.clean_sqlite_files(tmp.name)
         if not extracted:
             logger.debug(f"{target_name} not found in encrypted backup.")
     if extracted_names:
@@ -215,7 +289,7 @@ def build_manifest_map(
             pass
     except PermissionError:
         _raise_macos_fda_error(manifest_db, logger)
-    with contextlib.closing(sqlite3.connect(manifest_db)) as conn:
+    with contextlib.closing(shared_db.open_readonly_sqlite(manifest_db)) as conn:
         rows = conn.execute(
             "SELECT fileID, relativePath "
             "FROM Files "
@@ -265,7 +339,7 @@ def extract_to_temp(
 
 
 def _save_db_to_output(src: str, output_dir: str, filename: str, logger: logging.Logger) -> str:
-    """Copy a SQLite file to the output folder safely, cleaning stale sidecars. Returns dest path."""
+    """Copy a SQLite file (and optional WAL/SHM sidecars) to output_dir, checkpointing WAL first."""
     os.makedirs(output_dir, exist_ok=True)
     dest = os.path.join(output_dir, filename)
     if os.path.exists(dest):
@@ -274,6 +348,11 @@ def _save_db_to_output(src: str, output_dir: str, filename: str, logger: logging
     shared_db.clean_sqlite_files(tmp_dest)
     try:
         shutil.copy2(src, tmp_dest)
+        for ext in ("-wal", "-shm"):
+            sidecar_src = src + ext
+            if os.path.isfile(sidecar_src):
+                shutil.copy2(sidecar_src, tmp_dest + ext)
+        _checkpoint_sqlite_db(tmp_dest, logger)
         shared_db.safe_replace_sqlite_db(tmp_dest, dest)
     except BaseException:
         shared_db.clean_sqlite_files(tmp_dest)
@@ -292,7 +371,7 @@ def _contacts_v2_has_entries(sqlite_path: str) -> bool:
     except OSError:
         return False
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+        with contextlib.closing(shared_db.open_readonly_sqlite(sqlite_path)) as conn:
             row = conn.execute(
                 """
                 SELECT 1 FROM ZWAADDRESSBOOKCONTACT
@@ -336,19 +415,25 @@ def extract_plaintext(
 
     db_output_dir = os.path.join(output_dir, WA_DATABASES_DIR_NAME)
     logger.info("Extracting ChatStorage.sqlite from backup...")
-    tmp_db = extract_to_temp(manifest_map, "ChatStorage.sqlite", logger)
-    msgstore_path = _save_db_to_output(tmp_db, db_output_dir, "ChatStorage.sqlite", logger)
-    os.unlink(tmp_db)
+    tmp_db = _extract_sqlite_with_sidecars_unencrypted(manifest_map, "ChatStorage.sqlite", logger)
+    try:
+        msgstore_path = _save_db_to_output(tmp_db, db_output_dir, "ChatStorage.sqlite", logger)
+    finally:
+        shared_db.clean_sqlite_files(tmp_db)
 
     ios_contacts_path = ios_contacts_override
     if ios_contacts_path is None:
         if manifest_map.get("ContactsV2.sqlite"):
             logger.info("Extracting ContactsV2.sqlite from backup...")
-            tmp_contacts = extract_to_temp(manifest_map, "ContactsV2.sqlite", logger)
-            ios_contacts_path = _save_db_to_output(
-                tmp_contacts, db_output_dir, "ContactsV2.sqlite", logger
+            tmp_contacts = _extract_sqlite_with_sidecars_unencrypted(
+                manifest_map, "ContactsV2.sqlite", logger
             )
-            os.unlink(tmp_contacts)
+            try:
+                ios_contacts_path = _save_db_to_output(
+                    tmp_contacts, db_output_dir, "ContactsV2.sqlite", logger
+                )
+            finally:
+                shared_db.clean_sqlite_files(tmp_contacts)
             if not _contacts_v2_has_entries(ios_contacts_path):
                 logger.info(
                     "ContactsV2.sqlite has no contacts; checking system AddressBook.sqlitedb fallback..."
@@ -404,7 +489,7 @@ def _unlock_encrypted_backup(backup_dir: str, passphrase: str, logger: logging.L
 
 def _verify_address_book_tables(sqlite_path: str, logger: logging.Logger) -> None:
     """Verify physical AddressBook tables (skipping Apple-specific FTS virtual tables)."""
-    with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+    with contextlib.closing(shared_db.open_readonly_sqlite(sqlite_path)) as conn:
         tables = {
             row[0]
             for row in conn.execute(
@@ -430,13 +515,14 @@ def _extract_address_book_from_encrypted(
     tmp_dest = dest_path + ".incoming"
     shared_db.clean_sqlite_files(tmp_dest)
     try:
-        _extract_file_safely(
+        _extract_sqlite_with_sidecars_encrypted(
             backup=backup,
             relative_path="Library/AddressBook/AddressBook.sqlitedb",
             domain_like="HomeDomain",
             output_filename=tmp_dest,
             logger=logger,
         )
+        _checkpoint_sqlite_db(tmp_dest, logger)
         _verify_address_book_tables(tmp_dest, logger)
         shared_db.safe_replace_sqlite_db(tmp_dest, dest_path)
     except FileNotFoundError:
@@ -468,6 +554,11 @@ def _extract_address_book_from_plaintext(
     shared_db.clean_sqlite_files(tmp_dest)
     try:
         shutil.copy2(src, tmp_dest)
+        for ext in ("-wal", "-shm"):
+            sidecar_src = manifest_map.get("Library/AddressBook/AddressBook.sqlitedb" + ext)
+            if sidecar_src and os.path.isfile(sidecar_src):
+                shutil.copy2(sidecar_src, tmp_dest + ext)
+        _checkpoint_sqlite_db(tmp_dest, logger)
         _verify_address_book_tables(tmp_dest, logger)
         shared_db.safe_replace_sqlite_db(tmp_dest, dest_path)
     except BaseException:
@@ -531,53 +622,59 @@ def extract_encrypted(
     tmp_db = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite")
     tmp_db.close()
     try:
-        _extract_file_safely(
-            backup=backup,
-            relative_path="ChatStorage.sqlite",
-            domain_like=domain_like,
-            output_filename=tmp_db.name,
-            logger=logger,
-        )
-    except FileNotFoundError:
-        logger.error(
-            "ChatStorage.sqlite not found in encrypted backup.\n"
-            "  If you use WhatsApp Business, add --business to your command."
-        )
-        os.unlink(tmp_db.name)
-        raise SystemExit(1)
-    msgstore_path = _save_db_to_output(tmp_db.name, db_output_dir, "ChatStorage.sqlite", logger)
-    os.unlink(tmp_db.name)
+        try:
+            _extract_sqlite_with_sidecars_encrypted(
+                backup=backup,
+                relative_path="ChatStorage.sqlite",
+                domain_like=domain_like,
+                output_filename=tmp_db.name,
+                logger=logger,
+            )
+        except FileNotFoundError:
+            logger.error(
+                "ChatStorage.sqlite not found in encrypted backup.\n"
+                "  If you use WhatsApp Business, add --business to your command."
+            )
+            raise SystemExit(1)
+        msgstore_path = _save_db_to_output(tmp_db.name, db_output_dir, "ChatStorage.sqlite", logger)
+    finally:
+        shared_db.clean_sqlite_files(tmp_db.name)
 
     # --- ContactsV2.sqlite ---
     ios_contacts_path = ios_contacts_override
     if ios_contacts_path is None:
         tmp_contacts = tempfile.NamedTemporaryFile(delete=False, suffix=".sqlite")
         tmp_contacts.close()
+        contacts_extracted = False
         try:
-            _extract_file_safely(
-                backup=backup,
-                relative_path="ContactsV2.sqlite",
-                domain_like=domain_like,
-                output_filename=tmp_contacts.name,
-                logger=logger,
-            )
-            ios_contacts_path = _save_db_to_output(
-                tmp_contacts.name, db_output_dir, "ContactsV2.sqlite", logger
-            )
-            os.unlink(tmp_contacts.name)
-            logger.info("Decrypted ContactsV2.sqlite.")
-            if not _contacts_v2_has_entries(ios_contacts_path):
-                logger.info(
-                    "ContactsV2.sqlite has no contacts; checking system AddressBook.sqlitedb fallback..."
+            try:
+                _extract_sqlite_with_sidecars_encrypted(
+                    backup=backup,
+                    relative_path="ContactsV2.sqlite",
+                    domain_like=domain_like,
+                    output_filename=tmp_contacts.name,
+                    logger=logger,
                 )
-                _extract_address_book_from_encrypted(
-                    backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
+                ios_contacts_path = _save_db_to_output(
+                    tmp_contacts.name, db_output_dir, "ContactsV2.sqlite", logger
                 )
-        except FileNotFoundError:
-            logger.warning(
-                "ContactsV2.sqlite not found in encrypted backup; checking system AddressBook.sqlitedb fallback..."
+                contacts_extracted = True
+                logger.info("Decrypted ContactsV2.sqlite.")
+            except FileNotFoundError:
+                logger.warning(
+                    "ContactsV2.sqlite not found in encrypted backup; checking system AddressBook.sqlitedb fallback..."
+                )
+        finally:
+            shared_db.clean_sqlite_files(tmp_contacts.name)
+
+        if not contacts_extracted:
+            _extract_address_book_from_encrypted(
+                backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
             )
-            os.unlink(tmp_contacts.name)
+        elif ios_contacts_path is not None and not _contacts_v2_has_entries(ios_contacts_path):
+            logger.info(
+                "ContactsV2.sqlite has no contacts; checking system AddressBook.sqlitedb fallback..."
+            )
             _extract_address_book_from_encrypted(
                 backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
             )
@@ -591,10 +688,30 @@ def extract_encrypted(
     atexit.register(shutil.rmtree, tmp_media_dir, ignore_errors=True)
     cache: dict[str, str] = {}
 
+    def _resolve_media_dest(relative_path: str) -> str:
+        if not relative_path or "\x00" in relative_path:
+            raise ValueError(f"Invalid relative media path: {relative_path!r}")
+        if "\\" in relative_path:
+            raise ValueError(f"Backslashes are not allowed in media path: {relative_path!r}")
+        if relative_path.startswith("/") or os.path.isabs(relative_path):
+            raise ValueError(f"Absolute media path is not allowed: {relative_path!r}")
+        if ntpath.splitdrive(relative_path)[0]:
+            raise ValueError(f"Drive-prefixed media path is not allowed: {relative_path!r}")
+        parts = relative_path.split("/")
+        if any(p == ".." for p in parts):
+            raise ValueError(
+                f"Path traversal ('..') is not allowed in media path: {relative_path!r}"
+            )
+        base = os.path.realpath(tmp_media_dir)
+        dest = os.path.realpath(os.path.join(base, *parts))
+        if os.path.commonpath([base, dest]) != base or dest == base:
+            raise ValueError(f"Media path escapes temp directory: {relative_path!r}")
+        return dest
+
     def _media_resolver(relative_path: str) -> str | None:
         if relative_path in cache:
             return cache[relative_path]
-        dest = os.path.join(tmp_media_dir, *relative_path.split("/"))
+        dest = _resolve_media_dest(relative_path)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         try:
             _extract_file_safely(

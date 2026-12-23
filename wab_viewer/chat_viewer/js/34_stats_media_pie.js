@@ -1,10 +1,17 @@
 // ---- Global Media Share Pie / Donut Chart -----------------------------------
 
-  const _PIE_MIN_SHARE = 0.015;
-  const _PIE_MIN_SLICES = 3;
-  const _PIE_MAX_SLICES = 10;
+  const _PIE_LIMIT_PRESETS = [5, 10, 20];
+  const _PIE_DEFAULT_LIMIT = '10';
+  const _PIE_MIN_ARC_DEG = 0.1;
 
-  function _bucketMediaDistribution(dist, mode) {
+  function _normalizePieLimit(limit) {
+    const raw = String(limit ?? _PIE_DEFAULT_LIMIT);
+    if (raw === 'all') return 'all';
+    const num = Number(raw);
+    return _PIE_LIMIT_PRESETS.includes(num) ? String(num) : _PIE_DEFAULT_LIMIT;
+  }
+
+  function _bucketMediaDistribution(dist, mode, limit) {
     const isCount = mode === 'count';
     const raw = isCount ? (dist.by_count || []) : (dist.by_size || []);
     const total = Number(isCount ? dist.total_count : dist.total_bytes) || 0;
@@ -15,16 +22,9 @@
       return { total: 0, slices: [] };
     }
 
-    const kept = [];
-    for (let i = 0; i < nonZero.length && kept.length < _PIE_MAX_SLICES; i++) {
-      const item = nonZero[i];
-      const share = valOf(item) / total;
-      if (kept.length < _PIE_MIN_SLICES || share >= _PIE_MIN_SHARE) {
-        kept.push(item);
-      } else {
-        break;
-      }
-    }
+    const normLimit = _normalizePieLimit(limit);
+    const maxN = normLimit === 'all' ? nonZero.length : Number(normLimit);
+    const kept = nonZero.slice(0, maxN);
 
     const totalChats = Math.max(nonZero.length, Number(dist.chat_count || 0));
     let remainingChats = Math.max(0, totalChats - kept.length);
@@ -97,10 +97,26 @@
     return '<1%';
   }
 
-  function renderGlobalMediaShareCard(card, dist, initialMode) {
-    if (!card) return;
-    const mode = initialMode === 'count' ? 'count' : 'size';
-    const { total, slices } = _bucketMediaDistribution(dist || {}, mode);
+  function _resolveInitialPieMode(dist, requestedMode) {
+    const mode = requestedMode === 'count' ? 'count' : 'size';
+    if (mode === 'size') {
+      const hasSize = _bucketMediaDistribution(dist, 'size', _PIE_DEFAULT_LIMIT).slices.length > 0;
+      const hasCount = _bucketMediaDistribution(dist, 'count', _PIE_DEFAULT_LIMIT).slices.length > 0;
+      if (!hasSize && hasCount) return 'count';
+    }
+    return mode;
+  }
+
+  function _renderMediaShareCard(card, dist, mode, limit) {
+    const safeDist = dist || {};
+    const normMode = mode === 'count' ? 'count' : 'size';
+    const normLimit = _normalizePieLimit(limit);
+    const { total, slices } = _bucketMediaDistribution(safeDist, normMode, normLimit);
+
+    const limitOptionsHtml = _PIE_LIMIT_PRESETS
+      .map(n => `<option value="${n}"${normLimit === String(n) ? ' selected' : ''}>${esc(t('stats.show_top_n', { n }))}</option>`)
+      .join('') +
+      `<option value="all"${normLimit === 'all' ? ' selected' : ''}>${esc(t('stats.show_all_chats'))}</option>`;
 
     const headerHtml = `
       <div class="stats-card-header">
@@ -108,17 +124,36 @@
           <h3 class="stats-card-title">${esc(t('stats.media_share_title'))}</h3>
           ${_infoTip(t('stats.tip_media_share'), 'left')}
         </div>
-        <div class="stats-pie-toggle" role="group" aria-label="${esc(t('stats.media_share_title'))}">
-          <button type="button" class="stats-pie-mode-btn${mode === 'size' ? ' active' : ''}" data-pie-mode="size">${esc(t('stats.metric_size'))}</button>
-          <button type="button" class="stats-pie-mode-btn${mode === 'count' ? ' active' : ''}" data-pie-mode="count">${esc(t('stats.metric_count'))}</button>
+        <div class="stats-pie-controls">
+          <select class="stats-select stats-pie-limit-select" data-pie-limit aria-label="${esc(t('stats.media_share_limit_label'))}">
+            ${limitOptionsHtml}
+          </select>
+          <div class="stats-pie-toggle" role="group" aria-label="${esc(t('stats.media_share_title'))}">
+            <button type="button" class="stats-pie-mode-btn${normMode === 'size' ? ' active' : ''}" data-pie-mode="size">${esc(t('stats.metric_size'))}</button>
+            <button type="button" class="stats-pie-mode-btn${normMode === 'count' ? ' active' : ''}" data-pie-mode="count">${esc(t('stats.metric_count'))}</button>
+          </div>
         </div>
       </div>`;
 
+    const _bindControls = () => {
+      card.querySelectorAll('[data-pie-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const nextMode = btn.getAttribute('data-pie-mode');
+          if (nextMode !== normMode) _renderMediaShareCard(card, safeDist, nextMode, normLimit);
+        });
+      });
+      const limitSel = card.querySelector('[data-pie-limit]');
+      if (limitSel) {
+        limitSel.addEventListener('change', () => {
+          const nextLimit = _normalizePieLimit(limitSel.value);
+          if (nextLimit !== normLimit) _renderMediaShareCard(card, safeDist, normMode, nextLimit);
+        });
+      }
+    };
+
     if (!slices.length || total <= 0) {
       card.innerHTML = `${headerHtml}<div class="stats-empty-note">${esc(t('stats.no_data'))}</div>`;
-      card.querySelectorAll('[data-pie-mode]').forEach(btn => {
-        btn.addEventListener('click', () => renderGlobalMediaShareCard(card, dist, btn.getAttribute('data-pie-mode')));
-      });
+      _bindControls();
       return;
     }
 
@@ -133,25 +168,26 @@
       const startDeg = curDeg;
       const endDeg = curDeg + sweep;
       curDeg = endDeg;
-      const label = `${s.name}: ${_fmtPieValue(s.value, mode)} (${_fmtPiePct(s.pct)})`;
+      const label = `${s.name}: ${_fmtPieValue(s.value, normMode)} (${_fmtPiePct(s.pct)})`;
       if (slices.length === 1 || sweep >= 359.95) {
         const midR = (rOuter + rInner) / 2;
         const ringW = rOuter - rInner;
         return `<circle class="stats-pie-slice is-full-ring" data-slice-idx="${idx}" cx="${cx}" cy="${cy}" r="${midR}" fill="none" stroke="${s.color}" stroke-width="${ringW}" tabindex="0" role="button" aria-label="${esc(label)}"></circle>`;
       }
+      if (sweep < _PIE_MIN_ARC_DEG) return '';
       const dPath = _donutArcPath(cx, cy, rOuter, rInner, startDeg, endDeg);
       return `<path class="stats-pie-slice" data-slice-idx="${idx}" d="${dPath}" fill="${s.color}" tabindex="0" role="button" aria-label="${esc(label)}"></path>`;
     }).join('');
 
-    const defaultCenterVal = _fmtPieValue(total, mode);
-    const defaultCenterLbl = mode === 'count' ? t('stats.media_files_short') : t('stats.expected_word');
+    const defaultCenterVal = _fmtPieValue(total, normMode);
+    const defaultCenterLbl = normMode === 'count' ? t('stats.media_files_short') : t('stats.expected_word');
 
     const legendHtml = slices.map((s, idx) => {
       const tailDrawer = (s.isOther && s.tailRows && s.tailRows.length)
         ? `<div class="stats-pie-other-drawer" style="display:none">${s.tailRows.map(tr =>
             `<button type="button" class="stats-pie-other-item" data-jump-chat="${esc(tr.chat_id)}" data-jump-type="${esc(tr.chat_type)}">
               <span class="stats-pie-other-item-name">${esc(tr.name)}</span>
-              <span class="stats-pie-other-item-val">${esc(_fmtPieValue(tr.value, mode))} (${esc(_fmtPiePct(tr.pct))})</span>
+              <span class="stats-pie-other-item-val">${esc(_fmtPieValue(tr.value, normMode))} (${esc(_fmtPiePct(tr.pct))})</span>
             </button>`
           ).join('')}</div>`
         : '';
@@ -162,7 +198,7 @@
         <button type="button" class="stats-pie-legend-row" data-slice-idx="${idx}">
           <span class="stats-pie-swatch" style="background:${s.color}"></span>
           <span class="stats-pie-name">${esc(s.name)}</span>
-          <span class="stats-pie-val">${esc(_fmtPieValue(s.value, mode))}</span>
+          <span class="stats-pie-val">${esc(_fmtPieValue(s.value, normMode))}</span>
           <span class="stats-pie-pct">${esc(_fmtPiePct(s.pct))}</span>
           ${caret}
         </button>${tailDrawer}`;
@@ -183,12 +219,7 @@
         <div class="stats-pie-legend">${legendHtml}</div>
       </div>`;
 
-    card.querySelectorAll('[data-pie-mode]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const nextMode = btn.getAttribute('data-pie-mode');
-        if (nextMode !== mode) renderGlobalMediaShareCard(card, dist, nextMode);
-      });
-    });
+    _bindControls();
 
     const centerValEl = card.querySelector('.stats-pie-center-val');
     const centerLblEl = card.querySelector('.stats-pie-center-lbl');
@@ -196,17 +227,19 @@
     const rowEls = card.querySelectorAll('.stats-pie-legend-row');
 
     const _setActive = activeIdx => {
-      sliceEls.forEach((el, i) => {
+      sliceEls.forEach(el => {
+        const i = Number(el.getAttribute('data-slice-idx'));
         el.classList.toggle('is-active', i === activeIdx);
         el.classList.toggle('is-dimmed', activeIdx !== null && i !== activeIdx);
       });
-      rowEls.forEach((el, i) => {
+      rowEls.forEach(el => {
+        const i = Number(el.getAttribute('data-slice-idx'));
         el.classList.toggle('is-active', i === activeIdx);
         el.classList.toggle('is-dimmed', activeIdx !== null && i !== activeIdx);
       });
       if (activeIdx !== null && slices[activeIdx]) {
         const s = slices[activeIdx];
-        if (centerValEl) centerValEl.textContent = _fmtPieValue(s.value, mode);
+        if (centerValEl) centerValEl.textContent = _fmtPieValue(s.value, normMode);
         if (centerLblEl) centerLblEl.textContent = `${_fmtPiePct(s.pct)} • ${s.name}`;
       } else {
         if (centerValEl) centerValEl.textContent = defaultCenterVal;
@@ -248,4 +281,11 @@
     });
 
     _bindStatsClicks(card);
+  }
+
+  function renderGlobalMediaShareCard(card, dist, initialMode) {
+    if (!card) return;
+    const safeDist = dist || {};
+    const resolvedMode = _resolveInitialPieMode(safeDist, initialMode);
+    _renderMediaShareCard(card, safeDist, resolvedMode, _PIE_DEFAULT_LIMIT);
   }

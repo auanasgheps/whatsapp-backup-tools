@@ -1,0 +1,336 @@
+"""ZIP bundle validation, magic-byte checks, row normalization, and account overlap checks."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import sqlite3
+import tempfile
+import zipfile
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, Any
+
+from .index import (
+    _load_contact_chat_ident_map,
+    _load_group_row_to_jid_map,
+    canonical_digits,
+    normalize_group_jid,
+)
+
+if TYPE_CHECKING:
+    from ..context import ViewerContext
+
+MAX_UPLOAD_ZIP_BYTES = 256 * 1024 * 1024
+MAX_MANIFEST_JSON_BYTES = 32 * 1024 * 1024
+MAX_AVATAR_FILE_BYTES = 16 * 1024 * 1024
+MAX_TOTAL_AVATARS_BYTES = 256 * 1024 * 1024
+MAX_ZIP_ENTRIES = 100_000
+_SAFE_ARC_AVATAR_RE = re.compile(r"^avatars/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+class UploadValidationError(ValueError):
+    """Raised when an uploaded WhatsApp Web bundle fails validation."""
+
+
+def _detect_image_ext(raw: bytes) -> str | None:
+    """Validate strict magic bytes for JPEG, PNG, or WebP images."""
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _validate_zip_member_path(name: str) -> None:
+    """Reject Zip Slip paths containing traversal, backslashes, or drive prefixes."""
+    if not name or "\\" in name or name.startswith("/") or ":" in name:
+        raise UploadValidationError(f"Unsafe zip member path: {name!r}")
+    parts = PurePosixPath(name).parts
+    if any(p in ("", ".", "..") for p in parts):
+        raise UploadValidationError(f"Path traversal in zip member: {name!r}")
+
+
+def _spool_uploaded_zip(src_stream: Any) -> tempfile.SpooledTemporaryFile[bytes]:
+    """Stream an uploaded zip stream into a disk-backed SpooledTemporaryFile."""
+    spooled: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
+        max_size=2 * 1024 * 1024
+    )
+    total = 0
+    chunk_size = 64 * 1024
+
+    try:
+        while True:
+            chunk = src_stream.read(chunk_size)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_UPLOAD_ZIP_BYTES:
+                raise UploadValidationError(
+                    f"Upload exceeds {MAX_UPLOAD_ZIP_BYTES // (1024 * 1024)} MiB size limit."
+                )
+            spooled.write(chunk)
+
+        if total == 0:
+            raise UploadValidationError("No zip file payload received.")
+        spooled.seek(0)
+        return spooled
+    except BaseException:
+        spooled.close()
+        raise
+
+
+def _parse_and_validate_bundle(
+    spooled: tempfile.SpooledTemporaryFile[bytes],
+) -> tuple[dict[str, Any], dict[str, tuple[str, bytes]]]:
+    """Validate manifest.json schema, Zip Slip, zip-bomb caps, and avatar image bytes."""
+    try:
+        zf = zipfile.ZipFile(spooled, "r")
+    except zipfile.BadZipFile as exc:
+        raise UploadValidationError(f"Invalid zip file: {exc}") from exc
+
+    with zf:
+        infos_by_name: dict[str, zipfile.ZipInfo] = {}
+        for idx, info in enumerate(zf.infolist(), start=1):
+            if idx > MAX_ZIP_ENTRIES:
+                raise UploadValidationError(
+                    f"Zip archive exceeds maximum entry limit ({MAX_ZIP_ENTRIES})."
+                )
+            _validate_zip_member_path(info.filename)
+            infos_by_name[info.filename] = info
+
+        m_info = infos_by_name.get("manifest.json")
+        if m_info is None:
+            raise UploadValidationError("Bundle is missing manifest.json.")
+        if m_info.file_size > MAX_MANIFEST_JSON_BYTES:
+            raise UploadValidationError("manifest.json exceeds maximum decompressed size.")
+
+        with zf.open(m_info, "r") as mf:
+            raw_manifest = mf.read(MAX_MANIFEST_JSON_BYTES + 1)
+        if len(raw_manifest) > MAX_MANIFEST_JSON_BYTES:
+            raise UploadValidationError("manifest.json decompressed payload exceeds limit.")
+
+        try:
+            manifest = json.loads(raw_manifest.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise UploadValidationError(f"Malformed manifest.json: {exc}") from exc
+
+        if (
+            not isinstance(manifest, dict)
+            or type(manifest.get("schema_version")) is not int
+            or manifest.get("schema_version") != 1
+        ):
+            raise UploadValidationError("Unsupported manifest.json schema_version (expected 1).")
+        if (
+            not isinstance(manifest.get("contacts"), list)
+            or not isinstance(manifest.get("groups"), list)
+            or not isinstance(manifest.get("lid_mappings"), list)
+        ):
+            raise UploadValidationError(
+                "manifest.json is missing required contacts/groups/lid lists."
+            )
+
+        referenced_avatars: set[str] = set()
+        for entry in manifest["contacts"] + manifest["groups"]:
+            if not isinstance(entry, dict):
+                raise UploadValidationError("Malformed entry inside manifest.json.")
+            av = entry.get("avatar_file")
+            if av is not None:
+                if not isinstance(av, str) or not _SAFE_ARC_AVATAR_RE.match(av):
+                    raise UploadValidationError(f"Invalid avatar_file reference: {av!r}")
+                referenced_avatars.add(av)
+
+        decoded_avatars: dict[str, tuple[str, bytes]] = {}
+        total_avatar_bytes = 0
+        for arc_name in sorted(referenced_avatars):
+            av_info = infos_by_name.get(arc_name)
+            if av_info is None:
+                raise UploadValidationError(f"Referenced avatar missing from zip: {arc_name}")
+            if av_info.file_size > MAX_AVATAR_FILE_BYTES:
+                raise UploadValidationError(f"Avatar exceeds per-file size cap: {arc_name}")
+
+            with zf.open(av_info, "r") as af:
+                img_bytes = af.read(MAX_AVATAR_FILE_BYTES + 1)
+            if len(img_bytes) > MAX_AVATAR_FILE_BYTES:
+                raise UploadValidationError(f"Avatar decompressed payload too large: {arc_name}")
+            total_avatar_bytes += len(img_bytes)
+            if total_avatar_bytes > MAX_TOTAL_AVATARS_BYTES:
+                raise UploadValidationError("Total decompressed avatar payload exceeds limit.")
+
+            ext = _detect_image_ext(img_bytes)
+            if ext is None:
+                raise UploadValidationError(
+                    f"Avatar is not a valid JPEG/PNG/WebP image: {arc_name}"
+                )
+            sha_prefix = hashlib.sha256(img_bytes).hexdigest()[:16]
+            canonical_name = f"{sha_prefix}.{ext}"
+            decoded_avatars[arc_name] = (canonical_name, img_bytes)
+
+        return manifest, decoded_avatars
+
+
+def _compute_account_overlap(
+    ctx: ViewerContext,
+    contacts: list[dict[str, Any]],
+    groups: list[dict[str, Any]],
+    lid_mappings: list[Any],
+) -> tuple[int, int, float, bool]:
+    """Compare incoming web entries against local archive identities to warn on wrong accounts."""
+    archive_phones: set[str] = set()
+    archive_lids: set[str] = set()
+    archive_groups: set[str] = set()
+
+    for cid, (pn, lid) in _load_contact_chat_ident_map(ctx).items():
+        if pn:
+            archive_phones.add(pn)
+        elif not lid and not cid.lower().endswith("@lid"):
+            d = canonical_digits(cid)
+            if d:
+                archive_phones.add(d)
+        if lid:
+            archive_lids.add(lid)
+        if cid.lower().endswith("@lid"):
+            archive_lids.add(cid.lower())
+
+    try:
+        arch_rows = ctx.get_archive().execute("SELECT number FROM contacts").fetchall()
+        for ar in arch_rows:
+            d = canonical_digits(str(ar[0] or ""))
+            if d:
+                archive_phones.add(d)
+    except sqlite3.OperationalError:
+        pass
+
+    for gjid in _load_group_row_to_jid_map(ctx).values():
+        archive_groups.add(gjid)
+
+    incoming_lid_to_phone: dict[str, str] = {}
+    for lm in lid_mappings:
+        if not isinstance(lm, dict):
+            continue
+        lid_raw = str(lm.get("lid") or "").strip().lower()
+        pn_raw = canonical_digits(str(lm.get("phone_digits") or ""))
+        if lid_raw and pn_raw and not lid_raw.startswith("@"):
+            lid_norm = lid_raw if lid_raw.endswith("@lid") else f"{lid_raw}@lid"
+            incoming_lid_to_phone[lid_norm] = pn_raw
+
+    total_archive_ids = len(archive_phones) + len(archive_lids) + len(archive_groups)
+    matched = 0
+    unmatched = 0
+
+    for item in contacts:
+        etype = str(item.get("entity_type") or "contact").strip().lower()
+        raw_id = str(item.get("entity_id") or "").strip()
+        if etype == "contact":
+            eid = canonical_digits(raw_id)
+            if eid and eid in archive_phones:
+                matched += 1
+            else:
+                unmatched += 1
+        elif etype == "lid":
+            low = raw_id.lower()
+            lid_norm = low if low.endswith("@lid") else f"{low}@lid"
+            mapped_pn = incoming_lid_to_phone.get(lid_norm)
+            if (
+                low
+                and not low.startswith("@")
+                and (
+                    lid_norm in archive_lids
+                    or (mapped_pn is not None and mapped_pn in archive_phones)
+                )
+            ):
+                matched += 1
+            else:
+                unmatched += 1
+        else:
+            unmatched += 1
+
+    for grp in groups:
+        gjid = normalize_group_jid(grp.get("entity_id"))
+        if gjid and gjid in archive_groups:
+            matched += 1
+        else:
+            unmatched += 1
+
+    comparable_total = matched + unmatched
+    ratio = (matched / comparable_total) if comparable_total > 0 else 1.0
+    low_warning = total_archive_ids >= 5 and comparable_total >= 5 and ratio < 0.10
+    return matched, unmatched, round(ratio, 4), low_warning
+
+
+def _normalize_row_for_db(
+    entry: dict[str, Any],
+    default_type: str,
+    avatar_map: dict[str, tuple[str, bytes]],
+    now_ms: int,
+) -> tuple[Any, ...] | None:
+    """Validate and normalize one contact/group dict into a web_enrichment INSERT tuple."""
+    raw_type = str(entry.get("entity_type") or default_type).strip().lower()
+    raw_id = str(entry.get("entity_id") or "").strip()
+    if raw_type == "group":
+        eid = normalize_group_jid(raw_id)
+        if eid is None:
+            return None
+    elif raw_type == "lid":
+        low = raw_id.lower()
+        if not low or low.startswith("@"):
+            return None
+        eid = low if low.endswith("@lid") else f"{low}@lid"
+    elif raw_type == "contact":
+        eid = canonical_digits(raw_id)
+        if not eid:
+            return None
+    else:
+        return None
+
+    av_arc = entry.get("avatar_file")
+    av_filename = (
+        avatar_map[av_arc][0] if isinstance(av_arc, str) and av_arc in avatar_map else None
+    )
+
+    about = entry.get("about")
+    about_str = str(about).strip() if isinstance(about, str) and about.strip() else None
+    raw_about_ts = entry.get("about_ts")
+    about_ts = (
+        int(raw_about_ts)
+        if isinstance(raw_about_ts, (int, float))
+        and not isinstance(raw_about_ts, bool)
+        and math.isfinite(raw_about_ts)
+        and raw_about_ts > 0
+        else None
+    )
+
+    push = entry.get("pushname")
+    push_str = str(push).strip() if isinstance(push, str) and push.strip() else None
+    vname = entry.get("verified_name")
+    vname_str = str(vname).strip() if isinstance(vname, str) and vname.strip() else None
+    blevel = entry.get("business_level")
+    blevel_str = str(blevel).strip() if isinstance(blevel, str) and blevel.strip() else None
+    src_upd = entry.get("source_updated_at")
+    src_upd_int = (
+        int(src_upd)
+        if isinstance(src_upd, (int, float))
+        and not isinstance(src_upd, bool)
+        and math.isfinite(src_upd)
+        and src_upd > 0
+        else 0
+    )
+
+    return (
+        raw_type,
+        eid,
+        push_str,
+        about_str,
+        about_ts,
+        1 if entry.get("is_business") else 0,
+        vname_str,
+        blevel_str,
+        1 if entry.get("is_smb") else 0,
+        1 if entry.get("is_api") else 0,
+        av_filename,
+        src_upd_int,
+        now_ms,
+    )

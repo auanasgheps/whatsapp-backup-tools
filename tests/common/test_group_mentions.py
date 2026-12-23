@@ -324,7 +324,7 @@ def test_db_cache_migration_to_v5_adds_mentions(tmp_path: Path) -> None:
     migrated, cleared = open_and_migrate_archive_db(arch_path, False, False, False)
     try:
         assert cleared is True
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 11
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert "mentions" in cols
         assert "is_forwarded" in cols

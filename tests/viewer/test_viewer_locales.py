@@ -10,7 +10,6 @@ import pytest
 from wab_viewer.db_cache import VALID_PREF_VALUES
 from wab_viewer.locales_loader import (
     SUPPORTED_LANGUAGES,
-    load_locale,
     resolve_lang_from_header,
     resolve_request_lang,
     server_t,
@@ -102,7 +101,9 @@ def test_resolve_request_lang_prefers_explicit_user_pref() -> None:
 
 
 def test_server_t_interpolation_and_fallback() -> None:
-    load_locale.cache_clear()
+    from wab_viewer.locales_loader import _load_locale_cached
+
+    _load_locale_cached.cache_clear()
     assert server_t("de", "settings.index_large_confirm", mb=250).startswith(
         "Die Datenbank ist groß (250 MB)"
     )
@@ -196,3 +197,33 @@ def test_gallery_notices_and_loaders_use_i18n_keys() -> None:
     assert "badge.title = 'Audio file'" not in js
     assert "t('media.voice_message')" in js
     assert "t('media.audio_file')" in js
+
+
+def test_load_locale_returns_isolated_copy_and_server_t_single_pass() -> None:
+    from unittest.mock import patch
+
+    from wab_viewer import locales_loader
+
+    loc1 = locales_loader.load_locale("de-AT")
+    loc1["_mutated"] = True
+    loc2 = locales_loader.load_locale("de")
+    assert "_mutated" not in loc2
+
+    fake_locale = {"msg": {"tpl": "Hello {a} and {b}"}}
+    with patch.object(locales_loader, "_load_locale_cached", return_value=fake_locale):
+        rendered = locales_loader.server_t("en", "msg.tpl", a="{b}", b="WORLD")
+    # Single-pass substitution must not re-expand "{b}" injected via parameter "a"
+    assert rendered == "Hello {b} and WORLD"
+
+
+def test_softbank_fast_path_and_no_reallocation_on_unchanged_containers() -> None:
+    from wab_viewer import softbank
+
+    plain_dict = {"text": "Hello plain ASCII", "nested": ["no emoji", "café"]}
+    assert softbank.convert_obj(plain_dict) is plain_dict
+
+    with_emoji = {"text": "Trip \ue11c", "archive_path": "Groups/Trip \ue11c/a.jpg"}
+    converted = softbank.convert_obj(with_emoji)
+    assert converted is not with_emoji
+    assert converted["text"] != "Trip \ue11c"
+    assert converted["archive_path"] == "Groups/Trip \ue11c/a.jpg"

@@ -12,6 +12,35 @@ from ..db_cache import _ensure_jid_map_resolved
 if TYPE_CHECKING:
     from ..context import QuerySet, SchemaCapabilities
 
+_APPLE_EPOCH_OFFSET = 978307200.0
+
+
+def android_is_group_pred(
+    has_jid_server: bool,
+    has_jid_raw_string: bool,
+    chat_alias: str,
+    jid_alias: str,
+) -> str:
+    """Return parenthesized non-NULL SQL predicate matching an Android group chat."""
+    parts = [f"{chat_alias}.subject IS NOT NULL"]
+    if has_jid_server:
+        parts.append(f"COALESCE({jid_alias}.server, '') = 'g.us'")
+    if has_jid_raw_string:
+        parts.append(f"COALESCE({jid_alias}.raw_string, '') LIKE '%@g.us'")
+    return f"({' OR '.join(parts)})"
+
+
+def ios_apple_lower_bound(ms_val: int, inclusive: bool) -> tuple[str, float]:
+    """Return ``(SQLite operator, Apple CoreData timestamp)`` for a Unix-ms lower bound."""
+    adj_ms = ms_val if inclusive else ms_val + 1
+    return ">=", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+
+
+def ios_apple_upper_bound(ms_val: int, inclusive: bool) -> tuple[str, float]:
+    """Return ``(SQLite operator, Apple CoreData timestamp)`` for a Unix-ms upper bound."""
+    adj_ms = ms_val + 1 if inclusive else ms_val
+    return "<", (adj_ms / 1000.0) - _APPLE_EPOCH_OFFSET
+
 
 def _clean_user_sql(col_expr: str) -> str:
     """Return SQL expression stripping multi-device ':device' and '.agent' suffixes from a JID user string."""
@@ -197,7 +226,7 @@ def _resolve_android_chat_row_ids(
         row_ids = []
 
     if row_ids:
-        cache[cache_key] = row_ids
+        cache.setdefault(cache_key, row_ids)
     return row_ids
 
 
@@ -982,6 +1011,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     from ..context import QuerySet
 
     ios_select = _DEFAULT_IOS_SELECT
+    ios_stat_aggregate_select: str | None = None
     ios_filter = _BASE_IOS_FILTER
     ios_filter_ts = _BASE_IOS_FILTER
     ios_is_link = _DEFAULT_IOS_IS_LINK
@@ -1346,6 +1376,18 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     LEFT JOIN arch.archive_copies ac
           ON ac.original_path = COALESCE('Message/' || mi.ZMEDIALOCALPATH, 'vcard:' || m.Z_PK)
     """
+        ios_stat_aggregate_select = f"""
+    SELECT
+        m.Z_PK                                                       AS msg_id,
+        CAST((m.ZMESSAGEDATE + 978307200) * 1000 AS INTEGER)         AS timestamp_ms,
+        m.ZISFROMME                                                  AS from_me,
+        CASE
+            {ios_service_case}
+            ELSE 'other'
+        END                                                          AS media_type
+    FROM ZWAMESSAGE m
+    LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+    """
 
     ms_join = (
         "LEFT JOIN message_system ms ON ms.message_row_id = m._id"
@@ -1641,14 +1683,9 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
     else:
         quoted_text_expr = f"COALESCE(NULLIF(mq.text_data, ''), {orig_text_arm}'')"
 
-    group_cond_parts = ["c.subject IS NOT NULL"]
-    if caps.has_jid_server:
-        group_cond_parts.append("(j_chat.server IS NOT NULL AND j_chat.server = 'g.us')")
-    if caps.has_jid_raw_string:
-        group_cond_parts.append(
-            "(j_chat.raw_string IS NOT NULL AND j_chat.raw_string LIKE '%@g.us')"
-        )
-    is_group_chat_select = " OR ".join(group_cond_parts)
+    is_group_chat_select = android_is_group_pred(
+        caps.has_jid_server, caps.has_jid_raw_string, "c", "j_chat"
+    )
 
     android_chat_id = f"""
         CASE
@@ -1985,6 +2022,7 @@ def build_viewer_queries(caps: SchemaCapabilities, source_type: str | None) -> Q
         ios_is_document_undownloaded=_IOS_IS_DOCUMENT_UNDOWNLOADED,
         android_media_id_select=android_media_id_select,
         ios_media_id_select=ios_media_id_select,
+        ios_stat_aggregate_select=ios_stat_aggregate_select,
         android_emd_join=emd_join,
         android_archive_copies_join=android_archive_copies_join,
     )

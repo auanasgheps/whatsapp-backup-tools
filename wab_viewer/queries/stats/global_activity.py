@@ -12,6 +12,7 @@ from ._dialects import (
     android_archived_predicate,
     android_chat_id_expr,
     android_chat_name_expr,
+    android_is_group_expr,
     ios_archived_predicate,
     ios_chat_name_expr,
     ios_is_group_expr,
@@ -44,22 +45,25 @@ def _query_android_global_activity(
     chat_cols = table_columns(conn, "chat")
     hidden_pred = "COALESCE(c.hidden, 0) = 0" if "hidden" in chat_cols else "1=1"
     name_expr = android_chat_name_expr()
+    jid_cols = table_columns(conn, "jid")
+    is_grp_expr = android_is_group_expr(jid_cols, "c", "j_chat")
 
     yearly_rows = conn.execute(
         f"""
         SELECT
             strftime('%Y', m.timestamp / 1000, 'unixepoch', 'localtime') AS yr,
-            COALESCE(SUM(CASE WHEN c.subject IS NULL THEN 1 ELSE 0 END), 0) AS dm_count,
-            COALESCE(SUM(CASE WHEN c.subject IS NOT NULL THEN 1 ELSE 0 END), 0) AS group_count
+            COALESCE(SUM(CASE WHEN NOT {is_grp_expr} THEN 1 ELSE 0 END), 0) AS dm_count,
+            COALESCE(SUM(CASE WHEN {is_grp_expr} THEN 1 ELSE 0 END), 0) AS group_count
         FROM message m
         JOIN chat c ON c._id = m.chat_row_id
+        LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
         WHERE {hidden_pred} AND {arch_pred} AND m.timestamp > 0 AND m.message_type != 7
         GROUP BY yr
         ORDER BY yr ASC
         """
     ).fetchall()
 
-    chat_group_key = f"CASE WHEN c.subject IS NOT NULL THEN 'g:' || c._id ELSE 'c:' || ({android_chat_id_expr()}) END"
+    chat_group_key = f"CASE WHEN {is_grp_expr} THEN 'g:' || c._id ELSE 'c:' || ({android_chat_id_expr(is_grp_expr)}) END"
     grouped_chats = conn.execute(
         f"""
         WITH per_chat AS (
@@ -75,8 +79,8 @@ def _query_android_global_activity(
             GROUP BY m.chat_row_id
         )
         SELECT
-            {android_chat_id_expr()} AS chat_id,
-            CASE WHEN c.subject IS NOT NULL THEN 'group' ELSE 'contact' END AS chat_type,
+            {android_chat_id_expr(is_grp_expr)} AS chat_id,
+            CASE WHEN {is_grp_expr} THEN 'group' ELSE 'contact' END AS chat_type,
             MAX({name_expr}) AS name,
             SUM(pc.cnt) AS cnt,
             SUM(pc.cnt_pos) AS cnt_pos,
@@ -161,9 +165,10 @@ def _query_android_global_activity(
                 COALESCE(NULLIF(grp.subject, ''), NULLIF(grp.folder, ''), NULLIF(c.subject, ''), 'Group #' || c._id) AS name,
                 COUNT(DISTINCT gpu.user_jid_row_id) AS participant_count
             FROM chat c
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             JOIN group_participant_user gpu ON gpu.group_jid_row_id = c.jid_row_id
             LEFT JOIN arch.groups grp ON grp.chat_row_id = CAST(c._id AS TEXT)
-            WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+            WHERE {is_grp_expr} AND {hidden_pred} AND {arch_pred}
             GROUP BY c._id
             ORDER BY participant_count DESC
             """
@@ -183,8 +188,9 @@ def _query_android_global_activity(
                 CASE WHEN j.raw_string = 'lid_me' THEN 1 ELSE 0 END AS is_me
             FROM group_participant_user gpu
             JOIN chat c ON c.jid_row_id = gpu.group_jid_row_id
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN jid j ON j._id = gpu.user_jid_row_id
-            WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred}
+            WHERE {is_grp_expr} AND {hidden_pred} AND {arch_pred}
             """
         ).fetchall():
             gid = int(pr["group_jid_row_id"])
@@ -204,7 +210,8 @@ def _query_android_global_activity(
                 COALESCE(m.from_me, 0) AS from_me
             FROM message m
             JOIN chat c ON c._id = m.chat_row_id
-            WHERE c.subject IS NOT NULL AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
+            LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
+            WHERE {is_grp_expr} AND {hidden_pred} AND {arch_pred} AND m.message_type != 7
             GROUP BY m.chat_row_id, m.sender_jid_row_id, COALESCE(m.from_me, 0)
             """
         ).fetchall():

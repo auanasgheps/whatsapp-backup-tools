@@ -5,9 +5,12 @@ Tests shared.db with 100% synthetic data.
 
 from __future__ import annotations
 
+import hashlib
+import sqlite3
 from unittest.mock import patch
 
-from shared import db
+import pytest
+from shared import db, hashing, source_detection
 from tests.fixtures.protobuf_factory import build_field
 
 # ---------------------------------------------------------------------------
@@ -408,3 +411,122 @@ class TestProtobufLinkDescriptionAndSQLEscaping:
                 raise IndexError("synthetic fault")
 
         assert db.extract_ios_link_description(FaultyBytes(b"\x08")) is None  # ty: ignore[invalid-argument-type]
+
+
+# ---------------------------------------------------------------------------
+# 6. Tests for open_readonly_sqlite, source_detection, and hashing
+# ---------------------------------------------------------------------------
+
+
+class TestOpenReadonlySqlite:
+    """Tests for shared.db.open_readonly_sqlite."""
+
+    def test_opens_readonly_and_sets_busy_timeout(self, tmp_path) -> None:
+        db_file = tmp_path / "sample.db"
+        with sqlite3.connect(str(db_file)) as wconn:
+            wconn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)")
+            wconn.execute("INSERT INTO items VALUES (1, 'alpha')")
+
+        conn = db.open_readonly_sqlite(db_file, busy_timeout_ms=2500)
+        try:
+            assert conn.execute("SELECT name FROM items WHERE id = 1").fetchone() == ("alpha",)
+            assert conn.execute("PRAGMA busy_timeout").fetchone() == (2500,)
+            with pytest.raises(sqlite3.OperationalError):
+                conn.execute("INSERT INTO items VALUES (2, 'beta')")
+        finally:
+            conn.close()
+
+    def test_default_busy_timeout_is_5000(self, tmp_path) -> None:
+        db_file = tmp_path / "default_timeout.db"
+        sqlite3.connect(str(db_file)).close()
+
+        conn = db.open_readonly_sqlite(str(db_file))
+        try:
+            assert conn.execute("PRAGMA busy_timeout").fetchone() == (5000,)
+        finally:
+            conn.close()
+
+    def test_negative_busy_timeout_rejected(self, tmp_path) -> None:
+        db_file = tmp_path / "neg.db"
+        sqlite3.connect(str(db_file)).close()
+        with pytest.raises(ValueError, match="non-negative"):
+            db.open_readonly_sqlite(db_file, busy_timeout_ms=-1)
+
+    def test_special_uri_chars_hash_and_percent_on_disk(self, tmp_path) -> None:
+        special_dir = tmp_path / "dir#1" / "100%safe"
+        special_dir.mkdir(parents=True)
+        db_file = special_dir / "chat#2%20test.db"
+        with sqlite3.connect(str(db_file)) as wconn:
+            wconn.execute("CREATE TABLE t (v TEXT)")
+            wconn.execute("INSERT INTO t VALUES ('ok')")
+
+        conn = db.open_readonly_sqlite(db_file)
+        try:
+            assert conn.execute("SELECT v FROM t").fetchone() == ("ok",)
+        finally:
+            conn.close()
+
+    def test_uri_encodes_hash_question_and_percent(self) -> None:
+        fake_path = "C:/archive/dir#1/what?x/100%real.db"
+        mock_conn = sqlite3.connect(":memory:")
+        try:
+            with patch("shared.db.sqlite3.connect", return_value=mock_conn) as mock_connect:
+                with patch("shared.db.Path.resolve") as mock_resolve:
+                    mock_resolve.return_value.as_uri.return_value = (
+                        "file:///C:/archive/dir%231/what%3Fx/100%25real.db"
+                    )
+                    conn = db.open_readonly_sqlite(fake_path, busy_timeout_ms=1500)
+                    assert conn is mock_conn
+            mock_connect.assert_called_once_with(
+                "file:///C:/archive/dir%231/what%3Fx/100%25real.db?mode=ro",
+                uri=True,
+            )
+        finally:
+            mock_conn.close()
+
+
+class TestSourceDetection:
+    """Tests for shared.source_detection.detect_source."""
+
+    def test_ignores_directories_named_like_databases(self, tmp_path) -> None:
+        wa_dir = tmp_path / source_detection.WA_DATABASES_DIR_NAME
+        (wa_dir / "msgstore.db").mkdir(parents=True)
+        (tmp_path / "ChatStorage.sqlite").mkdir()
+
+        assert source_detection.detect_source(str(tmp_path)) == (None, None)
+
+    def test_detects_android_and_ios_files(self, tmp_path) -> None:
+        wa_dir = tmp_path / source_detection.WA_DATABASES_DIR_NAME
+        wa_dir.mkdir()
+        msgstore = wa_dir / "msgstore.db"
+        msgstore.write_bytes(b"db")
+        assert source_detection.detect_source(str(tmp_path)) == ("android", str(msgstore))
+
+        msgstore.unlink()
+        chat_storage = tmp_path / "ChatStorage.sqlite"
+        chat_storage.write_bytes(b"db")
+        assert source_detection.detect_source(str(tmp_path)) == ("ios", str(chat_storage))
+
+
+class TestHashing:
+    """Tests for shared.hashing MD5 helpers."""
+
+    def test_bytes_and_file_md5_use_usedforsecurity_false(self, tmp_path) -> None:
+        payload = b"whatsapp-archive-payload"
+        sample = tmp_path / "sample.bin"
+        sample.write_bytes(payload)
+        expected = hashlib.md5(payload, usedforsecurity=False).digest()
+
+        real_md5 = hashlib.md5
+        calls: list[dict] = []
+
+        def spy_md5(*args, **kwargs):
+            calls.append(kwargs)
+            return real_md5(*args, **kwargs)
+
+        with patch("shared.hashing.hashlib.md5", side_effect=spy_md5):
+            assert hashing.bytes_md5(payload) == expected
+            assert hashing.file_md5(str(sample)) == expected
+
+        assert len(calls) == 2
+        assert all(kw.get("usedforsecurity") is False for kw in calls)

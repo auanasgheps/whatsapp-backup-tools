@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from ..sql_builder import _clean_user_sql
+from ..sql_builder import _clean_user_sql, android_is_group_pred
 
 
 def _prefix_from_sample(sample_row: sqlite3.Row | None) -> str | None:
@@ -59,6 +59,7 @@ def _resolve_contact_prefix(
         ).fetchone()
         return _prefix_from_sample(sample)
 
+    non_grp_pred = f"NOT {android_is_group_pred(ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, 'c', 'j_chat')}"
     row = conn.execute(
         f"""
         SELECT con.folder
@@ -72,7 +73,7 @@ def _resolve_contact_prefix(
             OR con.number = ?
             OR con.number = ?
         )
-        WHERE c.subject IS NULL
+        WHERE {non_grp_pred}
           AND (
               c._id = CAST(? AS INTEGER)
               OR COALESCE(j_chat_real.user, j_chat.user) = ?
@@ -106,7 +107,7 @@ def _resolve_contact_prefix(
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm_chat ON jm_chat.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_chat_real ON j_chat_real._id = jm_chat.jid_row_id
-            WHERE c.subject IS NULL
+            WHERE {non_grp_pred}
               AND (
                   c._id = CAST(? AS INTEGER)
                   OR ? IN (

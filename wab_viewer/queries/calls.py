@@ -8,12 +8,25 @@ import re
 import sqlite3
 from pathlib import Path
 
-from ..db_cache import _ensure_jid_map_resolved, _find_ios_call_history_db
+from shared.db import resolve_number_change_family_donors
+
+from ..db_cache import (
+    _ensure_jid_map_resolved,
+    _find_ios_call_history_db,
+    load_android_number_change_map,
+)
 from .sql_builder import _resolve_android_chat_row_ids
 
 
-def _get_contacts_lookup(arch_conn: sqlite3.Connection | None) -> dict[str, str]:
-    """Load contacts mapping once into an in-memory dictionary to eliminate N+1 queries."""
+def _get_contacts_lookup(
+    arch_conn: sqlite3.Connection | None,
+    wa_conn: sqlite3.Connection | None,
+) -> dict[str, str]:
+    """Load contacts mapping once into an in-memory dictionary to eliminate N+1 queries.
+
+    When an Android wa_conn is provided, propagates display names across
+    message_system_number_change chains so historical calls resolve to the contact.
+    """
     if arch_conn is None:
         return {}
     try:
@@ -24,6 +37,12 @@ def _get_contacts_lookup(arch_conn: sqlite3.Connection | None) -> dict[str, str]
             if num:
                 name = r[1] or (r[2].split(" (")[0] if r[2] else "")
                 lookup[str(num)] = name
+        if wa_conn is not None and lookup:
+            number_change_map = load_android_number_change_map(wa_conn)
+            for m, donor_num in resolve_number_change_family_donors(
+                number_change_map, lookup
+            ).items():
+                lookup[m] = lookup[donor_num]
         return lookup
     except (sqlite3.OperationalError, Exception):
         return {}
@@ -289,7 +308,7 @@ def _query_android_calls(
         {limit_sql}
     """
     rows = conn.execute(sql).fetchall()
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, conn)
     results = []
     seen_call_log_ids: set[int] = set()
     for r in rows:
@@ -614,7 +633,7 @@ def _query_ios_calls(
             needed_jids.add(cj)
     ios_contacts_map = _fetch_ios_contacts_map(wa_conn, needed_jids)
 
-    contacts_map = _get_contacts_lookup(arch_conn)
+    contacts_map = _get_contacts_lookup(arch_conn, None)
     results = []
     for r in call_rows:
         call_pk = r["call_pk"]
@@ -1161,7 +1180,7 @@ def _query_android_chat_calls(
         op = "<=" if before_inclusive else "<"
         where_parts.append(f"cl.timestamp {op} ?")
         params.append(before_ms)
-    elif after_ms is not None:
+    if after_ms is not None:
         op = ">=" if after_inclusive else ">"
         where_parts.append(f"cl.timestamp {op} ?")
         params.append(after_ms)
@@ -1277,7 +1296,7 @@ def _query_android_chat_calls(
                     ).fetchall():
                         participant_counts[int(pr[0])] = int(pr[1])
 
-    contacts_map = _get_contacts_lookup(arch_conn) if chat_type == "group" else {}
+    contacts_map = _get_contacts_lookup(arch_conn, conn) if chat_type == "group" else {}
     bubbles: list[dict] = []
     for row_dict in rows:
         from_me_int = int(row_dict["from_me"] or 0)
@@ -1386,7 +1405,7 @@ def _query_ios_chat_calls(
             before_apple = (float(before_ms) / 1000.0) - 978307200.0 + 0.002
             where_parts.append("cl.ZDATE <= ?")
             params.append(before_apple)
-        elif after_ms is not None:
+        if after_ms is not None:
             after_apple = (float(after_ms) / 1000.0) - 978307200.0 - 0.002
             where_parts.append("cl.ZDATE >= ?")
             params.append(after_apple)
@@ -1462,7 +1481,7 @@ def _query_ios_chat_calls(
                         if kid not in first_part_jid and pr[1]:
                             first_part_jid[kid] = pr[1]
 
-    contacts_map = _get_contacts_lookup(arch_conn) if chat_type == "group" else {}
+    contacts_map = _get_contacts_lookup(arch_conn, None) if chat_type == "group" else {}
     needed_jids: set[str] = set()
     if chat_type == "group":
         for r in call_rows:
@@ -1486,7 +1505,7 @@ def _query_ios_chat_calls(
                 continue
             if not before_inclusive and ts_ms >= before_ms:
                 continue
-        elif after_ms is not None:
+        if after_ms is not None:
             if after_inclusive and ts_ms < after_ms:
                 continue
             if not after_inclusive and ts_ms <= after_ms:
@@ -1606,7 +1625,7 @@ def _query_preserved_chat_calls(
             op = "<=" if before_inclusive else "<"
             where_parts.append(f"timestamp_ms {op} ?")
             params.append(before_ms)
-        elif after_ms is not None:
+        if after_ms is not None:
             op = ">=" if after_inclusive else ">"
             where_parts.append(f"timestamp_ms {op} ?")
             params.append(after_ms)

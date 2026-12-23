@@ -35,11 +35,17 @@
         await _pinToBottom(_loadGen);
         return;
       }
+      if (_jumpAbortController) {
+        _jumpAbortController.abort();
+      }
+      hideJumpHud();
       const gen = ++_loadGen;
+      loading = false;
       msgList = [];
       noMoreOlder = false;
       noMoreNewer = true;
       await loadMessages('older');
+      await fillInitialViewport(scroll, gen);
       if (gen !== _loadGen) return;
       suppressScroll = true;
       scroll.scrollTop = scroll.scrollHeight;

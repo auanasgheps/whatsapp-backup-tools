@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from ..sql_builder import _clean_user_sql
+from ..sql_builder import _clean_user_sql, android_is_group_pred
 from ._common import table_columns
 
 ANDROID_MEDIA_TYPES = "(1, 2, 3, 9, 13, 20, 28, 42, 43, 81, 82)"
@@ -75,11 +75,19 @@ def ios_archived_predicate(conn: sqlite3.Connection, include_archived: bool) -> 
     return "1=1"
 
 
-def android_chat_id_expr() -> str:
+def android_is_group_expr(jid_cols: set[str], chat_alias: str, jid_alias: str) -> str:
+    """Return parenthesized non-NULL SQL predicate classifying an Android chat as a group."""
+    return android_is_group_pred(
+        "server" in jid_cols, "raw_string" in jid_cols, chat_alias, jid_alias
+    )
+
+
+def android_chat_id_expr(is_grp_expr: str | None = None) -> str:
     """Return SQL expression resolving canonical chat ID for Android `chat` (`c`)."""
+    grp_cond = is_grp_expr if is_grp_expr is not None else "c.subject IS NOT NULL"
     return f"""
     CASE
-        WHEN c.subject IS NOT NULL THEN CAST(c._id AS TEXT)
+        WHEN {grp_cond} THEN CAST(c._id AS TEXT)
         ELSE COALESCE(
             {_clean_user_sql("j_real.user")},
             {_clean_user_sql("j_chat.user")},
