@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -244,7 +245,7 @@ def normalize_timestamp_ms(raw: Any) -> int | None:
     else:
         return None
 
-    if num <= 0:
+    if not math.isfinite(num) or num <= 0:
         return None
     if num < MILLISECONDS_THRESHOLD:
         return int(round(num * 1000))

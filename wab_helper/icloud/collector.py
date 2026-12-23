@@ -133,6 +133,8 @@ def parse_icloud_placeholder(path: Path) -> PlaceholderInfo:
             raw_size = plist_data.get("NSURLFileSizeKey")
             if isinstance(raw_size, int) and not isinstance(raw_size, bool) and raw_size >= 0:
                 expected_size = raw_size
+    except FileNotFoundError:
+        raise
     except (plistlib.InvalidFileException, OSError, ValueError):
         pass
 
@@ -206,16 +208,20 @@ def _inspect_backup_dir(
         ) from exc
 
     for entry in entries:
-        if is_ignored_entry(entry.name) or not entry.is_file():
+        try:
+            if is_ignored_entry(entry.name) or not entry.is_file():
+                continue
+            if is_icloud_placeholder(entry.name):
+                info = parse_icloud_placeholder(entry)
+                placeholders.append(info)
+                if info.expected_size is not None:
+                    estimated_bytes += info.expected_size
+            else:
+                size = entry.stat().st_size
+                materialized.append(entry)
+                estimated_bytes += size
+        except FileNotFoundError:
             continue
-        if is_icloud_placeholder(entry.name):
-            info = parse_icloud_placeholder(entry)
-            placeholders.append(info)
-            if info.expected_size is not None:
-                estimated_bytes += info.expected_size
-        else:
-            materialized.append(entry)
-            estimated_bytes += entry.stat().st_size
 
     has_chat_storage = any(p.name == "ChatStorage.sqlite.enc" for p in materialized) or any(
         ph.logical_name == "ChatStorage.sqlite.enc" for ph in placeholders
@@ -323,7 +329,7 @@ def select_candidate(
 
     while True:
         choice = input_fn(f"Select backup [1-{len(candidates)}]: ").strip()
-        if choice.isdigit():
+        if choice.isascii() and choice.isdigit():
             idx = int(choice)
             if 1 <= idx <= len(candidates):
                 return candidates[idx - 1]
@@ -356,26 +362,30 @@ def _scan_materialization_state(
     in_progress_bytes = 0
 
     for entry in sorted(backup_dir.iterdir(), key=lambda p: p.name):
-        if is_ignored_entry(entry.name) or not entry.is_file():
-            continue
-        if is_icloud_placeholder(entry.name):
-            remaining_placeholders.append(parse_icloud_placeholder(entry))
-        else:
-            size = entry.stat().st_size
-            expected = expected_sizes.get(entry.name)
-            if expected is not None and size < expected:
-                in_progress_bytes += size
-                remaining_placeholders.append(
-                    PlaceholderInfo(
-                        placeholder_path=entry,
-                        logical_name=entry.name,
-                        expected_size=expected,
-                        mtime=entry.stat().st_mtime,
-                    )
-                )
+        try:
+            if is_ignored_entry(entry.name) or not entry.is_file():
+                continue
+            if is_icloud_placeholder(entry.name):
+                remaining_placeholders.append(parse_icloud_placeholder(entry))
             else:
-                ready_files += 1
-                ready_bytes += size
+                stat_res = entry.stat()
+                size = stat_res.st_size
+                expected = expected_sizes.get(entry.name)
+                if expected is not None and size < expected:
+                    in_progress_bytes += size
+                    remaining_placeholders.append(
+                        PlaceholderInfo(
+                            placeholder_path=entry,
+                            logical_name=entry.name,
+                            expected_size=expected,
+                            mtime=stat_res.st_mtime,
+                        )
+                    )
+                else:
+                    ready_files += 1
+                    ready_bytes += size
+        except FileNotFoundError:
+            continue
 
     return remaining_placeholders, ready_files, ready_bytes, in_progress_bytes
 
@@ -414,13 +424,18 @@ def materialize_backup(
         ph.logical_name: ph.expected_size for ph in candidate.placeholders
     }
     for path in candidate.materialized_files:
-        expected_sizes[path.name] = path.stat().st_size
+        try:
+            expected_sizes[path.name] = path.stat().st_size
+        except FileNotFoundError:
+            expected_sizes.setdefault(path.name, None)
 
-    initial_placeholders = [
-        parse_icloud_placeholder(entry)
-        for entry in sorted(backup_dir.iterdir(), key=lambda p: p.name)
-        if entry.is_file() and is_icloud_placeholder(entry.name)
-    ]
+    initial_placeholders: list[PlaceholderInfo] = []
+    for entry in sorted(backup_dir.iterdir(), key=lambda p: p.name):
+        try:
+            if entry.is_file() and is_icloud_placeholder(entry.name):
+                initial_placeholders.append(parse_icloud_placeholder(entry))
+        except FileNotFoundError:
+            continue
 
     if not initial_placeholders:
         output_fn("[2/4] All backup files are already downloaded locally.")
@@ -560,9 +575,14 @@ def copy_and_verify_backup(
                 "  iCloud may have started a new backup cycle. Retry once sync finishes."
             )
 
-        written, sha256 = _copy_file_with_sha256(src_path, dst_path)
-
-        post_stat = src_path.stat()
+        try:
+            written, sha256 = _copy_file_with_sha256(src_path, dst_path)
+            post_stat = src_path.stat()
+        except FileNotFoundError as exc:
+            raise HelperError(
+                f"Source file disappeared during copy: {src_path}\n"
+                "  iCloud may have started a new backup cycle. Retry once sync finishes."
+            ) from exc
         if post_stat.st_size != snap.size or post_stat.st_mtime_ns != snap.mtime_ns:
             raise HelperError(
                 f"Source file changed mid-copy: {src_path}\n"

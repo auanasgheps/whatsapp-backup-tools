@@ -183,3 +183,31 @@ def test_main_export_success_and_error(tmp_path: Path, capsys: pytest.CaptureFix
         rc_err = web_cli.main(["-y"])
     assert rc_err == 1
     assert "Error: database locked" in capsys.readouterr().err
+
+
+def test_select_profile_rejects_non_ascii_digits(tmp_path: Path) -> None:
+    p1 = _make_profile("Chrome", "Default", "One", tmp_path)
+    p2 = _make_profile("Brave", "Profile 1", "Two", tmp_path)
+    with patch("builtins.input", side_effect=["\u0662", "\u00b2", "2"]):
+        chosen = web_cli._select_profile_interactive([p1, p2], auto_yes=False)
+    assert chosen == p2
+
+
+def test_main_handles_interrupt_eof_and_oserror(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prof = _make_profile("Chrome", "Default", "Alice", tmp_path)
+
+    for exc, expected_rc, expected_msg in (
+        (KeyboardInterrupt(), 130, "Cancelled by user"),
+        (EOFError(), 1, "Input ended unexpectedly"),
+        (OSError("disk full"), 1, "Error: disk full"),
+    ):
+        with (
+            patch("wab_helper.wa_web.cli.discover_profiles", return_value=[prof]),
+            patch("pathlib.Path.home", return_value=tmp_path),
+            patch("wab_helper.wa_web.cli.export_profile_to_zip", side_effect=exc),
+        ):
+            rc = web_cli.main(["-y"])
+        assert rc == expected_rc
+        assert expected_msg in capsys.readouterr().err

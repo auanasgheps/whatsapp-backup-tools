@@ -97,7 +97,7 @@ def _select_profile_interactive(
         ).strip()
         if choice.lower() in ("q", "quit", "exit"):
             raise ExporterError("Extraction cancelled by user.")
-        if choice.isdigit():
+        if choice.isascii() and choice.isdigit():
             idx = int(choice)
             if 1 <= idx <= len(profiles):
                 return profiles[idx - 1]
@@ -201,7 +201,13 @@ def run_from_args(args: argparse.Namespace) -> int:
         if args.verbose:
             print(f"\nReading LevelDB from {selected.leveldb_dir} ...")
         manifest = export_profile_to_zip(selected, out_path, os_name)
-    except ExporterError as exc:
+    except KeyboardInterrupt:
+        print("\nCancelled by user.", file=sys.stderr)
+        return 130
+    except EOFError:
+        print("\nInput ended unexpectedly; cancelled.", file=sys.stderr)
+        return 1
+    except (ExporterError, OSError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

@@ -184,12 +184,12 @@ def test_v8_ssv_collections_and_array_buffers() -> None:
     body.extend(_ssv_str("buf"))  # buf id=5
     raw_bytes = b"\xde\xad\xbe\xef"
     body.extend(b"\x42" + _uvarint(len(raw_bytes)) + raw_bytes)
-    body.extend(b"\x56\x01\x00\x04")  # Uint8Array offset=0 len=4
+    body.extend(b"\x56\x01\x00\x04\x00")  # Uint8Array offset=0 len=4 flags=0
 
     # ObjectReference to ArrayBuffer + trailing ArrayBufferView
     body.extend(_ssv_str("buf_ref"))
     body.extend(b"\x5e\x05")
-    body.extend(b"\x56\x01\x01\x02")
+    body.extend(b"\x56\x01\x01\x02\x00")
 
     body.extend(b"\x7b" + _uvarint(6))
 
@@ -244,3 +244,32 @@ def test_find_model_storage_stores_and_extract_errors() -> None:
     # Store where every record fails to deserialize raises LevelDBParseError
     with pytest.raises(models.LevelDBParseError, match="none deserialized into objects"):
         v8_ssv._extract_store_objects({k_bad: corrupt_val}, 3, 5)
+
+
+def test_v8_ssv_array_buffer_view_flags_varint_and_partial_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """v14+ ArrayBufferView skips the 4th flags varint; partial failures emit a warning."""
+    # V8 v14: object { view: ArrayBuffer(2) + View(subtag=1, off=0, len=2, flags=0), id: "ok" }
+    payload_v14 = (
+        b"\xff\x0e"
+        b"o"
+        + _ssv_str("view")
+        + b"B\x02hi"
+        + b"V\x01\x00\x02\x00"
+        + _ssv_str("id")
+        + _ssv_str("ok")
+        + b"{\x02"
+    )
+    parsed_v14 = v8_ssv.parse_v8_ssv(payload_v14)
+    assert parsed_v14 == {"view": b"hi", "id": "ok"}
+
+    # Partial store failure emits warning mentioning failed_count
+    k_bad = _encode_idb_prefix(3, 5, 1) + b"a"
+    k_ok = _encode_idb_prefix(3, 5, 1) + b"b"
+    valid_val = _uvarint(1) + b"\xff\x0f\x6f" + _ssv_str("id") + _ssv_str("15550101") + b"\x7b\x01"
+    corrupt_val = _uvarint(1) + b"\xff\x0f\x99"
+    with caplog.at_level("WARNING", logger="wab_helper.wa_web.v8_ssv"):
+        items = v8_ssv._extract_store_objects({k_bad: corrupt_val, k_ok: valid_val}, 3, 5)
+    assert items == [{"id": "15550101"}]
+    assert any("1 of 2 record(s) failed" in rec.message for rec in caplog.records)

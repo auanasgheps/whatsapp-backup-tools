@@ -903,7 +903,7 @@ def test_v8_ssv_depth_limit_iterative_verify_and_shared_view() -> None:
         + _encode_ssv_string("buf", "onebyte")
         + b"B\x02hi"
         + _encode_ssv_string("view", "onebyte")
-        + b"^\x01V\x01\x00\x02"
+        + b"^\x01V\x01\x00\x02\x00"
         + b"{\x02"
     )
     parsed = exporter.parse_v8_ssv(shared_view)
@@ -1047,3 +1047,81 @@ def test_discovery_handles_corrupt_or_missing_local_storage_gracefully(tmp_path:
     assert found[0].wa_phone is None
     assert found[0].wa_pushname is None
     assert found[0].browser_account_email == "bob@example.com"
+
+
+def test_normalize_timestamp_ms_rejects_non_finite() -> None:
+    """NaN and infinity values must return None instead of raising ValueError/OverflowError."""
+    from wab_helper.wa_web.models import normalize_timestamp_ms
+
+    assert normalize_timestamp_ms(float("nan")) is None
+    assert normalize_timestamp_ms(float("inf")) is None
+    assert normalize_timestamp_ms(float("-inf")) is None
+    assert normalize_timestamp_ms("inf") is None
+    assert normalize_timestamp_ms("nan") is None
+
+
+def test_leveldb_rejects_traversal_current_and_replays_newer_logs(tmp_path: Path) -> None:
+    """CURRENT rejects path separators/.. and snapshot replays all numeric *.log >= log_num."""
+    bad_dir = tmp_path / "bad_ldb"
+    bad_dir.mkdir()
+    for bad_name in ("../MANIFEST-000001", "sub/MANIFEST-000001", "a\\MANIFEST-000001"):
+        (bad_dir / "CURRENT").write_text(bad_name + "\n", encoding="utf-8")
+        with pytest.raises(exporter.LevelDBParseError, match="Invalid MANIFEST filename"):
+            exporter.read_leveldb_snapshot(bad_dir)
+
+    db_dir = tmp_path / "multi_log"
+    db_dir.mkdir()
+    # Tag 2 = kLogNumber (10), Tag 9 = kPrevLogNumber (5)
+    manifest_edit = _build_version_edit([], [], 10) + bytes([9]) + _encode_uvarint(5)
+    manifest_data = _build_log_file([manifest_edit])
+    (db_dir / "MANIFEST-000001").write_bytes(manifest_data)
+    (db_dir / "CURRENT").write_text("MANIFEST-000001\n", encoding="utf-8")
+    (db_dir / "000005.log").write_bytes(
+        _build_log_file([_build_write_batch(1, [(1, b"prev_k", b"prev_v")])])
+    )
+    (db_dir / "000007.log").write_bytes(
+        _build_log_file([_build_write_batch(2, [(1, b"stale_k", b"stale_v")])])
+    )
+    (db_dir / "000010.log").write_bytes(
+        _build_log_file([_build_write_batch(3, [(1, b"cur_k", b"cur_v")])])
+    )
+    (db_dir / "000012.log").write_bytes(
+        _build_log_file([_build_write_batch(4, [(1, b"newer_k", b"newer_v")])])
+    )
+    records = exporter.read_leveldb_snapshot(db_dir)
+    assert records[b"prev_k"] == b"prev_v"
+    assert records[b"cur_k"] == b"cur_v"
+    assert records[b"newer_k"] == b"newer_v"
+    assert b"stale_k" not in records
+
+
+def test_build_manifest_filters_unreferenced_avatar_blobs() -> None:
+    """Unreferenced cached avatars must not be bundled into avatar_blobs."""
+    contact_store = 4
+    db_meta_key = (
+        _encode_idb_prefix(0, 0, 0)
+        + bytes([201])
+        + _encode_idb_string_with_length("https_web.whatsapp.com_0")
+        + _encode_idb_string_with_length("model-storage")
+    )
+    sk1 = _encode_idb_prefix(1, 0, 0) + bytes([50]) + _encode_uvarint(contact_store) + bytes([0])
+    body = (
+        b"\xff\x0f\x6f"
+        + _encode_ssv_string("id", "onebyte")
+        + _encode_ssv_string("15550101@c.us", "onebyte")
+        + _encode_ssv_string("pushname", "onebyte")
+        + _encode_ssv_string("Alice", "onebyte")
+        + b"\x7b\x02"
+    )
+    records = {
+        db_meta_key: _encode_idb_int(1),
+        sk1: "contact".encode("utf-16-be"),
+        _encode_idb_prefix(1, contact_store, 1) + b"c1": _encode_uvarint(1) + body,
+    }
+    unused_jpg = b"\xff\xd8\xff\xe0unused"
+    _, blobs = exporter.build_manifest_and_avatars(
+        records,
+        {"os": "linux", "browser": "Chrome", "profile": "Default"},
+        {"/v/t61.24694-24/unused.jpg": (unused_jpg, "jpg")},
+    )
+    assert blobs == {}

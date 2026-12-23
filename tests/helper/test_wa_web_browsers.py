@@ -334,3 +334,37 @@ def test_iter_profile_dirs_and_cache_dir_resolution(tmp_path: Path) -> None:
         mock_posix.assert_called_once_with(fp_ud, fp_prof)
     if sys.platform != "win32":
         assert browsers.probe_profile_lock(fp_ud, fp_prof, "windows") == (False, "")
+
+
+def test_probe_posix_lock_treats_lockf_eacces_as_locked(tmp_path: Path) -> None:
+    """EACCES raised by fcntl.lockf must report locked (not confused with os.open PermissionError)."""
+    user_data_dir = tmp_path / "ud"
+    leveldb_dir = user_data_dir / "idb"
+    leveldb_dir.mkdir(parents=True)
+    (leveldb_dir / "LOCK").write_bytes(b"")
+
+    def _raise_eacces(_fd: int, _op: int) -> None:
+        raise PermissionError(errno.EACCES, "locked")
+
+    fake_fcntl = types.SimpleNamespace(LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, lockf=_raise_eacces)
+    with (
+        patch.object(browsers.importlib, "import_module", return_value=fake_fcntl),
+        patch.object(browsers.os, "open", return_value=88),
+        patch.object(browsers.os, "close") as mock_close,
+    ):
+        locked, reason = browsers._probe_posix_lock(user_data_dir, leveldb_dir)
+    assert locked is True
+    assert "running browser" in reason
+    mock_close.assert_called_once_with(88)
+
+
+def test_expand_browser_roots_handles_metacharacters_in_home(tmp_path: Path) -> None:
+    """Glob metacharacters like [brackets] in home_dir must not break wildcard discovery."""
+    weird_home = tmp_path / "home[test]"
+    arc_root = (
+        weird_home
+        / "AppData/Local/Packages/TheBrowserCompany.Arc_abc123/LocalCache/Local/Arc/User Data"
+    )
+    arc_root.mkdir(parents=True)
+    arc_spec = next(s for s in models.BROWSER_SPECS if s.name == "Arc")
+    assert browsers._expand_browser_roots(weird_home, arc_spec, "windows") == [arc_root]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import struct
 from typing import Any
 
@@ -19,6 +20,8 @@ from .models import (
     LevelDBParseError,
 )
 
+_logger = logging.getLogger(__name__)
+
 
 class V8Deserializer:
     """Structural V8 SerializedScriptValue parser tracking depth and ObjectReferences."""
@@ -28,6 +31,7 @@ class V8Deserializer:
         self._pos = 0
         self._objects: list[Any] = []
         self._trailer_offset: int | None = None
+        self._v8_version = 0
         self._depth = 0
 
     def parse(self) -> Any:
@@ -40,7 +44,7 @@ class V8Deserializer:
         for _ in range(2):
             if self._pos < len(self._data) and self._data[self._pos] == 0xFF:
                 self._pos += 1
-                _, self._pos = _read_uvarint(self._data, self._pos)
+                version, self._pos = _read_uvarint(self._data, self._pos)
                 if self._pos < len(self._data) and self._data[self._pos] == 0xFE:
                     if self._pos + 13 > len(self._data):
                         raise ValueError("Truncated Blink TrailerOffsetTag header")
@@ -48,6 +52,8 @@ class V8Deserializer:
                     # Offset 0 means Blink wrote no trailer (zero offset and size).
                     self._trailer_offset = t_offset if t_offset > 0 else None
                     self._pos += 13
+                else:
+                    self._v8_version = version
 
     def _read_tag(self) -> int:
         limit = self._trailer_offset if self._trailer_offset is not None else len(self._data)
@@ -262,6 +268,8 @@ class V8Deserializer:
         _ = self._read_uvarint_local()  # ArrayBufferViewSubTag
         _ = self._read_uvarint_local()  # byteOffset
         _ = self._read_uvarint_local()  # byteLength
+        if self._v8_version >= 14:
+            _ = self._read_uvarint_local()  # flags (added in V8 SSV v14)
         self._register_object(b"")
 
 
@@ -333,6 +341,7 @@ def _extract_store_objects(
     """Extract and deserialize all dictionary objects in one IndexedDB ObjectStore."""
     items: list[dict[str, Any]] = []
     seen = 0
+    failed_count = 0
     first_error: str | None = None
     for key, val in records.items():
         decoded = _try_decode_idb_key_prefix(key)
@@ -344,6 +353,7 @@ def _extract_store_objects(
             try:
                 parsed = parse_idb_record_value(val)
             except (ValueError, LevelDBParseError) as exc:
+                failed_count += 1
                 if first_error is None:
                     first_error = f"{exc} (value head: {val[:24].hex()})"
                 continue
@@ -353,5 +363,13 @@ def _extract_store_objects(
         raise LevelDBParseError(
             f"Store {store_id} holds {seen} record(s) but none deserialized into objects; "
             f"first error: {first_error}"
+        )
+    if failed_count > 0:
+        _logger.warning(
+            "Store %d: %d of %d record(s) failed V8 SSV deserialization; first error: %s",
+            store_id,
+            failed_count,
+            seen,
+            first_error,
         )
     return items

@@ -219,3 +219,30 @@ def test_extract_cached_avatars_early_returns_and_multi_dir(tmp_path: Path) -> N
         res = cache_store.extract_cached_avatars((missing_dir, cache_a, cache_b), {t61})
     assert res == {t61: (_VALID_PNG, "png")}
     assert spy.call_count == 1
+
+
+def test_decode_and_validate_image_bounds_gzip_and_zlib_bombs() -> None:
+    """Decompression bombs exceeding MAX_AVATAR_BYTES are rejected without unbounded allocation."""
+    import gzip
+    import zlib
+
+    oversized = _VALID_PNG + b"\x00" * (models.MAX_AVATAR_BYTES + 1024)
+    assert cache_store._decode_and_validate_image(gzip.compress(oversized)) is None
+    assert cache_store._decode_and_validate_image(zlib.compress(oversized)) is None
+
+
+def test_simple_cache_skips_oversized_entries_via_stat(tmp_path: Path) -> None:
+    """SimpleCache skips entries larger than _MAX_SIMPLE_CACHE_FILE_BYTES before reading body."""
+    t61 = "/v/t61.24694-24/huge.png"
+    key = f"https://pps.whatsapp.net{t61}".encode()
+    hdr = struct.pack("<QIIII", models.SIMPLECACHE_INITIAL_MAGIC, 5, len(key), 0, 0)
+    eof0 = struct.pack("<QIII", models.SIMPLECACHE_FINAL_MAGIC, 0, 0, 0)
+    entry_path = tmp_path / "huge0001_0"
+    entry_path.write_bytes(hdr + key + eof0)
+
+    fake_stat = type("S", (), {"st_size": cache_store._MAX_SIMPLE_CACHE_FILE_BYTES + 1})()
+    with patch.object(Path, "stat", return_value=fake_stat):
+        assert cache_store._scan_simple_cache(tmp_path, {t61}) == {}
+        assert (
+            cache_store._read_simple_cache_stream1(entry_path, hdr + key + eof0, len(key)) is None
+        )

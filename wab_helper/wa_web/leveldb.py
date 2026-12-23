@@ -146,7 +146,7 @@ def _read_log_records(log_bytes: bytes) -> list[bytes]:
     return records
 
 
-def _parse_manifest(manifest_path: Path) -> tuple[set[int], set[int]]:
+def _parse_manifest(manifest_path: Path) -> tuple[set[int], int, int]:
     """Replay LevelDB MANIFEST VersionEdits to determine active SSTable and WAL numbers."""
     raw = manifest_path.read_bytes()
     edits = _read_log_records(raw)
@@ -189,12 +189,7 @@ def _parse_manifest(manifest_path: Path) -> tuple[set[int], set[int]]:
                 )
 
     table_nums = {file_num for (_, file_num) in active_tables}
-    log_nums: set[int] = set()
-    if log_num > 0:
-        log_nums.add(log_num)
-    if prev_log_num > 0:
-        log_nums.add(prev_log_num)
-    return table_nums, log_nums
+    return table_nums, log_num, prev_log_num
 
 
 def _decode_table_block(sst_bytes: bytes, offset: int, size: int) -> list[tuple[bytes, bytes]]:
@@ -297,11 +292,19 @@ def read_leveldb_snapshot(leveldb_dir: Path) -> dict[bytes, bytes]:
         raise LevelDBParseError(f"Missing LevelDB CURRENT file in {leveldb_dir}")
 
     manifest_name = current_path.read_text(encoding="utf-8").strip()
+    if (
+        not manifest_name
+        or "/" in manifest_name
+        or "\\" in manifest_name
+        or ".." in manifest_name
+        or Path(manifest_name).name != manifest_name
+    ):
+        raise LevelDBParseError(f"Invalid MANIFEST filename in CURRENT: {manifest_name!r}")
     manifest_path = leveldb_dir / manifest_name
     if not manifest_path.is_file():
         raise LevelDBParseError(f"Referenced MANIFEST not found: {manifest_path}")
 
-    table_nums, log_nums = _parse_manifest(manifest_path)
+    table_nums, log_num, prev_log_num = _parse_manifest(manifest_path)
 
     best_by_key: dict[bytes, tuple[int, int, bytes]] = {}
 
@@ -319,7 +322,23 @@ def read_leveldb_snapshot(leveldb_dir: Path) -> dict[bytes, bytes]:
             raise LevelDBParseError(f"Active SSTable missing from disk: {num:06d}.ldb")
         _merge(_read_sstable_records(ldb_path))
 
-    for num in sorted(log_nums):
+    wal_candidates: set[int] = set()
+    if log_num > 0:
+        wal_candidates.add(log_num)
+    if prev_log_num > 0:
+        wal_candidates.add(prev_log_num)
+    for entry in leveldb_dir.iterdir():
+        if (
+            entry.is_file()
+            and entry.suffix == ".log"
+            and entry.stem.isascii()
+            and entry.stem.isdigit()
+        ):
+            num = int(entry.stem)
+            if (log_num > 0 and num >= log_num) or (prev_log_num > 0 and num == prev_log_num):
+                wal_candidates.add(num)
+
+    for num in sorted(wal_candidates):
         wal_path = leveldb_dir / f"{num:06d}.log"
         if wal_path.is_file():
             _merge(_read_wal_records(wal_path))

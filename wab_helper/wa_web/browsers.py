@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import glob
 import importlib
 import json
 import os
@@ -35,10 +34,10 @@ def _expand_browser_roots(home_dir: Path, spec: BrowserSpec, os_name: str) -> li
     roots: list[Path] = []
     seen: set[Path] = set()
     for rel_pattern in patterns:
-        joined = str(home_dir / rel_pattern)
-        candidates = glob.glob(joined) if "*" in rel_pattern else [joined]
-        for cand_str in sorted(candidates):
-            cand = Path(cand_str)
+        candidates = (
+            sorted(home_dir.glob(rel_pattern)) if "*" in rel_pattern else [home_dir / rel_pattern]
+        )
+        for cand in candidates:
             if cand.is_dir() and cand not in seen:
                 seen.add(cand)
                 roots.append(cand)
@@ -264,13 +263,8 @@ def _probe_posix_lock(user_data_dir: Path, leveldb_dir: Path) -> tuple[bool, str
         return False, ""
 
     fcntl_mod: Any = importlib.import_module("fcntl")
-    fd = -1
     try:
         fd = os.open(str(lock_file), os.O_RDWR)
-        fcntl_mod.lockf(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
-        fcntl_mod.lockf(fd, fcntl_mod.LOCK_UN)
-    except BlockingIOError as exc:
-        return True, f"LOCK fcntl write lock held by running browser ({exc})"
     except PermissionError:
         # Read-only directory permissions prevent O_RDWR probing cleanly.
         return False, ""
@@ -278,9 +272,18 @@ def _probe_posix_lock(user_data_dir: Path, leveldb_dir: Path) -> tuple[bool, str
         if getattr(exc, "errno", None) in (11, 13, 35):
             return True, f"LOCK held by running browser ({exc})"
         return True, f"LOCK probe failed ({exc})"
+
+    try:
+        fcntl_mod.lockf(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
+        fcntl_mod.lockf(fd, fcntl_mod.LOCK_UN)
+    except BlockingIOError as exc:
+        return True, f"LOCK fcntl write lock held by running browser ({exc})"
+    except OSError as exc:
+        if getattr(exc, "errno", None) in (11, 13, 35):
+            return True, f"LOCK held by running browser ({exc})"
+        return True, f"LOCK probe failed ({exc})"
     finally:
-        if fd >= 0:
-            os.close(fd)
+        os.close(fd)
     return False, ""
 
 

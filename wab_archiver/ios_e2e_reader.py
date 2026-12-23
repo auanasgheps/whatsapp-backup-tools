@@ -31,18 +31,22 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import json
 import logging
+import os
 import plistlib
 import posixpath
 import shutil
-import sqlite3
 import struct
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from shared.db import open_readonly_sqlite
 
 _BACKUP_PLIST_E_MAP: dict[str, str] = {
     "Me": "Media.tar",
@@ -63,6 +67,7 @@ _STANDALONE_COMPRESSED_FLAG = 0x80
 _PBZE_MAGIC = b"pbze"
 _INVENTORY_FILENAME = "collection_inventory.json"
 _HASH_CHUNK_SIZE = 1024 * 1024
+_STREAM_CHUNK_SIZE = 1024 * 1024
 
 
 class E2EBackupError(RuntimeError):
@@ -156,20 +161,26 @@ def verify_collection_inventory(wa_root: Path, logger: logging.Logger) -> None:
         return
     try:
         inventory = json.loads(inv_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise E2EBackupError(f"Failed to parse {inv_path}: {exc}") from exc
+
+    if not isinstance(inventory, dict):
+        raise E2EBackupError(f"Malformed {inv_path}: top-level JSON value must be an object.")
 
     files = inventory.get("files")
     if not isinstance(files, list):
         raise E2EBackupError(f"Malformed {inv_path}: 'files' must be a list.")
 
     for entry in files:
+        if not isinstance(entry, dict):
+            raise E2EBackupError(f"Malformed file entry in {inv_path}: {entry!r}")
         name = entry.get("name")
         expected_size = entry.get("size")
         expected_sha256 = entry.get("sha256")
         if (
             not isinstance(name, str)
             or not isinstance(expected_size, int)
+            or isinstance(expected_size, bool)
             or not isinstance(expected_sha256, str)
         ):
             raise E2EBackupError(f"Malformed file entry in {inv_path}: {entry!r}")
@@ -202,6 +213,9 @@ def validate_backup_plist(wa_root: Path, logger: logging.Logger) -> dict:
         metadata = plistlib.loads(plist_path.read_bytes())
     except Exception as exc:
         raise E2EBackupError(f"Failed to parse {plist_path}: {exc}") from exc
+
+    if not isinstance(metadata, dict):
+        raise E2EBackupError(f"Malformed {plist_path}: top-level plist value must be a dictionary.")
 
     version = metadata.get("Version")
     if version != 7:
@@ -253,41 +267,113 @@ def validate_backup_plist(wa_root: Path, logger: logging.Logger) -> dict:
     return metadata
 
 
-def decompress_pbze(data: bytes, source_name: str) -> bytes:
-    """Decompress a WhatsApp ``pbze``-framed LZFSE stream."""
-    if len(data) < 12 or data[:4] != _PBZE_MAGIC:
+def _iter_stream_chunks(handle: IO[bytes], total_bytes: int, chunk_size: int):
+    """Yield up to ``total_bytes`` from ``handle`` in fixed-size chunks."""
+    remaining = total_bytes
+    while remaining > 0:
+        to_read = min(chunk_size, remaining)
+        chunk = handle.read(to_read)
+        if not chunk:
+            raise E2EBackupError(
+                f"Unexpected EOF while reading stream ({remaining} bytes remaining)."
+            )
+        remaining -= len(chunk)
+        yield chunk
+
+
+def _decompress_pbze_stream(
+    src: IO[bytes],
+    dst: IO[bytes],
+    total_size: int,
+    source_name: str,
+) -> int:
+    """Decompress a WhatsApp ``pbze``-framed LZFSE stream block by block."""
+    if total_size < 12:
+        raise E2EBackupError(f"Invalid pbze header in '{source_name}'.")
+    header = src.read(12)
+    if len(header) < 12 or header[:4] != _PBZE_MAGIC:
         raise E2EBackupError(f"Invalid pbze header in '{source_name}'.")
     import lzfse
 
-    chunk_size = struct.unpack(">Q", data[4:12])[0]
+    chunk_size = struct.unpack(">Q", header[4:12])[0]
     if chunk_size <= 0:
         raise E2EBackupError(f"Invalid pbze chunk size ({chunk_size}) in '{source_name}'.")
 
-    pos = 12
-    out = bytearray()
-    while pos < len(data):
-        if pos + 16 > len(data):
+    remaining = total_size - 12
+    total_written = 0
+    while remaining > 0:
+        if remaining < 16:
             raise E2EBackupError(f"Truncated pbze block header in '{source_name}'.")
-        raw_len, stored_len = struct.unpack(">QQ", data[pos : pos + 16])
-        pos += 16
-        if pos + stored_len > len(data):
+        block_header = src.read(16)
+        if len(block_header) < 16:
+            raise E2EBackupError(f"Truncated pbze block header in '{source_name}'.")
+        remaining -= 16
+        raw_len, stored_len = struct.unpack(">QQ", block_header)
+        if stored_len > remaining:
             raise E2EBackupError(f"Truncated pbze block payload in '{source_name}'.")
-        block = data[pos : pos + stored_len]
-        pos += stored_len
+        remaining -= stored_len
+        block = src.read(stored_len)
+        if len(block) != stored_len:
+            raise E2EBackupError(f"Truncated pbze block payload in '{source_name}'.")
         if stored_len == raw_len:
-            out.extend(block)
+            dst.write(block)
+            total_written += len(block)
         else:
-            decompressed = lzfse.decompress(block)  # ty: ignore[missing-attribute]
+            try:
+                decompressed = lzfse.decompress(block)  # ty: ignore[missing-attribute]
+            except Exception as exc:
+                raise E2EBackupError(
+                    f"Failed to decompress pbze block in '{source_name}': {exc}"
+                ) from exc
             if len(decompressed) != raw_len:
                 raise E2EBackupError(
                     f"pbze decompressed block length mismatch in '{source_name}': "
                     f"expected {raw_len}, got {len(decompressed)}."
                 )
-            out.extend(decompressed)
+            dst.write(decompressed)
+            total_written += len(decompressed)
 
-    if pos != len(data):
-        raise E2EBackupError(f"Trailing bytes in pbze stream for '{source_name}'.")
-    return bytes(out)
+    return total_written
+
+
+def decompress_pbze(data: bytes, source_name: str) -> bytes:
+    """Decompress a WhatsApp ``pbze``-framed LZFSE stream."""
+    out = io.BytesIO()
+    _decompress_pbze_stream(io.BytesIO(data), out, len(data), source_name)
+    return out.getvalue()
+
+
+def _decrypt_cbc_stream_to_writer(
+    src_handle: IO[bytes],
+    ct_size: int,
+    file_key: bytes,
+    iv: bytes,
+    dst_handle: IO[bytes],
+    source_name: str,
+) -> int:
+    """Stream AES-CBC decryption and PKCS#7 unpadding from ``src_handle`` to ``dst_handle``."""
+    cipher = Cipher(algorithms.AES(file_key), modes.CBC(iv))
+    decryptor = cipher.decryptor()
+    unpadder = padding.PKCS7(128).unpadder()
+    pt_size = 0
+
+    try:
+        for chunk in _iter_stream_chunks(src_handle, ct_size, _STREAM_CHUNK_SIZE):
+            decrypted = decryptor.update(chunk)
+            if decrypted:
+                plain = unpadder.update(decrypted)
+                if plain:
+                    dst_handle.write(plain)
+                    pt_size += len(plain)
+        final_dec = decryptor.finalize()
+        plain_tail = unpadder.update(final_dec) + unpadder.finalize()
+        if plain_tail:
+            dst_handle.write(plain_tail)
+            pt_size += len(plain_tail)
+    except ValueError as exc:
+        raise E2EBackupError(f"Invalid PKCS#7 padding in '{source_name}'.") from exc
+
+    return pt_size
 
 
 def decrypt_standalone_file(
@@ -297,62 +383,75 @@ def decrypt_standalone_file(
     auth_key: bytes,
 ) -> dict[str, int]:
     """Authenticate, decrypt, and optionally pbze-decompress a standalone ``.enc`` file."""
-    data = src_path.read_bytes()
-    if len(data) < 18 + 16 + 32:
-        raise E2EBackupError(f"Truncated standalone encrypted file: {src_path.name}")
+    with src_path.open("rb") as src_handle:
+        enc_size = os.fstat(src_handle.fileno()).st_size
+        if enc_size < 18 + 16 + 32:
+            raise E2EBackupError(f"Truncated standalone encrypted file: {src_path.name}")
 
-    flags = data[0]
-    identity = data[1]
-    key_type = flags & 0x7F
-    if key_type == _STANDALONE_KEY_TYPE_REGULAR:
-        raise E2EBackupError(
-            f"Regular (non-E2E) WhatsApp iCloud backup detected in '{src_path.name}' "
-            f"(key type {key_type:#x}, flags={flags:#x}). Its encryption key is held by "
-            "WhatsApp's servers rather than derived from a 64-digit E2E key, so it cannot be "
-            "decrypted offline. Enable End-to-End Encrypted Backup in WhatsApp "
-            "(Settings > Chats > Chat Backup > End-to-end Encrypted Backup) and create a new "
-            "backup, or use a local Finder/iTunes backup with --ios-backup."
-        )
-    if key_type != _STANDALONE_KEY_TYPE_E2E:
-        raise E2EBackupError(
-            f"Unsupported key type {key_type:#x} (flags={flags:#x}) in '{src_path.name}'; "
-            "expected explicit E2E key type 0x03."
-        )
+        header = src_handle.read(18)
+        flags = header[0]
+        identity = header[1]
+        key_type = flags & 0x7F
+        if key_type == _STANDALONE_KEY_TYPE_REGULAR:
+            raise E2EBackupError(
+                f"Regular (non-E2E) WhatsApp iCloud backup detected in '{src_path.name}' "
+                f"(key type {key_type:#x}, flags={flags:#x}). Its encryption key is held by "
+                "WhatsApp's servers rather than derived from a 64-digit E2E key, so it cannot be "
+                "decrypted offline. Enable End-to-End Encrypted Backup in WhatsApp "
+                "(Settings > Chats > Chat Backup > End-to-end Encrypted Backup) and create a new "
+                "backup, or use a local Finder/iTunes backup with --ios-backup."
+            )
+        if key_type != _STANDALONE_KEY_TYPE_E2E:
+            raise E2EBackupError(
+                f"Unsupported key type {key_type:#x} (flags={flags:#x}) in '{src_path.name}'; "
+                "expected explicit E2E key type 0x03."
+            )
 
-    iv = data[2:18]
-    ciphertext = data[18:-32]
-    tag = data[-32:]
-    if len(ciphertext) == 0 or len(ciphertext) % 16 != 0:
-        raise E2EBackupError(f"Invalid AES-CBC ciphertext length in '{src_path.name}'.")
+        iv = header[2:18]
+        ct_size = enc_size - 18 - 32
+        if ct_size <= 0 or ct_size % 16 != 0:
+            raise E2EBackupError(f"Invalid AES-CBC ciphertext length in '{src_path.name}'.")
 
-    expected_tag = hmac.new(auth_key, data[:-32], hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected_tag):
-        raise E2EBackupError(
-            f"HMAC authentication failed for '{src_path.name}'. Verify the E2E key and file integrity."
-        )
+        mac = hmac.new(auth_key, header, hashlib.sha256)
+        for chunk in _iter_stream_chunks(src_handle, ct_size, _STREAM_CHUNK_SIZE):
+            mac.update(chunk)
+        tag = src_handle.read(32)
+        if len(tag) != 32 or not hmac.compare_digest(tag, mac.digest()):
+            raise E2EBackupError(
+                f"HMAC authentication failed for '{src_path.name}'. Verify the E2E key and file integrity."
+            )
 
-    cipher = Cipher(algorithms.AES(file_key), modes.CBC(iv))
-    decryptor = cipher.decryptor()
-    padded = decryptor.update(ciphertext) + decryptor.finalize()
-    unpadder = padding.PKCS7(128).unpadder()
-    try:
-        plaintext = unpadder.update(padded) + unpadder.finalize()
-    except ValueError as exc:
-        raise E2EBackupError(f"Invalid PKCS#7 padding in '{src_path.name}'.") from exc
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        src_handle.seek(18)
+        compressed = bool(flags & _STANDALONE_COMPRESSED_FLAG)
+        try:
+            if compressed:
+                with tempfile.TemporaryFile(dir=dest_path.parent) as tmp_pbze:
+                    pt_size = _decrypt_cbc_stream_to_writer(
+                        src_handle, ct_size, file_key, iv, tmp_pbze.file, src_path.name
+                    )
+                    tmp_pbze.seek(0)
+                    with dest_path.open("wb") as dst_handle:
+                        raw_size = _decompress_pbze_stream(
+                            tmp_pbze.file, dst_handle, pt_size, src_path.name
+                        )
+            else:
+                with dest_path.open("wb") as dst_handle:
+                    pt_size = _decrypt_cbc_stream_to_writer(
+                        src_handle, ct_size, file_key, iv, dst_handle, src_path.name
+                    )
+                raw_size = pt_size
+        except Exception:
+            if dest_path.exists():
+                dest_path.unlink(missing_ok=True)
+            raise
 
-    if flags & _STANDALONE_COMPRESSED_FLAG:
-        final_bytes = decompress_pbze(plaintext, src_path.name)
-    else:
-        final_bytes = plaintext
-
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
-    dest_path.write_bytes(final_bytes)
     return {
         "flags": flags,
         "identity": identity,
-        "enc_size": len(data),
-        "pt_size": len(plaintext),
-        "raw_size": len(final_bytes),
+        "enc_size": enc_size,
+        "pt_size": pt_size,
+        "raw_size": raw_size,
     }
 
 
@@ -375,13 +474,179 @@ def _validate_safe_rel_path(raw_path: str, archive_name: str) -> Path:
 
 
 def _verify_sqlite_quick_check(db_path: Path) -> None:
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = open_readonly_sqlite(db_path)
     try:
         row = conn.execute("PRAGMA quick_check").fetchone()
     finally:
         conn.close()
     if not row or row[0] != "ok":
         raise E2EBackupError(f"SQLite integrity check failed for '{db_path.name}': {row}")
+
+
+def _extract_single_tar_entry(
+    handle: IO[bytes],
+    tar_name: str,
+    entry_name: str,
+    payload_size: int,
+    payload_offset: int,
+    tar_root_key: bytes,
+    staging_media_root: Path,
+    pending_links: list[tuple[str, str]],
+    seen_paths: set[str],
+) -> int:
+    """Authenticate and stream-decrypt a single encrypted tar entry to disk.
+
+    Returns 1 if a regular file was extracted, or 0 if a link record was queued.
+    """
+    try:
+        salt = base64.b64decode(entry_name, altchars=b"-_", validate=True)
+    except Exception as exc:
+        raise E2EBackupError(f"Invalid base64url salt '{entry_name}' in '{tar_name}'.") from exc
+
+    derived = wa_hkdf(tar_root_key, salt, b"\x00", 80)
+    aes_key, mac_key, iv = derived[:32], derived[32:64], derived[64:80]
+
+    if payload_size < 16 + 32:
+        raise E2EBackupError(f"Truncated encrypted entry '{entry_name}' in '{tar_name}'.")
+    ct_size = payload_size - 32
+    if ct_size % 16 != 0:
+        raise E2EBackupError(
+            f"Invalid ciphertext block length in '{tar_name}' entry '{entry_name}'."
+        )
+
+    mac = hmac.new(mac_key, iv, hashlib.sha256)
+    for chunk in _iter_stream_chunks(handle, ct_size, _STREAM_CHUNK_SIZE):
+        mac.update(chunk)
+    tag = handle.read(32)
+    if len(tag) != 32 or not hmac.compare_digest(tag, mac.digest()):
+        raise E2EBackupError(
+            f"Entry HMAC authentication failed in '{tar_name}' for '{entry_name}'."
+        )
+
+    handle.seek(payload_offset)
+    cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
+    decryptor = cipher.decryptor()
+    unpadder = padding.PKCS7(128).unpadder()
+
+    def _iter_plain_chunks():
+        try:
+            for chunk in _iter_stream_chunks(handle, ct_size, _STREAM_CHUNK_SIZE):
+                dec = decryptor.update(chunk)
+                if dec:
+                    plain = unpadder.update(dec)
+                    if plain:
+                        yield plain
+            final_dec = decryptor.finalize()
+            plain_tail = unpadder.update(final_dec) + unpadder.finalize()
+            if plain_tail:
+                yield plain_tail
+        except ValueError as exc:
+            raise E2EBackupError(
+                f"Invalid PKCS#7 padding in '{tar_name}' entry '{entry_name}'."
+            ) from exc
+
+    header_buf = bytearray()
+    header_end: int | None = None
+    canonical_key: str | None = None
+    rel_path: Path | None = None
+    link_flag: int | None = None
+    content_len: int | None = None
+    dest_file: Path | None = None
+    dest_handle: IO[bytes] | None = None
+    bytes_written = 0
+    target_buf = bytearray()
+
+    try:
+        for plain in _iter_plain_chunks():
+            if header_end is None:
+                header_buf.extend(plain)
+                if len(header_buf) < 11:
+                    continue
+                version = header_buf[0]
+                link_flag = header_buf[1]
+                if version != 1:
+                    raise E2EBackupError(
+                        f"Unsupported entry record version {version} in '{tar_name}'."
+                    )
+                if link_flag not in (0, 1):
+                    raise E2EBackupError(f"Unsupported link flag {link_flag} in '{tar_name}'.")
+                path_len = header_buf[10]
+                needed = 11 + path_len + (8 if link_flag == 0 else 0)
+                if len(header_buf) < needed:
+                    continue
+                try:
+                    rel_path_str = header_buf[11 : 11 + path_len].decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise E2EBackupError(
+                        f"Invalid UTF-8 entry path in '{tar_name}' entry '{entry_name}'."
+                    ) from exc
+                rel_path = _validate_safe_rel_path(rel_path_str, tar_name)
+                canonical_key = rel_path.as_posix()
+                if canonical_key in seen_paths:
+                    raise E2EBackupError(
+                        f"Duplicate archive path '{canonical_key}' in '{tar_name}'."
+                    )
+                seen_paths.add(canonical_key)
+                header_end = needed
+
+                remainder = bytes(header_buf[needed:])
+                if link_flag == 0:
+                    content_len = struct.unpack(">Q", header_buf[11 + path_len : needed])[0]
+                    dest_file = staging_media_root / rel_path
+                    dest_file.parent.mkdir(parents=True, exist_ok=True)
+                    dest_handle = dest_file.open("wb")
+                    if remainder:
+                        dest_handle.write(remainder)
+                        bytes_written += len(remainder)
+                else:
+                    target_buf.extend(remainder)
+                header_buf.clear()
+            elif link_flag == 0 and dest_handle is not None:
+                dest_handle.write(plain)
+                bytes_written += len(plain)
+            else:
+                target_buf.extend(plain)
+    except Exception:
+        if dest_handle is not None:
+            dest_handle.close()
+            dest_handle = None
+        if dest_file is not None and dest_file.exists():
+            dest_file.unlink(missing_ok=True)
+        raise
+
+    if dest_handle is not None:
+        dest_handle.close()
+
+    if header_end is None or canonical_key is None or link_flag is None:
+        if len(header_buf) < 11:
+            raise E2EBackupError(
+                f"Truncated entry record header in '{tar_name}' entry '{entry_name}'."
+            )
+        path_len = header_buf[10]
+        if 11 + path_len > len(header_buf):
+            raise E2EBackupError(f"Truncated entry path in '{tar_name}' entry '{entry_name}'.")
+        raise E2EBackupError(f"Missing content length in '{tar_name}' entry '{entry_name}'.")
+
+    if link_flag == 0:
+        assert content_len is not None
+        if bytes_written != content_len:
+            if dest_file is not None and dest_file.exists():
+                dest_file.unlink(missing_ok=True)
+            raise E2EBackupError(
+                f"Content length mismatch for '{canonical_key}' in '{tar_name}': "
+                f"declared {content_len}, got {bytes_written}."
+            )
+        return 1
+
+    try:
+        target_str = target_buf.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise E2EBackupError(
+            f"Invalid UTF-8 link target for '{canonical_key}' in '{tar_name}'."
+        ) from exc
+    _validate_safe_rel_path(target_str, tar_name)
+    pending_links.append((canonical_key, target_str))
+    return 0
 
 
 def extract_tar_archive(
@@ -392,10 +657,11 @@ def extract_tar_archive(
     seen_paths: set[str],
 ) -> int:
     """Authenticate and extract one encrypted ``.tar`` archive into ``staging_media_root``."""
-    headers = bytearray()
+    tar_hmac = hmac.new(tar_root_key, digestmod=hashlib.sha256)
     extracted_count = 0
 
     with tar_path.open("rb") as handle:
+        tar_size = os.fstat(handle.fileno()).st_size
         offset = 0
         found_zero_block = False
         while True:
@@ -407,7 +673,7 @@ def extract_tar_archive(
             if hdr == b"\x00" * _TAR_BLOCK_SIZE:
                 found_zero_block = True
                 break
-            headers.extend(hdr)
+            tar_hmac.update(hdr)
 
             try:
                 chk_field = int(hdr[148:156].rstrip(b"\x00 "), 8)
@@ -434,100 +700,36 @@ def extract_tar_archive(
                     f"Unsupported tar entry type {typeflag!r} in '{tar_path.name}' at offset {offset}."
                 )
 
-            name = hdr[:100].split(b"\x00", 1)[0].decode("ascii", errors="strict")
+            try:
+                name = hdr[:100].split(b"\x00", 1)[0].decode("ascii", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise E2EBackupError(
+                    f"Invalid non-ASCII tar entry name in '{tar_path.name}' at offset {offset}."
+                ) from exc
+
             offset += _TAR_BLOCK_SIZE
             padded_size = ((size + _TAR_BLOCK_SIZE - 1) // _TAR_BLOCK_SIZE) * _TAR_BLOCK_SIZE
-            padded_payload = handle.read(padded_size)
-            if len(padded_payload) != padded_size:
+            remaining_bytes = tar_size - offset
+            if padded_size > remaining_bytes:
                 raise E2EBackupError(
-                    f"Truncated tar entry payload in '{tar_path.name}' for '{name}'."
+                    f"Truncated tar entry payload in '{tar_path.name}' for '{name}' "
+                    f"(entry declares {size} bytes / {padded_size} padded, "
+                    f"but only {remaining_bytes} bytes remain)."
                 )
 
-            payload = padded_payload[:size]
+            extracted_count += _extract_single_tar_entry(
+                handle=handle,
+                tar_name=tar_path.name,
+                entry_name=name,
+                payload_size=size,
+                payload_offset=offset,
+                tar_root_key=tar_root_key,
+                staging_media_root=staging_media_root,
+                pending_links=pending_links,
+                seen_paths=seen_paths,
+            )
             offset += padded_size
-
-            try:
-                salt = base64.b64decode(name, altchars=b"-_", validate=True)
-            except Exception as exc:
-                raise E2EBackupError(
-                    f"Invalid base64url salt '{name}' in '{tar_path.name}'."
-                ) from exc
-
-            derived = wa_hkdf(tar_root_key, salt, b"\x00", 80)
-            aes_key, mac_key, iv = derived[:32], derived[32:64], derived[64:80]
-
-            if len(payload) < 16 + 32:
-                raise E2EBackupError(f"Truncated encrypted entry '{name}' in '{tar_path.name}'.")
-            ciphertext = payload[:-32]
-            tag = payload[-32:]
-            if len(ciphertext) % 16 != 0:
-                raise E2EBackupError(
-                    f"Invalid ciphertext block length in '{tar_path.name}' entry '{name}'."
-                )
-
-            expected_tag = hmac.new(mac_key, iv + ciphertext, hashlib.sha256).digest()
-            if not hmac.compare_digest(tag, expected_tag):
-                raise E2EBackupError(
-                    f"Entry HMAC authentication failed in '{tar_path.name}' for '{name}'."
-                )
-
-            cipher = Cipher(algorithms.AES(aes_key), modes.CBC(iv))
-            decryptor = cipher.decryptor()
-            padded_pt = decryptor.update(ciphertext) + decryptor.finalize()
-            unpadder = padding.PKCS7(128).unpadder()
-            try:
-                pt = unpadder.update(padded_pt) + unpadder.finalize()
-            except ValueError as exc:
-                raise E2EBackupError(
-                    f"Invalid PKCS#7 padding in '{tar_path.name}' entry '{name}'."
-                ) from exc
-
-            if len(pt) < 11:
-                raise E2EBackupError(
-                    f"Truncated entry record header in '{tar_path.name}' entry '{name}'."
-                )
-            version = pt[0]
-            link_flag = pt[1]
-            if version != 1:
-                raise E2EBackupError(
-                    f"Unsupported entry record version {version} in '{tar_path.name}'."
-                )
-            if link_flag not in (0, 1):
-                raise E2EBackupError(f"Unsupported link flag {link_flag} in '{tar_path.name}'.")
-
-            path_len = pt[10]
-            if 11 + path_len > len(pt):
-                raise E2EBackupError(f"Truncated entry path in '{tar_path.name}' entry '{name}'.")
-            rel_path_str = pt[11 : 11 + path_len].decode("utf-8")
-            rel_path = _validate_safe_rel_path(rel_path_str, tar_path.name)
-            canonical_key = rel_path.as_posix()
-            if canonical_key in seen_paths:
-                raise E2EBackupError(
-                    f"Duplicate archive path '{canonical_key}' in '{tar_path.name}'."
-                )
-            seen_paths.add(canonical_key)
-
-            rest = pt[11 + path_len :]
-            if link_flag == 0:
-                if len(rest) < 8:
-                    raise E2EBackupError(
-                        f"Missing content length for '{canonical_key}' in '{tar_path.name}'."
-                    )
-                content_len = struct.unpack(">Q", rest[:8])[0]
-                content = rest[8:]
-                if len(content) != content_len:
-                    raise E2EBackupError(
-                        f"Content length mismatch for '{canonical_key}' in '{tar_path.name}': "
-                        f"declared {content_len}, got {len(content)}."
-                    )
-                dest_file = staging_media_root / rel_path
-                dest_file.parent.mkdir(parents=True, exist_ok=True)
-                dest_file.write_bytes(content)
-                extracted_count += 1
-            else:
-                target_str = rest.decode("utf-8")
-                _validate_safe_rel_path(target_str, tar_path.name)
-                pending_links.append((canonical_key, target_str))
+            handle.seek(offset)
 
         if not found_zero_block or handle.read(_TAR_BLOCK_SIZE) != b"\x00" * _TAR_BLOCK_SIZE:
             raise E2EBackupError(f"Missing end-of-archive zero blocks in '{tar_path.name}'.")
@@ -537,8 +739,7 @@ def extract_tar_archive(
         raise E2EBackupError(
             f"Unsupported or malformed archive trailer in '{tar_path.name}' (len={len(trailer)})."
         )
-    expected_trailer = hmac.new(tar_root_key, bytes(headers), hashlib.sha256).digest()
-    if not hmac.compare_digest(trailer[1:], expected_trailer):
+    if not hmac.compare_digest(trailer[1:], tar_hmac.digest()):
         raise E2EBackupError(f"Archive trailer HMAC authentication failed in '{tar_path.name}'.")
 
     return extracted_count

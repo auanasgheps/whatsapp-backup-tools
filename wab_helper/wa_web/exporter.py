@@ -221,22 +221,22 @@ def _collect_normalized_entries(
     return entries, lid_to_phone
 
 
-def build_manifest_and_avatars(
-    records: dict[bytes, bytes],
+def _build_manifest_from_entries(
+    entries: dict[tuple[str, str], dict[str, Any]],
+    lid_to_phone: dict[str, str],
     source_meta: dict[str, str],
     cached_avatars: dict[str, tuple[bytes, str]],
 ) -> tuple[dict[str, Any], dict[str, bytes]]:
-    """Build cherry-picked manifest and SHA-256 deduplicated avatar file blobs."""
-    entries, lid_to_phone = _collect_normalized_entries(records)
-
-    avatar_blobs: dict[str, bytes] = {}
+    """Build cherry-picked manifest and referenced SHA-256 deduplicated avatar blobs."""
+    all_avatar_blobs: dict[str, bytes] = {}
     t61_to_filename: dict[str, str] = {}
     for t61_path, (img_bytes, ext) in cached_avatars.items():
         sha_prefix = hashlib.sha256(img_bytes).hexdigest()[:16]
         arc_name = f"avatars/{sha_prefix}.{ext}"
-        avatar_blobs[arc_name] = img_bytes
+        all_avatar_blobs[arc_name] = img_bytes
         t61_to_filename[t61_path] = arc_name
 
+    referenced_files: set[str] = set()
     for entry in entries.values():
         matched_file: str | None = None
         candidates = entry.get("avatar_url_paths") or []
@@ -247,6 +247,14 @@ def build_manifest_and_avatars(
                 matched_file = t61_to_filename[t61]
                 break
         entry["avatar_file"] = matched_file
+        if matched_file is not None:
+            referenced_files.add(matched_file)
+
+    avatar_blobs = {
+        arc_name: blob
+        for arc_name, blob in all_avatar_blobs.items()
+        if arc_name in referenced_files
+    }
 
     linked_lids = set(lid_to_phone.keys())
     linked_phones = set(lid_to_phone.values())
@@ -289,6 +297,16 @@ def build_manifest_and_avatars(
         "lid_mappings": lid_mappings,
     }
     return manifest, avatar_blobs
+
+
+def build_manifest_and_avatars(
+    records: dict[bytes, bytes],
+    source_meta: dict[str, str],
+    cached_avatars: dict[str, tuple[bytes, str]],
+) -> tuple[dict[str, Any], dict[str, bytes]]:
+    """Build cherry-picked manifest and SHA-256 deduplicated avatar file blobs."""
+    entries, lid_to_phone = _collect_normalized_entries(records)
+    return _build_manifest_from_entries(entries, lid_to_phone, source_meta, cached_avatars)
 
 
 def build_manifest_from_records(
@@ -343,7 +361,7 @@ def export_profile_to_zip(
         )
 
     records = read_leveldb_snapshot(profile.leveldb_dir)
-    entries, _ = _collect_normalized_entries(records)
+    entries, lid_to_phone = _collect_normalized_entries(records)
     wanted_t61: set[str] = set()
     for e in entries.values():
         for cand in e.get("avatar_url_paths") or ():
@@ -352,8 +370,9 @@ def export_profile_to_zip(
         if isinstance(e.get("avatar_url_path"), str):
             wanted_t61.add(e["avatar_url_path"])
     cached_avatars = extract_cached_avatars(profile.cache_dirs, wanted_t61)
-    manifest, avatar_blobs = build_manifest_and_avatars(
-        records,
+    manifest, avatar_blobs = _build_manifest_from_entries(
+        entries,
+        lid_to_phone,
         {
             "os": os_name,
             "browser": profile.browser_name,

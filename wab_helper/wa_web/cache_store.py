@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import struct
 import zlib
 from pathlib import Path
@@ -20,6 +19,8 @@ from .models import (
     SIMPLECACHE_INITIAL_MAGIC,
     BrowserLockedError,
 )
+
+_MAX_SIMPLE_CACHE_FILE_BYTES = MAX_AVATAR_BYTES + MAX_SIMPLE_CACHE_KEY_BYTES + 4096
 
 
 def _detect_image_extension(raw: bytes) -> str | None:
@@ -44,12 +45,18 @@ def _decode_and_validate_image(raw: bytes) -> tuple[bytes, str] | None:
     decoded: bytes | None = None
     if raw.startswith(b"\x1f\x8b"):
         try:
-            decoded = gzip.decompress(raw)
+            decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            decoded = decomp.decompress(raw, MAX_AVATAR_BYTES + 1)
+            if len(decoded) > MAX_AVATAR_BYTES or decomp.unconsumed_tail:
+                return None
         except (OSError, EOFError, zlib.error):
             return None
     elif len(raw) >= 2 and raw[0] == 0x78:
         try:
-            decoded = zlib.decompress(raw)
+            decomp = zlib.decompressobj()
+            decoded = decomp.decompress(raw, MAX_AVATAR_BYTES + 1)
+            if len(decoded) > MAX_AVATAR_BYTES or decomp.unconsumed_tail:
+                return None
         except zlib.error:
             return None
 
@@ -213,6 +220,8 @@ def _read_simple_cache_stream1(file_0_path: Path, data: bytes, key_len: int) -> 
     companion = file_0_path.with_name(f"{stem}_1")
     if companion.is_file():
         try:
+            if companion.stat().st_size > _MAX_SIMPLE_CACHE_FILE_BYTES:
+                return None
             comp_bytes = companion.read_bytes()
         except OSError:
             return None
@@ -258,6 +267,8 @@ def _scan_simple_cache(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tup
                 key_text = key_bytes.decode("utf-8", errors="replace")
                 t61 = _extract_t61_from_cache_key(key_text)
                 if t61 is None or t61 not in wanted_paths or t61 in results:
+                    continue
+                if entry.stat().st_size > _MAX_SIMPLE_CACHE_FILE_BYTES:
                     continue
                 rest = handle.read()
         except OSError:
