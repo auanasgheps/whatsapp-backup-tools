@@ -308,7 +308,7 @@ def test_recent_messages_persists_forwarded_flags_and_v9_migration(tmp_path):
 
     migrated, _cleared = open_and_migrate_archive_db(arch_path, False, False, False)
     try:
-        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert migrated.execute("PRAGMA user_version").fetchone()[0] == 10
         cols = {r[1] for r in migrated.execute("PRAGMA table_info(recent_messages)").fetchall()}
         assert {"is_forwarded", "is_frequently_forwarded"} <= cols
     finally:

@@ -1251,8 +1251,17 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 9:
-        archive_conn.execute("PRAGMA user_version = 9")
+    if arch_user_ver < 10:
+        if arch_user_ver >= 7 and not cleared_cache:
+            archive_conn.execute(
+                """DELETE FROM recent_messages
+                   WHERE chat_type = 'contact'
+                     AND chat_id IN (
+                         SELECT DISTINCT chat_id FROM recent_messages
+                         WHERE chat_type = 'contact' AND media_type = 'deleted'
+                     )"""
+            )
+        archive_conn.execute("PRAGMA user_version = 10")
     try:
         archive_conn.execute(
             """UPDATE recent_messages
@@ -1260,7 +1269,10 @@ def open_and_migrate_archive_db(
                    text_body = CASE WHEN from_me = 1 THEN 'You deleted this message' ELSE 'This message was deleted' END
                WHERE chat_type = 'contact'
                  AND (
-                     media_type = 'service'
+                     (media_type = 'service' AND (
+                         TRIM(COALESCE(text_body, '')) = ''
+                         OR text_body IN ('You deleted this message', 'This message was deleted')
+                     ))
                      OR text_body LIKE '%group subject%'
                      OR text_body LIKE '%group description%'
                  )"""

@@ -790,7 +790,7 @@ class TestViewerContextThreadSafety:
         )
         try:
             assert cleared is True
-            assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
             assert conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2
             assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         finally:

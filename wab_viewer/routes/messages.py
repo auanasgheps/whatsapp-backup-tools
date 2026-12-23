@@ -141,12 +141,19 @@ def api_messages():
                     r.setdefault("is_forwarded", 0)
                     r.setdefault("is_frequently_forwarded", 0)
                     if r.get("chat_type") == "contact" and r.get("media_type") == "service":
-                        r["media_type"] = "deleted"
-                        r["text_body"] = (
-                            "You deleted this message"
-                            if r.get("from_me") == 1
-                            else "This message was deleted"
-                        )
+                        tb_low = (r.get("text_body") or "").strip().lower()
+                        if (
+                            not tb_low
+                            or "group subject" in tb_low
+                            or "group description" in tb_low
+                            or tb_low in ("you deleted this message", "this message was deleted")
+                        ):
+                            r["media_type"] = "deleted"
+                            r["text_body"] = (
+                                "You deleted this message"
+                                if r.get("from_me") == 1
+                                else "This message was deleted"
+                            )
                 needs_refresh = False
                 wa_conn = ctx.get_wa()
                 if wa_conn is not None and ctx.caps.has_message_revoked and rows:
