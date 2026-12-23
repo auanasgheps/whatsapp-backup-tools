@@ -8,6 +8,7 @@ from typing import Any
 from ...db_cache import _ensure_jid_map_resolved
 from ...web_enrichment import enrich_common_groups
 from ..calls import _resolve_ios_chat_jids
+from ..sql_builder import android_is_group_pred
 from .list_queries import resolve_android_unnamed_group_names
 
 
@@ -28,6 +29,7 @@ def _query_android_common_groups(
         else set()
     )
     has_server = "server" in jid_cols
+    has_raw_string = "raw_string" in jid_cols
     user_pred = (
         "j.user = ? AND j.server IN ('s.whatsapp.net', 'lid')" if has_server else "j.user = ?"
     )
@@ -52,11 +54,7 @@ def _query_android_common_groups(
     if not base_jids or "group_participant_user" not in tables:
         return []
 
-    is_group_pred = (
-        "(c.subject IS NOT NULL OR j_grp.server = 'g.us')"
-        if has_server
-        else "c.subject IS NOT NULL"
-    )
+    is_group_pred = android_is_group_pred(has_server, has_raw_string, "c", "j_grp")
     ph_jids = ",".join("?" for _ in base_jids)
     rows = conn.execute(
         f"""

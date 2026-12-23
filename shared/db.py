@@ -3,7 +3,7 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 
 def sanitize_filename(name: str) -> str:
@@ -371,3 +371,72 @@ def group_number_change_families(number_change_map: dict[str, str]) -> dict[str,
     for old_list in families.values():
         old_list.sort()
     return families
+
+
+def is_named_contact_label(label: str) -> bool:
+    """Return True when a contact label is a real name rather than empty or a raw phone number."""
+    return bool(label) and not label.lstrip("+").isdigit()
+
+
+def resolve_number_change_family_donors(
+    number_change_map: dict[str, str],
+    label_by_num: Mapping[str, str],
+) -> dict[str, str]:
+    """Return {member_number: donor_number} for unnamed members of named number-change families.
+
+    Prefers the canonical target number as donor, then old numbers in sorted order.
+    """
+    donor_by_member: dict[str, str] = {}
+    for canonical_num, old_nums in group_number_change_families(number_change_map).items():
+        members = [canonical_num, *old_nums]
+        donor_num = next(
+            (m for m in members if is_named_contact_label(label_by_num.get(m, ""))),
+            None,
+        )
+        if donor_num is None:
+            continue
+        for m in members:
+            if not is_named_contact_label(label_by_num.get(m, "")):
+                donor_by_member[m] = donor_num
+    return donor_by_member
+
+
+def query_android_number_change_map(cursor: sqlite3.Cursor) -> dict[str, str]:
+    """Query Android message_system_number_change and return resolved {old: canonical} phone map."""
+    tables = {
+        r[0]
+        for r in cursor.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN ('message_system_number_change', 'jid')"
+        ).fetchall()
+    }
+    if "message_system_number_change" not in tables or "jid" not in tables:
+        return {}
+    mnc_cols = {
+        r[1] for r in cursor.execute("PRAGMA table_info(message_system_number_change)").fetchall()
+    }
+    jid_cols = {r[1] for r in cursor.execute("PRAGMA table_info(jid)").fetchall()}
+    order_col = "mnc.message_row_id" if "message_row_id" in mnc_cols else "mnc.rowid"
+    server_filter = (
+        "AND (jid_old.server = 's.whatsapp.net' OR jid_old.server IS NULL) "
+        "AND (jid_new.server = 's.whatsapp.net' OR jid_new.server IS NULL)"
+        if "server" in jid_cols
+        else ""
+    )
+    rows = cursor.execute(
+        f"""
+        SELECT jid_old.user, jid_new.user
+        FROM message_system_number_change mnc
+        JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
+        JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
+        WHERE jid_old.user IS NOT NULL AND jid_old.user != ''
+          AND jid_new.user IS NOT NULL AND jid_new.user != ''
+          {server_filter}
+        ORDER BY {order_col} ASC
+        """
+    ).fetchall()
+    raw_pairs = [
+        (str(old_u).split(":")[0].split(".")[0], str(new_u).split(":")[0].split(".")[0])
+        for old_u, new_u in rows
+    ]
+    return resolve_number_change_chains(raw_pairs)

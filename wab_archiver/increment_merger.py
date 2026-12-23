@@ -6288,44 +6288,42 @@ def migrate_restored_backup_to_lid(conn: sqlite3.Connection, logger: logging.Log
     has_account_jid = "account_jid_row_id" in chat_cols
     has_hidden = "hidden" in chat_cols
 
-    # Step A: Link phone chats to their LID in account_jid_row_id
-    # Guard against UNIQUE(chat.account_jid_row_id) conflicts when another chat
-    # already holds the target LID or multiple chats map to the same LID.
+    # Step A: Link phone chats to their LID in account_jid_row_id.
+    # Resolve deterministically in Python so multi-row jid_map entries or pre-existing
+    # holders never violate UNIQUE(chat.account_jid_row_id).
     if has_account_jid:
-        cur.execute(
+        claimed_lids = {
+            int(r[0])
+            for r in cur.execute(
+                "SELECT account_jid_row_id FROM chat "
+                "WHERE account_jid_row_id IS NOT NULL AND account_jid_row_id != 0"
+            ).fetchall()
+        }
+        candidates = cur.execute(
             """
-            UPDATE chat
-            SET account_jid_row_id = (
-                SELECT jm.lid_row_id
-                FROM jid_map jm
-                WHERE jm.jid_row_id = chat.jid_row_id
-                LIMIT 1
+            SELECT c._id, jm.lid_row_id
+            FROM chat c
+            JOIN jid_map jm ON jm.jid_row_id = c.jid_row_id
+            WHERE c.account_jid_row_id IS NULL OR c.account_jid_row_id = 0
+            ORDER BY c._id ASC, jm.lid_row_id ASC
+            """
+        ).fetchall()
+        assigned_chats: set[int] = set()
+        updated_count = 0
+        for chat_id, lid_row_id in candidates:
+            cid = int(chat_id)
+            lid = int(lid_row_id)
+            if cid in assigned_chats or lid in claimed_lids:
+                continue
+            cur.execute(
+                "UPDATE chat SET account_jid_row_id = ? WHERE _id = ?",
+                (lid, cid),
             )
-            WHERE (account_jid_row_id IS NULL OR account_jid_row_id = 0)
-              AND EXISTS (
-                  SELECT 1 FROM jid_map jm
-                  WHERE jm.jid_row_id = chat.jid_row_id
-                    AND NOT EXISTS (
-                        SELECT 1 FROM chat c_existing
-                        WHERE c_existing.account_jid_row_id = jm.lid_row_id
-                          AND c_existing._id != chat._id
-                    )
-              )
-              AND chat._id = (
-                  SELECT MIN(c2._id)
-                  FROM chat c2
-                  JOIN jid_map jm2 ON jm2.jid_row_id = c2.jid_row_id
-                  WHERE jm2.lid_row_id = (
-                      SELECT jm3.lid_row_id
-                      FROM jid_map jm3
-                      WHERE jm3.jid_row_id = chat.jid_row_id
-                      LIMIT 1
-                  )
-              )
-            """
-        )
-        if cur.rowcount > 0:
-            logger.debug(f"Updated account_jid_row_id for {cur.rowcount} chat(s) from jid_map")
+            claimed_lids.add(lid)
+            assigned_chats.add(cid)
+            updated_count += 1
+        if updated_count > 0:
+            logger.debug(f"Updated account_jid_row_id for {updated_count} chat(s) from jid_map")
 
     # Step B: Identify and consolidate duplicate split chats (phone chat + LID chat)
     query = """

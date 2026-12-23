@@ -2977,3 +2977,53 @@ class TestLidAndContactResolution:
         assert "100" not in by_id
         assert by_id["101"]["display_name"] == "Recovered Group Name"
         assert by_id["102"]["display_name"] == "Alice, Bob"
+
+    def test_android_unnamed_group_skips_raw_string_lid_participant_without_server_col(
+        self, tmp_path
+    ):
+        """When jid has raw_string but no server column, unresolved @lid participants must not render as +<lid>."""
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+
+        wa_conn.execute(
+            "CREATE TABLE group_participant_user ("
+            "group_jid_row_id INTEGER NOT NULL, user_jid_row_id INTEGER NOT NULL, rank INTEGER)"
+        )
+        wa_conn.executemany(
+            "INSERT INTO jid (_id, user, raw_string) VALUES (?, ?, ?)",
+            [
+                (10, "120363000000000010", "120363000000000010@g.us"),
+                (20, "15550100020", "15550100020@s.whatsapp.net"),
+                (21, "99990100021", "99990100021@lid"),
+            ],
+        )
+        wa_conn.execute(
+            "INSERT INTO chat (_id, jid_row_id, subject, hidden, sort_timestamp) "
+            "VALUES (100, 10, NULL, 0, 1700000001000)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, message_type, text_data) "
+            "VALUES (50, 100, 1, 0, 1700000001000, 0, 'Hi')"
+        )
+        wa_conn.executemany(
+            "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id, rank) VALUES (?, ?, 0)",
+            [(10, 20), (10, 21)],
+        )
+        wa_conn.commit()
+        wa_conn.close()
+
+        archive_conn.execute(
+            "INSERT INTO contacts (number, folder, display_name) VALUES ('15550100020', 'Alice', 'Alice')"
+        )
+        archive_conn.commit()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        app.config["TESTING"] = True
+        with app.test_client() as client:
+            chats = client.get("/api/chats").get_json()
+        by_id = {c["id"]: c for c in chats}
+
+        assert by_id["100"]["display_name"] == "Alice"

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from flask import Blueprint, jsonify, request
-from shared.db import build_contact_folder_name, group_number_change_families
+from shared.db import build_contact_folder_name, resolve_number_change_family_donors
 
 from ..contacts_io import (
     match_imported_contacts,
@@ -421,26 +421,15 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
         wa_conn = ctx.get_wa()
         if wa_conn is not None:
             number_change_map = load_android_number_change_map(wa_conn)
-            for canonical_num, old_nums in group_number_change_families(number_change_map).items():
-                members = [canonical_num, *old_nums]
-                donor = next(
-                    (
-                        contacts_by_num[m]["display_name"]
-                        for m in members
-                        if m in contacts_by_num
-                        and contacts_by_num[m]["display_name"]
-                        and not contacts_by_num[m]["display_name"].lstrip("+").isdigit()
-                    ),
-                    "",
-                )
-                if donor:
-                    for m in members:
-                        number_change_name_by_num[m] = donor
-                        if m in contacts_by_num and (
-                            not contacts_by_num[m]["display_name"]
-                            or contacts_by_num[m]["display_name"].lstrip("+").isdigit()
-                        ):
-                            contacts_by_num[m]["display_name"] = donor
+            donors = resolve_number_change_family_donors(
+                number_change_map,
+                {num: entry["display_name"] for num, entry in contacts_by_num.items()},
+            )
+            for m, donor_num in donors.items():
+                donor_name = contacts_by_num[donor_num]["display_name"]
+                number_change_name_by_num[m] = donor_name
+                if m in contacts_by_num:
+                    contacts_by_num[m]["display_name"] = donor_name
 
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:

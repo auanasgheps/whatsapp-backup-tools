@@ -506,6 +506,49 @@ def test_build_number_map_orders_by_message_row_id_and_strips_device_suffix(logg
     assert result["15550100001"] == "15550100003"
 
 
+def test_build_number_map_ignores_non_phone_servers(logger):
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT)")
+    conn.execute(
+        "CREATE TABLE message_system_number_change ("
+        "message_row_id INTEGER PRIMARY KEY, old_jid_row_id INTEGER, new_jid_row_id INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO jid VALUES (?, ?, ?)",
+        [
+            (1, "15550100011", "s.whatsapp.net"),
+            (2, "15550100012", "s.whatsapp.net"),
+            (3, "99990100011", "lid"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO message_system_number_change VALUES (?, ?, ?)",
+        [(10, 1, 2), (11, 3, 2)],
+    )
+    result = android_handler.build_number_map(conn.cursor(), logger)
+    assert result == {"15550100011": "15550100012"}
+    assert "99990100011" not in result
+
+
+def test_sync_group_names_does_not_downgrade_named_group_on_empty_subject(tmp_path, logger):
+    from wab_archiver import archive_db
+
+    groups_root = tmp_path / "Groups"
+    existing_dir = groups_root / "Family Chat"
+    existing_dir.mkdir(parents=True)
+
+    group_index = {"42": {"folder": "Family Chat", "subject": "Family Chat"}}
+    updated = archive_db.sync_group_names(
+        {"42": ""},
+        str(tmp_path),
+        group_index,
+        logger,
+    )
+    assert existing_dir.is_dir()
+    assert not (groups_root / "Unknown Group (42)").exists()
+    assert updated["42"] == {"folder": "Family Chat", "subject": "Family Chat"}
+
+
 class TestValidateWaRoot:
     def test_valid_root_passes(self, tmp_path, logger):
         media = tmp_path / "Media"

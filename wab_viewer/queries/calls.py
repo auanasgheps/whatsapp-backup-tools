@@ -8,7 +8,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from shared.db import group_number_change_families
+from shared.db import resolve_number_change_family_donors
 
 from ..db_cache import (
     _ensure_jid_map_resolved,
@@ -38,19 +38,11 @@ def _get_contacts_lookup(
                 name = r[1] or (r[2].split(" (")[0] if r[2] else "")
                 lookup[str(num)] = name
         if wa_conn is not None and lookup:
-
-            def _is_named(label: str) -> bool:
-                return bool(label) and not label.lstrip("+").isdigit()
-
             number_change_map = load_android_number_change_map(wa_conn)
-            for canonical_num, old_nums in group_number_change_families(number_change_map).items():
-                members = [canonical_num, *old_nums]
-                donor = next((lookup[m] for m in members if _is_named(lookup.get(m, ""))), "")
-                if not donor:
-                    continue
-                for m in members:
-                    if not _is_named(lookup.get(m, "")):
-                        lookup[m] = donor
+            for m, donor_num in resolve_number_change_family_donors(
+                number_change_map, lookup
+            ).items():
+                lookup[m] = lookup[donor_num]
         return lookup
     except (sqlite3.OperationalError, Exception):
         return {}

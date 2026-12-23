@@ -597,9 +597,14 @@ def api_messages_at():
                 ).fetchone()
             )
             if has_msg_tbl:
+                from ..queries.sql_builder import android_is_group_pred
+
+                is_grp_pred = android_is_group_pred(
+                    ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, "c", "j"
+                )
                 row = conn.execute(
-                    """SELECT m.timestamp, m.chat_row_id,
-                              CASE WHEN j.raw_string LIKE '%@g.us' OR c.subject IS NOT NULL THEN 'group' ELSE 'contact' END
+                    f"""SELECT m.timestamp, m.chat_row_id,
+                              CASE WHEN {is_grp_pred} THEN 'group' ELSE 'contact' END
                        FROM message m
                        LEFT JOIN chat c ON c._id = m.chat_row_id
                        LEFT JOIN jid j ON j._id = c.jid_row_id

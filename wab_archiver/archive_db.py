@@ -449,6 +449,8 @@ def sync_group_names(
 
         if current_subject == old_subject:
             continue
+        if not current_subject and old_subject:
+            continue
 
         desired = (
             _sanitize_filename(current_subject) if current_subject else f"Unknown Group ({key})"

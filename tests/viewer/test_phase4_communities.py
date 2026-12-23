@@ -419,3 +419,84 @@ def test_android_unnamed_announcement_and_general_chat_normalization(tmp_path):
     assert by_id["32"]["group_type"] == 3
     assert by_id["32"]["display_name"] == "General"
     assert by_id["32"]["community_id"] == "30"
+
+
+def test_android_unnamed_announcement_with_participants_inherits_community_name(tmp_path):
+    """An unnamed Announcement Channel with participants must inherit its community name, not member names."""
+    wa_path = tmp_path / "msgstore.db"
+    archive_path = tmp_path / ".wa_media_archiver.db"
+    conn = make_android_db(wa_path)
+    conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    conn.execute("ALTER TABLE chat ADD COLUMN group_type INTEGER DEFAULT 0")
+    conn.execute(
+        "CREATE TABLE subgroup_info (subgroup_raw_jid TEXT, subject TEXT, subject_ts INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE parent_group_participants ("
+        "parent_group_jid_row_id INTEGER, user_jid_row_id INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE group_participant_user ("
+        "group_jid_row_id INTEGER NOT NULL, user_jid_row_id INTEGER NOT NULL, rank INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message_system (message_row_id INTEGER PRIMARY KEY, action_type INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message_system_with_group_nodes ("
+        "message_row_id INTEGER, group_jid_row_id INTEGER, "
+        "group_node_type INTEGER, group_subject TEXT, version INTEGER)"
+    )
+    conn.executemany(
+        "INSERT INTO jid (_id, user, server, raw_string) VALUES (?, ?, ?, ?)",
+        [
+            (400, "120363000000000400", "g.us", "120363000000000400@g.us"),
+            (401, "120363000000000401", "g.us", "120363000000000401@g.us"),
+            (410, "15550100410", "s.whatsapp.net", "15550100410@s.whatsapp.net"),
+            (411, "15550100411", "s.whatsapp.net", "15550100411@s.whatsapp.net"),
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO chat (_id, jid_row_id, hidden, subject, sort_timestamp, group_type) "
+        "VALUES (?, ?, 0, ?, ?, ?)",
+        [
+            (40, 400, "Neighborhood Hub", 1000, 1),
+            (41, 401, None, 2000, 3),  # raw 3 -> canonical 2 (Announcement Channel), subject NULL
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, sender_jid_row_id, timestamp, message_type, text_data) "
+        "VALUES (?, ?, 1, ?, 0, ?, ?, ?)",
+        [
+            (400, 40, "K400", 1000, 7, ""),
+            (401, 41, "K401", 2000, 0, "Welcome announcement"),
+        ],
+    )
+    conn.execute("INSERT INTO message_system (message_row_id, action_type) VALUES (400, 110)")
+    conn.execute(
+        "INSERT INTO message_system_with_group_nodes "
+        "(message_row_id, group_jid_row_id, group_node_type, group_subject, version) "
+        "VALUES (400, 401, 2, NULL, 0)"
+    )
+    conn.executemany(
+        "INSERT INTO group_participant_user (group_jid_row_id, user_jid_row_id, rank) VALUES (?, ?, 0)",
+        [(401, 410), (401, 411)],
+    )
+    conn.commit()
+    conn.close()
+
+    arch_conn = make_archive_db(archive_path)
+    arch_conn.executemany(
+        "INSERT INTO contacts (number, folder, display_name) VALUES (?, ?, ?)",
+        [("15550100410", "Alice", "Alice"), ("15550100411", "Bob", "Bob")],
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    client = _setup_app(tmp_path)
+    chats = client.get("/api/chats").get_json()
+    by_id = {c["id"]: c for c in chats}
+
+    assert by_id["41"]["group_type"] == 2
+    assert by_id["41"]["community_id"] == "40"
+    assert by_id["41"]["display_name"] == "Neighborhood Hub"

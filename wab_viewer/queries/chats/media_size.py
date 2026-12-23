@@ -60,7 +60,6 @@ def _resolve_contact_prefix(
         return _prefix_from_sample(sample)
 
     non_grp_pred = f"NOT {android_is_group_pred(ctx.caps.has_jid_server, ctx.caps.has_jid_raw_string, 'c', 'j_chat')}"
-    non_grp_clause = f"AND {non_grp_pred}"
     row = conn.execute(
         f"""
         SELECT con.folder
@@ -108,8 +107,7 @@ def _resolve_contact_prefix(
             LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id
             LEFT JOIN _jid_map_resolved jm_chat ON jm_chat.lid_row_id = c.jid_row_id
             LEFT JOIN jid j_chat_real ON j_chat_real._id = jm_chat.jid_row_id
-            WHERE c.subject IS NULL
-              {non_grp_clause}
+            WHERE {non_grp_pred}
               AND (
                   c._id = CAST(? AS INTEGER)
                   OR ? IN (

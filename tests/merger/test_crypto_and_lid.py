@@ -433,6 +433,40 @@ class TestPostRestoreLidMigration:
         )
         conn.close()
 
+    def test_step_a_multi_lid_jid_map_falls_back_to_unclaimed_lid(self) -> None:
+        """When a phone jid has multiple jid_map LIDs and the first is already claimed, pick the unclaimed one."""
+        conn = sqlite3.connect(":memory:")
+        cur = conn.cursor()
+        cur.executescript("""
+            CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT NOT NULL, server TEXT NOT NULL, device INTEGER DEFAULT 0, raw_string TEXT);
+            CREATE TABLE jid_map (lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER NOT NULL);
+            CREATE TABLE chat (_id INTEGER PRIMARY KEY AUTOINCREMENT, jid_row_id INTEGER NOT NULL, account_jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
+            CREATE UNIQUE INDEX chat_account_jid_row_id_index ON chat (account_jid_row_id);
+            CREATE TABLE message (_id INTEGER PRIMARY KEY AUTOINCREMENT, chat_row_id INTEGER NOT NULL, text_data TEXT);
+        """)
+
+        cur.executemany(
+            "INSERT INTO jid VALUES (?, ?, ?, 0, ?)",
+            [
+                (1, "15550101001", "s.whatsapp.net", "15550101001@s.whatsapp.net"),
+                (2, "15550101002", "s.whatsapp.net", "15550101002@s.whatsapp.net"),
+                (10, "9990101001", "lid", "9990101001@lid"),
+                (11, "9990101002", "lid", "9990101002@lid"),
+            ],
+        )
+        # Phone jid 1 maps to both lid 10 (already claimed by chat 50) and lid 11 (unclaimed)
+        cur.executemany("INSERT INTO jid_map VALUES (?, ?)", [(10, 1), (11, 1)])
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (50, 2, 10)")
+        cur.execute("INSERT INTO chat (_id, jid_row_id, account_jid_row_id) VALUES (60, 1, NULL)")
+        conn.commit()
+
+        increment_merger.migrate_restored_backup_to_lid(conn, logger)
+        conn.commit()
+
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 50").fetchone()[0] == 10
+        assert cur.execute("SELECT account_jid_row_id FROM chat WHERE _id = 60").fetchone()[0] == 11
+        conn.close()
+
 
 class TestArchiveDecryptionAndUnpack:
     """Tests for decrypt_increment_archive and unpack_increment_archive."""

@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from ...db_cache import _ensure_jid_map_resolved
 from ...hydration import _hydrate_android_service_participants, _hydrate_mentions
 from ...preserved import _merge_preserved_chats
 from ...protobuf import _extract_ios_group_description, _parse_ios_chat_session_meta
@@ -637,6 +638,7 @@ def resolve_android_unnamed_group_names(
         ).fetchone()
     )
     if has_gpu:
+        _ensure_jid_map_resolved(conn, ctx.get_archive())
         gpu_cols = {
             r[1] for r in conn.execute("PRAGMA table_info(group_participant_user)").fetchall()
         }
@@ -645,9 +647,12 @@ def resolve_android_unnamed_group_names(
         if ctx.caps.has_jid_raw_string:
             self_filters.append("COALESCE(j_p.raw_string, '') != 'lid_me'")
         self_pred = " AND ".join(self_filters)
-        j_p_is_lid = (
-            "(j_p.server IS NOT NULL AND j_p.server = 'lid')" if ctx.caps.has_jid_server else "0"
-        )
+        lid_p_parts = []
+        if ctx.caps.has_jid_server:
+            lid_p_parts.append("(j_p.server IS NOT NULL AND j_p.server = 'lid')")
+        if ctx.caps.has_jid_raw_string:
+            lid_p_parts.append("(j_p.raw_string IS NOT NULL AND j_p.raw_string LIKE '%@lid')")
+        j_p_is_lid = f"({' OR '.join(lid_p_parts)})" if lid_p_parts else "0"
         for i in range(0, len(remaining), 900):
             chunk = remaining[i : i + 900]
             ph = ",".join("?" * len(chunk))
@@ -958,26 +963,6 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
         )
         result.append(d)
 
-    if ctx.source_type == "android":
-        unnamed_cids = [
-            int(c["id"])
-            for c in result
-            if c.get("type") == "group"
-            and str(c.get("id", "")).isdigit()
-            and str(c.get("display_name", "")).startswith("Unknown Group (")
-        ]
-        if unnamed_cids:
-            fallback_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_cids)
-            for c in result:
-                if (
-                    c.get("type") == "group"
-                    and str(c.get("id", "")).isdigit()
-                    and str(c.get("display_name", "")).startswith("Unknown Group (")
-                ):
-                    new_name = fallback_names.get(int(c["id"]))
-                    if new_name:
-                        c["display_name"] = new_name
-
     pres = ctx.get_preserved()
     has_preservation = pres is not None
     if pres is not None:
@@ -1003,4 +988,24 @@ def list_chats(ctx: Any) -> list[dict[str, Any]]:
     for c in result:
         c["has_preservation"] = has_preservation
     _hydrate_chat_preview_mentions(result, ctx.source_type, conn, pres)
-    return enrich_chat_list(ctx, enrich_chats_with_communities(result, conn, ctx))
+    result = enrich_chats_with_communities(result, conn, ctx)
+    if ctx.source_type == "android":
+        unnamed_cids = [
+            int(c["id"])
+            for c in result
+            if c.get("type") == "group"
+            and str(c.get("id", "")).isdigit()
+            and str(c.get("display_name", "")).startswith("Unknown Group (")
+        ]
+        if unnamed_cids:
+            fallback_names = resolve_android_unnamed_group_names(conn, ctx, unnamed_cids)
+            for c in result:
+                if (
+                    c.get("type") == "group"
+                    and str(c.get("id", "")).isdigit()
+                    and str(c.get("display_name", "")).startswith("Unknown Group (")
+                ):
+                    new_name = fallback_names.get(int(c["id"]))
+                    if new_name:
+                        c["display_name"] = new_name
+    return enrich_chat_list(ctx, result)

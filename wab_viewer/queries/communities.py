@@ -39,15 +39,16 @@ def _load_group_chat_rows(
     """Load group chat rows and lookup maps from chat/jid."""
     raw_col = "j.raw_string" if caps.has_jid_raw_string else "NULL"
     gt_col = "COALESCE(c.group_type, 0)" if caps.has_chat_group_type else "0"
-    server_pred = "OR j.server = 'g.us'" if caps.has_jid_server else ""
-    raw_pred = "OR j.raw_string LIKE '%@g.us'" if caps.has_jid_raw_string else ""
+    from .sql_builder import android_is_group_pred
+
+    is_grp = android_is_group_pred(caps.has_jid_server, caps.has_jid_raw_string, "c", "j")
     rows = conn.execute(
         f"""
         SELECT c._id, c.jid_row_id, c.subject, {gt_col} AS group_type,
                {raw_col} AS raw_string
         FROM chat c
         LEFT JOIN jid j ON j._id = c.jid_row_id
-        WHERE ((c.hidden = 0 OR c.hidden IS NULL) AND (c.subject IS NOT NULL {server_pred} {raw_pred}))
+        WHERE ((c.hidden = 0 OR c.hidden IS NULL) AND {is_grp})
            OR {gt_col} IN (1, 2, 3, 6)
         """
     ).fetchall()

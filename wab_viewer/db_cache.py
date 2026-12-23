@@ -11,7 +11,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from shared.db import group_number_change_families, resolve_number_change_chains
+from shared.db import (
+    is_named_contact_label,
+    query_android_number_change_map,
+    resolve_number_change_family_donors,
+)
 
 
 def get_cache_db_path(output_root: Path) -> Path:
@@ -681,45 +685,9 @@ def _save_source_stamp(cache_conn: sqlite3.Connection, source_path: str):
 def load_android_number_change_map(conn: sqlite3.Connection) -> dict[str, str]:
     """Return {old_number: canonical_number} resolved from message_system_number_change."""
     try:
-        tables = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' "
-                "AND name IN ('message_system_number_change', 'jid')"
-            ).fetchall()
-        }
-        if "message_system_number_change" not in tables or "jid" not in tables:
-            return {}
-        mnc_cols = {
-            r[1] for r in conn.execute("PRAGMA table_info(message_system_number_change)").fetchall()
-        }
-        jid_cols = {r[1] for r in conn.execute("PRAGMA table_info(jid)").fetchall()}
-        order_col = "mnc.message_row_id" if "message_row_id" in mnc_cols else "mnc.rowid"
-        server_filter = (
-            "AND (jid_old.server = 's.whatsapp.net' OR jid_old.server IS NULL) "
-            "AND (jid_new.server = 's.whatsapp.net' OR jid_new.server IS NULL)"
-            if "server" in jid_cols
-            else ""
-        )
-        rows = conn.execute(
-            f"""
-            SELECT jid_old.user, jid_new.user
-            FROM message_system_number_change mnc
-            JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
-            JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
-            WHERE jid_old.user IS NOT NULL AND jid_old.user != ''
-              AND jid_new.user IS NOT NULL AND jid_new.user != ''
-              {server_filter}
-            ORDER BY {order_col} ASC
-            """
-        ).fetchall()
+        return query_android_number_change_map(conn.cursor())
     except sqlite3.OperationalError:
         return {}
-    raw_pairs = [
-        (str(old_u).split(":")[0].split(".")[0], str(new_u).split(":")[0].split(".")[0])
-        for old_u, new_u in rows
-    ]
-    return resolve_number_change_chains(raw_pairs)
 
 
 def _ensure_jid_map_resolved(
@@ -840,35 +808,20 @@ def _ensure_jid_map_resolved(
         if contacts_to_insert:
             number_change_map = load_android_number_change_map(conn)
             if number_change_map:
-
-                def _is_named(label: str) -> bool:
-                    return bool(label) and not label.lstrip("+").isdigit()
-
                 resolved_by_num: dict[str, tuple[str, str]] = {}
                 for num, disp, fld in contacts_to_insert:
                     existing = resolved_by_num.get(num)
-                    if existing is None or (not _is_named(existing[0]) and _is_named(disp)):
+                    if existing is None or (
+                        not is_named_contact_label(existing[0]) and is_named_contact_label(disp)
+                    ):
                         resolved_by_num[num] = (disp, fld)
-                propagated = []
-                for canonical_num, old_nums in group_number_change_families(
-                    number_change_map
-                ).items():
-                    members = [canonical_num, *old_nums]
-                    donor = next(
-                        (
-                            resolved_by_num[m]
-                            for m in members
-                            if m in resolved_by_num and _is_named(resolved_by_num[m][0])
-                        ),
-                        None,
-                    )
-                    if donor is None:
-                        continue
-                    for m in members:
-                        existing = resolved_by_num.get(m)
-                        if existing is None or not _is_named(existing[0]):
-                            resolved_by_num[m] = donor
-                            propagated.append((m, donor[0], donor[1]))
+                donors = resolve_number_change_family_donors(
+                    number_change_map, {num: vals[0] for num, vals in resolved_by_num.items()}
+                )
+                propagated = [
+                    (m, resolved_by_num[donor_num][0], resolved_by_num[donor_num][1])
+                    for m, donor_num in donors.items()
+                ]
                 if propagated:
                     contacts_to_insert.extend(propagated)
             conn.executemany(

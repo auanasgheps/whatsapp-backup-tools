@@ -5,7 +5,7 @@ import sqlite3
 import unicodedata
 
 from shared.adb import join_adb_query_rows
-from shared.db import resolve_number_change_chains
+from shared.db import query_android_number_change_map
 
 # ==============================================================================
 # android_handler.py — WhatsApp Android schema handling
@@ -123,26 +123,11 @@ def build_number_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict:
     Chains are resolved: if A->B and B->C, A maps to C.
     """
     try:
-        mnc_cols = {r[1] for r in cursor.execute("PRAGMA table_info(message_system_number_change)")}
-        order_col = "mnc.message_row_id" if "message_row_id" in mnc_cols else "mnc.rowid"
-        cursor.execute(f"""
-            SELECT jid_old.user, jid_new.user
-            FROM message_system_number_change mnc
-            LEFT JOIN jid AS jid_old ON jid_old._id = mnc.old_jid_row_id
-            LEFT JOIN jid AS jid_new ON jid_new._id = mnc.new_jid_row_id
-            WHERE jid_old.user IS NOT NULL
-            AND jid_new.user IS NOT NULL
-            ORDER BY {order_col} ASC
-        """)
-        raw_pairs = [
-            (str(old_u).split(":")[0].split(".")[0], str(new_u).split(":")[0].split(".")[0])
-            for old_u, new_u in cursor.fetchall()
-        ]
+        consolidated = query_android_number_change_map(cursor)
     except sqlite3.OperationalError as e:
         logger.warning(f"Number-change table unavailable ({e}); skipping consolidation.")
         return {}
 
-    consolidated = resolve_number_change_chains(raw_pairs)
     cyclic = sum(1 for old, new in consolidated.items() if old == new)
     if cyclic:
         logger.debug(f"Number change chains: {cyclic} cycle entry/entries kept self-mapped.")
