@@ -144,6 +144,146 @@ def get_jid_group_caps(cursor: sqlite3.Cursor) -> tuple[bool, bool]:
     return ("server" in cols, "raw_string" in cols)
 
 
+def has_chat_account_jid(cursor: sqlite3.Cursor) -> bool:
+    """Return True if Android `chat` has an `account_jid_row_id` column."""
+    cols = {r[1] for r in cursor.execute("PRAGMA table_info(chat)").fetchall()}
+    return "account_jid_row_id" in cols
+
+
+def _jid_map_join(source_expr: str, has_jid_server: bool, has_jid_raw: bool) -> str:
+    """Return LEFT JOIN clauses resolving a JID row ID to a phone JID via jid_map."""
+    if has_jid_server:
+        target_filter = (
+            "            JOIN jid AS jm_target ON jm_target._id = jid_map.jid_row_id\n"
+            "            WHERE jm_target.server = 's.whatsapp.net'\n"
+        )
+    elif has_jid_raw:
+        target_filter = (
+            "            JOIN jid AS jm_target ON jm_target._id = jid_map.jid_row_id\n"
+            "            WHERE COALESCE(jm_target.raw_string, '') LIKE '%@s.whatsapp.net'\n"
+        )
+    else:
+        target_filter = ""
+    return (
+        "        LEFT JOIN (\n"
+        "            SELECT jid_map.lid_row_id, MIN(jid_map.jid_row_id) AS jid_row_id\n"
+        "            FROM jid_map\n"
+        f"{target_filter}"
+        "            GROUP BY jid_map.lid_row_id\n"
+        f"        ) jid_map ON jid_map.lid_row_id = {source_expr}\n"
+        "        LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id"
+    )
+
+
+def _one_to_one_sender_sql(
+    has_account_jid: bool, has_jid_server: bool, has_jid_raw: bool
+) -> tuple[str, str]:
+    """Return (sender_expr, extra_joins) for Android 1-to-1 chat queries.
+
+    Resolves chat.jid_row_id through jid_map first, then falls back to
+    chat.account_jid_row_id when the chat JID is a @lid and account_jid_row_id
+    references a @s.whatsapp.net phone JID.
+    """
+    joins = _jid_map_join("chat.jid_row_id", has_jid_server, has_jid_raw)
+    if not has_account_jid:
+        return "ifnull(NULLIF(jid2.user, ''), jid.user)", joins
+
+    acct_join = f"{joins}\n        LEFT JOIN jid AS j_acct ON j_acct._id = chat.account_jid_row_id"
+    if has_jid_server:
+        acct_cond = "COALESCE(jid.server, '') = 'lid' AND j_acct.server = 's.whatsapp.net'"
+    elif has_jid_raw:
+        acct_cond = (
+            "COALESCE(jid.raw_string, '') LIKE '%@lid' "
+            "AND COALESCE(j_acct.raw_string, '') LIKE '%@s.whatsapp.net'"
+        )
+    else:
+        return "ifnull(NULLIF(jid2.user, ''), jid.user)", joins
+
+    sender_expr = (
+        f"COALESCE(NULLIF(jid2.user, ''), "
+        f"CASE WHEN {acct_cond} THEN NULLIF(j_acct.user, '') END, jid.user)"
+    )
+    return sender_expr, acct_join
+
+
+def _normalize_jid_user(raw_user: object) -> str:
+    """Strip device/domain suffixes from a JID user string."""
+    if not raw_user:
+        return ""
+    return str(raw_user).split(":", 1)[0].split(".", 1)[0].strip()
+
+
+def build_lid_map(cursor: sqlite3.Cursor, logger: logging.Logger) -> dict[str, str]:
+    """Build a {lid_user: phone_user} map from Android msgstore.db.
+
+    Sources (in priority order):
+      1. jid_map (filtered to @lid source -> @s.whatsapp.net target, lowest jid_row_id wins).
+      2. chat.account_jid_row_id fallback when chat.jid_row_id is @lid and account_jid_row_id
+         references a @s.whatsapp.net JID.
+    """
+    has_srv, has_raw = get_jid_group_caps(cursor)
+    if has_srv:
+        src_lid = "COALESCE(jl.server, '') = 'lid'"
+        dst_phone = "jp.server = 's.whatsapp.net'"
+    elif has_raw:
+        src_lid = "COALESCE(jl.raw_string, '') LIKE '%@lid'"
+        dst_phone = "COALESCE(jp.raw_string, '') LIKE '%@s.whatsapp.net'"
+    else:
+        logger.debug("Skipping LID map build: jid has neither server nor raw_string.")
+        return {}
+
+    lid_map: dict[str, str] = {}
+    try:
+        rows = cursor.execute(
+            f"""
+            SELECT jl.user, jp.user
+            FROM (
+                SELECT jm.lid_row_id, MIN(jm.jid_row_id) AS jid_row_id
+                FROM jid_map jm
+                JOIN jid jl_sub ON jl_sub._id = jm.lid_row_id
+                JOIN jid jp_sub ON jp_sub._id = jm.jid_row_id
+                WHERE {src_lid.replace("jl.", "jl_sub.")}
+                  AND {dst_phone.replace("jp.", "jp_sub.")}
+                GROUP BY jm.lid_row_id
+            ) mapped
+            JOIN jid jl ON jl._id = mapped.lid_row_id
+            JOIN jid jp ON jp._id = mapped.jid_row_id
+            """
+        ).fetchall()
+        for raw_lid, raw_phone in rows:
+            lid_user = _normalize_jid_user(raw_lid)
+            phone_user = _normalize_jid_user(raw_phone)
+            if lid_user and phone_user and lid_user != phone_user:
+                lid_map[lid_user] = phone_user
+    except sqlite3.OperationalError as e:
+        logger.warning(f"jid_map unavailable while building LID map ({e}).")
+
+    if has_chat_account_jid(cursor):
+        try:
+            acct_rows = cursor.execute(
+                f"""
+                SELECT jl.user, jp.user
+                FROM chat c
+                JOIN jid jl ON jl._id = c.jid_row_id
+                JOIN jid jp ON jp._id = c.account_jid_row_id
+                WHERE {src_lid}
+                  AND {dst_phone}
+                ORDER BY c._id ASC
+                """
+            ).fetchall()
+            for raw_lid, raw_phone in acct_rows:
+                lid_user = _normalize_jid_user(raw_lid)
+                phone_user = _normalize_jid_user(raw_phone)
+                if lid_user and phone_user and lid_user != phone_user:
+                    lid_map.setdefault(lid_user, phone_user)
+        except sqlite3.OperationalError as e:
+            logger.debug(f"Skipping chat.account_jid_row_id LID fallback ({e}).")
+
+    if lid_map:
+        logger.info(f"LID map built: {len(lid_map)} @lid identifier(s) mapped to phone numbers.")
+    return lid_map
+
+
 def _group_pred(has_jid_server: bool, has_jid_raw: bool, chat_alias: str, jid_alias: str) -> str:
     parts = [f"{chat_alias}.subject IS NOT NULL"]
     if has_jid_server:
@@ -180,6 +320,7 @@ def build_query(
     hd_dedup: bool,
     has_jid_server: bool = True,
     has_jid_raw: bool = True,
+    has_account_jid: bool = False,
 ) -> str:
     """
     Build the main media extraction query.
@@ -193,6 +334,9 @@ def build_query(
     """
     is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
     is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
+    one_to_one_sender, one_to_one_joins = _one_to_one_sender_sql(
+        has_account_jid, has_jid_server, has_jid_raw
+    )
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
     hd_dedup_clause = (
@@ -229,12 +373,7 @@ SELECT * FROM (
         LEFT JOIN message ON message_media.message_row_id = message._id
         LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
-        LEFT JOIN (
-            SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
-            FROM jid_map
-            GROUP BY lid_row_id
-        ) jid_map ON jid_map.lid_row_id = message.sender_jid_row_id
-        LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id
+{_jid_map_join("message.sender_jid_row_id", has_jid_server, has_jid_raw)}
         WHERE (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
@@ -256,7 +395,7 @@ SELECT * FROM (
             message_media.mime_type             AS mime_type,
             message_media.chat_row_id           AS chat_row_id,
             NULL                                AS chat_subject,
-            jid.user                            AS sender,
+            {one_to_one_sender}                 AS sender,
             message.from_me                     AS key_from_me,
             message_media.message_url           AS message_url,
             CASE WHEN message_media.file_path LIKE 'Media/WhatsApp Documents/%'
@@ -265,6 +404,7 @@ SELECT * FROM (
         LEFT JOIN chat    ON message_media.chat_row_id    = chat._id
         LEFT JOIN message ON message_media.message_row_id = message._id
         LEFT JOIN jid     ON jid._id = chat.jid_row_id
+{one_to_one_joins}
         WHERE (
             message_media.file_path LIKE 'Media/WhatsApp %'
             AND message_media.file_path NOT LIKE 'Media/.Statuses/%'
@@ -312,12 +452,16 @@ def build_extended_media_query(
     since_ms: int | None,
     has_jid_server: bool = True,
     has_jid_raw: bool = True,
+    has_account_jid: bool = False,
 ) -> str:
     """
     Build query to extract extended media items mapped via message_media_map.
     """
     is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
     is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
+    one_to_one_sender, one_to_one_joins = _one_to_one_sender_sql(
+        has_account_jid, has_jid_server, has_jid_raw
+    )
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -343,12 +487,7 @@ SELECT * FROM (
         LEFT JOIN message ON mmm.message_row_id = message._id
         LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid     ON jid._id = message.sender_jid_row_id
-        LEFT JOIN (
-            SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
-            FROM jid_map
-            GROUP BY lid_row_id
-        ) jid_map ON jid_map.lid_row_id = message.sender_jid_row_id
-        LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id
+{_jid_map_join("message.sender_jid_row_id", has_jid_server, has_jid_raw)}
         WHERE (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
@@ -369,7 +508,7 @@ SELECT * FROM (
             emd.mime_type                       AS mime_type,
             mmm.chat_row_id                     AS chat_row_id,
             NULL                                AS chat_subject,
-            jid.user                            AS sender,
+            {one_to_one_sender}                 AS sender,
             message.from_me                     AS key_from_me,
             emd.external_url                    AS message_url,
             CASE WHEN emd.file_path LIKE 'Media/WhatsApp Documents/%'
@@ -379,6 +518,7 @@ SELECT * FROM (
         LEFT JOIN chat    ON mmm.chat_row_id    = chat._id
         LEFT JOIN message ON mmm.message_row_id = message._id
         LEFT JOIN jid     ON jid._id = chat.jid_row_id
+{one_to_one_joins}
         WHERE (
             emd.file_path LIKE 'Media/WhatsApp %'
             AND emd.file_path NOT LIKE 'Media/.Statuses/%'
@@ -402,6 +542,7 @@ def build_vcard_query(
     since_ms: int | None,
     has_jid_server: bool = True,
     has_jid_raw: bool = True,
+    has_account_jid: bool = False,
 ) -> str:
     """
     Build query to extract vCard contacts from Android msgstore.db.
@@ -417,6 +558,9 @@ def build_vcard_query(
     """
     is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
     is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
+    one_to_one_sender, one_to_one_joins = _one_to_one_sender_sql(
+        has_account_jid, has_jid_server, has_jid_raw
+    )
     block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
     since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
 
@@ -438,12 +582,7 @@ SELECT * FROM (
         JOIN chat    ON message.chat_row_id          = chat._id
         LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
         LEFT JOIN jid ON jid._id = message.sender_jid_row_id
-        LEFT JOIN (
-            SELECT lid_row_id, MIN(jid_row_id) AS jid_row_id
-            FROM jid_map
-            GROUP BY lid_row_id
-        ) jid_map ON jid_map.lid_row_id = message.sender_jid_row_id
-        LEFT JOIN jid AS jid2 ON jid2._id = jid_map.jid_row_id
+{_jid_map_join("message.sender_jid_row_id", has_jid_server, has_jid_raw)}
         WHERE message.message_type IN (4, 14)
           AND {is_grp_g}
           {since_clause}
@@ -460,7 +599,7 @@ SELECT * FROM (
             message.timestamp                   AS timestamp_ms,
             CAST(message.chat_row_id AS TEXT)   AS chat_row_id,
             NULL                                AS chat_subject,
-            jid.user                            AS sender,
+            {one_to_one_sender}                 AS sender,
             message.from_me                     AS key_from_me,
             message.text_data                   AS contact_name,
             GROUP_CONCAT(message_vcard.vcard, char(10)) AS vcard_text
@@ -468,6 +607,7 @@ SELECT * FROM (
         JOIN message ON message_vcard.message_row_id = message._id
         JOIN chat    ON message.chat_row_id          = chat._id
         LEFT JOIN jid ON jid._id = chat.jid_row_id
+{one_to_one_joins}
         WHERE message.message_type IN (4, 14)
           AND NOT {is_grp_c}
           {since_clause}

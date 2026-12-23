@@ -1,7 +1,9 @@
 import logging
 import os
+import shutil
 import sqlite3
 
+from shared import hashing
 from shared.db import (
     build_contact_folder_name as _build_contact_folder_name,
 )
@@ -560,6 +562,279 @@ def _reconcile_stale_contact_archive_copies(
         if os.path.isdir(os.path.join(contacts_root, new_folder)):
             _rename_archive_copy_prefix(conn, f"Contacts/{ac_folder}/", f"Contacts/{new_folder}/")
             logger.info(f"RECONCILED stale archive_copies prefix: {ac_folder} -> {new_folder}")
+
+
+def _repoint_archive_copy_path(conn: sqlite3.Connection, old_path: str, new_path: str) -> None:
+    """Rewrite a single archive_path in archive_copies, dropping PK-colliding rows."""
+    conn.execute(
+        "DELETE FROM archive_copies "
+        "WHERE archive_path = ? "
+        "AND EXISTS ("
+        "  SELECT 1 FROM archive_copies AS existing "
+        "  WHERE existing.original_path = archive_copies.original_path "
+        "    AND existing.archive_path = ?"
+        ")",
+        (old_path, new_path),
+    )
+    conn.execute(
+        "UPDATE archive_copies SET archive_path = ? WHERE archive_path = ?",
+        (new_path, old_path),
+    )
+
+
+def _next_collision_path(dst_file: str) -> str:
+    """Return the first non-existing sibling path using a numeric suffix."""
+    base, ext = os.path.splitext(dst_file)
+    idx = 1
+    while True:
+        candidate = f"{base}_{idx}{ext}"
+        if not os.path.exists(candidate):
+            return candidate
+        idx += 1
+
+
+def _merge_contact_dirs(
+    old_path: str,
+    new_path: str,
+    old_folder: str,
+    new_folder: str,
+    conn: sqlite3.Connection | None,
+    logger: logging.Logger,
+) -> None:
+    """Merge files from old_path into new_path without overwriting differing content."""
+    for dirpath, dirnames, filenames in os.walk(old_path, topdown=False):
+        for fname in filenames:
+            src_file = os.path.join(dirpath, fname)
+            rel_os = os.path.relpath(src_file, old_path)
+            rel_posix = rel_os.replace(os.sep, "/")
+            old_arc = f"Contacts/{old_folder}/{rel_posix}"
+            dst_file = os.path.join(new_path, rel_os)
+            os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+
+            if not os.path.exists(dst_file):
+                shutil.move(src_file, dst_file)
+                new_arc = f"Contacts/{new_folder}/{rel_posix}"
+            elif hashing.file_md5(src_file) == hashing.file_md5(dst_file):
+                os.unlink(src_file)
+                new_arc = f"Contacts/{new_folder}/{rel_posix}"
+            else:
+                collision_file = _next_collision_path(dst_file)
+                shutil.move(src_file, collision_file)
+                coll_rel = os.path.relpath(collision_file, new_path).replace(os.sep, "/")
+                new_arc = f"Contacts/{new_folder}/{coll_rel}"
+                logger.warning(f"LID MERGE collision preserved both files: {old_arc} -> {new_arc}")
+
+            if conn is not None:
+                _repoint_archive_copy_path(conn, old_arc, new_arc)
+
+        for dname in dirnames:
+            subdir = os.path.join(dirpath, dname)
+            try:
+                os.rmdir(subdir)
+            except OSError:
+                pass
+
+    try:
+        os.rmdir(old_path)
+    except OSError:
+        pass
+
+
+def _resolve_lid_migration_target(
+    conn: sqlite3.Connection | None,
+    lid_num: str,
+    canonical: str,
+    contacts: dict,
+    updated_index: dict,
+) -> tuple[str, int]:
+    """Return (target_display_name, target_is_user_locked) for migrating lid_num -> canonical."""
+    lid_display = ""
+    lid_locked = 0
+    canon_display = ""
+    canon_locked = 0
+
+    if conn is not None:
+        lid_row = conn.execute(
+            "SELECT display_name, is_user_locked FROM contacts WHERE number = ?",
+            (lid_num,),
+        ).fetchone()
+        if lid_row is not None:
+            lid_display = lid_row[0] or ""
+            lid_locked = int(lid_row[1] or 0)
+        canon_row = conn.execute(
+            "SELECT display_name, is_user_locked FROM contacts WHERE number = ?",
+            (canonical,),
+        ).fetchone()
+        if canon_row is not None:
+            canon_display = canon_row[0] or ""
+            canon_locked = int(canon_row[1] or 0)
+    else:
+        entry = updated_index.get(canonical)
+        if entry is not None:
+            canon_display = entry[1] or ""
+
+    addr_name = contacts.get(canonical) or ""
+    if lid_locked == 1 and canon_locked == 0 and not addr_name:
+        if lid_display:
+            contacts[canonical] = lid_display
+        return lid_display or canon_display, 1
+
+    return addr_name or canon_display, canon_locked
+
+
+def _upsert_migrated_contact(
+    conn: sqlite3.Connection,
+    canonical: str,
+    new_folder: str,
+    display_name: str,
+    is_user_locked: int,
+) -> None:
+    """Insert or update the canonical contact row without using blind INSERT OR REPLACE."""
+    existing = conn.execute(
+        "SELECT 1 FROM contacts WHERE number = ?",
+        (canonical,),
+    ).fetchone()
+    if existing is None:
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES (?, ?, ?, ?)",
+            (canonical, new_folder, display_name, is_user_locked),
+        )
+    else:
+        conn.execute(
+            "UPDATE contacts SET folder = ?, display_name = ?, is_user_locked = ? WHERE number = ?",
+            (new_folder, display_name, is_user_locked, canonical),
+        )
+
+
+def migrate_lid_contact_folders(
+    lid_map: dict[str, str],
+    contacts: dict,
+    number_map: dict,
+    output_root: str,
+    folder_index: dict,
+    logger: logging.Logger,
+    conn: sqlite3.Connection | None,
+    dry_run: bool,
+) -> dict:
+    """Migrate previously archived Contacts/<lid>/ folders and DB rows to canonical phone JIDs."""
+    if not lid_map:
+        return folder_index
+
+    contacts_root = os.path.join(output_root, "Contacts")
+    updated_index = dict(folder_index)
+    migrated = 0
+
+    for lid_num, phone_num in lid_map.items():
+        if lid_num not in updated_index:
+            continue
+        canonical = number_map.get(phone_num, phone_num)
+        if not canonical or canonical == lid_num:
+            continue
+
+        old_folder, _old_display = updated_index[lid_num]
+        target_display, target_locked = _resolve_lid_migration_target(
+            conn, lid_num, canonical, contacts, updated_index
+        )
+        existing_canon = updated_index.get(canonical)
+        new_folder = (
+            existing_canon[0]
+            if existing_canon is not None
+            else _build_contact_folder_name(target_display or canonical, canonical)
+        )
+
+        if old_folder == new_folder:
+            if not dry_run and conn is not None:
+                try:
+                    _upsert_migrated_contact(
+                        conn, canonical, new_folder, target_display, target_locked
+                    )
+                    conn.execute("DELETE FROM contacts WHERE number = ?", (lid_num,))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+            updated_index.pop(lid_num, None)
+            updated_index[canonical] = (new_folder, target_display)
+            migrated += 1
+            continue
+
+        old_path = os.path.join(contacts_root, old_folder)
+        new_path = os.path.join(contacts_root, new_folder)
+        old_exists = os.path.exists(old_path)
+        new_exists = os.path.exists(new_path)
+
+        if dry_run:
+            if old_exists and new_exists:
+                logger.info(f"[DRY RUN] Would merge LID folder: {old_folder} -> {new_folder}")
+            elif old_exists:
+                logger.info(f"[DRY RUN] Would migrate LID folder: {old_folder} -> {new_folder}")
+            else:
+                logger.info(
+                    f"[DRY RUN] Would clean stale LID contact row: {lid_num} -> {canonical}"
+                )
+            continue
+
+        try:
+            if old_exists and not new_exists:
+                os.rename(old_path, new_path)
+                logger.info(f"MIGRATED LID folder: {old_folder} -> {new_folder}")
+                if conn is not None:
+                    _rename_archive_copy_prefix(
+                        conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
+                    )
+                    _upsert_migrated_contact(
+                        conn, canonical, new_folder, target_display, target_locked
+                    )
+                    conn.execute("DELETE FROM contacts WHERE number = ?", (lid_num,))
+                    conn.commit()
+                updated_index.pop(lid_num, None)
+                updated_index[canonical] = (new_folder, target_display)
+                migrated += 1
+            elif old_exists and new_exists:
+                _merge_contact_dirs(old_path, new_path, old_folder, new_folder, conn, logger)
+                logger.info(f"MERGED LID folder: {old_folder} -> {new_folder}")
+                if conn is not None:
+                    _rename_archive_copy_prefix(
+                        conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
+                    )
+                    _upsert_migrated_contact(
+                        conn, canonical, new_folder, target_display, target_locked
+                    )
+                    conn.execute("DELETE FROM contacts WHERE number = ?", (lid_num,))
+                    conn.commit()
+                updated_index.pop(lid_num, None)
+                updated_index[canonical] = (new_folder, target_display)
+                migrated += 1
+            else:
+                if conn is not None:
+                    if new_exists:
+                        _rename_archive_copy_prefix(
+                            conn, f"Contacts/{old_folder}/", f"Contacts/{new_folder}/"
+                        )
+                    old_prefix = f"Contacts/{old_folder}/"
+                    remaining = conn.execute(
+                        "SELECT 1 FROM archive_copies WHERE archive_path LIKE ? ESCAPE '\\' LIMIT 1",
+                        (f"{_escape_like(old_prefix)}%",),
+                    ).fetchone()
+                    if remaining is None:
+                        _upsert_migrated_contact(
+                            conn, canonical, new_folder, target_display, target_locked
+                        )
+                        conn.execute("DELETE FROM contacts WHERE number = ?", (lid_num,))
+                        conn.commit()
+                        updated_index.pop(lid_num, None)
+                        updated_index[canonical] = (new_folder, target_display)
+                        logger.info(f"CLEANED stale LID contact row: {lid_num} -> {canonical}")
+                        migrated += 1
+        except Exception:
+            if conn is not None:
+                conn.rollback()
+            raise
+
+    if migrated:
+        logger.info(f"Migrated {migrated} legacy @lid contact folder(s) to phone numbers.")
+    return updated_index
 
 
 def sync_folder_names(

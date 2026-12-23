@@ -952,3 +952,285 @@ def test_unnamed_gus_group_routed_to_group_branch():
     )  # chat_subject is empty string (group branch), not None (contact branch)
     assert rows[0][6] == "15550100002"
     conn.close()
+
+
+def _make_lid_1to1_conn(include_account_jid: bool) -> sqlite3.Connection:
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT)"
+    )
+    conn.execute("CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER)")
+    if include_account_jid:
+        conn.execute(
+            "CREATE TABLE chat ("
+            "_id INTEGER PRIMARY KEY, subject TEXT, jid_row_id INTEGER, account_jid_row_id INTEGER)"
+        )
+    else:
+        conn.execute(
+            "CREATE TABLE chat (_id INTEGER PRIMARY KEY, subject TEXT, jid_row_id INTEGER)"
+        )
+    conn.execute(
+        "CREATE TABLE message ("
+        "_id INTEGER PRIMARY KEY, timestamp INTEGER, chat_row_id INTEGER, "
+        "sender_jid_row_id INTEGER, from_me INTEGER, message_type INTEGER, text_data TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE message_media ("
+        "file_path TEXT, mime_type TEXT, chat_row_id INTEGER, "
+        "message_row_id INTEGER, message_url TEXT, media_name TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE message_media_map ("
+        "row_id INTEGER PRIMARY KEY, chat_row_id INTEGER, "
+        "message_row_id INTEGER, media_row_id INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE extended_media_data ("
+        "row_id INTEGER PRIMARY KEY, file_path TEXT, mime_type TEXT, external_url TEXT)"
+    )
+    conn.execute("CREATE TABLE message_vcard (message_row_id INTEGER, vcard TEXT)")
+    return conn
+
+
+def test_1to1_lid_chat_resolved_via_jid_map_build_query():
+    """1-to-1 @lid chat resolves to phone JID via jid_map without duplicate fan-out."""
+    conn = _make_lid_1to1_conn(include_account_jid=False)
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net')"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (3, '15550100001', 's.whatsapp.net', '15550100001.0:0@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    conn.execute("INSERT INTO jid_map VALUES (1, 3)")
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    has_acct = android_handler.has_chat_account_jid(cur)
+    assert has_acct is False
+    rows = cur.execute(
+        android_handler.build_query(None, None, False, has_srv, has_raw, has_acct)
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][5] is None
+    assert rows[0][6] == "15550100001"
+    conn.close()
+
+
+def test_1to1_lid_chat_resolved_via_jid_map_extended_and_vcard():
+    """1-to-1 @lid chats resolve via jid_map in extended media and vCard queries."""
+    conn = _make_lid_1to1_conn(include_account_jid=True)
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1, NULL)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0, 1, NULL)")
+    conn.execute("INSERT INTO message_media_map VALUES (1, 10, 100, 50)")
+    conn.execute(
+        "INSERT INTO extended_media_data VALUES "
+        "(50, 'Media/WhatsApp Images/EXT-1.jpg', 'image/jpeg', '')"
+    )
+    conn.execute("INSERT INTO message VALUES (101, 1700000001000, 10, 0, 0, 4, 'Alice')")
+    conn.execute("INSERT INTO message_vcard VALUES (101, 'BEGIN:VCARD\nFN:Alice\nEND:VCARD')")
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    has_acct = android_handler.has_chat_account_jid(cur)
+    assert has_acct is True
+
+    ext_rows = cur.execute(
+        android_handler.build_extended_media_query(None, None, has_srv, has_raw, has_acct)
+    ).fetchall()
+    assert len(ext_rows) == 1
+    assert ext_rows[0][6] == "15550100001"
+
+    vcard_rows = cur.execute(
+        android_handler.build_vcard_query(None, None, has_srv, has_raw, has_acct)
+    ).fetchall()
+    assert len(vcard_rows) == 1
+    assert vcard_rows[0][4] == "15550100001"
+    conn.close()
+
+
+def test_1to1_unmapped_lid_account_jid_and_raw_fallback():
+    """Unmapped 1-to-1 @lid falls back to phone account_jid_row_id, else raw LID user."""
+    conn = _make_lid_1to1_conn(include_account_jid=True)
+    # Chat 10: unmapped @lid with valid @s.whatsapp.net account_jid_row_id -> resolves to phone
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1, 2)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+
+    # Chat 11: unmapped @lid with another @lid as account_jid_row_id -> keeps chat LID
+    conn.execute("INSERT INTO jid VALUES (3, '100000000000002', 'lid', '100000000000002@lid')")
+    conn.execute("INSERT INTO jid VALUES (4, '100000000000099', 'lid', '100000000000099@lid')")
+    conn.execute("INSERT INTO chat VALUES (11, NULL, 3, 4)")
+    conn.execute("INSERT INTO message VALUES (101, 1700000001000, 11, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-2.jpg', 'image/jpeg', 11, 101, '', NULL)"
+    )
+
+    # Chat 12: normal phone chat with different account_jid_row_id -> keeps chat phone JID
+    conn.execute(
+        "INSERT INTO jid VALUES (5, '15550100003', 's.whatsapp.net', '15550100003@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO chat VALUES (12, NULL, 5, 2)")
+    conn.execute("INSERT INTO message VALUES (102, 1700000002000, 12, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-3.jpg', 'image/jpeg', 12, 102, '', NULL)"
+    )
+
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    has_acct = android_handler.has_chat_account_jid(cur)
+    rows = cur.execute(
+        android_handler.build_query(None, None, False, has_srv, has_raw, has_acct)
+    ).fetchall()
+    sender_by_msg = {r[0]: r[6] for r in rows}
+    assert sender_by_msg == {
+        100: "15550100001",
+        101: "100000000000002",
+        102: "15550100003",
+    }
+    conn.close()
+
+
+def test_jid_map_ignores_non_phone_target_with_lower_id():
+    """jid_map join selects the @s.whatsapp.net target even when a non-phone target has a lower _id."""
+    conn = _make_lid_1to1_conn(include_account_jid=False)
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute("INSERT INTO jid VALUES (2, '999999999999999', 'lid', '999999999999999@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (3, '15550100001', 's.whatsapp.net', '15550100001@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    conn.execute("INSERT INTO jid_map VALUES (1, 3)")
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    rows = cur.execute(
+        android_handler.build_query(None, None, False, has_srv, has_raw, False)
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][6] == "15550100001"
+    conn.close()
+
+
+def test_1to1_empty_user_string_skipped_for_fallback():
+    """Empty '' user strings in jid2/j_acct do not mask valid fallbacks."""
+    conn = _make_lid_1to1_conn(include_account_jid=True)
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute("INSERT INTO jid VALUES (2, '', 's.whatsapp.net', '@s.whatsapp.net')")
+    conn.execute(
+        "INSERT INTO jid VALUES (3, '15550100004', 's.whatsapp.net', '15550100004@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1, 3)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0, 1, NULL)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    has_acct = android_handler.has_chat_account_jid(cur)
+    rows = cur.execute(
+        android_handler.build_query(None, None, False, has_srv, has_raw, has_acct)
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][6] == "15550100004"
+    conn.close()
+
+
+def test_1to1_raw_string_only_account_jid_fallback():
+    """When jid has raw_string but no server column, account_jid fallback still resolves @lid."""
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, raw_string TEXT)")
+    conn.execute("CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER)")
+    conn.execute(
+        "CREATE TABLE chat ("
+        "_id INTEGER PRIMARY KEY, subject TEXT, jid_row_id INTEGER, account_jid_row_id INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message ("
+        "_id INTEGER PRIMARY KEY, timestamp INTEGER, chat_row_id INTEGER, "
+        "sender_jid_row_id INTEGER, from_me INTEGER)"
+    )
+    conn.execute(
+        "CREATE TABLE message_media ("
+        "file_path TEXT, mime_type TEXT, chat_row_id INTEGER, "
+        "message_row_id INTEGER, message_url TEXT, media_name TEXT)"
+    )
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', '100000000000001@lid')")
+    conn.execute("INSERT INTO jid VALUES (2, '15550100005', '15550100005@s.whatsapp.net')")
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1, 2)")
+    conn.execute("INSERT INTO message VALUES (100, 1700000000000, 10, 0, 0)")
+    conn.execute(
+        "INSERT INTO message_media VALUES "
+        "('Media/WhatsApp Images/IMG-1.jpg', 'image/jpeg', 10, 100, '', NULL)"
+    )
+    cur = conn.cursor()
+    has_srv, has_raw = android_handler.get_jid_group_caps(cur)
+    has_acct = android_handler.has_chat_account_jid(cur)
+    assert has_srv is False and has_raw is True and has_acct is True
+    rows = cur.execute(
+        android_handler.build_query(None, None, False, has_srv, has_raw, has_acct)
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][6] == "15550100005"
+    conn.close()
+
+
+def test_build_lid_map_combines_jid_map_and_account_jid():
+    """build_lid_map prefers jid_map, falls back to chat.account_jid_row_id, and strips suffixes."""
+    conn = _make_lid_1to1_conn(include_account_jid=True)
+    conn.execute("INSERT INTO jid VALUES (1, '100000000000001', 'lid', '100000000000001@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (2, '15550100001.0:0', 's.whatsapp.net', '15550100001.0:0@s.whatsapp.net')"
+    )
+    conn.execute(
+        "INSERT INTO jid VALUES (3, '15550100002', 's.whatsapp.net', '15550100002@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid VALUES (4, '100000000000002', 'lid', '100000000000002@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (5, '15550100003', 's.whatsapp.net', '15550100003@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (1, 2)")
+    # chat.account_jid_row_id must NOT override jid_map for LID 1
+    conn.execute("INSERT INTO chat VALUES (10, NULL, 1, 3)")
+    # LID 4 is unmapped in jid_map, so account_jid_row_id provides fallback
+    conn.execute("INSERT INTO chat VALUES (11, NULL, 4, 5)")
+    # Self-mapping should be ignored
+    conn.execute("INSERT INTO jid VALUES (6, '15550100009', 'lid', '15550100009@lid')")
+    conn.execute(
+        "INSERT INTO jid VALUES (7, '15550100009', 's.whatsapp.net', '15550100009@s.whatsapp.net')"
+    )
+    conn.execute("INSERT INTO jid_map VALUES (6, 7)")
+
+    lid_map = android_handler.build_lid_map(conn.cursor(), logging.getLogger())
+    assert lid_map == {
+        "100000000000001": "15550100001",
+        "100000000000002": "15550100003",
+    }
+    conn.close()

@@ -3747,6 +3747,7 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
         cursor = msgstore_conn.cursor()
 
         pushname_map: dict[str, str] = {}
+        lid_map: dict[str, str] = {}
         try:
             if platform == "ios":
                 ios_handler.validate_ios_schema(cursor, logger)
@@ -3834,24 +3835,39 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                 android_handler.validate_schema(cursor, logger)
                 android_handler.validate_wa_root(args.wa_roots, logger)
                 number_map = android_handler.build_number_map(cursor, logger)
+                lid_map = android_handler.build_lid_map(cursor, logger)
                 if contacts:
                     contacts = android_handler.bridge_local_contacts(contacts, cursor, logger)
 
                 hd_dedup = android_handler._check_hd_association(cursor, logger)
                 has_jid_server, has_jid_raw = android_handler.get_jid_group_caps(cursor)
+                has_account_jid = android_handler.has_chat_account_jid(cursor)
                 query = android_handler.build_query(
-                    args.limit, since_ms, hd_dedup, has_jid_server, has_jid_raw
+                    args.limit,
+                    since_ms,
+                    hd_dedup,
+                    has_jid_server,
+                    has_jid_raw,
+                    has_account_jid,
                 )
                 vcard_query = (
                     android_handler.build_vcard_query(
-                        args.limit, since_ms, has_jid_server, has_jid_raw
+                        args.limit,
+                        since_ms,
+                        has_jid_server,
+                        has_jid_raw,
+                        has_account_jid,
                     )
                     if android_handler.has_vcard_support(cursor)
                     else None
                 )
                 if android_handler.has_extended_media_support(cursor):
                     ext_query = android_handler.build_extended_media_query(
-                        args.limit, since_ms, has_jid_server, has_jid_raw
+                        args.limit,
+                        since_ms,
+                        has_jid_server,
+                        has_jid_raw,
+                        has_account_jid,
                     )
                     query = f"SELECT * FROM ({query}) UNION ALL SELECT * FROM ({ext_query})"
                 group_subjects = dict(
@@ -3901,6 +3917,18 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
 
             group_index = archive_db.load_groups_from_db(archive_conn)
             logger.info(f"Group index loaded: {len(group_index)} known group(s).")
+
+            if platform == "android" and lid_map:
+                folder_index = archive_db.migrate_lid_contact_folders(
+                    lid_map,
+                    contacts,
+                    number_map,
+                    args.output,
+                    folder_index,
+                    logger,
+                    conn=archive_conn if not args.dry_run else None,
+                    dry_run=args.dry_run,
+                )
 
             folder_index = archive_db.sync_folder_names(
                 contacts,

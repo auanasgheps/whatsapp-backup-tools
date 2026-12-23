@@ -629,3 +629,208 @@ class TestUserLockedContacts:
         assert loaded["15550102"] == ("New Bob (0015550102)", "New Bob")
         assert loaded["15550103"] == ("Carol (0015550103)", "Carol")
         conn.close()
+
+
+class TestMigrateLidContactFolders:
+    def test_rename_case_moves_folder_and_rewrites_db(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        lid = "100000000000001"
+        phone = "15550100001"
+        old_folder = f"{lid} (00{lid})"
+        old_file = tmp_path / "Contacts" / old_folder / "2026" / "Received" / "IMG-1.jpg"
+        old_file.parent.mkdir(parents=True)
+        payload = b"hello-lid-image"
+        old_file.write_bytes(payload)
+
+        arc.save_contacts_to_db(conn, {lid: (old_folder, "")})
+        arc.record_file_archived(
+            conn.cursor(),
+            "Media/WhatsApp Images/IMG-1.jpg",
+            hashlib.md5(payload).digest(),
+            f"Contacts/{old_folder}/2026/Received/IMG-1.jpg",
+            len(payload),
+            0,
+            1700000000000,
+        )
+        conn.commit()
+
+        updated = arc.migrate_lid_contact_folders(
+            lid_map={lid: phone},
+            contacts={phone: "Alice"},
+            number_map={},
+            output_root=str(tmp_path),
+            folder_index=arc.load_contacts_from_db(conn),
+            logger=logger,
+            conn=conn,
+            dry_run=False,
+        )
+
+        new_folder = f"Alice (00{phone})"
+        assert not (tmp_path / "Contacts" / old_folder).exists()
+        assert (tmp_path / "Contacts" / new_folder / "2026" / "Received" / "IMG-1.jpg").exists()
+        assert lid not in updated
+        assert updated[phone] == (new_folder, "Alice")
+        assert conn.execute("SELECT 1 FROM contacts WHERE number = ?", (lid,)).fetchone() is None
+        arc_path = conn.execute(
+            "SELECT archive_path FROM archive_copies WHERE original_path = ?",
+            ("Media/WhatsApp Images/IMG-1.jpg",),
+        ).fetchone()[0]
+        assert arc_path == f"Contacts/{new_folder}/2026/Received/IMG-1.jpg"
+        conn.close()
+
+    def test_merge_case_dedups_identical_and_preserves_different_md5(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        lid = "100000000000002"
+        phone = "15550100002"
+        old_folder = f"{lid} (00{lid})"
+        new_folder = f"Bob (00{phone})"
+
+        old_dir = tmp_path / "Contacts" / old_folder / "2026" / "Received"
+        new_dir = tmp_path / "Contacts" / new_folder / "2026" / "Received"
+        old_dir.mkdir(parents=True)
+        new_dir.mkdir(parents=True)
+
+        same_bytes = b"same-content"
+        (old_dir / "same.jpg").write_bytes(same_bytes)
+        (new_dir / "same.jpg").write_bytes(same_bytes)
+
+        (old_dir / "diff.jpg").write_bytes(b"old-version")
+        (new_dir / "diff.jpg").write_bytes(b"new-version")
+
+        (old_dir / "only_old.jpg").write_bytes(b"unique-old")
+
+        arc.save_contacts_to_db(conn, {lid: (old_folder, ""), phone: (new_folder, "Bob")})
+        cur = conn.cursor()
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Images/same.jpg",
+            hashlib.md5(same_bytes).digest(),
+            f"Contacts/{old_folder}/2026/Received/same.jpg",
+            len(same_bytes),
+            0,
+            1,
+        )
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Images/same.jpg",
+            hashlib.md5(same_bytes).digest(),
+            f"Contacts/{new_folder}/2026/Received/same.jpg",
+            len(same_bytes),
+            0,
+            1,
+        )
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Images/diff_old.jpg",
+            hashlib.md5(b"old-version").digest(),
+            f"Contacts/{old_folder}/2026/Received/diff.jpg",
+            11,
+            0,
+            2,
+        )
+        arc.record_file_archived(
+            cur,
+            "Media/WhatsApp Images/only_old.jpg",
+            hashlib.md5(b"unique-old").digest(),
+            f"Contacts/{old_folder}/2026/Received/only_old.jpg",
+            10,
+            0,
+            3,
+        )
+        conn.commit()
+
+        arc.migrate_lid_contact_folders(
+            lid_map={lid: phone},
+            contacts={phone: "Bob"},
+            number_map={},
+            output_root=str(tmp_path),
+            folder_index=arc.load_contacts_from_db(conn),
+            logger=logger,
+            conn=conn,
+            dry_run=False,
+        )
+
+        assert not (tmp_path / "Contacts" / old_folder).exists()
+        assert (new_dir / "same.jpg").read_bytes() == same_bytes
+        assert (new_dir / "diff.jpg").read_bytes() == b"new-version"
+        assert (new_dir / "diff_1.jpg").read_bytes() == b"old-version"
+        assert (new_dir / "only_old.jpg").read_bytes() == b"unique-old"
+
+        copies = dict(
+            conn.execute("SELECT original_path, archive_path FROM archive_copies").fetchall()
+        )
+        assert copies["Media/WhatsApp Images/same.jpg"] == (
+            f"Contacts/{new_folder}/2026/Received/same.jpg"
+        )
+        assert copies["Media/WhatsApp Images/diff_old.jpg"] == (
+            f"Contacts/{new_folder}/2026/Received/diff_1.jpg"
+        )
+        assert copies["Media/WhatsApp Images/only_old.jpg"] == (
+            f"Contacts/{new_folder}/2026/Received/only_old.jpg"
+        )
+        assert conn.execute("SELECT 1 FROM contacts WHERE number = ?", (lid,)).fetchone() is None
+        conn.close()
+
+    def test_number_change_chain_and_locked_lid_transfer(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        lid = "100000000000003"
+        old_phone = "15550100003"
+        canonical = "15550100004"
+        old_folder = f"Custom Name (00{lid})"
+
+        conn.execute(
+            "INSERT INTO contacts (number, folder, display_name, is_user_locked) "
+            "VALUES (?, ?, ?, 1)",
+            (lid, old_folder, "Custom Name"),
+        )
+        conn.commit()
+
+        updated = arc.migrate_lid_contact_folders(
+            lid_map={lid: old_phone},
+            contacts={},
+            number_map={old_phone: canonical},
+            output_root=str(tmp_path),
+            folder_index=arc.load_contacts_from_db(conn),
+            logger=logger,
+            conn=conn,
+            dry_run=False,
+        )
+
+        assert lid not in updated
+        assert updated[canonical] == (f"Custom Name (00{canonical})", "Custom Name")
+        row = conn.execute(
+            "SELECT display_name, is_user_locked FROM contacts WHERE number = ?",
+            (canonical,),
+        ).fetchone()
+        assert row == ("Custom Name", 1)
+        assert conn.execute("SELECT 1 FROM contacts WHERE number = ?", (lid,)).fetchone() is None
+        conn.close()
+
+    def test_dry_run_leaves_disk_and_db_untouched(self, tmp_path, logger):
+        conn = arc.open_archive_db(str(tmp_path))
+        lid = "100000000000005"
+        phone = "15550100005"
+        old_folder = f"{lid} (00{lid})"
+        old_file = tmp_path / "Contacts" / old_folder / "2026" / "Received" / "IMG-9.jpg"
+        old_file.parent.mkdir(parents=True)
+        old_file.write_bytes(b"dry-run-bytes")
+        arc.save_contacts_to_db(conn, {lid: (old_folder, "")})
+        conn.commit()
+
+        updated = arc.migrate_lid_contact_folders(
+            lid_map={lid: phone},
+            contacts={phone: "Carol"},
+            number_map={},
+            output_root=str(tmp_path),
+            folder_index=arc.load_contacts_from_db(conn),
+            logger=logger,
+            conn=None,
+            dry_run=True,
+        )
+
+        assert old_file.exists()
+        assert lid in updated
+        assert (
+            conn.execute("SELECT 1 FROM contacts WHERE number = ?", (lid,)).fetchone() is not None
+        )
+        conn.close()
