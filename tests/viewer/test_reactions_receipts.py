@@ -518,14 +518,14 @@ class TestIOSReactions:
         assert result == []
 
     def test_vs16_is_skipped_between_emoji(self):
-        # VS16 (efb88f) appears BETWEEN two real emoji — it should not be a separate reaction
+        # VS16 (efb88f) is kept attached to its base emoji and never emitted as a standalone reaction
         blob = _make_zreceipt_blob_with_reactions(
             [
-                ("334142384436", "❤️".encode() + "👏".encode()),
+                ("334142384436", "❤️".encode()),
+                ("334142384437", "👏".encode()),
             ]
         )
         result = viewer_protobuf._extract_ios_reactions(blob)
-        # Both emoji returned; VS16 is a presentation modifier, not a standalone emoji
         assert len(result) == 2
         emojis = sorted(r[1] for r in result)
         assert emojis == sorted(["❤️", "👏"])

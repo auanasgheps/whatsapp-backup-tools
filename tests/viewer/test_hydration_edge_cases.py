@@ -194,14 +194,14 @@ class TestServiceEventFormattingEdgeCases:
         res_50 = hydration._format_ios_service_row(row_50, contacts)
         assert "You added Alice and Bob" in res_50
 
-        # ev 21: Contact shared (falls back to Group event)
+        # ev 21: Contact shared
         row_21 = {
             "group_event_type": 21,
             "text_body": "15550001111@s.whatsapp.net",
             "from_me": 0,
         }
         res_21 = hydration._format_ios_service_row(row_21, contacts)
-        assert res_21 == "Group event"
+        assert res_21 == "Alice shared a contact"
 
     def test_format_ios_service_row_event7_removals(self) -> None:
         contacts = {

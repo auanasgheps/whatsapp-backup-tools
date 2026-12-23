@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import csv
 import io
 import json
 import sqlite3
@@ -384,16 +385,21 @@ def test_contacts_apply_preserved_db_in_whatsapp_databases_and_error_cases(tmp_p
         assert r_null2.status_code == 400
 
         # Malformed CSV (exceeds field_size_limit -> csv.Error) returns HTTP 400 instead of 500
-        oversized_csv = b"Name,Phone\nAlice," + (b"1" * 140000) + b"\n"
-        with pytest.raises(ValueError, match="Invalid CSV file"):
-            contacts_io.parse_csv(oversized_csv)
+        oversized_csv = b"Name,Phone\nAlice," + (b"1" * 128) + b"\n"
+        prev_csv_limit = csv.field_size_limit(64)
+        try:
+            with patch.object(contacts_io, "_CSV_FIELD_SIZE_LIMIT", 64):
+                with pytest.raises(ValueError, match="Invalid CSV file"):
+                    contacts_io.parse_csv(oversized_csv)
 
-        r_csv = client.post(
-            "/api/contacts/import/parse",
-            data={"file": (io.BytesIO(oversized_csv), "bad.csv")},
-            content_type="multipart/form-data",
-        )
-        assert r_csv.status_code == 400
+                r_csv = client.post(
+                    "/api/contacts/import/parse",
+                    data={"file": (io.BytesIO(oversized_csv), "bad.csv")},
+                    content_type="multipart/form-data",
+                )
+                assert r_csv.status_code == 400
+        finally:
+            csv.field_size_limit(prev_csv_limit)
 
         # Apply rename updates preserved_messages.db inside Whatsapp Databases/
         r_apply = client.post(

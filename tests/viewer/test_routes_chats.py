@@ -228,9 +228,11 @@ class TestFlaskRoutes:
         assert data["results"] == []
 
     def test_api_search_bad_fts_query(self, app_and_tmp):
+        # Bare FTS5 operator words are safely quoted by _sanitize_fts_query instead of failing with 400
         client, tmp = app_and_tmp
         resp = client.get("/api/search?q=AND")
-        assert resp.status_code == 400
+        assert resp.status_code == 200
+        assert resp.get_json()["results"] == []
 
     def test_media_404_for_missing_file(self, app_and_tmp):
         client, tmp = app_and_tmp

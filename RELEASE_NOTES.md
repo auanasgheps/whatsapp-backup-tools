@@ -101,9 +101,11 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Android Smarter Contact Import & Local Number Matching**: Hardened contact reading to handle invisible formatting characters, slashes, special dashes, non-Latin digits, multi-line contact names, and `=` signs in names. Local phone numbers saved without a country code are also automatically matched when there is a single unambiguous match in your chat history.
 
 #### 🐛 Bug Fixes
+- **Config Loader & Monitoring Webhook Reliability**: Automatic Windows path fixing in `config.toml` now only touches path fields (never passwords or other values) and works cleanly on read-only Docker config mounts. Uptime Kuma failure alerts now update status parameters cleanly without duplicating them or logging secret webhook tokens.
 - **Legacy Media Metadata Backfill (`update-metadata`)**: Automatically picks up previously skipped `.png`, `.m4v`, `.opus`/`.ogg`, and non-shared `.mp3` files on your next `wab-archiver update-metadata` run without requiring `--force`, while safely keeping per-file progress if a run is interrupted. Also ensures existing creation or modification dates inside MP4/MOV/M4V/3GP/M4A videos are never overwritten.
 - **Android End-to-End Encrypted Backup Transition Crash**: Fixed a crash when running an archive shortly after enabling End-to-End Encrypted Backup on Android while older backup files from before the switch were still on the device. Outdated incremental backup files from the previous backup format or date are now safely ignored with a clear warning advising you to re-run once WhatsApp finishes creating the new backup.
 - **Android Unnamed Group Routing & Name Retention**: Media and shared contacts from Android groups without a saved group name are now correctly archived under `Groups/` instead of `Contacts/`, and incremental backup updates no longer clear existing group names.
+- **iOS Encrypted Backup Streaming, Journal Extraction & View-Once Audio**: Local iPhone backup extraction now captures uncheckpointed journal files alongside WhatsApp databases so recent messages and contacts are never missed, archives iOS view-once audio messages, and streams large encrypted iCloud backups directly to disk with significantly lower memory usage.
 
 ---
 
@@ -113,6 +115,9 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Rich Browser Profile Identification**: `wab-helper web-export` displays each browser profile's linked WhatsApp phone number, push name, signed-in browser account email, and recent activity to make choosing the right profile effortless.
 - **Unified Desktop Helper (`wab-helper` & Standalone `wab-helper.pyz`)**: Consolidates desktop-side data collection into one zero-dependency CLI (`wab-helper web-export` for extracting WhatsApp Web avatars and metadata, and `wab-helper icloud-backup` for collecting encrypted iOS iCloud backups on macOS). Included with `pip install` and attached as a standalone `wab-helper.pyz` file on GitHub Releases. See the [Helper Guide](docs/helper/index.md).
 
+#### 🐛 Bug Fixes
+- **Browser Lock Detection & iCloud Download Stability**: `wab-helper icloud-backup` now handles actively finishing macOS iCloud downloads without crashing, while `wab-helper web-export` more reliably detects running browsers on macOS/Linux, supports newer Chromium data formats and non-standard home paths, and avoids bundling duplicate preview avatars.
+
 ---
 
 ### 🧹 WhatsApp Sweeper
@@ -121,7 +126,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Clearer Config Template & Help Guidance**: Generated sweeper templates now explain dry-run safety, time cutoffs, space quotas, valid media types, protection flags, and single-chat targeting in plain language, recommend saving the file as `sweeper-config.toml` so it never overwrites your archiver `config.toml`, and pair with simpler CLI help text and documentation.
 
 #### 🐛 Bug Fixes
-- **Android Dry-Run Report Cleanup**: Dry-run previews no longer write large `unprotected_skipped_report_<timestamp>.csv` files into your archive directory; the report is now generated only during executed sweeps.
+- **Android Deletion Safety, Crash Recovery & Undo Reliability**: Hardened retention and protection checks so unknown-age orphan files never bypass age cutoffs, `exclude_sent` and preserved-message protections cover shared and orphan media, interrupted sweeps are reconciled before `undo --last`, failed or partial restores are cleaned up and retried properly, and dry-run previews write skipped-file audit reports without creating a sweeper database.
 
 ---
 
@@ -146,12 +151,15 @@ See the [Helper Guide](docs/helper/index.md) for details.
 #### 🐛 Bug Fixes
 - **Archived Chat Navigation & Pane Restoration**: Fixed opening archived chats from global search (with an **Archived** badge on results), **Communities**, **Groups in Common**, **Contacts**, and **Calls**/**Starred** jumps, and ensured closing Statistics or Contacts restores the active archived conversation cleanly.
 - **Contact Button Contrast & Modal Accessibility**: Fixed light-theme text readability on primary buttons in **Contacts Management**, and added proper keyboard focus trapping and shortcut isolation (`/` and `Ctrl+K` / `Cmd+K`) inside open Settings and map dialogs.
+- **Contacts Import, Emoji Reactions & Search Reliability**: Contact imports now handle UTF-16/Windows-1252 files, larger CSV fields, and multi-line vCard names cleanly; multi-codepoint emoji reactions (such as skin tones, flags, and combined emojis) display intact; and searching for words like `AND` or `OR` no longer triggers search syntax errors.
+- **Gallery, Chat Info, Contacts Refresh & Voice Playback Stability**: Fixed a crash when long voice transcripts auto-expand during word-synced playback, stopped gallery load errors from triggering continuous retries or stuck spinners, ensured **Contacts** refreshes instead of closing after edits, and prevented stale data from overwriting panels when switching chats quickly.
 - **Link Preview Bubble Width**: Capped the width of message bubbles containing link previews so wide preview banners stay aligned with media bubbles instead of stretching across the conversation pane.
 - **Preserved Search Index Across Transcription Edits**: Deleting or updating voice note transcriptions now updates the search index incrementally without wiping and rebuilding the full archive search index.
 - **Reaction Details Localization**: Translated remaining untranslated labels and reaction counts in the message reaction details popup across all supported languages.
 - **Static Export Layout & Media Folder Privacy**: Fixed `You` sender badge spacing, date separators, and media size estimates (`KB`/`MB`/`GB`) in static HTML exports, and organized exported `.zip` media folders by year and direction (`Sent`/`Received`) so internal hardlinked paths from other chats are never exposed.
 - **Upward Pagination & Scroll Stability**: Fixed edge cases where incomplete recent caches, older call logs, or multiple messages sharing the exact same timestamp could prevent upward scrolling or cause unexpected scroll jumps.
-- **Voice Transcription Accuracy & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
+- **Voice Transcription Accuracy, Recovery & UI Polish**: Reconstructed whole-word timestamps when transcription servers emit subword tokens so karaoke highlighting aligns accurately, surfaced repetition-loop errors clearly instead of showing "No speech detected", ensured AI summaries render cleanly instead of falling back to word-timed raw text, prevented batch or streaming transcription jobs from getting stuck after unexpected errors, and fixed duplicate loading spinners and dropdown/checkbox styling in the transcription drawer.
 - **WhatsApp Web Import Reliability**: Fixed an issue where WhatsApp Web exports could return zero contacts on newer Chromium profiles or updated business stores, and ensured imported avatars display properly on phone-less 1-to-1 calls.
 - **Android Migrated Contact Names**: Fixed historical chats, calls, starred messages, and **Contacts** entries from contacts who changed their phone number showing up as raw numbers or **Unknown**. They now automatically inherit the contact's saved name—working immediately on existing archives without needing to re-run `wab-archiver`.
 - **Android Unknown Groups & Community Channels**: Removed hidden empty group placeholders from the bottom of the **Groups** tab, added fallback name resolution for active unnamed groups (via group history and participant names), and fixed Community **Announcements** badges, naming, and **General** chat nesting.
+- **iOS Full-Text Search Accuracy**: Fixed iOS message-type handling during search indexing so links, documents, GIFs, and stickers are indexed accurately.
