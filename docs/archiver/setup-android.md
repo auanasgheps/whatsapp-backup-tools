@@ -147,10 +147,10 @@ Edit your `config.toml`:
 
 ```toml
 output     = "/path/to/output"
+e2e_key    = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
 from_adb   = true
 pull_media = true
 staging    = "/path/to/wa-staging"
-e2e_key    = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
 # business = false                      # Set to true for WhatsApp Business
 ```
 
@@ -244,8 +244,8 @@ Choose whether to pull fresh databases & contacts over USB (recommended so conta
 ```toml
 output   = "/path/to/output"
 wa_root  = "/path/to/WhatsApp"
-from_adb = true
 e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+from_adb = true
 ```
 
 ```bash
@@ -380,9 +380,9 @@ contacts = "/path/to/wa_contacts"                                             # 
 
 ```toml
 output   = "/path/to/output"
-msgstore = "/path/to/Databases"                                               # File or folder
-e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
 wa_root  = "/path/to/WhatsApp/storage"
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
+msgstore = "/path/to/Databases"                                               # File or folder
 contacts = "/path/to/wa_contacts"                                             # Optional
 ```
 

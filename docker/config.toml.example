@@ -72,14 +72,15 @@ wa_root = "/source/WhatsApp"
 # Folders are searched in order and the best copy of each file wins.
 # wa_root = ["/source/old-archive", "/source/WhatsApp"]
 
+# [Required unless using an unlocked/decrypted .db — advanced]
+# 64-character hex encryption key for encrypted .crypt15 Android backups
+# or iOS end-to-end encrypted iCloud backups. Leave blank for plain databases.
+# e2e_key = ""
+
 # Path to msgstore.db, msgstore.db.crypt15, ChatStorage.sqlite, or the folder
 # containing it (inside the container).
 # Optional: if omitted, the archiver automatically looks inside wa_root.
 # msgstore = ""
-
-# 64-character hex encryption key for encrypted .crypt15 Android backups
-# or iOS end-to-end encrypted iCloud backups. Leave blank for plain databases.
-# e2e_key = ""
 
 # Optional contacts CSV or exported wa_contacts file (inside the container) so
 # chats are named using your saved contact names instead of raw phone numbers.
