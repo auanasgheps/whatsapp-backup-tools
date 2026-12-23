@@ -5,7 +5,10 @@
   let _chartTooltipEl = null;
   let _loadedGlobalEndpoints = new Set();
   let _globalStatsLoaders = null;
-  let _globalPreservedAvailable = false;
+  let _globalPreservedAvailable = null;
+  let _storageEndpointStatus = 'idle';
+  let _hiddenStatsPersistInFlight = false;
+  let _hiddenStatsPendingCsv = null;
 
   const GLOBAL_STATS_SECTIONS = [
     { id: 'kpi_messages', group: 'summary', labelKey: 'stats.total_messages', domId: 'gs-kpi-messages', endpoint: 'overview' },
@@ -41,6 +44,14 @@
     return !_getHiddenGlobalStats().has(id);
   }
 
+  function _isGlobalSectionUnavailable(id) {
+    return id === 'preserved_chats' && _globalPreservedAvailable === false;
+  }
+
+  function _getAvailableGlobalStatsSections() {
+    return GLOBAL_STATS_SECTIONS.filter(s => !_isGlobalSectionUnavailable(s.id));
+  }
+
   function _positionGlobalSectionsMenu() {
     const menu = document.getElementById('global-stats-sections-menu');
     const btn = document.getElementById('global-stats-sections-btn');
@@ -73,7 +84,16 @@
     if (existing.length === GLOBAL_STATS_SECTIONS.length) {
       existing.forEach(cb => {
         const id = cb.getAttribute('data-global-stat-toggle');
-        if (id) cb.checked = !hidden.has(id);
+        if (!id) return;
+        const unavailable = _isGlobalSectionUnavailable(id);
+        cb.checked = !hidden.has(id);
+        cb.disabled = unavailable;
+        const label = cb.closest('.stats-section-option');
+        if (label) {
+          label.classList.toggle('is-unavailable', unavailable);
+          const tag = label.querySelector('.stats-section-unavailable-tag');
+          if (tag) tag.style.display = unavailable ? 'inline-flex' : 'none';
+        }
       });
       return;
     }
@@ -84,26 +104,33 @@
     container.innerHTML = groups.map(g => {
       const items = GLOBAL_STATS_SECTIONS.filter(s => s.group === g.key);
       const rows = items.map(s => {
+        const unavailable = _isGlobalSectionUnavailable(s.id);
         const checked = hidden.has(s.id) ? '' : ' checked';
-        return `<label class="stats-section-option"><input type="checkbox" data-global-stat-toggle="${esc(s.id)}"${checked}><span data-i18n="${esc(s.labelKey)}">${esc(t(s.labelKey))}</span></label>`;
+        const disabledAttr = unavailable ? ' disabled' : '';
+        const unavailTag = s.id === 'preserved_chats'
+          ? `<span class="stats-section-unavailable-tag" data-i18n="stats.sections_unavailable" style="display:${unavailable ? 'inline-flex' : 'none'}">${esc(t('stats.sections_unavailable'))}</span>`
+          : '';
+        return `<label class="stats-section-option${unavailable ? ' is-unavailable' : ''}"><input type="checkbox" data-global-stat-toggle="${esc(s.id)}"${checked}${disabledAttr}><span class="stats-section-option-label" data-i18n="${esc(s.labelKey)}">${esc(t(s.labelKey))}</span>${unavailTag}</label>`;
       }).join('');
       return `<div class="stats-sections-group"><div class="stats-sections-group-title" data-i18n="${esc(g.titleKey)}">${esc(t(g.titleKey))}</div><div class="stats-sections-items${twoCol ? ' is-two-col' : ''}">${rows}</div></div>`;
     }).join('');
     container.querySelectorAll('[data-global-stat-toggle]').forEach(cb => {
       cb.addEventListener('change', () => {
         const id = cb.getAttribute('data-global-stat-toggle');
-        if (id) _setGlobalStatVisible(id, cb.checked);
+        if (id && !_isGlobalSectionUnavailable(id)) _setGlobalStatVisible(id, cb.checked);
       });
     });
   }
 
   function syncGlobalStatsVisibilityUI() {
     const hidden = _getHiddenGlobalStats();
-    const total = GLOBAL_STATS_SECTIONS.length;
-    const visible = total - hidden.size;
+    const available = _getAvailableGlobalStatsSections();
+    const total = available.length;
+    const hiddenAvailable = available.filter(s => hidden.has(s.id)).length;
+    const visible = total - hiddenAvailable;
     const badge = document.getElementById('global-stats-sections-badge');
     if (badge) {
-      if (hidden.size > 0) {
+      if (hiddenAvailable > 0) {
         badge.textContent = `${visible}/${total}`;
         badge.style.display = 'inline-flex';
       } else {
@@ -111,9 +138,9 @@
       }
     }
     const headerReset = document.getElementById('global-stats-sections-show-all');
-    if (headerReset) headerReset.disabled = hidden.size === 0;
+    if (headerReset) headerReset.disabled = hiddenAvailable === 0;
     const settingsReset = document.getElementById('settings-stats-sections-show-all');
-    if (settingsReset) settingsReset.disabled = hidden.size === 0;
+    if (settingsReset) settingsReset.disabled = hiddenAvailable === 0;
     _renderGlobalStatsChecklist(document.getElementById('global-stats-sections-list'), false);
     _renderGlobalStatsChecklist(document.getElementById('settings-global-stats-sections'), true);
   }
@@ -122,7 +149,8 @@
     const body = document.getElementById('global-stats-body');
     if (!body) return;
     const hidden = _getHiddenGlobalStats();
-    const allHidden = hidden.size === GLOBAL_STATS_SECTIONS.length;
+    const available = _getAvailableGlobalStatsSections();
+    const allHidden = available.every(s => hidden.has(s.id));
 
     const emptyEl = body.querySelector('#gs-empty-state');
     if (emptyEl) emptyEl.style.display = allHidden ? 'flex' : 'none';
@@ -134,7 +162,7 @@
       if (!el) return;
       const isVisible = !hidden.has(s.id);
       if (s.id === 'preserved_chats') {
-        el.style.display = (isVisible && _globalPreservedAvailable) ? 'flex' : 'none';
+        el.style.display = (isVisible && _globalPreservedAvailable === true) ? 'flex' : 'none';
       } else {
         el.style.display = isVisible ? 'flex' : 'none';
       }
@@ -152,9 +180,10 @@
     const pane = document.getElementById('pane-global-stats');
     if (!pane || pane.style.display !== 'flex' || !_globalStatsLoaders) return;
     const hidden = _getHiddenGlobalStats();
-    if (hidden.size === GLOBAL_STATS_SECTIONS.length) return;
+    const available = _getAvailableGlobalStatsSections();
+    if (available.every(s => hidden.has(s.id))) return;
     const needed = new Set(['overview']);
-    GLOBAL_STATS_SECTIONS.forEach(s => {
+    available.forEach(s => {
       if (!hidden.has(s.id)) needed.add(s.endpoint);
     });
     needed.forEach(ep => {
@@ -165,17 +194,37 @@
     });
   }
 
+  async function _flushHiddenGlobalStats() {
+    if (_hiddenStatsPersistInFlight) return;
+    _hiddenStatsPersistInFlight = true;
+    try {
+      while (_hiddenStatsPendingCsv !== null) {
+        const csv = _hiddenStatsPendingCsv;
+        _hiddenStatsPendingCsv = null;
+        const res = await fetch(API + '/preferences', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: 'global_stats_hidden', value: csv }),
+        });
+        if (!res.ok) {
+          console.warn('Failed to save global_stats_hidden preference: HTTP', res.status);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to save global_stats_hidden preference:', err);
+    } finally {
+      _hiddenStatsPersistInFlight = false;
+    }
+  }
+
   function _persistHiddenGlobalStats(hiddenSet) {
     const csv = Array.from(hiddenSet).filter(id => _GLOBAL_STATS_SECTION_IDS.has(id)).sort().join(',');
     if (typeof prefs !== 'undefined' && prefs) prefs.global_stats_hidden = csv;
     syncGlobalStatsVisibilityUI();
     _applyGlobalStatsLayout();
     _ensureVisibleGlobalEndpointsLoaded();
-    fetch(API + '/preferences', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: 'global_stats_hidden', value: csv }),
-    }).catch(() => {});
+    _hiddenStatsPendingCsv = csv;
+    _flushHiddenGlobalStats();
   }
 
   function _setGlobalStatVisible(id, visible) {
@@ -356,6 +405,8 @@
 
   function closeGlobalStats() {
     _statsRequestGen++;
+    _globalStatsLoaders = null;
+    _storageEndpointStatus = 'idle';
     _hideChartTooltip();
     _setGlobalSectionsMenuOpen(false);
     const pane = document.getElementById('pane-global-stats');
@@ -456,14 +507,21 @@
       : (metric === 'span' ? (_globalActivityData.top_chats_span || []) : (_globalActivityData._heaviest_chats || []));
     const valOf = r => metric === 'messages' ? r.count : (metric === 'span' ? r.span_days : r.bytes);
     const maxVal = rows.length ? Math.max(...rows.map(valOf)) || 1 : 1;
-    const listHtml = _renderRankedList(
-      rows,
-      (r, i) => `${i + 1}. ${esc(r.name)} <span class="stats-row-muted">[${esc(r.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
-      r => metric === 'messages' ? r.count.toLocaleString() : (metric === 'span' ? `${r.span_days.toLocaleString()}d (${r.active_days.toLocaleString()} ${t('stats.active_days_short')})` : _fmtBytes(r.bytes)),
-      r => (valOf(r) / maxVal) * 100,
-      false,
-      r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
-    );
+    let bodyHtml;
+    if (metric === 'storage' && _storageEndpointStatus === 'loading') {
+      bodyHtml = `<div class="stats-empty-note">${esc(t('common.loading'))}</div>`;
+    } else if (metric === 'storage' && _storageEndpointStatus === 'error') {
+      bodyHtml = `<div class="stats-error-box"><span>${esc(t('stats.load_failed'))}</span><button type="button" class="stats-retry-btn" id="gs-top-chats-storage-retry">${esc(t('stats.retry'))}</button></div>`;
+    } else {
+      bodyHtml = _renderRankedList(
+        rows,
+        (r, i) => `${i + 1}. ${esc(r.name)} <span class="stats-row-muted">[${esc(r.chat_type === 'group' ? t('stats.group_tag') : '1:1')}]</span>`,
+        r => metric === 'messages' ? r.count.toLocaleString() : (metric === 'span' ? `${r.span_days.toLocaleString()}d (${r.active_days.toLocaleString()} ${t('stats.active_days_short')})` : _fmtBytes(r.bytes)),
+        r => (valOf(r) / maxVal) * 100,
+        false,
+        r => `data-jump-chat="${esc(r.chat_id)}" data-jump-type="${esc(r.chat_type)}"`
+      );
+    }
     const topTip = metric === 'span'
       ? t('stats.tip_top_chats_span')
       : (metric === 'storage' ? t('stats.tip_top_chats_storage') : t('stats.tip_top_chats_msgs'));
@@ -475,13 +533,22 @@
           <option value="storage"${metric === 'storage' ? ' selected' : ''}>${esc(t('stats.metric_storage'))}</option>
           <option value="span"${metric === 'span' ? ' selected' : ''}>${esc(t('stats.metric_span'))}</option>
         </select>
-      </div>${listHtml}`;
+      </div>${bodyHtml}`;
     card.querySelector('#gs-chat-metric-select').addEventListener('change', e => {
       if (e.target.value === 'storage' && _globalStatsLoaders && !_loadedGlobalEndpoints.has('storage')) {
         _loadedGlobalEndpoints.add('storage');
+        _storageEndpointStatus = 'loading';
         _globalStatsLoaders.storage();
       }
       _renderGlobalTopChatsCard();
+    });
+    card.querySelector('#gs-top-chats-storage-retry')?.addEventListener('click', () => {
+      if (_globalStatsLoaders && !_loadedGlobalEndpoints.has('storage')) {
+        _loadedGlobalEndpoints.add('storage');
+        _storageEndpointStatus = 'loading';
+        _renderGlobalTopChatsCard();
+        _globalStatsLoaders.storage();
+      }
     });
     _bindStatsClicks(card);
   }
@@ -545,8 +612,10 @@
     const qs = '?include_archived=' + includeArchived;
     _globalActivityData = {};
     _loadedGlobalEndpoints = new Set();
-    _globalPreservedAvailable = false;
+    _storageEndpointStatus = 'idle';
     let mediaSubBase = null;
+    // Populated opportunistically when /global-stats/storage runs; intentionally
+    // omitted when all storage cards are hidden to avoid running the heavier scan.
     let missingFiles = null;
 
     const _updateMediaCardSub = () => {
@@ -590,6 +659,7 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('overview');
         if (sub) sub.textContent = '';
         _setCardError(body.querySelector('#gs-kpi-messages'), t('stats.total_messages'), loadOverview);
         _setCardError(body.querySelector('#gs-kpi-media'), t('stats.media_files'), loadOverview);
@@ -644,6 +714,7 @@
         _renderGlobalLargestGroupsCard();
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('activity');
         _setCardError(body.querySelector('#gs-yearly'), t('stats.yearly_volume'), loadActivity);
         _setCardError(body.querySelector('#gs-top-chats'), t('stats.top_chats'), loadActivity);
         _setCardError(body.querySelector('#gs-largest-groups'), t('stats.largest_groups'), loadActivity);
@@ -674,17 +745,20 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('users');
         _setCardError(body.querySelector('#gs-group-users'), t('stats.most_active_group_users'), loadUsers);
         _setCardError(body.querySelector('#gs-top-contacts'), t('stats.most_active_contacts'), loadUsers);
       }
     };
 
     const loadStorage = async () => {
+      _storageEndpointStatus = 'loading';
       try {
         const res = await fetch(API + '/global-stats/storage' + qs);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const d = await res.json();
         if (gen !== _statsRequestGen) return;
+        _storageEndpointStatus = 'loaded';
 
         _globalActivityData = Object.assign(_globalActivityData || {}, { _heaviest_chats: d.heaviest_chats || [] });
         const metricSel = body.querySelector('#gs-chat-metric-select');
@@ -746,6 +820,10 @@
         }
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _storageEndpointStatus = 'error';
+        _loadedGlobalEndpoints.delete('storage');
+        const metricSel = body.querySelector('#gs-chat-metric-select');
+        if (metricSel && metricSel.value === 'storage') _renderGlobalTopChatsCard();
         _setCardError(body.querySelector('#gs-kpi-storage'), t('stats.unique_storage'), loadStorage);
         _setCardError(body.querySelector('#gs-media-types'), t('stats.storage_by_type'), loadStorage);
         _setCardError(body.querySelector('#gs-heaviest-files'), t('stats.heaviest_files'), loadStorage);
@@ -762,8 +840,9 @@
         const d = await res.json();
         if (gen !== _statsRequestGen) return;
         _globalPreservedAvailable = Boolean(d.available);
+        syncGlobalStatsVisibilityUI();
         if (!d.available) {
-          pCard.style.display = 'none';
+          _applyGlobalStatsLayout();
           return;
         }
         pCard.style.display = _isGlobalStatVisible('preserved_chats') ? 'flex' : 'none';
@@ -788,7 +867,9 @@
         _bindStatsClicks(pCard);
       } catch (_) {
         if (gen !== _statsRequestGen) return;
+        _loadedGlobalEndpoints.delete('preserved');
         _globalPreservedAvailable = true;
+        syncGlobalStatsVisibilityUI();
         pCard.style.display = _isGlobalStatVisible('preserved_chats') ? 'flex' : 'none';
         _setCardError(pCard, t('stats.preserved_chats'), loadPreserved);
       }
@@ -802,7 +883,9 @@
       preserved: loadPreserved,
     };
     syncGlobalStatsVisibilityUI();
-    if (_getHiddenGlobalStats().size === GLOBAL_STATS_SECTIONS.length) {
+    const available = _getAvailableGlobalStatsSections();
+    const hidden = _getHiddenGlobalStats();
+    if (available.every(s => hidden.has(s.id))) {
       if (sub) sub.textContent = '';
     } else {
       _ensureVisibleGlobalEndpointsLoaded();

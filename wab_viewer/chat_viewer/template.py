@@ -325,7 +325,7 @@ HTML_TEMPLATE = (
               </select>
             </label>
             <div id="global-stats-sections-dropdown" class="stats-sections-dropdown">
-              <button id="global-stats-sections-btn" class="stats-sections-btn" type="button" aria-expanded="false" aria-controls="global-stats-sections-menu" aria-label="Visible sections" data-i18n-aria="stats.sections_btn">
+              <button id="global-stats-sections-btn" class="stats-sections-btn" type="button" aria-expanded="false" aria-controls="global-stats-sections-menu">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="4" y1="6" x2="20" y2="6"></line>
                   <line x1="4" y1="12" x2="20" y2="12"></line>

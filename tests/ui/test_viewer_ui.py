@@ -8106,3 +8106,151 @@ def test_web_import_settings_avatars_and_clear(tmp_path: Path, screenshot_dir: P
         session.capture_screenshot(screenshot_dir / "web_import_cleared_light.png", 5.0)
     finally:
         session.close()
+
+
+def test_global_stats_section_visibility_controls(
+    browser: CDPSession, screenshot_dir: Path
+) -> None:
+    """Validate global stats Sections dropdown, Settings sync, empty state, and lazy loading."""
+    result = browser.evaluate(
+        """
+        (async () => {
+            // Reset preference to default (all visible) before starting.
+            await fetch('/api/preferences', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key: 'global_stats_hidden', value: '' }),
+            });
+
+            // 1. Open Global Statistics and wait for endpoints to settle.
+            document.getElementById('global-stats-btn')?.click();
+            for (let i = 0; i < 60; i++) {
+                const sub = document.getElementById('global-stats-subtitle')?.textContent || '';
+                const pane = document.getElementById('pane-global-stats');
+                if (pane && pane.style.display === 'flex' && sub && !sub.toLowerCase().includes('loading')) {
+                    break;
+                }
+                await new Promise(r => setTimeout(r, 50));
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            // 2. Open Sections dropdown and inspect preserved_chats availability.
+            document.getElementById('global-stats-sections-btn')?.click();
+            await new Promise(r => setTimeout(r, 100));
+            const menuOpen = document.getElementById('global-stats-sections-menu')?.style.display === 'flex';
+            const btnHasAriaLabel = document.getElementById('global-stats-sections-btn')?.hasAttribute('aria-label');
+
+            const preservedCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="preserved_chats"]');
+            const preservedUnavailable = Boolean(preservedCb && preservedCb.disabled);
+            const preservedTagVisible = Boolean(
+                preservedCb?.closest('.stats-section-option')?.querySelector('.stats-section-unavailable-tag')?.style.display === 'inline-flex'
+            );
+
+            // 3. Toggle kpi_calls and yearly off; verify DOM, badge, and Settings sync.
+            const callsCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="kpi_calls"]');
+            const yearlyCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="yearly"]');
+            if (callsCb && callsCb.checked) callsCb.click();
+            if (yearlyCb && yearlyCb.checked) yearlyCb.click();
+            await new Promise(r => setTimeout(r, 150));
+
+            const callsHidden = document.getElementById('gs-kpi-calls')?.style.display === 'none';
+            const yearlyHidden = document.getElementById('gs-yearly')?.style.display === 'none';
+            const badgeText = document.getElementById('global-stats-sections-badge')?.textContent || '';
+            const settingsCallsChecked = document.querySelector('#settings-global-stats-sections [data-global-stat-toggle="kpi_calls"]')?.checked;
+            const settingsYearlyChecked = document.querySelector('#settings-global-stats-sections [data-global-stat-toggle="yearly"]')?.checked;
+
+            // 4. Hide all remaining enabled sections -> empty state must appear (never blank).
+            document.querySelectorAll('#global-stats-sections-list [data-global-stat-toggle]').forEach(cb => {
+                if (!cb.disabled && cb.checked) cb.click();
+            });
+            await new Promise(r => setTimeout(r, 150));
+            const emptyStateVisible = document.getElementById('gs-empty-state')?.style.display === 'flex';
+            const kpisHidden = document.getElementById('gs-kpis')?.style.display === 'none';
+
+            // 5. Click empty-state Show all -> restores cards and hides empty state.
+            document.getElementById('gs-empty-show-all-btn')?.click();
+            await new Promise(r => setTimeout(r, 200));
+            const emptyStateAfterReset = document.getElementById('gs-empty-state')?.style.display === 'none';
+            const badgeHiddenAfterReset = document.getElementById('global-stats-sections-badge')?.style.display === 'none';
+            const callsRestored = document.getElementById('gs-kpi-calls')?.style.display === 'flex';
+
+            // 6. Verify lazy endpoint loading: hide all storage cards, reopen, then unhide kpi_storage.
+            const storageIds = ['kpi_storage', 'media_types', 'heaviest_files', 'media_share'];
+            for (const sid of storageIds) {
+                const cb = document.querySelector(`#global-stats-sections-list [data-global-stat-toggle="${sid}"]`);
+                if (cb && !cb.disabled && cb.checked) cb.click();
+            }
+            await new Promise(r => setTimeout(r, 200));
+
+            document.getElementById('global-stats-close-btn')?.click();
+            await new Promise(r => setTimeout(r, 100));
+
+            const origFetch = window.fetch;
+            const fetchedUrls = [];
+            window.fetch = function(url, opts) {
+                fetchedUrls.push(String(url));
+                return origFetch.apply(this, arguments);
+            };
+            let storageSkippedOnOpen = false;
+            let storageLoadedOnUnhide = false;
+            try {
+                document.getElementById('global-stats-btn')?.click();
+                await new Promise(r => setTimeout(r, 350));
+                storageSkippedOnOpen = !fetchedUrls.some(u => u.includes('/global-stats/storage'));
+
+                document.getElementById('global-stats-sections-btn')?.click();
+                await new Promise(r => setTimeout(r, 50));
+                const stgCb = document.querySelector('#global-stats-sections-list [data-global-stat-toggle="kpi_storage"]');
+                if (stgCb && !stgCb.checked) stgCb.click();
+                await new Promise(r => setTimeout(r, 350));
+                storageLoadedOnUnhide = fetchedUrls.some(u => u.includes('/global-stats/storage'));
+            } finally {
+                window.fetch = origFetch;
+            }
+
+            // Leave dropdown open with all sections restored for clean teardown.
+            document.getElementById('global-stats-sections-show-all')?.click();
+            await new Promise(r => setTimeout(r, 200));
+
+            return {
+                menuOpen,
+                btnHasAriaLabel,
+                preservedUnavailable,
+                preservedTagVisible,
+                callsHidden,
+                yearlyHidden,
+                badgeText,
+                settingsCallsChecked,
+                settingsYearlyChecked,
+                emptyStateVisible,
+                kpisHidden,
+                emptyStateAfterReset,
+                badgeHiddenAfterReset,
+                callsRestored,
+                storageSkippedOnOpen,
+                storageLoadedOnUnhide,
+            };
+        })()
+        """,
+        25.0,
+    )
+    assert isinstance(result, dict), result
+    assert result["menuOpen"] is True, result
+    assert result["btnHasAriaLabel"] is False, result
+    if result["preservedUnavailable"]:
+        assert result["preservedTagVisible"] is True, result
+        assert result["badgeText"] == "10/12", result
+    else:
+        assert result["badgeText"] == "11/13", result
+    assert result["callsHidden"] is True, result
+    assert result["yearlyHidden"] is True, result
+    assert result["settingsCallsChecked"] is False, result
+    assert result["settingsYearlyChecked"] is False, result
+    assert result["emptyStateVisible"] is True, result
+    assert result["kpisHidden"] is True, result
+    assert result["emptyStateAfterReset"] is True, result
+    assert result["badgeHiddenAfterReset"] is True, result
+    assert result["callsRestored"] is True, result
+    assert result["storageSkippedOnOpen"] is True, result
+    assert result["storageLoadedOnUnhide"] is True, result
+    browser.capture_screenshot(screenshot_dir / "global_stats_sections_menu.png", 5.0)

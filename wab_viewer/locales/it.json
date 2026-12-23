@@ -723,7 +723,8 @@
     "sections_charts_group": "Grafici ed elenchi",
     "sections_show_all": "Mostra tutto",
     "sections_all_hidden": "Tutte le sezioni delle statistiche sono nascoste.",
-    "sections_all_hidden_hint": "Usa il menu Sezioni in alto o Impostazioni → Aspetto per scegliere quali statistiche mostrare."
+    "sections_all_hidden_hint": "Usa il menu Sezioni in alto o Impostazioni → Aspetto per scegliere quali statistiche mostrare.",
+    "sections_unavailable": "Non disponibile"
   },
   "contacts": {
     "import_btn": "Importa (.vcf / .csv)",

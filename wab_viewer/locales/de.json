@@ -723,7 +723,8 @@
     "sections_charts_group": "Diagramme & Listen",
     "sections_show_all": "Alle anzeigen",
     "sections_all_hidden": "Alle Statistikbereiche sind ausgeblendet.",
-    "sections_all_hidden_hint": "Nutze das Menü „Bereiche“ oben oder Einstellungen → Darstellung, um Statistiken einzublenden."
+    "sections_all_hidden_hint": "Nutze das Menü „Bereiche“ oben oder Einstellungen → Darstellung, um Statistiken einzublenden.",
+    "sections_unavailable": "Nicht verfügbar"
   },
   "contacts": {
     "import_btn": "Importieren (.vcf / .csv)",
