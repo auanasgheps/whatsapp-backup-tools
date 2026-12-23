@@ -71,6 +71,27 @@ Using a `config.toml` file is the recommended way to run and re-run `wab-archive
 wab-archiver config generate android
 ```
 
+<details>
+<summary><b>Running without pip (or if <code>wab-archiver</code> is not recognized)</b></summary>
+
+Whenever this guide shows `wab-archiver ...`, replace it with the matching command for your setup:
+
+- **Running from a cloned repo (without pip):** Run from inside the `whatsapp-backup-tools` folder:
+  ```bash
+  python -m wab_archiver config generate android
+  ```
+  *(Use `py -m wab_archiver ...` on Windows or `python3 -m wab_archiver ...` on macOS/Linux if `python` is not recognized.)*
+- **Installed via pip on Windows, but `wab-archiver` is not on `PATH`:**
+  ```bash
+  py -m wab_archiver config generate android
+  ```
+- **Installed inside a virtual environment (`.venv`):** Activate it first, or call its Python binary directly (`.venv/bin/python -m wab_archiver ...` on macOS/Linux, or `.venv\Scripts\python.exe -m wab_archiver ...` on Windows).
+- **Docker:** See the [Docker Guide](../docker.md) to run `wab-archiver` via `docker run` or `docker compose`.
+
+Need to install the tool first? See [Step 1: Install the Tool](../../README.md#step-1-install-the-tool).
+
+</details>
+
 Rename `example-config.toml` to `config.toml`, then fill in the settings for your chosen method below.
 
 > 💡 **Windows Users:** You can paste Windows paths directly into `config.toml` (e.g. `C:\Users\Alex\WhatsApp`). `wab-archiver` automatically normalizes backslashes to forward slashes on run.
@@ -96,16 +117,29 @@ The archiver tracks every file it pulls in `.wa_media_archiver.db` inside your a
 
 ### Understanding `staging` vs `output`
 
-When `pull_media = true`, `staging` is **required**. Here is why there are two folders:
+When `pull_media = true`, `wab-archiver` uses two separate folders — `staging` is **required**:
 
-- **`staging`** = a raw, permanent mirror of your phone's WhatsApp media (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.). Keeping it means future USB runs only download newly added files instead of re-transferring everything.
-- **`output`** = your organized archive (`Contacts/`, `Groups/`, `Whatsapp Databases/`). **This is the folder you browse and open in `wab-viewer`.**
+```text
+📱 Phone  ──(1. pull new files only)──▶  staging/  ──(2. copy & organize)──▶  output/
+```
 
-Keep these rules in mind for `staging`:
+| Folder | What it contains | What it's for |
+| :--- | :--- | :--- |
+| **`staging`** | A raw mirror of your phone's WhatsApp media (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.) | **Permanent cache.** Keeps pulled files so future USB runs only download *new* media from your phone. |
+| **`output`** | Your organized archive (`Contacts/`, `Groups/`, `Whatsapp Databases/`) | **Your finished archive.** This is the folder you browse and open in `wab-viewer`. |
 
-- **Never deleted**: After pulling media, `wab-archiver` copies organized files from `staging` into `output`. Files inside `staging` are never deleted or moved — **do not point `staging` at a temporary folder** (like `/tmp`) and do not delete it between runs.
-- **Storage requirements (~2× disk space)**: Because media is stored raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free (or place `staging` on a separate drive). *(Note: `link_duplicates = true` deduplicates shared files across chats inside `output`, not between `staging` and `output`.)*
-- **Fast future runs**: Keeping `staging` intact means future runs only pull newly added media from your phone.
+**Why is `staging` required instead of pulling straight into `output`?**
+
+`wab-archiver` deliberately separates *downloading from your phone* and *organizing your archive* into two steps:
+
+1. **Matches your phone 1:1 for fast incremental runs:** `staging` keeps files with their exact original names, paths (`Media/...`), and untouched contents. On future runs, `wab-archiver` checks `staging` to skip files it already downloaded instead of re-transferring everything over USB. Once files are organized into `output` (renamed, grouped by chat, or modified with EXIF timestamps), they no longer match the phone's raw layout.
+2. **Protects your finished archive:** Interrupted USB transfers leave partial files in `staging`, where they are automatically cleaned up and re-pulled on the next run without touching `output`.
+3. **Reuses the same archiving engine:** After pulling, `wab-archiver` treats `staging` just like a local `wa_root` folder — matching each file to its chat and copying it into `output`.
+
+**Good to know before choosing a location:**
+
+- **Despite the name, `staging` is permanent — not temporary.** `wab-archiver` copies files from `staging` into `output` and never deletes or moves them from `staging`. Do **not** point `staging` at a temporary folder (like `/tmp`) and do not delete it between runs.
+- **Plan for ~2× disk space.** Because media lives raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free — or place `staging` on a separate drive. *(Enabling `link_duplicates = true` only deduplicates shared files across chats inside `output`, not between `staging` and `output`.)*
 
 ### Configure & Run
 
@@ -113,10 +147,10 @@ Edit your `config.toml`:
 
 ```toml
 output     = "/path/to/output"
+e2e_key    = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
 from_adb   = true
 pull_media = true
 staging    = "/path/to/wa-staging"
-e2e_key    = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
 # business = false                      # Set to true for WhatsApp Business
 ```
 
@@ -210,8 +244,8 @@ Choose whether to pull fresh databases & contacts over USB (recommended so conta
 ```toml
 output   = "/path/to/output"
 wa_root  = "/path/to/WhatsApp"
-from_adb = true
 e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"
+from_adb = true
 ```
 
 ```bash
@@ -346,9 +380,9 @@ contacts = "/path/to/wa_contacts"                                             # 
 
 ```toml
 output   = "/path/to/output"
-msgstore = "/path/to/Databases"                                               # File or folder
-e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
 wa_root  = "/path/to/WhatsApp/storage"
+e2e_key  = "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b"  # Omit if already decrypted
+msgstore = "/path/to/Databases"                                               # File or folder
 contacts = "/path/to/wa_contacts"                                             # Optional
 ```
 

@@ -2040,15 +2040,16 @@ _CONFIG_SOURCE_ANDROID_LOCAL = """\
 # when combining an older backup folder with a newer copy from your phone.
 # wa_root = ["/path/to/old-archive", "/path/to/current-phone/WhatsApp"]
 
-# Path to msgstore.db, msgstore.db.crypt15, or the folder containing it.
-# Optional: if omitted, the archiver automatically looks inside wa_root.
-# Set this only when your database is stored in a separate location.
-# msgstore = "msgstore.db"
-
+# [Required unless using an unlocked/decrypted .db — advanced]
 # 64-character hex encryption key for encrypted .crypt15 Android backups
 # (or iOS end-to-end encrypted iCloud backups). Leave blank for plain .db files.
 # See docs/archiver/setup-android.md for how to retrieve your key.
 # e2e_key = ""
+
+# Path to msgstore.db, msgstore.db.crypt15, or the folder containing it.
+# Optional: if omitted, the archiver automatically looks inside wa_root.
+# Set this only when your database is stored in a separate location.
+# msgstore = "msgstore.db"
 
 # Optional contacts CSV or exported wa_contacts file so chats are named using
 # your saved contact names instead of raw phone numbers.
