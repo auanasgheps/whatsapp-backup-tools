@@ -428,12 +428,12 @@ def decrypt_standalone_file(
             if compressed:
                 with tempfile.TemporaryFile(dir=dest_path.parent) as tmp_pbze:
                     pt_size = _decrypt_cbc_stream_to_writer(
-                        src_handle, ct_size, file_key, iv, tmp_pbze.file, src_path.name
+                        src_handle, ct_size, file_key, iv, tmp_pbze, src_path.name
                     )
                     tmp_pbze.seek(0)
                     with dest_path.open("wb") as dst_handle:
                         raw_size = _decompress_pbze_stream(
-                            tmp_pbze.file, dst_handle, pt_size, src_path.name
+                            tmp_pbze, dst_handle, pt_size, src_path.name
                         )
             else:
                 with dest_path.open("wb") as dst_handle:

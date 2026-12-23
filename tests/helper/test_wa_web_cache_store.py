@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import stat
 import struct
 import zlib
 from pathlib import Path
@@ -240,7 +241,14 @@ def test_simple_cache_skips_oversized_entries_via_stat(tmp_path: Path) -> None:
     entry_path = tmp_path / "huge0001_0"
     entry_path.write_bytes(hdr + key + eof0)
 
-    fake_stat = type("S", (), {"st_size": cache_store._MAX_SIMPLE_CACHE_FILE_BYTES + 1})()
+    fake_stat = type(
+        "S",
+        (),
+        {
+            "st_mode": stat.S_IFREG | 0o644,
+            "st_size": cache_store._MAX_SIMPLE_CACHE_FILE_BYTES + 1,
+        },
+    )()
     with patch.object(Path, "stat", return_value=fake_stat):
         assert cache_store._scan_simple_cache(tmp_path, {t61}) == {}
         assert (
