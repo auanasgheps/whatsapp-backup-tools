@@ -1,0 +1,110 @@
+site_name: WhatsApp Backup Tools
+site_description: Archive WhatsApp media from Android and iOS backups into clean, timestamp-preserved folders and browse chats offline in a local WhatsApp Web-style UI.
+site_author: auanasgheps
+site_url: https://auanasgheps.github.io/whatsapp-backup-tools/
+
+repo_name: auanasgheps/whatsapp-backup-tools
+repo_url: https://github.com/auanasgheps/whatsapp-backup-tools
+edit_uri: edit/master/docs/
+
+copyright: Copyright &copy; auanasgheps · GPL-3.0-or-later
+
+theme:
+  name: material
+  custom_dir: docs/overrides
+  logo: assets/icon.svg
+  favicon: assets/icon.svg
+  language: en
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - content.action.edit
+    - toc.follow
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/auanasgheps/whatsapp-backup-tools
+      name: GitHub Repository
+    - icon: fontawesome/brands/python
+      link: https://pypi.org/project/whatsapp-backup-tools/
+      name: PyPI Package
+    - icon: fontawesome/brands/docker
+      link: https://github.com/auanasgheps/whatsapp-backup-tools/pkgs/container/whatsapp-backup-tools
+      name: Docker Image (GHCR)
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Prerequisites: prerequisites.md
+      - Docker Deployment: docker.md
+  - Archiver:
+      - Overview: archiver/index.md
+      - Setup (Android): archiver/setup-android.md
+      - Setup (iOS): archiver/setup-ios.md
+      - Configuration: archiver/configuration.md
+      - Command Reference: archiver/command-reference.md
+      - Recipes: archiver/recipes.md
+  - Viewer:
+      - Overview: viewer/index.md
+      - Voice Transcription: viewer/voice-transcription.md
+      - WhatsApp Web Import: viewer/whatsapp-web-import.md
+  - Sweeper:
+      - Overview: sweeper/index.md
+  - Helper:
+      - Overview: helper/index.md
+  - What's New: release-notes.md

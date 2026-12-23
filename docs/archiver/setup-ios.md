@@ -1,4 +1,4 @@
-[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [CLI Reference](command-reference.md) • [Recipes](recipes.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [CLI Reference](command-reference.md) • [Recipes](recipes.md) • [Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # iOS Setup
 
@@ -65,7 +65,7 @@ Before creating the local iPhone backup, ensure **WhatsApp in-app E2E encrypted 
 WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup → Turn Off
 ```
 
-> If E2E backup is enabled, WhatsApp stores its backup only in iCloud and its database cannot be read from a local device backup. You can still archive it using [Method 2](#method-2--e2e-encrypted-icloud-backup).
+> If E2E backup is enabled, WhatsApp stores its backup only in iCloud and its database cannot be read from a local device backup. You can still archive it using [Method 2](#method-2-e2e-encrypted-icloud-backup).
 >
 > 💡 **Your local backup can still be encrypted:** You can safely encrypt your entire iPhone backup with a password in Finder or the Apple Devices app and unlock it with `ios_password` in `config.toml`. You can also turn WhatsApp's iCloud E2E backup back on after making your local backup if you prefer (just remember to turn it off again before creating future local backups).
 
@@ -158,7 +158,7 @@ If you have WhatsApp **End-to-end Encrypted Backup** enabled on your iPhone usin
 
 1. **64-character encryption key**: The 64-character key (letters `A`–`F` and numbers `0`–`9`, entered continuously without spaces) generated when you enabled End-to-end Encrypted Backup in WhatsApp (`WhatsApp Settings → Chats → Chat Backup → End-to-end Encrypted Backup`).
 2. **A Mac signed into iCloud Drive**: With enough free space on the home volume to download any files that are stored only in iCloud (`.icloud` files not yet downloaded to your Mac).
-3. **A local iPhone backup *(Recommended)***: Created via Finder, Apple Devices, or iTunes (see [Method 1, Steps 1–2](#step-1--create-a-device-backup)) so `wab-archiver` can extract your iPhone Contacts for saved contact names.
+3. **A local iPhone backup *(Recommended)***: Created via Finder, Apple Devices, or iTunes (see [Method 1, Steps 1–2](#step-1-create-a-device-backup)) so `wab-archiver` can extract your iPhone Contacts for saved contact names.
 
 ### Step 1 — Collect the iCloud Backup on macOS
 

@@ -1,4 +1,4 @@
-[← Back to Archiver Overview](index.md) • [CLI Reference](command-reference.md) • [Configuration](configuration.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [CLI Reference](command-reference.md) • [Configuration](configuration.md) • [Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # CLI Recipes, Workflows & Restore
 
@@ -131,7 +131,7 @@ wab-archiver archive \
 
 ### 4. E2E Encrypted iCloud Backup
 
-For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#method-2--e2e-encrypted-icloud-backup) for full prerequisites):
+For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#method-2-e2e-encrypted-icloud-backup) for full prerequisites):
 
 1. On a Mac signed into your Apple Account, collect the iCloud backup:
    ```bash

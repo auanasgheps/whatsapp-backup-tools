@@ -1,4 +1,4 @@
-[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [Recipes & Restore](recipes.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [Recipes & Restore](recipes.md) • [Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # Command Reference
 

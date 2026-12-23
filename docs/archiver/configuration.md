@@ -1,4 +1,4 @@
-[← Back to Archiver Overview](index.md) • [CLI Reference](command-reference.md) • [Recipes & Restore](recipes.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [CLI Reference](command-reference.md) • [Recipes & Restore](recipes.md) • [Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # Configuration File Guide (`config.toml`)
 

@@ -1,4 +1,4 @@
-[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [CLI Reference](command-reference.md) • [Recipes](recipes.md) • [Main Readme](../../README.md)
+[← Back to Archiver Overview](index.md) • [Configuration](configuration.md) • [CLI Reference](command-reference.md) • [Recipes](recipes.md) • [Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # Android Setup
 
@@ -273,7 +273,7 @@ wab-archiver archive \
 
 If `Databases/` is inside your synced `wa_root` folder, omit `from_adb` and `msgstore` — `wab-archiver` automatically detects `msgstore.db.crypt15`, `msgstore.db.crypt14`, `msgstore.db`, or the latest rotated backup plus any co-located `msgstore-increment-*` files.
 
-> ⚠️ **Contacts must be exported manually:** Syncthing only syncs your `WhatsApp/` folder — Android's Contacts database is not stored inside it. Without `from_adb = true`, export your contacts using [Exporting Contacts Manually](#exporting-contacts-manually-methods-2--3) and set `contacts` in `config.toml`; otherwise, archive folders will show raw phone numbers instead of saved names.
+> ⚠️ **Contacts must be exported manually:** Syncthing only syncs your `WhatsApp/` folder — Android's Contacts database is not stored inside it. Without `from_adb = true`, export your contacts using [Exporting Contacts Manually](#exporting-contacts-manually-methods-2-3) and set `contacts` in `config.toml`; otherwise, archive folders will show raw phone numbers instead of saved names.
 
 ```toml
 output   = "/path/to/output"
@@ -363,7 +363,7 @@ You can let `wab-archiver` decrypt `.crypt15`/`.crypt14` automatically by settin
 
 ### Step 2 — Export Contacts *(Manual, Recommended)*
 
-Without a contacts file, archive folders display raw phone numbers instead of saved contact names. Follow [Exporting Contacts Manually](#exporting-contacts-manually-methods-2--3) below to generate `wa_contacts` (or a CSV file) and set `contacts` in `config.toml`.
+Without a contacts file, archive folders display raw phone numbers instead of saved contact names. Follow [Exporting Contacts Manually](#exporting-contacts-manually-methods-2-3) below to generate `wa_contacts` (or a CSV file) and set `contacts` in `config.toml`.
 
 ### Step 3 — Configure & Run
 

@@ -1,4 +1,4 @@
-[← Back to Main Readme](../../README.md) • [Prerequisites](../prerequisites.md) • [Viewer Guide](../viewer/index.md) • [Sweeper Guide](../sweeper/index.md)
+[← Back to Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme) • [Prerequisites](../prerequisites.md) • [Viewer Guide](../viewer/index.md) • [Sweeper Guide](../sweeper/index.md)
 
 # WhatsApp Backup Archiver (`wab-archiver`)
 

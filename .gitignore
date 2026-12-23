@@ -13,3 +13,8 @@ __pycache__/
 *$py.class
 .pytest_cache/
 .ruff_cache/
+
+# Generated docs site & staged assets
+site/
+docs/assets/icon.svg
+docs/release-notes.md

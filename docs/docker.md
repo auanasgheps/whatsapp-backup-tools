@@ -87,7 +87,7 @@ add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
 
 ## Docker Compose
 
-A ready-to-use Compose file, environment template, and archiver config template are available in [`docker/docker-compose.yml`](../docker/docker-compose.yml), [`docker/env.example`](../docker/env.example), and [`docker/config.toml.example`](../docker/config.toml.example):
+A ready-to-use Compose file, environment template, and archiver config template are available in [`docker/docker-compose.yml`](https://github.com/auanasgheps/whatsapp-backup-tools/blob/master/docker/docker-compose.yml), [`docker/env.example`](https://github.com/auanasgheps/whatsapp-backup-tools/blob/master/docker/env.example), and [`docker/config.toml.example`](https://github.com/auanasgheps/whatsapp-backup-tools/blob/master/docker/config.toml.example):
 
 ```bash
 cd docker
@@ -187,7 +187,7 @@ services:
 
 - **6-field cron:** Ofelia's `schedule` starts with seconds (`sec min hour dom month dow`) or accepts presets like `@daily`. Running overnight (e.g. `04:00`) gives WhatsApp's local backup and your sync tool (Syncthing/`rsync`) time to finish.
 - **Overlap protection:** `no-overlap: "true"` skips a scheduled tick if the previous run is still active.
-- **Monitoring:** Pair this with `ping_url` in `config.toml` (see [Report Scheduled Runs to a Monitor](archiver/recipes.md#6-report-scheduled-runs-to-a-monitor---ping-url)) to get alerted if a run fails or is missed.
+- **Monitoring:** Pair this with `ping_url` in `config.toml` (see [Report Scheduled Runs to a Monitor](archiver/recipes.md#6-report-scheduled-runs-to-a-monitor-ping-url)) to get alerted if a run fails or is missed.
 
 ## Using ADB (Wi-Fi / USB)
 
