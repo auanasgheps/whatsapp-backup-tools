@@ -451,10 +451,13 @@
     } else if (typeof wrap._vtSetLoading === 'function') {
       _setVoiceWrapLoadingAndAdjustScroll(wrap, 'vt.cleaning_up');
     }
+    const ac = new AbortController();
+    _vtActiveControllers.add(ac);
     try {
       const res = await fetch(API + '/transcribe/cleanup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: ac.signal,
         body: JSON.stringify({
           msg_id: msg.msg_id,
           chat_id: reqChatId,
@@ -463,7 +466,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
-      delete msg._vtBusyStage;
+      if (msg._vtBusyStage === 'cleaning_up') delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!res.ok || !data.ok) {
         msg._vtInlineError = data.error || 'Summary failed';
@@ -474,13 +477,15 @@
       msg.transcription = data.transcription;
       _renderVoiceWrapAndAdjustScroll(liveWrap, true);
     } catch (err) {
-      delete msg._vtBusyStage;
+      if (err && err.name === 'AbortError') return;
+      if (msg._vtBusyStage === 'cleaning_up') delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!liveWrap) return;
       msg._vtInlineError = err?.message || 'Summary failed';
       _renderVoiceWrapAndAdjustScroll(liveWrap);
     } finally {
-      delete msg._vtBusyStage;
+      _vtActiveControllers.delete(ac);
+      if (msg._vtBusyStage === 'cleaning_up') delete msg._vtBusyStage;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (liveWrap) _setWrapControlsDisabled(liveWrap, false);
     }
@@ -491,10 +496,13 @@
     const reqChatId = currentChat.id;
     const reqChatType = currentChat.type;
     _setWrapControlsDisabled(wrap, true);
+    const ac = new AbortController();
+    _vtActiveControllers.add(ac);
     try {
       const res = await fetch(API + '/transcribe/message', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
+        signal: ac.signal,
         body: JSON.stringify({
           msg_id: msg.msg_id,
           chat_id: reqChatId,
@@ -513,11 +521,13 @@
         _renderVoiceWrapAndAdjustScroll(liveWrap);
       }
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (!liveWrap) return;
       msg._vtInlineError = err?.message || 'Delete failed';
       _renderVoiceWrapAndAdjustScroll(liveWrap);
     } finally {
+      _vtActiveControllers.delete(ac);
       const liveWrap = _resolveLiveWrap(wrap, msg, reqChatId, reqChatType);
       if (liveWrap) _setWrapControlsDisabled(liveWrap, false);
     }

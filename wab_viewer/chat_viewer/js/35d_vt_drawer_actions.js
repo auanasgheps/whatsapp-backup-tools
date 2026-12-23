@@ -35,6 +35,8 @@
   }
   async function _startChatBatch(onlyFailed, triggerBtn) {
     if (!currentChat) return;
+    const reqChatId = currentChat.id;
+    const reqChatType = currentChat.type;
     const statusEl = document.getElementById('vt-chat-prefs-status');
     if (triggerBtn) {
       triggerBtn.disabled = true;
@@ -45,13 +47,14 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: currentChat.id,
-          chat_type: currentChat.type,
+          chat_id: reqChatId,
+          chat_type: reqChatType,
           overwrite: false,
           only_failed: Boolean(onlyFailed)
         })
       });
       const data = await res.json().catch(() => ({}));
+      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
       if (!res.ok) {
         if (statusEl) {
           statusEl.classList.add('is-error');
@@ -67,7 +70,12 @@
       } else {
         openChatTranscriptionDrawer();
       }
-    } catch (_) {
+    } catch (err) {
+      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
+      if (statusEl) {
+        statusEl.classList.add('is-error');
+        statusEl.textContent = err?.message || 'Batch transcription failed';
+      }
       if (triggerBtn) triggerBtn.disabled = false;
     } finally {
       if (triggerBtn) triggerBtn.classList.remove('is-loading');
@@ -85,6 +93,8 @@
   if (vtBatchCleanBtn) {
     vtBatchCleanBtn.addEventListener('click', async () => {
       if (!currentChat) return;
+      const reqChatId = currentChat.id;
+      const reqChatType = currentChat.type;
       const statusEl = document.getElementById('vt-chat-prefs-status');
       vtBatchCleanBtn.disabled = true;
       vtBatchCleanBtn.classList.add('is-loading');
@@ -92,9 +102,10 @@
         const res = await fetch(API + '/transcribe/chat/cleanup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type })
+          body: JSON.stringify({ chat_id: reqChatId, chat_type: reqChatType })
         });
         const data = await res.json().catch(() => ({}));
+        if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
         if (!res.ok) {
           if (statusEl) {
             statusEl.classList.add('is-error');
@@ -109,7 +120,12 @@
         } else {
           openChatTranscriptionDrawer();
         }
-      } catch (_) {
+      } catch (err) {
+        if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
+        if (statusEl) {
+          statusEl.classList.add('is-error');
+          statusEl.textContent = err?.message || 'Batch summary failed';
+        }
         vtBatchCleanBtn.disabled = false;
       } finally {
         vtBatchCleanBtn.classList.remove('is-loading');
@@ -118,6 +134,8 @@
   }
   async function _saveChatVtPrefs() {
     if (!currentChat) return;
+    const reqChatId = currentChat.id;
+    const reqChatType = currentChat.type;
     const autoCleanup = Boolean(document.getElementById('vt-chat-auto-cleanup')?.checked);
     const autoTranscribe = Boolean(document.getElementById('vt-chat-auto-transcribe')?.checked);
     const language = document.getElementById('vt-chat-language')?.value || '';
@@ -129,8 +147,8 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          chat_id: currentChat.id,
-          chat_type: currentChat.type,
+          chat_id: reqChatId,
+          chat_type: reqChatType,
           auto_cleanup: autoCleanup,
           auto_transcribe: autoTranscribe,
           language,
@@ -138,6 +156,7 @@
           replacements
         })
       });
+      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
       if (res.ok) {
         _vtDrawerOrigPrefs = {
           auto_cleanup: autoCleanup,
@@ -156,10 +175,12 @@
         }
       } else if (!res.ok && statusEl) {
         const d = await res.json().catch(() => ({}));
+        if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
         statusEl.classList.add('is-error');
         statusEl.textContent = d.error || 'Save failed';
       }
     } catch (err) {
+      if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
       if (statusEl) {
         statusEl.classList.add('is-error');
         statusEl.textContent = err?.message || 'Save failed';
@@ -176,6 +197,7 @@
   }
 
   function _clearRenderedTranscriptions() {
+    abortVtRequests();
     if (Array.isArray(msgList)) {
       msgList.forEach(m => {
         if (m) {
@@ -196,16 +218,21 @@
     vtClearChatBtn.addEventListener('click', async () => {
       if (!currentChat) return;
       if (!confirm(t('vt.clear_chat_confirm'))) return;
+      if (!currentChat) return;
+      const reqChatId = currentChat.id;
+      const reqChatType = currentChat.type;
       const statusEl = document.getElementById('vt-chat-prefs-status');
       vtClearChatBtn.disabled = true;
       try {
         const res = await fetch(API + '/transcribe/chat', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: currentChat.id, chat_type: currentChat.type })
+          body: JSON.stringify({ chat_id: reqChatId, chat_type: reqChatType })
         });
+        if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
+          if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
           if (statusEl) {
             statusEl.classList.add('is-error');
             statusEl.textContent = errData.error || 'Clear failed';
@@ -220,6 +247,7 @@
         _clearRenderedTranscriptions();
         openChatTranscriptionDrawer();
       } catch (err) {
+        if (!currentChat || String(currentChat.id) !== String(reqChatId) || currentChat.type !== reqChatType) return;
         if (statusEl) {
           statusEl.classList.add('is-error');
           statusEl.textContent = err?.message || 'Clear failed';

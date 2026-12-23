@@ -233,6 +233,7 @@
       if (gen !== galleryOpenGen || !currentChat || currentChat.id !== requestedChatId) return;
       console.error('Failed to load more links:', err);
     } finally {
+      if (gen !== galleryOpenGen) return;
       if (scrollLoader) scrollLoader.remove();
       const filterLoader = grid ? grid.querySelector('.gallery-filter-loading') : null;
       if (filterLoader) filterLoader.remove();

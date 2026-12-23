@@ -8,8 +8,15 @@
   let _contactsGroupMembers = {};
   let _contactsPendingUpdates = [];
   let _contactsImportParsed = null;
+  let _contactsLoadGen = 0;
+  let _contactsLoadAbortController = null;
 
   function closeContactsPane() {
+    _contactsLoadGen++;
+    if (_contactsLoadAbortController) {
+      _contactsLoadAbortController.abort();
+      _contactsLoadAbortController = null;
+    }
     const pane = document.getElementById('pane-contacts');
     const btn = document.getElementById('contacts-mgmt-btn');
     if (pane) pane.style.display = 'none';
@@ -106,9 +113,16 @@
   async function _loadContactsData(autoSelectTab) {
     const body = document.getElementById('contacts-pane-body');
     const sub = document.getElementById('contacts-pane-subtitle');
+    if (_contactsLoadAbortController) {
+      _contactsLoadAbortController.abort();
+    }
+    const controller = new AbortController();
+    _contactsLoadAbortController = controller;
+    const gen = ++_contactsLoadGen;
     try {
-      const res = await fetch(API + '/contacts');
+      const res = await fetch(API + '/contacts', { signal: controller.signal });
       const data = await res.json();
+      if (gen !== _contactsLoadGen) return;
       if (!res.ok) throw new Error(data.error || t('contacts.load_failed'));
       _contactsData = data.contacts || [];
       _contactsSummary = data.summary || { total: 0, saved: 0, unsaved_1on1: 0, locked: 0 };
@@ -124,8 +138,14 @@
       }
       _renderContactsPane();
     } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (gen !== _contactsLoadGen) return;
       if (body) {
         body.innerHTML = `<div class="contacts-error-box">${esc(err.message)}</div>`;
+      }
+    } finally {
+      if (_contactsLoadAbortController === controller) {
+        _contactsLoadAbortController = null;
       }
     }
   }
@@ -358,7 +378,7 @@
     _contactsData = [];
     const pane = document.getElementById('pane-contacts');
     if (pane && pane.style.display === 'flex') {
-      openContactsPane();
+      _loadContactsData(false);
     }
   }
 

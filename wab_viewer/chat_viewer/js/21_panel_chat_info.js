@@ -58,7 +58,15 @@
     return s;
   }
 
+  let _chatInfoGen = 0;
+  let _chatInfoAbortController = null;
+
   function closeChatInfo() {
+    _chatInfoGen++;
+    if (_chatInfoAbortController) {
+      _chatInfoAbortController.abort();
+      _chatInfoAbortController = null;
+    }
     const panel = document.getElementById('chat-info-panel');
     if (panel) {
       panel.classList.remove('open');
@@ -133,30 +141,40 @@
 
     const params = new URLSearchParams({ chat_id: currentChat.id, chat_type: currentChat.type });
     const chatAtOpen = currentChat;
+    if (_chatInfoAbortController) {
+      _chatInfoAbortController.abort();
+    }
+    const controller = new AbortController();
+    _chatInfoAbortController = controller;
+    const gen = ++_chatInfoGen;
 
     // Kick off requests in parallel
-    const sizePromise = fetch(API + '/chat-info/media-size?' + params)
+    const sizePromise = fetch(API + '/chat-info/media-size?' + params, { signal: controller.signal })
       .then(r => r.ok ? r.json() : { bytes: 0 })
-      .catch(() => ({ bytes: 0 }));
+      .catch(err => (err && err.name === 'AbortError' ? null : { bytes: 0 }));
     const commonGroupsPromise = currentChat.type === 'contact'
-      ? fetch(API + '/chat-info/common-groups?' + new URLSearchParams({ chat_id: currentChat.id }))
+      ? fetch(API + '/chat-info/common-groups?' + new URLSearchParams({ chat_id: currentChat.id }), { signal: controller.signal })
           .then(r => r.ok ? r.json() : { groups: [] })
-          .catch(() => ({ groups: [] }))
+          .catch(err => (err && err.name === 'AbortError' ? null : { groups: [] }))
       : Promise.resolve({ groups: [] });
 
     let info;
     try {
-      const infoResp = await fetch(API + '/chat-info?' + params);
+      const infoResp = await fetch(API + '/chat-info?' + params, { signal: controller.signal });
+      if (!infoResp.ok) {
+        throw new Error(`HTTP ${infoResp.status}`);
+      }
       info = await infoResp.json();
-    } catch (_) {
-      if (currentChat === chatAtOpen && panel.classList.contains('open')) {
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+      if (gen === _chatInfoGen && currentChat === chatAtOpen && panel.classList.contains('open')) {
         details.innerHTML = `<div class="chat-info-row" style="color:var(--text-muted)">${esc(t('chat_info.load_failed'))}</div>`;
       }
       return;
     }
 
     // Panel may have been closed or chat switched while awaiting
-    if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+    if (gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
 
     details.innerHTML = '';
 
@@ -294,9 +312,8 @@
     const sizeRowObj = _infoRow(t('chat_info.media_size'), t('chat_info.calculating'));
     overviewCard.appendChild(sizeRowObj.row);
     sizePromise.then(sizeData => {
-      if (currentChat === chatAtOpen && panel.classList.contains('open')) {
-        sizeRowObj.val.textContent = _formatBytes(sizeData.bytes || 0);
-      }
+      if (!sizeData || gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+      sizeRowObj.val.textContent = _formatBytes(sizeData.bytes || 0);
     });
 
     // Gallery link row (last button/row of the overview section)
@@ -462,7 +479,7 @@
       details.appendChild(commonCard);
 
       commonGroupsPromise.then(data => {
-        if (currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
+        if (!data || gen !== _chatInfoGen || currentChat !== chatAtOpen || !panel.classList.contains('open')) return;
         const groups = Array.isArray(data && data.groups) ? data.groups : [];
         commonTitle.textContent = t('chat_info.groups_in_common_count', { count: groups.length });
         commonBody.innerHTML = '';

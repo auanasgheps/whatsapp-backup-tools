@@ -156,6 +156,7 @@ function renderGif(msg) {
     let settled = false;
 
     const safetyTimeout = setTimeout(() => {
+      if (settled) return;
       task.onError();
       finish();
     }, 6000);
@@ -164,7 +165,8 @@ function renderGif(msg) {
       if (settled) return;
       settled = true;
       clearTimeout(safetyTimeout);
-      vid.src = '';
+      vid.removeAttribute('src');
+      vid.load();
       activeVideoProbes--;
       drainVideoProbeQueue();
     }
@@ -190,10 +192,12 @@ function renderGif(msg) {
     }
 
     vid.addEventListener('loadeddata', () => {
+      if (settled) return;
       captureFrame();
     }, { once: true });
 
     vid.addEventListener('error', () => {
+      if (settled) return;
       try {
         task.onError();
       } finally {

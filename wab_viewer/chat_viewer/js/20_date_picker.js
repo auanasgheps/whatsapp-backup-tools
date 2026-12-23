@@ -185,8 +185,11 @@
         }
       }
     }
+    const wasDone = done;
     cleanup();
-    recenter();
+    if (!wasDone && gen === _loadGen) {
+      recenter();
+    }
   }
 
   let _jumpHudTimeout = null;
@@ -350,8 +353,8 @@
       }
       throw err;
     } finally {
-      if (scroll) scroll.classList.remove('is-navigating');
       if (gen === _loadGen) {
+        if (scroll) scroll.classList.remove('is-navigating');
         loading = false;
         const loadingEl = document.getElementById('chat-loading');
         if (loadingEl) loadingEl.style.display = 'none';

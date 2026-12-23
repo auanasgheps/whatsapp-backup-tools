@@ -45,9 +45,9 @@
       lastActiveIdx = -1;
     }
 
-    function syncAtTime(t) {
+    function syncAtTime(timeSec) {
       if (!wordSpans.length || !activeWords.length) return;
-      const idx = _findActiveWordIndex(activeWords, t);
+      const idx = _findActiveWordIndex(activeWords, timeSec);
       if (idx === lastActiveIdx) return;
       if (lastActiveIdx >= 0 && wordSpans[lastActiveIdx]) {
         wordSpans[lastActiveIdx].classList.remove('is-active');
