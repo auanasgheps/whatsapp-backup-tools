@@ -405,6 +405,11 @@ def build_android_system_event(
         )
 
     if action_type in (SystemActionType.BIZ_ACCOUNT_STATE, SystemActionType.BIZ_ACCOUNT_VERIFIED):
+        if str(metadata.get("privacy_message_type")) == "1":
+            return _ev(
+                "system.e2e_notice",
+                "Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+            )
         return _ev("system.biz_account", "This chat is now with a WhatsApp Business account.")
 
     if action_type in (

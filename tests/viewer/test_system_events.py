@@ -479,3 +479,25 @@ def test_system_events_audit_fixes():
     # iOS CONTACT_SHARED handled explicitly
     cs_txt, _cs_desc = build_ios_system_event(IOSEventType.CONTACT_SHARED, "Alice", [], "", False)
     assert cs_txt == "Alice shared a contact"
+
+
+def test_android_business_state_privacy_message_type():
+    """privacy_message_type=1 on action_type 61/69 emits e2e_notice, not biz_account."""
+    from wab_viewer.system_events import build_android_system_event
+
+    for act in (SystemActionType.BIZ_ACCOUNT_STATE, SystemActionType.BIZ_ACCOUNT_VERIFIED):
+        txt_std, desc_std = build_android_system_event(
+            act, "Alice", [], "", {"privacy_message_type": "1"}
+        )
+        assert desc_std == {"key": "system.e2e_notice", "params": {}}
+        assert "end-to-end encrypted" in txt_std
+
+        txt_biz, desc_biz = build_android_system_event(
+            act, "Alice", [], "", {"privacy_message_type": "2"}
+        )
+        assert desc_biz == {"key": "system.biz_account", "params": {}}
+        assert txt_biz == "This chat is now with a WhatsApp Business account."
+
+        txt_legacy, desc_legacy = build_android_system_event(act, "Alice", [], "", {})
+        assert desc_legacy == {"key": "system.biz_account", "params": {}}
+        assert txt_legacy == "This chat is now with a WhatsApp Business account."

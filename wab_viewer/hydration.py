@@ -611,6 +611,15 @@ def _format_service_rows(
                             meta_map.setdefault(pr[0], {})["verified_biz_name"] = str(pr[1])
                 except sqlite3.OperationalError:
                     pass
+                try:
+                    biz_rows = conn.execute(
+                        f"SELECT message_row_id, privacy_message_type FROM message_system_business_state WHERE message_row_id IN ({ph}) AND privacy_message_type IS NOT NULL",
+                        chunk,
+                    ).fetchall()
+                    for br in biz_rows:
+                        meta_map.setdefault(br[0], {})["privacy_message_type"] = str(br[1])
+                except sqlite3.OperationalError:
+                    pass
 
         for r in service_rows:
             names = p_map.get(r["msg_id"], [])

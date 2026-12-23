@@ -1251,17 +1251,28 @@ def open_and_migrate_archive_db(
         )
         if has_rx_cache and (rescan or (source_is_changed and has_prior_stamp)):
             archive_conn.execute("DELETE FROM reactions_cache")
-    if arch_user_ver < 10:
+    if arch_user_ver < 11:
         if arch_user_ver >= 7 and not cleared_cache:
+            if arch_user_ver < 10:
+                archive_conn.execute(
+                    """DELETE FROM recent_messages
+                       WHERE chat_type = 'contact'
+                         AND chat_id IN (
+                             SELECT DISTINCT chat_id FROM recent_messages
+                             WHERE chat_type = 'contact' AND media_type = 'deleted'
+                         )"""
+                )
             archive_conn.execute(
                 """DELETE FROM recent_messages
                    WHERE chat_type = 'contact'
                      AND chat_id IN (
                          SELECT DISTINCT chat_id FROM recent_messages
-                         WHERE chat_type = 'contact' AND media_type = 'deleted'
+                         WHERE chat_type = 'contact'
+                           AND media_type = 'service'
+                           AND text_body = 'This chat is now with a WhatsApp Business account.'
                      )"""
             )
-        archive_conn.execute("PRAGMA user_version = 10")
+        archive_conn.execute("PRAGMA user_version = 11")
     try:
         archive_conn.execute(
             """UPDATE recent_messages
