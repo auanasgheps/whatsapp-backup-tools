@@ -288,6 +288,16 @@ def test_copy_or_skip_exif_integration_and_incremental_no_collision(tmp_path):
     assert res1 == (1, 0, 0)
     assert dest_path.exists()
     assert b"Exif\x00\x00" in dest_path.read_bytes()
+    assert dest_path.stat().st_size > src.stat().st_size
+
+    # files.size matches the pre-EXIF source bytes alongside files.md5
+    row = conn.execute(
+        "SELECT size, md5 FROM files WHERE original_path = ?",
+        ("Media/WhatsApp Images/IMG-001.jpg",),
+    ).fetchone()
+    assert row is not None
+    assert row[0] == src.stat().st_size
+    assert row[1] == wa.file_md5(str(src))
 
     # Run 2: Incremental run with the exact same file
     res2 = wa._copy_or_skip(

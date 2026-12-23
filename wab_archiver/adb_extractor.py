@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 
+from shared import hashing
 from shared.adb import (
     _ADB_RETRIES as _ADB_RETRIES,
 )
@@ -338,6 +339,36 @@ def _is_done_path_valid(
     return os.path.exists(local) and os.path.getsize(local) == remote_size
 
 
+def _stamped_archive_candidates_by_size(
+    basename: str,
+    remote_size: int,
+    stamped_paths_by_name: dict[str, list[str]],
+) -> list[str]:
+    """Return on-disk EXIF-stamped archive paths whose size matches remote_size."""
+    candidates = stamped_paths_by_name.get(basename)
+    if not candidates:
+        return []
+    matched = []
+    for path in candidates:
+        try:
+            if os.path.getsize(path) == remote_size:
+                matched.append(path)
+        except OSError:
+            continue
+    return matched
+
+
+def _matches_archive_md5(remote_md5: bytes, candidate_paths: list[str]) -> bool:
+    """Return True if remote_md5 matches the MD5 of any on-disk archive candidate."""
+    for path in candidate_paths:
+        try:
+            if hashing.file_md5(path) == remote_md5:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def pull_media(
     staging_dir: str,
     business: bool,
@@ -379,6 +410,7 @@ def pull_media(
     db_file = db_rows[0][2] if db_rows else ""
     output_root = os.path.dirname(db_file) if db_file else ""
     filename_index = _arc.build_verified_archive_filename_index(conn, output_root)
+    stamped_paths_by_name = _arc.build_verified_exif_stamped_paths(conn, output_root)
 
     # Enumerate remote files
     remote_files = enumerate_remote_files(wa_media_root, logger)
@@ -440,13 +472,17 @@ def pull_media(
             )
             continue
         db_size, db_md5 = filename_index[basename]
-        if db_size is not None and db_size != remote_size:
+        stamped_candidates = _stamped_archive_candidates_by_size(
+            basename, remote_size, stamped_paths_by_name
+        )
+        size_matches_db = db_size is None or db_size == remote_size
+        if not size_matches_db and not stamped_candidates:
             pull_list.append((remote_path, remote_size))
             progress_eval.update(
                 i, {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)}
             )
             continue
-        # Size matches (or DB has no size for old record): verify via remote md5
+        # Size matches (or DB has no size, or EXIF-stamped copy matches): verify via remote md5
         try:
             remote_md5 = _remote_md5(remote_path, md5_binary, logger)
         except Exception as e:
@@ -456,9 +492,15 @@ def pull_media(
                 i, {"To pull": len(pull_list), "Skipped": skip_count, "Conflicts": len(conflicts)}
             )
             continue
-        if remote_md5 == db_md5:
+        if size_matches_db and remote_md5 == db_md5:
             skip_count += 1
             _arc.upsert_adb_pull_state(conn, remote_path, device_serial, "done")
+        elif stamped_candidates and _matches_archive_md5(remote_md5, stamped_candidates):
+            logger.debug(f"Remote {basename} matches EXIF-stamped archive copy on disk — skipped")
+            skip_count += 1
+            _arc.upsert_adb_pull_state(conn, remote_path, device_serial, "done")
+        elif not size_matches_db:
+            pull_list.append((remote_path, remote_size))
         else:
             conflicts.append(
                 {

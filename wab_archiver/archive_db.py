@@ -661,6 +661,26 @@ def build_verified_archive_filename_index(conn: sqlite3.Connection, output_root:
     return index
 
 
+def build_verified_exif_stamped_paths(
+    conn: sqlite3.Connection, output_root: str
+) -> dict[str, list[str]]:
+    """Return {basename: [abs_archive_path, ...]} for on-disk EXIF-stamped archive copies."""
+    index: dict[str, list[str]] = {}
+    rows = conn.execute(
+        "SELECT f.original_path, ac.archive_path "
+        "FROM files f "
+        "JOIN archive_copies ac ON ac.original_path = f.original_path "
+        "WHERE ac.exif_stamped = 1"
+    ).fetchall()
+    for original_path, archive_path in rows:
+        abs_path = os.path.join(output_root, archive_path) if output_root else archive_path
+        if not os.path.isfile(abs_path):
+            continue
+        basename = os.path.basename(original_path.replace("\\", "/"))
+        index.setdefault(basename, []).append(abs_path)
+    return index
+
+
 def get_adb_done_paths(conn: sqlite3.Connection, device_serial: str) -> set:
     """Return remote paths already successfully pulled for this device."""
     return {

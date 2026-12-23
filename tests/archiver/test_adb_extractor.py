@@ -1740,3 +1740,156 @@ def test_enumerate_remote_backup_files_prefers_crypt15_for_same_rotated_date(log
     assert base_file is not None
     assert base_file.endswith("msgstore-2026-12-20.1.db.crypt15")
     assert incs == []
+
+
+def test_pull_media_skips_sweeper_restored_exif_stamped_copy_legacy_size(tmp_path, logger):
+    """Legacy archive row (post-EXIF size, pre-EXIF md5) does not conflict when phone has stamped copy."""
+    from shared import hashing
+
+    conn = arc.open_archive_db(str(tmp_path))
+    serial = "DEV_SYNTH_01"
+    remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/Sent/IMG-20251009-WA0008.jpg"
+    stage_dir = str(tmp_path / "stage")
+    pre_exif_md5 = bytes.fromhex("7a" * 16)
+    stamped_bytes = b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00" + b"\x00" * 100
+    stamped_md5 = hashing.bytes_md5(stamped_bytes)
+
+    arc_rel = "Contacts/Alice/2025/Sent/IMG-20251009-WA0008.jpg"
+    arc_abs = tmp_path / arc_rel
+    arc_abs.parent.mkdir(parents=True, exist_ok=True)
+    arc_abs.write_bytes(stamped_bytes)
+
+    arc.record_file_archived(
+        conn.cursor(),
+        "Media/WhatsApp Images/Sent/IMG-20251009-WA0008.jpg",
+        pre_exif_md5,
+        arc_rel,
+        len(stamped_bytes),
+        0,
+        1760000000000,
+    )
+    arc.mark_metadata_stamped(conn.cursor(), arc_rel, 1)
+    conn.commit()
+
+    with (
+        patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
+        patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+        patch(
+            "wab_archiver.adb_extractor.enumerate_remote_files",
+            return_value=[(remote_path, len(stamped_bytes))],
+        ),
+        patch("wab_archiver.adb_extractor._remote_md5", return_value=stamped_md5),
+        patch("wab_archiver.adb_extractor._run_adb") as mock_run,
+    ):
+        pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+    assert pulled == 0
+    assert skipped == 1
+    assert conflicts == []
+    assert remote_path in arc.get_adb_done_paths(conn, serial)
+    mock_run.assert_not_called()
+    conn.close()
+
+
+def test_pull_media_skips_sweeper_restored_exif_stamped_copy_pre_exif_size(tmp_path, logger):
+    """New archive row (pre-EXIF size, pre-EXIF md5) skips re-pull when phone has stamped copy."""
+    from shared import hashing
+
+    conn = arc.open_archive_db(str(tmp_path))
+    serial = "DEV_SYNTH_01"
+    remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/Sent/IMG-20251009-WA0009.jpg"
+    stage_dir = str(tmp_path / "stage")
+    pre_exif_size = 80
+    pre_exif_md5 = bytes.fromhex("3c" * 16)
+    stamped_bytes = b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00" + b"\x00" * 100
+    stamped_md5 = hashing.bytes_md5(stamped_bytes)
+
+    arc_rel = "Contacts/Alice/2025/Sent/IMG-20251009-WA0009.jpg"
+    arc_abs = tmp_path / arc_rel
+    arc_abs.parent.mkdir(parents=True, exist_ok=True)
+    arc_abs.write_bytes(stamped_bytes)
+
+    arc.record_file_archived(
+        conn.cursor(),
+        "Media/WhatsApp Images/Sent/IMG-20251009-WA0009.jpg",
+        pre_exif_md5,
+        arc_rel,
+        pre_exif_size,
+        0,
+        1760000000000,
+    )
+    arc.mark_metadata_stamped(conn.cursor(), arc_rel, 1)
+    conn.commit()
+
+    with (
+        patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
+        patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+        patch(
+            "wab_archiver.adb_extractor.enumerate_remote_files",
+            return_value=[(remote_path, len(stamped_bytes))],
+        ),
+        patch("wab_archiver.adb_extractor._remote_md5", return_value=stamped_md5),
+        patch("wab_archiver.adb_extractor._run_adb") as mock_run,
+    ):
+        pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+    assert pulled == 0
+    assert skipped == 1
+    assert conflicts == []
+    assert remote_path in arc.get_adb_done_paths(conn, serial)
+    mock_run.assert_not_called()
+    conn.close()
+
+
+def test_pull_media_pulls_when_exif_size_matches_but_md5_differs(tmp_path, logger):
+    """If remote matches stamped size but differs from both pre-EXIF and stamped MD5, pull it."""
+    conn = arc.open_archive_db(str(tmp_path))
+    serial = "DEV_SYNTH_01"
+    remote_path = adb._WA_MEDIA_ROOT + "/WhatsApp Images/Sent/IMG-20251009-WA0010.jpg"
+    stage_dir = str(tmp_path / "stage")
+    local_path = adb._staging_path(remote_path, adb._WA_MEDIA_ROOT, stage_dir)
+    pre_exif_size = 80
+    pre_exif_md5 = bytes.fromhex("3c" * 16)
+    stamped_bytes = b"\xff\xd8\xff\xe1\x00\x10Exif\x00\x00" + b"\x00" * 100
+    other_md5 = bytes.fromhex("9f" * 16)
+
+    arc_rel = "Contacts/Alice/2025/Sent/IMG-20251009-WA0010.jpg"
+    arc_abs = tmp_path / arc_rel
+    arc_abs.parent.mkdir(parents=True, exist_ok=True)
+    arc_abs.write_bytes(stamped_bytes)
+
+    arc.record_file_archived(
+        conn.cursor(),
+        "Media/WhatsApp Images/Sent/IMG-20251009-WA0010.jpg",
+        pre_exif_md5,
+        arc_rel,
+        pre_exif_size,
+        0,
+        1760000000000,
+    )
+    arc.mark_metadata_stamped(conn.cursor(), arc_rel, 1)
+    conn.commit()
+
+    def _fake_run_adb(cmd, logger):
+        if cmd[1] == "pull":
+            os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            with open(local_path, "wb") as f:
+                f.write(b"\x01" * len(stamped_bytes))
+        return MagicMock(returncode=0)
+
+    with (
+        patch("wab_archiver.adb_extractor.get_device_serial", return_value=serial),
+        patch("wab_archiver.adb_extractor.probe_md5_binary", return_value="md5sum"),
+        patch(
+            "wab_archiver.adb_extractor.enumerate_remote_files",
+            return_value=[(remote_path, len(stamped_bytes))],
+        ),
+        patch("wab_archiver.adb_extractor._remote_md5", return_value=other_md5),
+        patch("wab_archiver.adb_extractor._run_adb", side_effect=_fake_run_adb),
+    ):
+        pulled, skipped, conflicts = adb.pull_media(stage_dir, False, conn, logger, None)
+
+    assert pulled == 1
+    assert skipped == 0
+    assert conflicts == []
+    conn.close()

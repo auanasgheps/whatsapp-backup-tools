@@ -754,7 +754,7 @@ def _copy_or_skip(
                     file_path,
                     src_hash,
                     rel,
-                    os.path.getsize(lp_dest),
+                    os.path.getsize(db.ensure_long_path(src)),
                     is_hardlink_val,
                     timestamp,
                 )
@@ -836,7 +836,7 @@ def _copy_or_skip(
     if cursor is not None:
         rel = os.path.relpath(resolved, output_root).replace(os.sep, "/")
         archive_db.record_file_archived(
-            cursor, file_path, src_hash, rel, os.path.getsize(resolved), is_hardlink, timestamp
+            cursor, file_path, src_hash, rel, os.path.getsize(lp_src), is_hardlink, timestamp
         )
         if exif_stamped_val != 0:
             archive_db.mark_metadata_stamped(cursor, rel, exif_stamped_val)
