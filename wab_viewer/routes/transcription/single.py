@@ -86,8 +86,9 @@ def api_transcribe_message():
     event_q: queue.Queue[tuple[str, Any]] = queue.Queue()
 
     def _stream_worker() -> None:
-        worker_cache = open_worker_cache_conn(ctx)
+        worker_cache = None
         try:
+            worker_cache = open_worker_cache_conn(ctx)
             row = transcribe_single_message(
                 ctx,
                 worker_cache,
@@ -108,17 +109,32 @@ def api_transcribe_message():
         else:
             event_q.put(("done", row))
         finally:
-            worker_cache.close()
+            if worker_cache is not None:
+                worker_cache.close()
 
-    threading.Thread(target=_stream_worker, daemon=True).start()
+    worker = threading.Thread(target=_stream_worker, daemon=True)
+    worker.start()
 
     def _generate():
         while True:
             try:
                 kind, payload = event_q.get(timeout=15.0)
             except queue.Empty:
-                yield ": keepalive\n\n"
-                continue
+                if not worker.is_alive():
+                    try:
+                        kind, payload = event_q.get_nowait()
+                    except queue.Empty:
+                        yield (
+                            "event: error\ndata: "
+                            + json.dumps(
+                                {"ok": False, "error": "Transcription worker exited unexpectedly"}
+                            )
+                            + "\n\n"
+                        )
+                        break
+                else:
+                    yield ": keepalive\n\n"
+                    continue
             if kind == "delta":
                 yield f"event: delta\ndata: {json.dumps({'text': payload})}\n\n"
             elif kind == "status":

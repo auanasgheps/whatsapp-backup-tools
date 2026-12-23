@@ -148,9 +148,63 @@ def _tok(val: str) -> str:
     return val
 
 
+_IDENTITY_PARAM_KEYS = frozenset({"actor", "target", "old_name", "new_name", "contact"})
+
+
 def _ev(key: str, fallback: str, **params: object) -> tuple[str, dict]:
-    clean_params = {k: (_tok(v) if isinstance(v, str) else v) for k, v in params.items()}
+    clean_params = {
+        k: (_tok(v) if k in _IDENTITY_PARAM_KEYS and isinstance(v, str) else v)
+        for k, v in params.items()
+    }
     return fallback, {"key": key, "params": clean_params}
+
+
+def _format_disappearing_event(secs: int) -> tuple[str, dict]:
+    """Format a disappearing-message timer event with proper singular/plural units."""
+    if secs <= 0:
+        return _ev("system.disappearing_off", "Disappearing messages turned off")
+    days = secs // 86400
+    if days >= 1:
+        unit = "day" if days == 1 else "days"
+        return _ev(
+            "system.disappearing_days",
+            f"Disappearing messages set to {days} {unit}",
+            count=days,
+            plural=(days != 1),
+        )
+    hours = secs // 3600
+    if hours >= 1:
+        unit = "hour" if hours == 1 else "hours"
+        return _ev(
+            "system.disappearing_hours",
+            f"Disappearing messages set to {hours} {unit}",
+            count=hours,
+            plural=(hours != 1),
+        )
+    minutes = max(1, secs // 60)
+    unit = "minute" if minutes == 1 else "minutes"
+    return _ev(
+        "system.disappearing_hours",
+        f"Disappearing messages set to {minutes} {unit}",
+        count=minutes,
+        plural=(minutes != 1),
+    )
+
+
+def _format_disappearing_default_event(secs: int) -> tuple[str, dict]:
+    """Format a default disappearing-message timer event with proper singular/plural units."""
+    if secs <= 0:
+        return _ev("system.disappearing_off", "Disappearing messages turned off")
+    days = secs // 86400
+    if days >= 1:
+        unit = "day" if days == 1 else "days"
+        return _ev(
+            "system.disappearing_default_days",
+            f"New messages in this chat will disappear after {days} {unit}",
+            count=days,
+            plural=(days != 1),
+        )
+    return _format_disappearing_event(secs)
 
 
 def format_android_system_event(
@@ -310,24 +364,7 @@ def build_android_system_event(
 
     if action_type == SystemActionType.INITIAL_PRIVACY_PROVIDER:
         if text and text.isdigit():
-            secs = int(text)
-            if secs > 0:
-                days = secs // 86400
-                if days >= 1:
-                    return _ev(
-                        "system.disappearing_days",
-                        f"Disappearing messages set to {days} days",
-                        count=days,
-                        plural=True,
-                    )
-                hours = secs // 3600
-                return _ev(
-                    "system.disappearing_hours",
-                    f"Disappearing messages set to {hours} hours",
-                    count=hours,
-                    plural=True,
-                )
-            return _ev("system.disappearing_off", "Disappearing messages turned off")
+            return _format_disappearing_event(int(text))
         biz_name = metadata.get("verified_biz_name")
         if biz_name:
             return _ev(
@@ -347,41 +384,17 @@ def build_android_system_event(
     ):
         dur = metadata.get("setting_duration") or metadata.get("duration") or text
         secs = int(dur) if dur and str(dur).isdigit() else 0
-        if secs > 0:
-            days = secs // 86400
-            if days >= 1:
-                return _ev(
-                    "system.disappearing_days",
-                    f"Disappearing messages set to {days} days",
-                    count=days,
-                    plural=True,
-                )
-            hours = secs // 3600
-            return _ev(
-                "system.disappearing_hours",
-                f"Disappearing messages set to {hours} hours",
-                count=hours,
-                plural=True,
-            )
-        return _ev("system.disappearing_off", "Disappearing messages turned off")
+        return _format_disappearing_event(secs)
 
     if action_type == SystemActionType.LINKED_GROUP_CALL:
         return _ev("system.linked_group_call", "Group call")
 
     if action_type == SystemActionType.EPHEMERAL_DEFAULT_TIMER:
         secs = int(text) if text and text.isdigit() else 0
-        if secs > 0:
-            days = secs // 86400
-            return _ev(
-                "system.disappearing_default_days",
-                f"New messages in this chat will disappear after {days} days",
-                count=days,
-                plural=True,
-            )
-        return _ev("system.disappearing_off", "Disappearing messages turned off")
+        return _format_disappearing_default_event(secs)
 
     if action_type == SystemActionType.ANNOUNCEMENT_MODE:
-        if text.lower() == "true":
+        if (text or "").lower() == "true":
             return _ev(
                 "system.announcement_admins_only",
                 "Only admins can send messages in this group",
@@ -427,7 +440,7 @@ def build_android_system_event(
         )
 
     if action_type == SystemActionType.MEMBERSHIP_APPROVAL_MODE:
-        if text.lower() == "true":
+        if (text or "").lower() == "true":
             return _ev(
                 "system.approval_required",
                 "Admin approval is required to join this group",
@@ -589,25 +602,18 @@ def build_ios_system_event(
             )
         return _ev("system.desc_changed", f"{actor} changed the group description", actor=actor)
 
-    if event_type == IOSEventType.DISAPPEARING_MESSAGES:
-        secs = int(text) if text and text.isdigit() else None
-        if secs and secs > 0:
-            days = secs // 86400
-            if days >= 1:
-                return _ev(
-                    "system.disappearing_days",
-                    f"Disappearing messages set to {days} days",
-                    count=days,
-                    plural=True,
-                )
-            hours = secs // 3600
+    if event_type == IOSEventType.CONTACT_SHARED:
+        contact_name = actor if actor and actor != "Someone" else target_str
+        if contact_name and contact_name != "Someone":
             return _ev(
-                "system.disappearing_hours",
-                f"Disappearing messages set to {hours} hours",
-                count=hours,
-                plural=True,
+                "system.group_event",
+                f"{contact_name} shared a contact",
             )
-        return _ev("system.disappearing_off", "Disappearing messages turned off")
+        return _ev("system.group_event", "Contact shared")
+
+    if event_type == IOSEventType.DISAPPEARING_MESSAGES:
+        secs = int(text) if text and text.isdigit() else 0
+        return _format_disappearing_event(secs)
 
     if event_type in (IOSEventType.SETTINGS_CHANGED_36, IOSEventType.SETTINGS_CHANGED_37):
         return _ev("system.settings_changed", "Group settings changed")

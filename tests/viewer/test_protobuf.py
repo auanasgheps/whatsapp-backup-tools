@@ -68,6 +68,12 @@ class TestVarintParsing:
         with pytest.raises(ValueError, match="Truncated varint"):
             _read_varint(b"", 0)
 
+    def test_read_varint_rejects_shift_at_70_bits(self) -> None:
+        # 10 continuation bytes + final byte exceeds 70-bit limit
+        overlong = b"\x80" * 10 + b"\x01"
+        with pytest.raises(ValueError, match="70-bit"):
+            _read_varint(overlong, 0)
+
 
 class TestGroupDescriptionExtraction:
     """Tests for _extract_ios_group_description from ZPICTUREID."""
@@ -438,12 +444,12 @@ class TestReactionsParsing:
         assert reactors[1]["lid"] == "999888@lid"
 
     def test_scan_emojis_varieties(self) -> None:
-        raw_bytes = "Hello 👍 and 🎉 test 😀".encode()
-        emoji_hexes = _scan_emojis(raw_bytes)
-        emojis = [bytes.fromhex(h).decode("utf-8") for h in emoji_hexes]
-        assert "👍" in emojis
-        assert "🎉" in emojis
-        assert "😀" in emojis
+        assert [bytes.fromhex(h).decode("utf-8") for h in _scan_emojis("👍".encode())] == ["👍"]
+        assert [bytes.fromhex(h).decode("utf-8") for h in _scan_emojis("🎉".encode())] == ["🎉"]
+        assert [bytes.fromhex(h).decode("utf-8") for h in _scan_emojis("😀".encode())] == ["😀"]
+        # Mixed text containing emojis is decoded cleanly as UTF-8
+        mixed = _scan_emojis("Hello 👍 and 🎉 test 😀".encode())
+        assert mixed == ["Hello 👍 and 🎉 test 😀".encode().hex()]
 
     def test_scan_emojis_vs16_without_preceding_emoji(self) -> None:
         # Starts immediately with Variation Selector 16 (\xef\xb8\x8f)
@@ -713,16 +719,14 @@ class TestQuotedInfoExtraction:
         res_io = _extract_ios_quoted_info(meta_io)
         assert res_io is not None and res_io["quoted_text"] == "📷 Photo"
 
-    def test_quoted_info_exception_handling(self) -> None:
-        # Trigger Exception catch in _extract_ios_quoted_info (lines 611-613)
-        class FaultyBytes(bytes):
-            def __len__(self) -> int:
-                return 10
+    def test_quoted_info_propagates_unexpected_errors(self) -> None:
+        from unittest.mock import patch
 
-            def __getitem__(self, item: object) -> object:  # ty: ignore[incompatible-method-override]
-                raise RuntimeError("Synthetic simulated extraction crash")
-
-        assert _extract_ios_quoted_info(FaultyBytes()) is None
+        with (
+            patch("wab_viewer.protobuf._iter_wire_fields", side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            _extract_ios_quoted_info(b"\x01\x02")
 
 
 class TestLinkDescriptionAndMentions:
@@ -770,15 +774,14 @@ class TestLinkDescriptionAndMentions:
         unknown_link = encode_varint((5 << 3) | 3) + b"\x00"
         assert _extract_ios_link_description(unknown_link) is None
 
-    def test_link_description_exception_handling(self) -> None:
-        class FaultyLinkBytes(bytes):
-            def __len__(self) -> int:
-                return 10
+    def test_link_description_propagates_unexpected_errors(self) -> None:
+        from unittest.mock import patch
 
-            def __getitem__(self, item: object) -> object:  # ty: ignore[incompatible-method-override]
-                raise RuntimeError("Synthetic simulated link crash")
-
-        assert _extract_ios_link_description(FaultyLinkBytes()) is None
+        with (
+            patch("wab_viewer.protobuf._iter_wire_fields", side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            _extract_ios_link_description(b"\x01\x02")
 
     def test_iter_wire_fields_skips_and_limits(self) -> None:
         data = (
@@ -860,3 +863,50 @@ class TestLinkDescriptionAndMentions:
         )
         mentions = _extract_ios_mentions(top)
         assert mentions == ["5550100@s.whatsapp.net"]
+
+
+class TestReactionEmojiDecoding:
+    """Tests for UTF-8 multi-codepoint reaction decoding and punctuation filtering."""
+
+    @pytest.mark.parametrize(
+        "emoji",
+        [
+            "👍🏽",  # skin tone modifier
+            "🇮🇹",  # regional indicator flag
+            "👨‍👩‍👧‍👦",  # ZWJ family sequence
+            "1️⃣",  # keycap sequence
+            "❤️",  # heart + VS16
+        ],
+    )
+    def test_preserves_multi_codepoint_emojis(self, emoji: str) -> None:
+        blob = make_ios_reaction_blob(
+            [
+                {
+                    "token": "MSG1",
+                    "phone": "5550100",
+                    "emoji": emoji.encode("utf-8"),
+                    "from_me": False,
+                }
+            ]
+        )
+        reactions = _extract_ios_reactions(blob)
+        assert reactions and reactions[0][1] == emoji
+
+        reactors = _extract_ios_reaction_reactors(blob)
+        assert len(reactors) == 1
+        assert reactors[0]["emoji"] == emoji
+
+    @pytest.mark.parametrize("punct", ["—", "…", "“hi”", "hello", "12345"])
+    def test_rejects_non_emoji_punctuation_and_ascii(self, punct: str) -> None:
+        blob = make_ios_reaction_blob(
+            [
+                {
+                    "token": "MSG1",
+                    "phone": "5550100",
+                    "emoji": punct.encode("utf-8"),
+                    "from_me": False,
+                }
+            ]
+        )
+        assert _extract_ios_reactions(blob) == []
+        assert _extract_ios_reaction_reactors(blob) == []

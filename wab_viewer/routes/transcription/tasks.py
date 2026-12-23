@@ -186,10 +186,13 @@ def _run_retry_failed_worker(ctx, chat_targets: list[tuple[str, str, str]]) -> N
     """Sequentially retry failed transcription chats in a background daemon thread."""
     if not claim_vt_sweep(ctx, "retry"):
         return
-    cache_conn = open_worker_cache_conn(ctx)
-    wa_conn = _open_fresh_wa_conn(ctx)
-    pres_conn = _open_fresh_preserved_conn(ctx)
+    cache_conn = None
+    wa_conn = None
+    pres_conn = None
     try:
+        cache_conn = open_worker_cache_conn(ctx)
+        wa_conn = _open_fresh_wa_conn(ctx)
+        pres_conn = _open_fresh_preserved_conn(ctx)
         for chat_id, chat_type, chat_name in chat_targets:
             with ctx.vt_lock:
                 if ctx.vt_state.get("cancel_requested"):
@@ -233,11 +236,12 @@ def _run_retry_failed_worker(ctx, chat_targets: list[tuple[str, str, str]]) -> N
                 if ctx.vt_state.get("aborted_reason"):
                     break
     finally:
-        if wa_conn is not None:
-            wa_conn.close()
-        if pres_conn is not None:
-            pres_conn.close()
-        cache_conn.close()
+        for conn in (wa_conn, pres_conn, cache_conn):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
         release_vt_sweep(ctx)
 
 

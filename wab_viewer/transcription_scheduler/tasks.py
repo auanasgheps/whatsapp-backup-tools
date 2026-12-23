@@ -281,6 +281,9 @@ def start_vt_batch_state(
             chat_name=chat_name,
             total=total,
         )
+        keep_cancel = bool(
+            ctx.vt_state.get("sweep_active") and ctx.vt_state.get("cancel_requested")
+        )
         ctx.vt_state.update(
             {
                 "running": True,
@@ -299,7 +302,7 @@ def start_vt_batch_state(
                 "failed": 0,
                 "skipped_missing": 0,
                 "started_at": int(time.time()),
-                "cancel_requested": False,
+                "cancel_requested": keep_cancel,
                 "aborted_reason": None,
                 "recent_results": [],
             }

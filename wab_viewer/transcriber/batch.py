@@ -22,6 +22,17 @@ if TYPE_CHECKING:
 _CIRCUIT_BREAKER_THRESHOLD = 3
 
 
+def _append_recent_result(ctx: ViewerContext, item: dict[str, Any]) -> None:
+    """Append a batch result with a monotonic sequence number (caller holds vt_lock)."""
+    seq = int(ctx.vt_state.get("recent_seq") or 0) + 1
+    ctx.vt_state["recent_seq"] = seq
+    entry = dict(item)
+    entry["_seq"] = seq
+    ctx.vt_state["recent_results"].append(entry)
+    if len(ctx.vt_state["recent_results"]) > 50:
+        ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
+
+
 def _wait_if_paused(
     ctx: ViewerContext,
     cache_conn: sqlite3.Connection,
@@ -75,11 +86,7 @@ def run_chat_transcription_batch(
     enforce_schedule_window: bool = False,
 ) -> None:
     """Background daemon worker for per-chat voice note transcription."""
-    cache_conn = sqlite3.connect(str(ctx.cache_db_path))
-    cache_conn.row_factory = sqlite3.Row
-    cache_conn.execute("PRAGMA busy_timeout = 5000")
-    cache_conn.execute("PRAGMA synchronous = NORMAL")
-
+    cache_conn: sqlite3.Connection | None = None
     consecutive_conn_errors = 0
     failed_msg_ids: list[int] = []
     window_closed = False
@@ -87,6 +94,10 @@ def run_chat_transcription_batch(
     circuit_tripped = False
     crashed = False
     try:
+        cache_conn = sqlite3.connect(str(ctx.cache_db_path))
+        cache_conn.row_factory = sqlite3.Row
+        cache_conn.execute("PRAGMA busy_timeout = 5000")
+        cache_conn.execute("PRAGMA synchronous = NORMAL")
         for item in items:
             if _wait_if_paused(ctx, cache_conn, task_id):
                 cancelled = True
@@ -195,9 +206,7 @@ def run_chat_transcription_batch(
                     comp = int(ctx.vt_state["completed"])
                     fail = int(ctx.vt_state["failed"])
                     skip = int(ctx.vt_state["skipped_missing"])
-                    ctx.vt_state["recent_results"].append(result)
-                    if len(ctx.vt_state["recent_results"]) > 50:
-                        ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
+                    _append_recent_result(ctx, result)
                 if task_id:
                     update_task_progress(
                         ctx,
@@ -227,33 +236,40 @@ def run_chat_transcription_batch(
                 }
                 with _locked_cache_tx(ctx, cache_conn):
                     cur_row = cache_conn.execute(
-                        "SELECT fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
+                        "SELECT status, fts_indexed, fts_text, raw_text, cleaned_text FROM voice_transcriptions "
                         "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
                         (msg_id, chat_id, chat_type),
                     ).fetchone()
-                    if cur_row and cur_row["fts_indexed"]:
-                        delete_transcription_fts_entry(
-                            cache_conn, msg_id, resolve_old_transcription_fts_text(cur_row)
-                        )
-                    save_transcription_row(
-                        cache_conn,
-                        msg_id=msg_id,
-                        chat_id=chat_id,
-                        chat_type=chat_type,
-                        archive_path=archive_path,
-                        raw_text="",
-                        cleaned_text=None,
-                        raw_words_json=None,
-                        clean_words_json=None,
-                        timing_kind="none",
-                        language="",
-                        stt_model="",
-                        cleanup_model=None,
-                        status="error",
-                        error_msg=str(e),
-                        fts_indexed=0,
-                        fts_text=None,
+                    preserve_done = bool(
+                        overwrite
+                        and e.is_connection_error
+                        and cur_row
+                        and cur_row["status"] == "done"
                     )
+                    if not preserve_done:
+                        if cur_row and cur_row["fts_indexed"]:
+                            delete_transcription_fts_entry(
+                                cache_conn, msg_id, resolve_old_transcription_fts_text(cur_row)
+                            )
+                        save_transcription_row(
+                            cache_conn,
+                            msg_id=msg_id,
+                            chat_id=chat_id,
+                            chat_type=chat_type,
+                            archive_path=archive_path,
+                            raw_text="",
+                            cleaned_text=None,
+                            raw_words_json=None,
+                            clean_words_json=None,
+                            timing_kind="none",
+                            language="",
+                            stt_model="",
+                            cleanup_model=None,
+                            status="error",
+                            error_msg=str(e),
+                            fts_indexed=0,
+                            fts_text=None,
+                        )
                 if e.is_connection_error:
                     consecutive_conn_errors += 1
                 else:
@@ -264,9 +280,7 @@ def run_chat_transcription_batch(
                     comp = int(ctx.vt_state["completed"])
                     fail = int(ctx.vt_state["failed"])
                     skip = int(ctx.vt_state["skipped_missing"])
-                    ctx.vt_state["recent_results"].append(err_row_dict)
-                    if len(ctx.vt_state["recent_results"]) > 50:
-                        ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
+                    _append_recent_result(ctx, err_row_dict)
                 if task_id:
                     update_task_progress(
                         ctx,
@@ -295,7 +309,7 @@ def run_chat_transcription_batch(
             fail = int(ctx.vt_state["failed"])
             skip = int(ctx.vt_state["skipped_missing"])
             aborted = ctx.vt_state.get("aborted_reason")
-        if task_id:
+        if task_id and cache_conn is not None:
             if cancelled:
                 final_status = "cancelled"
             elif crashed or (circuit_tripped and comp == 0) or (fail > 0 and comp == 0):
@@ -307,18 +321,31 @@ def run_chat_transcription_batch(
             err_summary = aborted
             if not err_summary and fail > 0:
                 err_summary = f"{fail} voice note(s) failed to transcribe"
-            finalize_task_entry(
-                ctx,
-                cache_conn,
-                task_id,
-                status=final_status,
-                completed=comp,
-                failed=fail,
-                skipped_missing=skip,
-                error_msg=err_summary,
-                failed_msg_ids=failed_msg_ids,
-            )
-        cache_conn.close()
+            try:
+                finalize_task_entry(
+                    ctx,
+                    cache_conn,
+                    task_id,
+                    status=final_status,
+                    completed=comp,
+                    failed=fail,
+                    skipped_missing=skip,
+                    error_msg=err_summary,
+                    failed_msg_ids=failed_msg_ids,
+                )
+            except Exception:
+                print(
+                    f"[wab_viewer] Failed to finalize transcription task {task_id}:\n"
+                    f"{traceback.format_exc()}"
+                )
+        if cache_conn is not None:
+            try:
+                cache_conn.close()
+            except Exception:
+                print(
+                    f"[wab_viewer] Failed to close transcription cache connection:\n"
+                    f"{traceback.format_exc()}"
+                )
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False
@@ -335,17 +362,17 @@ def run_chat_cleanup_batch(
     task_id: int | None = None,
 ) -> None:
     """Background daemon worker for per-chat Stage 2 AI summary."""
-    cache_conn = sqlite3.connect(str(ctx.cache_db_path))
-    cache_conn.row_factory = sqlite3.Row
-    cache_conn.execute("PRAGMA busy_timeout = 5000")
-    cache_conn.execute("PRAGMA synchronous = NORMAL")
-
+    cache_conn: sqlite3.Connection | None = None
     consecutive_conn_errors = 0
     failed_msg_ids: list[int] = []
     cancelled = False
     circuit_tripped = False
     crashed = False
     try:
+        cache_conn = sqlite3.connect(str(ctx.cache_db_path))
+        cache_conn.row_factory = sqlite3.Row
+        cache_conn.execute("PRAGMA busy_timeout = 5000")
+        cache_conn.execute("PRAGMA synchronous = NORMAL")
         for item in items:
             if _wait_if_paused(ctx, cache_conn, task_id):
                 cancelled = True
@@ -371,9 +398,7 @@ def run_chat_cleanup_batch(
                     comp = int(ctx.vt_state["completed"])
                     fail = int(ctx.vt_state["failed"])
                     skip = int(ctx.vt_state["skipped_missing"])
-                    ctx.vt_state["recent_results"].append(result)
-                    if len(ctx.vt_state["recent_results"]) > 50:
-                        ctx.vt_state["recent_results"] = ctx.vt_state["recent_results"][-50:]
+                    _append_recent_result(ctx, result)
                 if task_id:
                     update_task_progress(
                         ctx,
@@ -424,7 +449,7 @@ def run_chat_cleanup_batch(
             fail = int(ctx.vt_state["failed"])
             skip = int(ctx.vt_state["skipped_missing"])
             aborted = ctx.vt_state.get("aborted_reason")
-        if task_id:
+        if task_id and cache_conn is not None:
             if cancelled:
                 final_status = "cancelled"
             elif crashed or (circuit_tripped and comp == 0) or (fail > 0 and comp == 0):
@@ -436,18 +461,31 @@ def run_chat_cleanup_batch(
             err_summary = aborted
             if not err_summary and fail > 0:
                 err_summary = f"{fail} transcript(s) failed summarization"
-            finalize_task_entry(
-                ctx,
-                cache_conn,
-                task_id,
-                status=final_status,
-                completed=comp,
-                failed=fail,
-                skipped_missing=skip,
-                error_msg=err_summary,
-                failed_msg_ids=failed_msg_ids,
-            )
-        cache_conn.close()
+            try:
+                finalize_task_entry(
+                    ctx,
+                    cache_conn,
+                    task_id,
+                    status=final_status,
+                    completed=comp,
+                    failed=fail,
+                    skipped_missing=skip,
+                    error_msg=err_summary,
+                    failed_msg_ids=failed_msg_ids,
+                )
+            except Exception:
+                print(
+                    f"[wab_viewer] Failed to finalize summary task {task_id}:\n"
+                    f"{traceback.format_exc()}"
+                )
+        if cache_conn is not None:
+            try:
+                cache_conn.close()
+            except Exception:
+                print(
+                    f"[wab_viewer] Failed to close summary cache connection:\n"
+                    f"{traceback.format_exc()}"
+                )
         with ctx.vt_lock:
             ctx.vt_state["running"] = False
             ctx.vt_state["paused"] = False

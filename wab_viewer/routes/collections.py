@@ -292,15 +292,22 @@ def _get_localized_all_mention_re() -> re.Pattern[str]:
     return re.compile(rf"(?<![A-Za-z0-9_])@(?:{alts})(?!\w)", re.IGNORECASE)
 
 
-_FTS_OPERATORS = frozenset({"AND", "OR", "NOT", "NEAR"})
+_FTS_OPERATORS = frozenset({"AND", "OR", "NOT"})
 
 
 def _sanitize_fts_query(fts_q: str) -> str:
-    """Quote tokens as safe FTS5 literals while preserving operators and trailing '*' prefix."""
+    """Quote tokens as safe FTS5 literals while preserving binary operators and trailing '*' prefix."""
     cleaned = fts_q.replace("\x00", "")
+    tokens = cleaned.split()
     parts: list[str] = []
-    for tok in cleaned.split():
-        if tok in _FTS_OPERATORS:
+    last_idx = len(tokens) - 1
+    for i, tok in enumerate(tokens):
+        if (
+            tok in _FTS_OPERATORS
+            and 0 < i < last_idx
+            and tokens[i - 1] not in _FTS_OPERATORS
+            and tokens[i + 1] not in _FTS_OPERATORS
+        ):
             parts.append(tok)
             continue
         if tok.endswith("*") and len(tok) > 1:

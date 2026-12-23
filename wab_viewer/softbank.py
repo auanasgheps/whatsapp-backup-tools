@@ -10,6 +10,8 @@ Mapping generated from the "softbank" field of emoji-data by Cal Henderson
 
 from __future__ import annotations
 
+import re
+
 try:
     from flask.json.provider import DefaultJSONProvider
 except ImportError:  # Flask missing: create_app() raises its own error first
@@ -489,8 +491,13 @@ SOFTBANK_TO_UNICODE: dict[int, str] = {
 }
 
 
+_SOFTBANK_RE = re.compile(r"[\ue001-\ue537]")
+
+
 def convert(text: str) -> str:
     """Replace SoftBank private-use emoji in text; anything else is left as it is."""
+    if text.isascii() or _SOFTBANK_RE.search(text) is None:
+        return text
     return text.translate(SOFTBANK_TO_UNICODE)
 
 
@@ -505,14 +512,26 @@ def convert_obj(obj):
     if isinstance(obj, str):
         return convert(obj)
     if isinstance(obj, dict):
-        return {
-            key: value
-            if isinstance(key, str) and key.lower().endswith(_UNTOUCHED_KEY_SUFFIXES)
-            else convert_obj(value)
-            for key, value in obj.items()
-        }
+        changed = False
+        out = {}
+        for key, value in obj.items():
+            if isinstance(key, str) and key.lower().endswith(_UNTOUCHED_KEY_SUFFIXES):
+                new_value = value
+            else:
+                new_value = convert_obj(value)
+                if new_value is not value:
+                    changed = True
+            out[key] = new_value
+        return out if changed else obj
     if isinstance(obj, (list, tuple)):
-        return [convert_obj(value) for value in obj]
+        changed = False
+        out_list = []
+        for value in obj:
+            new_value = convert_obj(value)
+            if new_value is not value:
+                changed = True
+            out_list.append(new_value)
+        return out_list if changed else obj
     return obj
 
 

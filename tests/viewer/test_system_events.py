@@ -219,7 +219,7 @@ def test_format_android_ephemeral_and_announcements():
             "86400",
             {},
         )
-        == "Disappearing messages set to 1 days"
+        == "Disappearing messages set to 1 day"
     )
     assert (
         format_android_system_event(
@@ -420,3 +420,62 @@ def test_format_android_ephemeral_and_call_settings():
         format_android_system_event(SystemActionType.LINKED_GROUP_CALL, "Alice", [], "", {})
         == "Group call"
     )
+
+
+def test_system_events_audit_fixes():
+    """Verify _tok scoping, None text guards, timer units, and iOS CONTACT_SHARED."""
+    from wab_viewer.system_events import build_android_system_event, build_ios_system_event
+
+    # Group subject literally named "You" must not be tokenized into "__YOU__"
+    _txt, desc = build_android_system_event(
+        SystemActionType.SUBJECT_CHANGE,
+        "You",
+        [],
+        "You",
+        {},
+    )
+    assert desc is not None
+    assert desc["params"]["actor"] == "__YOU__"
+    assert desc["params"]["text"] == "You"
+
+    # None text on ANNOUNCEMENT_MODE / MEMBERSHIP_APPROVAL_MODE must not raise AttributeError
+    assert (
+        format_android_system_event(
+            SystemActionType.ANNOUNCEMENT_MODE,
+            "Alice",
+            [],
+            None,  # ty: ignore[invalid-argument-type]
+            {},
+        )
+        == "All participants can send messages in this group"
+    )
+    assert (
+        format_android_system_event(
+            SystemActionType.MEMBERSHIP_APPROVAL_MODE,
+            "Alice",
+            [],
+            None,  # ty: ignore[invalid-argument-type]
+            {},
+        )
+        == "Admin approval is no longer required to join this group"
+    )
+
+    # Disappearing timer singular/sub-hour formatting (never "0 hours" / "1 days")
+    assert (
+        format_android_system_event(SystemActionType.EPHEMERAL_TIMER_SET, "Alice", [], "3600", {})
+        == "Disappearing messages set to 1 hour"
+    )
+    assert (
+        format_android_system_event(SystemActionType.EPHEMERAL_TIMER_SET, "Alice", [], "300", {})
+        == "Disappearing messages set to 5 minutes"
+    )
+    assert (
+        format_android_system_event(
+            SystemActionType.EPHEMERAL_DEFAULT_TIMER, "Alice", [], "86400", {}
+        )
+        == "New messages in this chat will disappear after 1 day"
+    )
+
+    # iOS CONTACT_SHARED handled explicitly
+    cs_txt, _cs_desc = build_ios_system_event(IOSEventType.CONTACT_SHARED, "Alice", [], "", False)
+    assert cs_txt == "Alice shared a contact"

@@ -284,7 +284,9 @@ def _cleanup_single_core(
             "WHERE msg_id = ? AND chat_id = ? AND chat_type = ?",
             (msg_id, chat_id, chat_type),
         ).fetchone()
-        was_fts = int(cur_row["fts_indexed"]) if cur_row else 0
+        if cur_row is None:
+            raise TranscriptionError("Transcription was deleted while summarizing")
+        was_fts = int(cur_row["fts_indexed"])
         old_fts_text = resolve_old_transcription_fts_text(cur_row)
         new_fts, new_fts_text = sync_transcription_fts(
             cache_conn,

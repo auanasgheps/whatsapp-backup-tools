@@ -1103,3 +1103,365 @@ class TestFtsEdgeAndLifecycleCoverage:
         assert ctx.bulk_index_state["running"] is False
         # Even if mock_rebuild wasn't invoked due to early exit, flag was tested cleanly
         assert mock_rebuild.call_count in (0, 1)
+
+
+class TestFtsAuditFixes:
+    """Regression tests for FTS5 atomicity, locking, platform types, and query sanitizer."""
+
+    def test_build_fts_chat_rolls_back_on_error_and_retry_is_clean(self, tmp_path):
+        from unittest.mock import patch
+
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        with (
+            patch(
+                "wab_viewer.fts._fts_voice_transcriptions_chat",
+                side_effect=RuntimeError("mid-chat failure"),
+            ),
+            pytest.raises(RuntimeError, match="mid-chat failure"),
+        ):
+            viewer_fts._build_fts_chat(cache_conn, "android", str(wa_path), "123456789", "contact")
+
+        assert cache_conn.in_transaction is False
+        assert cache_conn.execute("SELECT COUNT(*) FROM message_index").fetchone()[0] == 0
+        assert cache_conn.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0] == 0
+        assert (
+            cache_conn.execute(
+                "SELECT COUNT(*) FROM message_index_fts WHERE message_index_fts MATCH 'Hello'"
+            ).fetchone()[0]
+            == 0
+        )
+
+        # Retry succeeds with exactly one FTS posting (no duplicates).
+        viewer_fts._build_fts_chat(cache_conn, "android", str(wa_path), "123456789", "contact")
+        assert cache_conn.execute("SELECT COUNT(*) FROM message_index").fetchone()[0] == 1
+        assert (
+            cache_conn.execute(
+                "SELECT COUNT(*) FROM message_index_fts WHERE message_index_fts MATCH 'Hello'"
+            ).fetchone()[0]
+            == 1
+        )
+        cache_conn.close()
+
+    def test_build_fts_chat_does_not_swallow_cache_errors_on_preserved_rows(self, tmp_path):
+        from unittest.mock import patch
+
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        pres_path = tmp_path / "preserved_messages.db"
+        p_conn = sqlite3.connect(str(pres_path))
+        p_conn.execute("""
+            CREATE TABLE preserved_messages (
+                chat_id TEXT,
+                chat_type TEXT,
+                timestamp_ms INTEGER,
+                text_body TEXT,
+                media_type TEXT,
+                archive_path TEXT
+            )
+        """)
+        p_conn.execute(
+            "INSERT INTO preserved_messages VALUES ('123456789', 'contact', 1700000002000, 'Preserved text', 'text', NULL)"
+        )
+        p_conn.commit()
+        p_conn.close()
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        with (
+            patch(
+                "wab_viewer.fts._index_preserved_rows",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ),
+            pytest.raises(sqlite3.OperationalError, match="database is locked"),
+        ):
+            viewer_fts._build_fts_chat(cache_conn, "android", str(wa_path), "123456789", "contact")
+        assert cache_conn.in_transaction is False
+        assert cache_conn.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0] == 0
+        cache_conn.close()
+
+    def test_fts_voice_transcriptions_chat_rolls_back_on_error(self, tmp_path):
+        from unittest.mock import patch
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        cache_conn.execute(
+            "INSERT INTO voice_transcriptions (msg_id, chat_id, chat_type, archive_path, status, raw_text, cleaned_text, fts_indexed, created_at, updated_at) "
+            "VALUES (42, '15550101', 'contact', 'Media/42.opus', 'done', 'hello', '', 0, 1700000000, 1700000000)"
+        )
+        cache_conn.commit()
+
+        with (
+            patch(
+                "wab_viewer.fts.effective_transcription_text",
+                side_effect=RuntimeError("boom"),
+            ),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            viewer_fts._fts_voice_transcriptions_chat(cache_conn, "15550101", "contact")
+        assert cache_conn.in_transaction is False
+        cache_conn.close()
+
+    def test_ensure_chat_indexed_uses_cache_write_lock(self, tmp_path):
+        import threading
+
+        class TrackingLock:
+            def __init__(self):
+                self._lock = threading.Lock()
+                self.entered = 0
+
+            def __enter__(self):
+                self.entered += 1
+                self._lock.acquire()
+                return self
+
+            def __exit__(self, *args):
+                self._lock.release()
+
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        from typing import cast
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        lock = TrackingLock()
+        viewer_fts._ensure_chat_indexed(
+            cache_conn,
+            "android",
+            str(wa_path),
+            "123456789",
+            "contact",
+            cache_write_lock=cast(threading.Lock, lock),
+        )
+        assert lock.entered == 1
+        assert cache_conn.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0] == 1
+        cache_conn.close()
+
+    def test_bg_index_worker_cleans_up_write_locks(self, tmp_path):
+        import threading
+        from unittest.mock import patch
+
+        lock = threading.Lock()
+        lid = id(lock)
+        viewer_fts._INDEX_WORKERS.add(lid)
+        viewer_fts._INDEX_QUEUES[lid] = [(str(tmp_path / "c.db"), "android", "", "1", "contact")]
+        viewer_fts._INDEX_WRITE_LOCKS[lid] = threading.Lock()
+
+        with patch("wab_viewer.fts._bg_index_chat"):
+            viewer_fts._bg_index_worker(lid, {}, lock)
+        assert lid not in viewer_fts._INDEX_WRITE_LOCKS
+        assert lid not in viewer_fts._INDEX_QUEUES
+        assert lid not in viewer_fts._INDEX_WORKERS
+
+        lock2 = threading.Lock()
+        lid2 = id(lock2)
+        viewer_fts._INDEX_WORKERS.add(lid2)
+        viewer_fts._INDEX_QUEUES[lid2] = [(str(tmp_path / "c.db"), "android", "", "1", "contact")]
+        viewer_fts._INDEX_WRITE_LOCKS[lid2] = threading.Lock()
+        with (
+            patch("wab_viewer.fts._bg_index_chat", side_effect=RuntimeError("boom")),
+            pytest.raises(RuntimeError, match="boom"),
+        ):
+            viewer_fts._bg_index_worker(lid2, {}, lock2)
+        assert lid2 not in viewer_fts._INDEX_WRITE_LOCKS
+
+    def test_rebuild_indexed_fts_drains_queue_before_clear(self, tmp_path):
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.close()
+        archive_conn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        ctx = app.extensions["viewer"]
+        cache = ctx.get_cache()
+        cache.execute(
+            "INSERT INTO indexed_chats (chat_id, chat_type) VALUES ('123456789', 'contact')"
+        )
+        cache.commit()
+
+        lid = id(ctx.indexing_lock)
+        viewer_fts._INDEX_QUEUES[lid] = [
+            (str(tmp_path / ".wa_viewer.db"), "android", str(wa_path), "999", "contact")
+        ]
+        try:
+            viewer_fts.rebuild_indexed_fts(ctx, ("123456789", "contact"))
+            assert viewer_fts._INDEX_QUEUES.get(lid) == []
+        finally:
+            viewer_fts._INDEX_QUEUES.pop(lid, None)
+
+    def test_stream_fts_rows_separates_android_and_ios_types(self, tmp_path):
+        cache_ios = make_cache_db(tmp_path / "ios_cache.db")
+        ios_rows = [
+            # iOS type 7 is URL/Link — numeric text must NOT be filtered as a system stub
+            {
+                "rowid": 1,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 1000,
+                "text_body": "12345",
+                "message_type": 7,
+                "media_file": None,
+            },
+            # iOS types 8 (doc), 11 (GIF), 15 (sticker) are media even without text/media_file
+            {
+                "rowid": 2,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 2000,
+                "text_body": "",
+                "message_type": 8,
+                "media_file": None,
+            },
+            {
+                "rowid": 3,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 3000,
+                "text_body": "",
+                "message_type": 11,
+                "media_file": None,
+            },
+            {
+                "rowid": 4,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 4000,
+                "text_body": "",
+                "message_type": 15,
+                "media_file": None,
+            },
+            # iOS type 14 is deleted tombstone — must be excluded
+            {
+                "rowid": 5,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 5000,
+                "text_body": "Deleted text",
+                "message_type": 14,
+                "media_file": None,
+            },
+        ]
+        viewer_fts._stream_fts_rows(ios_rows, cache_ios, source_type="ios")
+        ios_ids = [
+            r[0] for r in cache_ios.execute("SELECT rowid FROM message_index ORDER BY rowid")
+        ]
+        assert ios_ids == [1, 2, 3, 4]
+        cache_ios.close()
+
+        cache_and = make_cache_db(tmp_path / "and_cache.db")
+        and_rows = [
+            # Android type 7 system stub is filtered
+            {
+                "rowid": 1,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 1000,
+                "text_body": "12345",
+                "message_type": 7,
+                "media_file": None,
+            },
+            # Android type 14 is multi-contact media — must be indexed
+            {
+                "rowid": 2,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 2000,
+                "text_body": "",
+                "message_type": 14,
+                "media_file": None,
+            },
+            # Android types 15 and 64 are revoked — must be excluded
+            {
+                "rowid": 3,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 3000,
+                "text_body": "Revoked",
+                "message_type": 15,
+                "media_file": None,
+            },
+            {
+                "rowid": 4,
+                "chat_id": "1",
+                "chat_type": "contact",
+                "timestamp_ms": 4000,
+                "text_body": "Admin revoked",
+                "message_type": 64,
+                "media_file": None,
+            },
+        ]
+        viewer_fts._stream_fts_rows(and_rows, cache_and, source_type="android")
+        and_ids = [
+            r[0] for r in cache_and.execute("SELECT rowid FROM message_index ORDER BY rowid")
+        ]
+        assert and_ids == [2]
+        cache_and.close()
+
+    def test_android_location_null_place_name_indexes_address(self, tmp_path):
+        wa_path = tmp_path / "msgstore.db"
+        archive_path = tmp_path / ".wa_media_archiver.db"
+        wa_conn = make_android_db(wa_path)
+        archive_conn = make_archive_db(archive_path)
+        seed_android_db(wa_conn, archive_conn)
+        wa_conn.execute(
+            "CREATE TABLE message_location (message_row_id INTEGER PRIMARY KEY, place_name TEXT, place_address TEXT)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, timestamp, text_data, message_type) "
+            "VALUES (20, 10, 0, 1700000005000, NULL, 5)"
+        )
+        wa_conn.execute(
+            "INSERT INTO message_location (message_row_id, place_name, place_address) "
+            "VALUES (20, NULL, '123 Main Street')"
+        )
+        wa_conn.commit()
+        wa_conn.close()
+        archive_conn.close()
+
+        cache_conn = make_cache_db(tmp_path / ".wa_viewer.db")
+        viewer_fts._build_fts_chat(cache_conn, "android", str(wa_path), "123456789", "contact")
+        hits = cache_conn.execute(
+            "SELECT rowid FROM message_index_fts WHERE message_index_fts MATCH 'Main'"
+        ).fetchall()
+        assert [r[0] for r in hits] == [20]
+        cache_conn.close()
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("alpha AND beta", '"alpha" AND "beta"'),
+            ("alpha OR beta", '"alpha" OR "beta"'),
+            ("alpha NOT beta", '"alpha" NOT "beta"'),
+            ("alpha* AND beta", '"alpha"* AND "beta"'),
+            ("AND", '"AND"'),
+            ("AND hello", '"AND" "hello"'),
+            ("hello AND", '"hello" "AND"'),
+            ("hello AND OR world", '"hello" "AND" "OR" "world"'),
+            ("alpha AND NOT beta", '"alpha" "AND" "NOT" "beta"'),
+            ("hello NEAR world", '"hello" "NEAR" "world"'),
+            ("alpha AND beta OR gamma", '"alpha" AND "beta" OR "gamma"'),
+        ],
+    )
+    def test_sanitize_fts_query_operators(self, raw, expected):
+        from wab_viewer.routes.collections import _sanitize_fts_query
+
+        assert _sanitize_fts_query(raw) == expected

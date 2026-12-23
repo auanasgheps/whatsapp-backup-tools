@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from shared.db import open_readonly_sqlite
+
 from ...db_cache import _find_ios_call_history_db
 from ..calls import _resolve_ios_call_schema
 from ._common import duration_summary, table_columns, table_exists
@@ -104,7 +106,7 @@ def _query_ios_calls_summary(
     if not call_db:
         return _empty_calls_summary(False)
 
-    c_conn = sqlite3.connect(f"file:{call_db.resolve().as_posix()}?mode=ro", uri=True)
+    c_conn = open_readonly_sqlite(call_db)
     c_conn.row_factory = sqlite3.Row
     try:
         schema = _resolve_ios_call_schema(c_conn)

@@ -358,6 +358,7 @@ class ViewerContext:
             "cancel_requested": False,
             "aborted_reason": None,
             "recent_results": [],
+            "recent_seq": 0,
             "active_stream": None,
             "sweep_active": False,
         }

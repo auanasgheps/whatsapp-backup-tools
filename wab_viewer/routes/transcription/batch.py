@@ -183,10 +183,21 @@ def api_transcribe_progress():
         ctx.mark_visible_vt_messages(vis_chat_id, vis_chat_type, vis_ids, ttl_sec=4.0)
     vis_id_set = set(vis_ids)
 
+    raw_since = (request.args.get("since") or "").strip()
+    since_seq: int | None = None
+    if raw_since:
+        try:
+            since_seq = int(raw_since)
+        except ValueError:
+            since_seq = None
+
     with ctx.vt_lock:
         state = dict(ctx.vt_state)
-        raw_recent = list(ctx.vt_state.get("recent_results") or [])
-        ctx.vt_state["recent_results"] = []
+        all_recent = list(ctx.vt_state.get("recent_results") or [])
+        if since_seq is not None:
+            raw_recent = [r for r in all_recent if int(r.get("_seq") or 0) > since_seq]
+        else:
+            raw_recent = all_recent
         active_stream = state.get("active_stream")
         if (
             not isinstance(active_stream, dict)

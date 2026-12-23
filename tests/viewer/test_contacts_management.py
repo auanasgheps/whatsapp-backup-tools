@@ -902,3 +902,70 @@ def test_android_migrated_siblings_and_empty_name_propagation(tmp_path):
     assert by_num["15550100011"]["display_name"] == "Bob Stone"
     assert by_num["15550100012"]["display_name"] == "Bob Stone"
     assert by_num["15550100013"]["display_name"] == "Bob Stone"
+
+
+class TestContactsIoAuditFixes:
+    """Regression tests for vCard/CSV parsing and suffix matching hardening."""
+
+    def test_vcf_qp_soft_breaks_before_rfc_folding(self) -> None:
+        vcf = (
+            b"BEGIN:VCARD\r\n"
+            b"VERSION:2.1\r\n"
+            b"FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Al=\r\n"
+            b" ice=20=\r\n"
+            b"=C3=A9\r\n"
+            b"TEL:+15550101234\r\n"
+            b"END:VCARD\r\n"
+        )
+        entries = parse_contact_file("contacts.vcf", vcf)
+        assert len(entries) == 1
+        assert entries[0].name == "Al ice é"
+        assert entries[0].digits == "15550101234"
+
+    def test_vcf_utf16_and_cp1252_decoding(self) -> None:
+        vcf_text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:José Café\r\nTEL:+15550102222\r\nEND:VCARD\r\n"
+        entries_u16 = parse_contact_file("contacts.vcf", vcf_text.encode("utf-16"))
+        assert len(entries_u16) == 1
+        assert entries_u16[0].name == "José Café"
+
+        entries_cp1252 = parse_contact_file("contacts.vcf", vcf_text.encode("cp1252"))
+        assert len(entries_cp1252) == 1
+        assert entries_cp1252[0].name == "José Café"
+
+    def test_vcf_n_unescaped_semicolon_split_and_tel_uri_strip(self) -> None:
+        vcf = (
+            b"BEGIN:VCARD\r\n"
+            b"VERSION:3.0\r\n"
+            rb"N:Doe\;Jr;John;Mid\\Name"
+            b"\r\n"
+            b"TEL:tel:+1-555-010-9999;ext=42;phone-context=+1\r\n"
+            b"END:VCARD\r\n"
+        )
+        entries = parse_contact_file("contacts.vcf", vcf)
+        assert len(entries) == 1
+        assert entries[0].name == r"John Mid\Name Doe;Jr"
+        assert entries[0].digits == "15550109999"
+
+    def test_csv_preserves_duplicate_phone_headers_and_large_fields(self) -> None:
+        big_note = "x" * (200 * 1024)
+        csv_data = (
+            f"Name,Phone,Phone,Notes\r\nAlice,+15550101111,+15550102222,{big_note}\r\n"
+        ).encode()
+        entries = parse_contact_file("contacts.csv", csv_data)
+        assert [e.digits for e in entries] == ["15550101111", "15550102222"]
+
+    def test_suffix_match_rejects_conflicting_country_prefixes(self) -> None:
+        archive = [{"number": "442079460958", "display_name": "", "folder": "UK"}]
+        uk_entry = parse_contact_file(
+            "uk.vcf", b"BEGIN:VCARD\nFN:UK Contact\nTEL:02079460958\nEND:VCARD\n"
+        )
+        us_entry = parse_contact_file(
+            "us.vcf", b"BEGIN:VCARD\nFN:US Contact\nTEL:+12079460958\nEND:VCARD\n"
+        )
+
+        uk_result = match_imported_contacts(uk_entry, archive)
+        assert len(uk_result["unsaved_matches"]) == 1
+
+        us_result = match_imported_contacts(us_entry, archive)
+        assert us_result["unsaved_matches"] == []
+        assert us_result["unmatched_count"] == 1

@@ -148,6 +148,8 @@ def api_transcribe_chat_prefs_post():
     chat_type = str(data.get("chat_type") or "").strip()
     if not chat_id or not chat_type:
         return jsonify({"error": "chat_id and chat_type are required"}), 400
+    if chat_type not in ("contact", "group"):
+        return jsonify({"error": "chat_type must be 'contact' or 'group'"}), 400
 
     cache = ctx.get_cache()
     existing = get_chat_vt_prefs(cache, chat_id, chat_type)
@@ -163,16 +165,26 @@ def api_transcribe_chat_prefs_post():
         else (1 if existing["auto_transcribe"] else 0)
     )
     if "language" in data:
-        language = (data.get("language") or "").strip() or None
+        raw_language = data.get("language")
+        if raw_language is not None and not isinstance(raw_language, str):
+            return jsonify({"error": "language must be a string"}), 400
+        language = (raw_language or "").strip() or None
         if language is not None and language not in VALID_PREF_VALUES["vt_language"]:
             return jsonify({"error": f"Invalid language: {language}"}), 400
     else:
         language = existing["language"]
-    prompt = (
-        ((data.get("prompt") or "").strip() or None) if "prompt" in data else existing["prompt"]
-    )
+    if "prompt" in data:
+        raw_prompt = data.get("prompt")
+        if raw_prompt is not None and not isinstance(raw_prompt, str):
+            return jsonify({"error": "prompt must be a string"}), 400
+        prompt = (raw_prompt or "").strip() or None
+    else:
+        prompt = existing["prompt"]
     if "replacements" in data:
-        replacements = (data.get("replacements") or "").strip() or None
+        raw_replacements = data.get("replacements")
+        if raw_replacements is not None and not isinstance(raw_replacements, str):
+            return jsonify({"error": "replacements must be a string"}), 400
+        replacements = (raw_replacements or "").strip() or None
         if replacements is not None:
             try:
                 parse_replacement_rules(replacements)
