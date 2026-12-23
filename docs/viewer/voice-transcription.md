@@ -1,4 +1,4 @@
-[← Back to Main Readme](../../README.md) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
+[← Back to Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
 
 # Voice Note Transcription & AI Summary
 
@@ -21,15 +21,15 @@
   - [Docker](#docker)
   - [Native Desktop (No Docker)](#native-desktop-no-docker)
 - [Quick Setup Examples](#quick-setup-examples)
-  - [Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)](#stage-1-speaches-recommended--nvidia-gpu--cpu)
-  - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc--integrated-gpus)
-  - [Stage 1: `whisper.cpp` (Windows GPU, Apple Silicon & Native C++ Alternative)](#stage-1-whispercpp-windows-gpu-apple-silicon--native-c-alternative)
-  - [Stage 1: `parakeet.cpp` (`parakeet-server` — Native Desktop Alternative)](#stage-1-parakeetcpp-parakeet-server--native-desktop-alternative)
+  - [Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)](#stage-1-speaches-recommended-nvidia-gpu-cpu)
+  - [Stage 1: LocalAI (AMD, Intel Arc & Integrated GPUs)](#stage-1-localai-amd-intel-arc-integrated-gpus)
+  - [Stage 1: `whisper.cpp` (Windows GPU, Apple Silicon & Native C++ Alternative)](#stage-1-whispercpp-windows-gpu-apple-silicon-native-c-alternative)
+  - [Stage 1: `parakeet.cpp` (`parakeet-server` — Native Desktop Alternative)](#stage-1-parakeetcpp-parakeet-server-native-desktop-alternative)
   - [Stage 2: Ollama (Optional AI Summary LLM)](#stage-2-ollama-optional-ai-summary-llm)
 - [Configuring `wab-viewer`](#configuring-wab-viewer)
 - [Using Voice Transcription in Chats](#using-voice-transcription-in-chats)
-- [Privacy, Storage & Deduplication](#privacy-storage--deduplication)
-- [Troubleshooting & Tips](#troubleshooting--tips)
+- [Privacy, Storage & Deduplication](#privacy-storage-deduplication)
+- [Troubleshooting & Tips](#troubleshooting-tips)
 
 ---
 
@@ -105,10 +105,10 @@ These are quick-start examples. For full server options and model installation d
 
 | Platform | Stage | Setup Guide | Best For |
 | :--- | :--- | :--- | :--- |
-| **Docker** | Stage 1 (STT) | [Speaches](#stage-1-speaches-recommended--nvidia-gpu--cpu) | NVIDIA GPU & CPU-only servers (native `.opus`, idle unloading) |
-| **Docker** | Stage 1 + Stage 2 | [LocalAI](#stage-1-localai-amd-intel-arc--integrated-gpus) | AMD, Intel Arc & integrated GPUs (Vulkan / SYCL / ROCm) |
-| **Native** | Stage 1 (STT) | [`whisper.cpp`](#stage-1-whispercpp-windows-gpu-apple-silicon--native-c-alternative) | Windows GPU & Apple Silicon (Metal) standalone binary |
-| **Native** | Stage 1 (STT) | [`parakeet.cpp`](#stage-1-parakeetcpp-parakeet-server--native-desktop-alternative) | Windows/Linux desktop & CPU-only speed (requires `ffmpeg`) |
+| **Docker** | Stage 1 (STT) | [Speaches](#stage-1-speaches-recommended-nvidia-gpu-cpu) | NVIDIA GPU & CPU-only servers (native `.opus`, idle unloading) |
+| **Docker** | Stage 1 + Stage 2 | [LocalAI](#stage-1-localai-amd-intel-arc-integrated-gpus) | AMD, Intel Arc & integrated GPUs (Vulkan / SYCL / ROCm) |
+| **Native** | Stage 1 (STT) | [`whisper.cpp`](#stage-1-whispercpp-windows-gpu-apple-silicon-native-c-alternative) | Windows GPU & Apple Silicon (Metal) standalone binary |
+| **Native** | Stage 1 (STT) | [`parakeet.cpp`](#stage-1-parakeetcpp-parakeet-server-native-desktop-alternative) | Windows/Linux desktop & CPU-only speed (requires `ffmpeg`) |
 | **Native / Docker** | Stage 2 (AI Summary) | [Ollama](#stage-2-ollama-optional-ai-summary-llm) *(or LM Studio)* | Optional AI summary LLM |
 
 ### Stage 1: Speaches (Recommended — NVIDIA GPU & CPU)
@@ -325,4 +325,4 @@ Open **Settings** (gear icon) and use the **Voice & AI** and **Schedule & Tasks*
 ## Navigation
 
 - **Back**: [Viewer Guide](index.md)
-- **Home**: [Main Project Readme](../../README.md)
+- **Home**: [Main Project Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)

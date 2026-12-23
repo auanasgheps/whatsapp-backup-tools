@@ -1,4 +1,4 @@
-[← Back to Main Readme](../README.md)
+[← Back to Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
 
 # Prerequisites & Installation
 

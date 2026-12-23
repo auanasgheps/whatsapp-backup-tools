@@ -1,4 +1,4 @@
-[← Back to Main Readme](../../README.md) • [Archiver Guide](../archiver/index.md) • [Viewer Guide](../viewer/index.md)
+[← Back to Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme) • [Archiver Guide](../archiver/index.md) • [Viewer Guide](../viewer/index.md)
 
 # WhatsApp Backup Sweeper (`wab-sweeper`)
 
@@ -260,4 +260,4 @@ All state and audit artifacts are written to your archive directory:
 ## Navigation
 
 - **Previous**: [Viewer Guide](../viewer/index.md)
-- **Home**: [Main Project Readme](../../README.md)
+- **Home**: [Main Project Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)

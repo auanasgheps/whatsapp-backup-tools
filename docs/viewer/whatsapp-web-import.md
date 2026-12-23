@@ -1,4 +1,4 @@
-[← Back to Main Readme](../../README.md) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
+[← Back to Main Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme) • [Viewer Guide](index.md) • [Archiver Guide](../archiver/index.md) • [Sweeper Guide](../sweeper/index.md)
 
 # WhatsApp Web Data Import (Avatars, Bios & Business Profiles)
 
@@ -12,12 +12,12 @@
 
 - [Why Use This?](#why-use-this)
 - [How It Works](#how-it-works)
-- [Requirements & Supported Browsers](#requirements--supported-browsers)
+- [Requirements & Supported Browsers](#requirements-supported-browsers)
 - [Step 1: Export Data from WhatsApp Web](#step-1-export-data-from-whatsapp-web)
 - [Step 2: Import into `wab-viewer`](#step-2-import-into-wab-viewer)
-- [What Gets Enriched & Name Precedence](#what-gets-enriched--name-precedence)
+- [What Gets Enriched & Name Precedence](#what-gets-enriched-name-precedence)
 - [Updating or Clearing Imported Data](#updating-or-clearing-imported-data)
-- [Privacy & Security](#privacy--security)
+- [Privacy & Security](#privacy-security)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -156,7 +156,7 @@ Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and
 - On Windows, check the system tray (or Task Manager) for background browser processes (e.g., Chrome/Edge "Continue running background apps when closed").
 
 **No WhatsApp Web profiles found**
-- Confirm you have logged into [web.whatsapp.com](https://web.whatsapp.com/) in one of the [supported Chromium browsers](#requirements--supported-browsers) and waited for the initial chat/contact sync to finish.
+- Confirm you have logged into [web.whatsapp.com](https://web.whatsapp.com/) in one of the [supported Chromium browsers](#requirements-supported-browsers) and waited for the initial chat/contact sync to finish.
 - Run `wab-helper web-export --list-profiles -v` to see which browser directories were scanned.
 
 **Some contacts or groups are still missing avatars**
@@ -171,4 +171,4 @@ Once uploaded, `wab-viewer` displays a summary of imported contacts, groups, and
 
 - **Previous**: [Viewer Guide (`wab-viewer`)](index.md)
 - **Related**: [Voice Transcription & AI Summary](voice-transcription.md) • [Archiver Guide](../archiver/index.md)
-- **Home**: [Main Project Readme](../../README.md)
+- **Home**: [Main Project Readme](https://github.com/auanasgheps/whatsapp-backup-tools#readme)
