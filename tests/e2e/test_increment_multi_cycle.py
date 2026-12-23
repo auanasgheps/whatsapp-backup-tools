@@ -179,7 +179,7 @@ def _create_ground_truth_base_db(db_path: str) -> None:
         )
         # 3: Project Alpha Group
         cur.execute(
-            "INSERT INTO jid (_id, user, server, raw_string) VALUES (3, '120363028374928192', 'g.us', '120363028374928192@g.us')"
+            "INSERT INTO jid (_id, user, server, raw_string) VALUES (3, '120363000000000001', 'g.us', '120363000000000001@g.us')"
         )
         # 4: Bob
         cur.execute(
@@ -338,7 +338,7 @@ def test_multi_cycle_incremental_lifecycle(tmp_path):
     # Messages in Cycle 1:
     # 1. Dave sends image INC1_IMG_1 in group
     wmi_img = _build_image_wmi(
-        "120363028374928192@g.us",
+        "120363000000000001@g.us",
         "INC1_IMG_1",
         "Architecture diagram",
         "image/jpeg",
@@ -349,7 +349,7 @@ def test_multi_cycle_incremental_lifecycle(tmp_path):
     )
     # 2. Cross-cycle reaction: Charlie reacts ❤️ to Cycle 0 message BASE_030
     wmi_react_cross = _build_reaction_wmi_with_participant(
-        "120363028374928192@g.us",
+        "120363000000000001@g.us",
         "REACT_CROSS_1",
         "BASE_030",
         "❤️",
@@ -421,7 +421,7 @@ def test_multi_cycle_incremental_lifecycle(tmp_path):
 
     # Dave reacts 🚀 to Cycle 0 message BASE_030 in the group chat (where Charlie already reacted ❤️)
     wmi_react_c2 = _build_reaction_wmi_with_participant(
-        "120363028374928192@g.us",
+        "120363000000000001@g.us",
         "REACT_C2_1",
         "BASE_030",
         "🚀",
@@ -468,9 +468,9 @@ def test_multi_cycle_incremental_lifecycle(tmp_path):
     }
     inc3_seq = {"sequences": [{"name": "message", "value": 150}, {"name": "jid", "value": 8}]}
 
-    # Eve arrives via unmapped LID (JID 7: 108394829384729@lid)
+    # Eve arrives via unmapped LID (JID 7: 103000000000001@lid)
     inc3_jid_mod = [
-        {"_id": 7, "user": "108394829384729", "server": "lid", "raw_string": "108394829384729@lid"},
+        {"_id": 7, "user": "103000000000001", "server": "lid", "raw_string": "103000000000001@lid"},
         {
             "_id": 8,
             "user": "5550105",
@@ -650,7 +650,7 @@ def test_multi_cycle_viewer_integration(tmp_path):
     inc1_chat_mod = [{"_id": 2, "subject": "Project Alpha (Release)"}]
 
     wmi_react = _build_reaction_wmi(
-        "120363028374928192@g.us", "REACT_VIEWER_1", "BASE_030", "❤️", 1729000101
+        "120363000000000001@g.us", "REACT_VIEWER_1", "BASE_030", "❤️", 1729000101
     )
     wmi_edit = _build_edit_wmi(
         "5550101@s.whatsapp.net",
