@@ -1723,3 +1723,20 @@ def test_enumerate_remote_backup_files_prefers_crypt15_and_skips_legacy_crypt14_
     assert base_file.endswith("msgstore.db.crypt15")
     assert incs == []
     assert any("legacy .crypt14 increment" in call.args[0] for call in mock_warn.call_args_list)
+
+
+def test_enumerate_remote_backup_files_prefers_crypt15_for_same_rotated_date(logger):
+    # Reverse order verifies .crypt15 beats .crypt14 for the same date/rotation regardless of ls -1 order
+    ls_output = "\n".join(
+        [
+            "msgstore-2026-12-20.1.db.crypt15",
+            "msgstore-2026-12-20.1.db.crypt14",
+        ]
+    )
+    mock_res = MagicMock(returncode=0, stdout=ls_output.encode("utf-8"))
+    with patch("wab_archiver.adb_extractor._run_adb", return_value=mock_res):
+        base_file, incs = adb.enumerate_remote_backup_files(False, logger)
+
+    assert base_file is not None
+    assert base_file.endswith("msgstore-2026-12-20.1.db.crypt15")
+    assert incs == []

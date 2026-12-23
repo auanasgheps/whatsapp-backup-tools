@@ -139,11 +139,11 @@ def enumerate_remote_backup_files(
     lines = result.stdout.decode(errors="replace").splitlines()
     base_crypt15 = None
     base_crypt14 = None
-    rotated_base_candidates: list[tuple[str, int, str]] = []
+    rotated_base_candidates: list[tuple[str, int, int, str]] = []
     remote_inc_candidates = []
     inc_pattern = re.compile(r"msgstore-increment-(\d+)")
     rotated_base_pattern = re.compile(
-        r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$"
+        r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(14|15)$"
     )
 
     for raw_line in lines:
@@ -158,7 +158,12 @@ def enumerate_remote_backup_files(
             rot_match = rotated_base_pattern.match(line)
             if rot_match:
                 rotated_base_candidates.append(
-                    (rot_match.group(1), int(rot_match.group(2) or 0), f"{remote_dir}/{line}")
+                    (
+                        rot_match.group(1),
+                        int(rot_match.group(2) or 0),
+                        int(rot_match.group(3)),
+                        f"{remote_dir}/{line}",
+                    )
                 )
             elif inc_pattern.search(line) and (
                 line.endswith(".crypt15") or line.endswith(".crypt14")
@@ -167,8 +172,8 @@ def enumerate_remote_backup_files(
 
     base_file = base_crypt15 or base_crypt14
     if base_file is None and rotated_base_candidates:
-        rotated_base_candidates.sort(key=lambda item: (item[0], item[1]))
-        base_file = rotated_base_candidates[-1][2]
+        rotated_base_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        base_file = rotated_base_candidates[-1][3]
 
     sorted_inc_paths = filter_active_increments(remote_inc_candidates, base_file)
 
@@ -178,17 +183,14 @@ def enumerate_remote_backup_files(
             f"{len(sorted_inc_paths)} active generation increment(s)."
         )
 
-    if (
-        base_file is not None
-        and base_file.endswith(".crypt15")
-        and any(p.endswith(".crypt14") for p in remote_inc_candidates)
-    ):
+    if base_file is not None and base_file.endswith(".crypt15"):
         skipped_c14 = sum(1 for p in remote_inc_candidates if p.endswith(".crypt14"))
-        logger.warning(
-            f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
-            "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
-            "encrypting the backup; re-run once WhatsApp reports the backup finished."
-        )
+        if skipped_c14:
+            logger.warning(
+                f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
+                "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
+                "encrypting the backup; re-run once WhatsApp reports the backup finished."
+            )
 
     if base_file is None:
         logger.warning(f"Base msgstore backup not found in {remote_dir}.")

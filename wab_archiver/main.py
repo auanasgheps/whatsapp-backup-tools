@@ -2866,6 +2866,21 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             local_incs = [
                 f for f in local_incs if os.path.abspath(f) != os.path.abspath(args.msgstore)
             ]
+            if not staged_incs and args.msgstore.endswith(".crypt15"):
+                try:
+                    skipped_c14 = sum(
+                        1
+                        for entry in os.listdir(msgstore_dir)
+                        if entry.startswith("msgstore-increment-") and entry.endswith(".crypt14")
+                    )
+                except OSError:
+                    skipped_c14 = 0
+                if skipped_c14:
+                    logger.warning(
+                        f"Ignored {skipped_c14} legacy .crypt14 increment(s) alongside a .crypt15 base backup. "
+                        "If end-to-end encrypted backup was just enabled, WhatsApp may still be finalizing or "
+                        "encrypting the backup; re-run once WhatsApp reports the backup finished."
+                    )
 
         all_increments = staged_incs if staged_incs else local_incs
         if all_increments:
@@ -3000,7 +3015,7 @@ def _decrypt_msgstore_if_needed(args: argparse.Namespace, logger: logging.Logger
             args._staged_increments = []
 
 
-_ROTATED_MSGSTORE_RE = re.compile(r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(?:14|15)$")
+_ROTATED_MSGSTORE_RE = re.compile(r"^msgstore-(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.db\.crypt(14|15)$")
 
 
 def _discover_msgstore_in_dir(search_dir: str) -> str | None:
@@ -3013,7 +3028,7 @@ def _discover_msgstore_in_dir(search_dir: str) -> str | None:
         if os.path.isfile(candidate_path):
             return candidate_path
 
-    rotated: list[tuple[str, int, str]] = []
+    rotated: list[tuple[str, int, int, str]] = []
     try:
         entries = os.listdir(search_dir)
     except OSError:
@@ -3023,10 +3038,12 @@ def _discover_msgstore_in_dir(search_dir: str) -> str | None:
         if match:
             entry_path = os.path.join(search_dir, entry)
             if os.path.isfile(entry_path):
-                rotated.append((match.group(1), int(match.group(2) or 0), entry_path))
+                rotated.append(
+                    (match.group(1), int(match.group(2) or 0), int(match.group(3)), entry_path)
+                )
     if rotated:
-        rotated.sort(key=lambda item: (item[0], item[1]))
-        return rotated[-1][2]
+        rotated.sort(key=lambda item: (item[0], item[1], item[2]))
+        return rotated[-1][3]
 
     chat_storage_path = os.path.join(search_dir, "ChatStorage.sqlite")
     if os.path.isfile(chat_storage_path):

@@ -1749,13 +1749,15 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
         if base_crypt_match:
             base_crypt = base_crypt_match.group(1)
 
-        base_match = re.search(r"msgstore-([a-zA-Z0-9_\-\.]+?)(?:\.db)?\.crypt\d+$", base_entry)
+        base_match = re.search(
+            r"msgstore-(?!increment-)([a-zA-Z0-9_\-\.]+?)(?:\.db)?(?:\.crypt\d+)?$", base_entry
+        )
         if base_match:
             target_tag = base_match.group(1)
         elif re.fullmatch(r"msgstore(?:\.db)?(?:\.crypt\d+)?", base_entry):
             target_tag = ""
 
-    candidates: list[tuple[int, str, str]] = []
+    candidates: list[tuple[int, int, str, str]] = []
     for path in paths:
         entry = os.path.basename(path.replace("\\", "/"))
         if entry.endswith(".old") or entry.endswith(".tmp") or entry.endswith(".incoming"):
@@ -1765,26 +1767,27 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
             inc_crypt = m.group(3)
             if base_crypt is not None and inc_crypt != base_crypt:
                 continue
-            candidates.append((int(m.group(1)), m.group(2) or "", path))
+            crypt_ver = int(inc_crypt[5:])
+            candidates.append((int(m.group(1)), crypt_ver, m.group(2) or "", path))
         else:
             m_fb = fallback_pattern.search(entry)
             if m_fb and base_crypt is None:
-                candidates.append((int(m_fb.group(1)), "", path))
+                candidates.append((int(m_fb.group(1)), 0, "", path))
 
     if not candidates:
         return []
 
     seen_ids: set[int] = set()
     has_duplicate_ids = False
-    for inc_id, _, _ in candidates:
+    for inc_id, _, _, _ in candidates:
         if inc_id in seen_ids:
             has_duplicate_ids = True
             break
         seen_ids.add(inc_id)
 
-    by_tag: dict[str, list[tuple[int, str]]] = {}
-    for inc_id, tag, path in candidates:
-        by_tag.setdefault(tag, []).append((inc_id, path))
+    by_tag: dict[str, list[tuple[int, int, str]]] = {}
+    for inc_id, crypt_ver, tag, path in candidates:
+        by_tag.setdefault(tag, []).append((inc_id, crypt_ver, path))
 
     if target_tag is not None:
         selected = by_tag.get(target_tag, [])
@@ -1803,16 +1806,18 @@ def filter_active_increments(paths: list[str], base_filename: str | None) -> lis
             latest_tag = max(tagged_keys) if tagged_keys else ""
         selected = by_tag[latest_tag]
     else:
-        selected = [(inc_id, path) for inc_id, _, path in candidates]
+        selected = [(inc_id, crypt_ver, path) for inc_id, crypt_ver, _, path in candidates]
 
     if not selected:
         return []
 
-    # Deduplicate by inc_id if any duplicates remain in selected
-    seen: dict[int, str] = {}
-    for inc_id, path in selected:
-        seen[inc_id] = path
-    return [seen[inc_id] for inc_id in sorted(seen.keys())]
+    # Deduplicate by inc_id, preferring higher crypt version deterministically
+    seen: dict[int, tuple[int, str]] = {}
+    for inc_id, crypt_ver, path in selected:
+        prev = seen.get(inc_id)
+        if prev is None or crypt_ver > prev[0]:
+            seen[inc_id] = (crypt_ver, path)
+    return [seen[inc_id][1] for inc_id in sorted(seen.keys())]
 
 
 def validate_increment_sequence(

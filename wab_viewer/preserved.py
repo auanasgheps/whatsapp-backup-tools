@@ -456,7 +456,12 @@ def _merge_messages(
     if not pres_rows:
         return live_rows[:limit]
     if not live_rows:
-        return [p for p in pres_rows if _has_preserved_content(p)][:limit]
+        filtered = [p for p in pres_rows if _has_preserved_content(p)]
+        filtered.sort(
+            key=lambda r: (r.get("timestamp_ms") or 0, abs(r.get("msg_id") or 0)),
+            reverse=descending,
+        )
+        return filtered[:limit]
 
     merged = list(live_rows)
     used_pres_indexes = set()

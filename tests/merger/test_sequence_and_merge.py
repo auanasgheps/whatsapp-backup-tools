@@ -920,6 +920,71 @@ def test_filter_active_increments_rejects_mismatched_crypt_and_tag():
     ]
 
 
+def test_filter_active_increments_unencrypted_dated_base_and_mixed_crypt_dedup():
+    # Unencrypted dated base still enforces strict tag isolation and deterministically prefers .crypt15
+    mixed_dated = [
+        "msgstore-increment-1-2026-12-20.1.db.crypt15",
+        "msgstore-increment-1-2026-12-20.1.db.crypt14",
+        "msgstore-increment-1-2026-12-19.1.db.crypt15",
+        "msgstore-increment-1.db.crypt15",
+    ]
+    assert increment_merger.filter_active_increments(mixed_dated, "msgstore-2026-12-20.1.db") == [
+        "msgstore-increment-1-2026-12-20.1.db.crypt15"
+    ]
+
+    # Unencrypted undated base deterministically prefers .crypt15 over .crypt14 regardless of order
+    mixed_undated = [
+        "msgstore-increment-1.db.crypt15",
+        "msgstore-increment-1.db.crypt14",
+    ]
+    assert increment_merger.filter_active_increments(mixed_undated, "msgstore.db") == [
+        "msgstore-increment-1.db.crypt15"
+    ]
+
+
+def test_discover_msgstore_in_dir_prefers_crypt15_for_same_rotated_date(tmp_path):
+    from wab_archiver import main as archiver_main
+
+    (tmp_path / "msgstore-2026-12-20.1.db.crypt14").write_bytes(b"c14")
+    (tmp_path / "msgstore-2026-12-20.1.db.crypt15").write_bytes(b"c15")
+
+    found = archiver_main._discover_msgstore_in_dir(str(tmp_path))
+    assert found is not None
+    assert os.path.basename(found) == "msgstore-2026-12-20.1.db.crypt15"
+
+
+def test_decrypt_msgstore_if_needed_warns_on_local_legacy_crypt14_increments(tmp_path, monkeypatch):
+    import argparse
+    from unittest.mock import patch
+
+    from wab_archiver import main as archiver_main
+
+    base_db = tmp_path / "msgstore.db.crypt15"
+    base_db.write_bytes(b"fake_base")
+    (tmp_path / "msgstore-increment-1-2026-12-20.1.db.crypt14").write_bytes(b"legacy1")
+    (tmp_path / "msgstore-increment-2-2026-12-20.1.db.crypt14").write_bytes(b"legacy2")
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    args = argparse.Namespace(
+        msgstore=str(base_db),
+        e2e_key="0" * 64,
+        output=str(out_dir),
+        dry_run=True,
+    )
+
+    def _fake_decrypt(_enc, _key, output_path, _log):
+        with open(output_path, "wb") as fh:
+            fh.write(b"SQLite")
+        return output_path
+
+    monkeypatch.setattr(archiver_main, "decrypt_msgstore", _fake_decrypt)
+    with patch.object(logger, "warning") as mock_warn:
+        archiver_main._decrypt_msgstore_if_needed(args, logger)
+
+    assert any("legacy .crypt14 increment" in call.args[0] for call in mock_warn.call_args_list)
+
+
 def test_validate_increment_sequence_contiguous():
     paths = [
         "msgstore-increment-1.db.crypt15",

@@ -222,6 +222,51 @@ def test_iter_chat_messages_batched_preserved_only_fallback(tmp_path: Path) -> N
     assert texts == ["Preserved 0", "Preserved 1", "Preserved 2"]
 
 
+def test_iter_chat_messages_batched_preserved_only_chat_with_active_wa_conn(tmp_path: Path) -> None:
+    """Preserved-only chats with an active WA DB must export in ASC order with rowid tie-breaking."""
+    pres_conn = make_preserved_db(tmp_path / "preserved_messages.db")
+    rows = [
+        ("pm-0", 9100, 1700000001000, "First"),
+        ("pm-1", 9101, 1700000002000, "Same TS A"),
+        ("pm-2", 9102, 1700000002000, "Same TS B"),
+        ("pm-3", 9103, 1700000003000, "Last"),
+        # Empty preserved stub should be filtered out
+        ("pm-empty", 9104, 1700000002500, ""),
+    ]
+    for stanza, msg_id, ts, body in rows:
+        pres_conn.execute(
+            """
+            INSERT INTO preserved_messages
+            (chat_id, chat_type, stanza_id, msg_id, timestamp_ms, sender, sender_jid, from_me,
+             text_body, media_type, archive_path, preserved_at, preservation_reason, source_platform)
+            VALUES ('77', 'contact', ?, ?, ?, 'Alice', '15550177@s.whatsapp.net', 0,
+                    ?, 'text', NULL, '2026-01-01T00:00:00Z', 'deleted', 'android')
+            """,
+            (stanza, msg_id, ts, body),
+        )
+    pres_conn.commit()
+    pres_conn.close()
+
+    app = _make_android_app(tmp_path)
+    ctx = get_app_viewer_context(app)
+
+    # Active WA DB present (0 live messages for chat '77')
+    batches_live_db = list(
+        fetcher.iter_chat_messages_batched(ctx, "77", "contact", None, None, batch_size=10)
+    )
+    texts_live_db = [m["text_body"] for b in batches_live_db for m in b]
+    assert texts_live_db == ["First", "Same TS A", "Same TS B", "Last"]
+
+    # Fallback when WA DB is absent should match identical order and stub filtering
+    with patch.object(ctx, "get_wa", return_value=None):
+        batches_no_db = list(
+            fetcher.iter_chat_messages_batched(ctx, "77", "contact", None, None, batch_size=2)
+        )
+    assert [len(b) for b in batches_no_db] == [2, 2]
+    texts_no_db = [m["text_body"] for b in batches_no_db for m in b]
+    assert texts_no_db == ["First", "Same TS A", "Same TS B", "Last"]
+
+
 def test_ios_export_estimate_reactions_and_pagination(tmp_path: Path) -> None:
     """Exercise iOS estimation, Apple-epoch keyset pagination, and readonly reaction attachment."""
     ios_db_path = tmp_path / "ChatStorage.sqlite"
