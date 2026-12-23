@@ -71,6 +71,27 @@ Using a `config.toml` file is the recommended way to run and re-run `wab-archive
 wab-archiver config generate android
 ```
 
+<details>
+<summary><b>Running without pip (or if <code>wab-archiver</code> is not recognized)</b></summary>
+
+Whenever this guide shows `wab-archiver ...`, replace it with the matching command for your setup:
+
+- **Running from a cloned repo (without pip):** Run from inside the `whatsapp-backup-tools` folder:
+  ```bash
+  python -m wab_archiver config generate android
+  ```
+  *(Use `py -m wab_archiver ...` on Windows or `python3 -m wab_archiver ...` on macOS/Linux if `python` is not recognized.)*
+- **Installed via pip on Windows, but `wab-archiver` is not on `PATH`:**
+  ```bash
+  py -m wab_archiver config generate android
+  ```
+- **Installed inside a virtual environment (`.venv`):** Activate it first, or call its Python binary directly (`.venv/bin/python -m wab_archiver ...` on macOS/Linux, or `.venv\Scripts\python.exe -m wab_archiver ...` on Windows).
+- **Docker:** See the [Docker Guide](../docker.md) to run `wab-archiver` via `docker run` or `docker compose`.
+
+Need to install the tool first? See [Step 1: Install the Tool](../../README.md#step-1-install-the-tool).
+
+</details>
+
 Rename `example-config.toml` to `config.toml`, then fill in the settings for your chosen method below.
 
 > 💡 **Windows Users:** You can paste Windows paths directly into `config.toml` (e.g. `C:\Users\Alex\WhatsApp`). `wab-archiver` automatically normalizes backslashes to forward slashes on run.
