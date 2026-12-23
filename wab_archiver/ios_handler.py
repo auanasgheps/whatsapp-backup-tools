@@ -121,7 +121,7 @@ def verify_ios_call_history_db(call_history_path: str, logger: logging.Logger) -
         return False
 
     try:
-        with contextlib.closing(sqlite3.connect(call_history_path)) as conn:
+        with contextlib.closing(db.open_readonly_sqlite(call_history_path)) as conn:
             check_row = conn.execute("PRAGMA quick_check").fetchone()
             if not check_row or check_row[0] != "ok":
                 logger.warning(
@@ -140,7 +140,7 @@ def verify_ios_call_history_db(call_history_path: str, logger: logging.Logger) -
 
             logger.info(f"Verified iOS CallHistory database at '{call_history_path}'.")
             return True
-    except sqlite3.OperationalError as e:
+    except sqlite3.Error as e:
         logger.warning(f"Could not verify iOS CallHistory database ({e}).")
         return False
 
@@ -156,26 +156,38 @@ def check_ios_hd_association(
         return False
 
     try:
-        cursor.execute("ATTACH DATABASE ? AS ext", (ext_db_path,))
-        table_row = cursor.execute(
-            "SELECT 1 FROM ext.sqlite_master WHERE type='table' AND name='message_parent_association'"
-        ).fetchone()
-        if not table_row:
-            return False
+        with contextlib.closing(db.open_readonly_sqlite(ext_db_path)) as ext_conn:
+            table_row = ext_conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_parent_association'"
+            ).fetchone()
+            if not table_row:
+                return False
 
-        has_hd = cursor.execute(
-            f"SELECT 1 FROM ext.message_parent_association WHERE type IN ({ASSOCIATION_TYPE_IOS_HD_PHOTO}, {ASSOCIATION_TYPE_IOS_HD_VIDEO}) LIMIT 1"
-        ).fetchone()
-        if has_hd:
-            logger.info(
-                "Found ExtChatDatabase with HD media associations. HD deduplication enabled."
-            )
-            return True
-        return False
-    except sqlite3.OperationalError as e:
+            has_hd = ext_conn.execute(
+                f"SELECT 1 FROM message_parent_association "
+                f"WHERE type IN ({ASSOCIATION_TYPE_IOS_HD_PHOTO}, {ASSOCIATION_TYPE_IOS_HD_VIDEO}) LIMIT 1"
+            ).fetchone()
+            if not has_hd:
+                return False
+    except sqlite3.Error as e:
         logger.debug(
             f"Could not inspect ExtChatDatabase ({e}); proceeding without HD deduplication."
         )
+        return False
+
+    attached = False
+    try:
+        cursor.execute("ATTACH DATABASE ? AS ext", (ext_db_path,))
+        attached = True
+        logger.info("Found ExtChatDatabase with HD media associations. HD deduplication enabled.")
+        return True
+    except sqlite3.Error as e:
+        logger.debug(
+            f"Could not attach ExtChatDatabase ({e}); proceeding without HD deduplication."
+        )
+        if attached:
+            with contextlib.suppress(sqlite3.Error):
+                cursor.execute("DETACH DATABASE ext")
         return False
 
 
@@ -292,7 +304,8 @@ def build_ios_query(
         media_name   — ZWAMESSAGE.ZTEXT / ZWAMEDIAITEM.ZTITLE (original filename for documents)
         thumb_path   — 'Message/' || ZXMPPTHUMBPATH (optional 11th column)
     """
-    block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
+    block_limit_clause = f"LIMIT {max(1, limit // 2)}" if limit else ""
+    outer_limit_clause = f"LIMIT {limit}" if limit else ""
     if since_ms is not None:
         ios_since = (since_ms / 1000.0) - APPLE_EPOCH_OFFSET
         since_clause = f"AND m.ZMESSAGEDATE >= {ios_since}"
@@ -320,12 +333,20 @@ def build_ios_query(
     )
 
     thumb_col = (
-        ",\n            CASE WHEN mi.ZXMPPTHUMBPATH IS NOT NULL THEN 'Message/' || mi.ZXMPPTHUMBPATH ELSE NULL END AS thumb_path"
+        ",\n            CASE WHEN mi.ZXMPPTHUMBPATH IS NOT NULL AND mi.ZXMPPTHUMBPATH != '' "
+        "THEN CASE WHEN mi.ZXMPPTHUMBPATH LIKE 'Message/%' THEN mi.ZXMPPTHUMBPATH "
+        "ELSE 'Message/' || mi.ZXMPPTHUMBPATH END ELSE NULL END AS thumb_path"
         if has_thumb
         else ""
     )
-    thumb_filter = "OR mi.ZXMPPTHUMBPATH IS NOT NULL" if has_thumb else ""
-    file_path_expr = "CASE WHEN mi.ZMEDIALOCALPATH IS NOT NULL THEN 'Message/' || mi.ZMEDIALOCALPATH ELSE NULL END AS file_path"
+    thumb_filter = (
+        "OR (mi.ZXMPPTHUMBPATH IS NOT NULL AND mi.ZXMPPTHUMBPATH != '')" if has_thumb else ""
+    )
+    file_path_expr = (
+        "CASE WHEN mi.ZMEDIALOCALPATH IS NOT NULL AND mi.ZMEDIALOCALPATH != '' "
+        "THEN CASE WHEN mi.ZMEDIALOCALPATH LIKE 'Message/%' THEN mi.ZMEDIALOCALPATH "
+        "ELSE 'Message/' || mi.ZMEDIALOCALPATH END ELSE NULL END AS file_path"
+    )
 
     if has_msg_type and has_vcard:
         mime_type_expr = """CASE
@@ -373,7 +394,7 @@ def build_ios_query(
         )
 
     if has_msg_type:
-        msg_type_filter = "AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15, 38, 39, 54)"
+        msg_type_filter = "AND m.ZMESSAGETYPE IN (1, 2, 3, 8, 11, 15, 38, 39, 53, 54)"
         media_filter = "AND (mi.ZMEDIALOCALPATH NOT LIKE '%@status%' OR mi.ZMEDIALOCALPATH IS NULL)"
     else:
         msg_type_filter = ""
@@ -444,6 +465,7 @@ SELECT * FROM (
         {block_limit_clause}
     )
 )
+{outer_limit_clause}
 """
 
     return f"""{hd_cte}
@@ -504,7 +526,8 @@ def build_ios_vcard_query(limit: int | None, since_ms: int | None) -> str:
         contact_name — mi.ZVCARDNAME
         vcard_text   — mi.ZVCARDSTRING
     """
-    block_limit_clause = f"LIMIT {limit // 2}" if limit else ""
+    block_limit_clause = f"LIMIT {max(1, limit // 2)}" if limit else ""
+    outer_limit_clause = f"LIMIT {limit}" if limit else ""
     if since_ms is not None:
         ios_since = (since_ms / 1000.0) - APPLE_EPOCH_OFFSET
         since_clause = f"AND m.ZMESSAGEDATE >= {ios_since}"
@@ -569,6 +592,7 @@ SELECT * FROM (
     )
 )
 ORDER BY timestamp_ms ASC
+{outer_limit_clause}
 """
 
 
@@ -723,7 +747,7 @@ def load_ios_contacts(sqlite_path: str, logger: logging.Logger) -> dict[str, str
         return {}
 
     try:
-        with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
+        with contextlib.closing(db.open_readonly_sqlite(sqlite_path)) as conn:
             cols = {
                 r[1] for r in conn.execute("PRAGMA table_info(ZWAADDRESSBOOKCONTACT)").fetchall()
             }
@@ -747,7 +771,7 @@ def load_ios_contacts(sqlite_path: str, logger: logging.Logger) -> dict[str, str
                 for lid, name in lid_rows:
                     if lid and name:
                         contacts.setdefault(lid, name)
-    except sqlite3.OperationalError as e:
+    except sqlite3.Error as e:
         logger.warning(f"Could not read iOS contacts ({e}); proceeding without names.")
         return {}
     unique_contacts = len({name for name in contacts.values() if name})
@@ -765,7 +789,7 @@ def load_ios_lid_map(sqlite_path: str, logger: logging.Logger) -> dict[str, str]
         return {}
 
     try:
-        with contextlib.closing(sqlite3.connect(sqlite_path)) as conn:
+        with contextlib.closing(db.open_readonly_sqlite(sqlite_path)) as conn:
             cols = {
                 r[1] for r in conn.execute("PRAGMA table_info(ZWAADDRESSBOOKCONTACT)").fetchall()
             }
@@ -779,7 +803,7 @@ def load_ios_lid_map(sqlite_path: str, logger: logging.Logger) -> dict[str, str]
                   AND ZWHATSAPPID LIKE '%@s.whatsapp.net'
             """).fetchall()
             return {lid: phone for lid, phone in rows if lid and phone}
-    except sqlite3.OperationalError as e:
+    except sqlite3.Error as e:
         logger.debug(f"Could not read iOS ContactsV2 LID mapping ({e}).")
         return {}
 
@@ -810,7 +834,7 @@ def load_ios_lid_db_map(sqlite_path: str, logger: logging.Logger) -> dict[str, s
     if not sqlite_path or not os.path.isfile(sqlite_path):
         return {}
     try:
-        with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+        with contextlib.closing(db.open_readonly_sqlite(sqlite_path)) as conn:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(ZWAZACCOUNT)").fetchall()}
             if "ZIDENTIFIER" not in cols or "ZPHONENUMBER" not in cols:
                 return {}

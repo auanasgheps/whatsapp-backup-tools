@@ -893,6 +893,135 @@ class TestProgressReporter:
         log_content = log_file.read_text(encoding="utf-8")
         assert "Archiving: 10/10 (100.0%) | Copied: 10" in log_content
 
+    def test_context_manager_teardown_on_exception(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        test_logger = logging.getLogger("test_ctx_teardown")
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+        test_logger.handlers = []
+        ch = logging.StreamHandler(stream)
+        orig_emit = ch.emit
+        test_logger.addHandler(ch)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            with prg.ProgressReporter("Archiving", 100, test_logger, stream, 0.0) as reporter:
+                reporter.update(10, {"Copied": 5})
+                assert reporter._cursor_hidden
+                assert ch.emit != orig_emit
+                raise RuntimeError("boom")
+
+        assert not reporter._cursor_hidden
+        assert ch.emit == orig_emit
+        assert not ch.filters
+        assert stream.getvalue().endswith("\n") or "\033[?25h" in stream.getvalue()
+
+    def test_traverses_parent_handlers_when_propagate_true(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        parent_logger = logging.getLogger("test_prog_parent")
+        parent_logger.setLevel(logging.INFO)
+        parent_logger.propagate = False
+        parent_logger.handlers = []
+        parent_ch = logging.StreamHandler(stream)
+        parent_ch.setFormatter(logging.Formatter("%(message)s"))
+        orig_emit = parent_ch.emit
+        parent_logger.addHandler(parent_ch)
+
+        child_logger = logging.getLogger("test_prog_parent.child")
+        child_logger.handlers = []
+        child_logger.propagate = True
+
+        with prg.ProgressReporter("Archiving", 100, child_logger, stream, 0.0) as reporter:
+            assert parent_ch.emit != orig_emit
+            reporter.update(10, {"Copied": 5})
+            child_logger.warning("Parent handler message")
+            output = stream.getvalue()
+            assert "Parent handler message\n" in output
+            assert output.endswith("Archiving: 10.0% (10/100) | Copied: 5")
+            reporter.finish({"Copied": 5})
+
+        assert parent_ch.emit == orig_emit
+        assert not parent_ch.filters
+
+        # When propagate is False, parent handler is not hooked
+        child_logger.propagate = False
+        with prg.ProgressReporter("Archiving", 100, child_logger, stream, 0.0):
+            assert parent_ch.emit == orig_emit
+
+    def test_indeterminate_total_avoids_milestone_flood_and_reports_final_count(self):
+        import io
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        mock_logger = MagicMock()
+        info_logs: list[str] = []
+        mock_logger.info.side_effect = lambda msg, *a, **kw: info_logs.append(str(msg))
+
+        reporter = prg.ProgressReporter("Scanning", 0, mock_logger, stream, 0.0)
+        for i in range(1, 2501):
+            reporter.update(i, {"Files": i})
+        reporter.finish({"Files": 2500})
+
+        assert info_logs == [
+            "Scanning: 1000 | Files: 1,000",
+            "Scanning: 2000 | Files: 2,000",
+            "Scanning: 2500 | Files: 2,500",
+        ]
+        assert "Scanning: 2,500 | Files: 2,500\n" in stream.getvalue()
+
+    def test_thread_safe_concurrent_updates_and_logging(self):
+        import io
+        import threading
+
+        stream = io.StringIO()
+        stream.isatty = lambda: True
+
+        test_logger = logging.getLogger("test_prog_threads")
+        test_logger.setLevel(logging.INFO)
+        test_logger.propagate = False
+        test_logger.handlers = []
+        ch = logging.StreamHandler(stream)
+        ch.setFormatter(logging.Formatter("%(message)s"))
+        test_logger.addHandler(ch)
+
+        errors: list[Exception] = []
+
+        with prg.ProgressReporter("Archiving", 200, test_logger, stream, 0.0) as reporter:
+
+            def updater() -> None:
+                try:
+                    for i in range(1, 201):
+                        reporter.update(i, {"Copied": i})
+                except Exception as exc:
+                    errors.append(exc)
+
+            def warner() -> None:
+                try:
+                    for i in range(50):
+                        test_logger.warning("warn-%d", i)
+                except Exception as exc:
+                    errors.append(exc)
+
+            t1 = threading.Thread(target=updater)
+            t2 = threading.Thread(target=warner)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+            assert not t1.is_alive()
+            assert not t2.is_alive()
+            reporter.finish({"Copied": 200})
+
+        assert not errors
+
 
 class TestInjectDefaultArchiveCommand:
     def test_help_flag_not_injected(self):

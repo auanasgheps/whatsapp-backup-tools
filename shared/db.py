@@ -4,6 +4,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 
 
 def sanitize_filename(name: str) -> str:
@@ -222,6 +223,23 @@ def extract_ios_link_description(metadata_bytes: bytes | None) -> str | None:
     return None
 
 
+def open_readonly_sqlite(
+    path: str | os.PathLike[str],
+    busy_timeout_ms: int = 5000,
+) -> sqlite3.Connection:
+    """Open a SQLite database read-only via a URI-encoded ``file:`` path."""
+    if busy_timeout_ms < 0:
+        raise ValueError(f"busy_timeout_ms must be non-negative, got {busy_timeout_ms}")
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
 def clean_sqlite_files(db_path: str) -> None:
     """Remove a SQLite database file and any associated WAL, SHM, and rollback journal sidecars."""
     for ext in ("", "-wal", "-shm", "-journal"):
@@ -292,7 +310,7 @@ def load_ios_address_book_contacts(sqlite_path: str) -> dict[str, str]:
         return {}
 
     contacts: dict[str, str] = {}
-    with contextlib.closing(sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True)) as conn:
+    with contextlib.closing(open_readonly_sqlite(sqlite_path)) as conn:
         tables = {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()

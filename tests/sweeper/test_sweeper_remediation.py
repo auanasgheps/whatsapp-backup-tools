@@ -724,3 +724,742 @@ class TestConfigValidationDbMigrationAndIntegrity:
         dev._to_host(f"{biz_root}/WhatsApp Images/IMG-001.jpg").unlink()
         _, _, _, restore_items = plan_restore(cfg, logger)
         assert restore_items == []
+
+
+class TestPlannerAndMainAuditFixes:
+    def test_unknown_timestamp_skipped_when_cutoff_configured(self, tmp_path: Path, monkeypatch):
+        archive_dir = tmp_path / "archive"
+        raw_bytes = b"UNREFERENCED-NO-TS-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-NO-TS.jpg",
+                    "archive_path": "Contacts/Alice/IMG-NO-TS.jpg",
+                    "raw_bytes": raw_bytes,
+                    "timestamp_ms": None,
+                }
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-NO-TS.jpg", raw_bytes)
+
+        cfg = load_config(
+            str(
+                _write_cfg(
+                    tmp_path / "cfg.toml",
+                    archive_dir,
+                    older_than="1y",
+                    chat_id=None,
+                    chat_name=None,
+                )
+            )
+        )
+        plan = plan_sweep(cfg, _make_logger())
+        assert plan.candidates == []
+        assert [s.reason for s in plan.skipped] == ["unknown_timestamp"]
+
+    def test_preserved_check_scans_all_copies_not_only_first(self, tmp_path: Path, monkeypatch):
+        archive_dir = tmp_path / "archive"
+        raw_bytes = b"SHARED-PRESERVED-COPY-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[(1, 1, "Media/WhatsApp Images/IMG-MULTI.jpg", "image/jpeg")],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-MULTI.jpg",
+                    "archive_path": "Contacts/Alice/copy1.jpg",
+                    "raw_bytes": raw_bytes,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-MULTI.jpg",
+                    "archive_path": "Contacts/Alice/copy2_preserved.jpg",
+                    "raw_bytes": raw_bytes,
+                },
+            ],
+            preserved_rows=[
+                (
+                    "15550101@s.whatsapp.net",
+                    "k1",
+                    "",
+                    "Contacts/Alice/copy2_preserved.jpg",
+                )
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-MULTI.jpg", raw_bytes)
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir)))
+        plan = plan_sweep(cfg, _make_logger())
+        assert plan.candidates == []
+        assert [s.reason for s in plan.skipped] == ["preserved_message_protected"]
+
+    def test_exif_stamped_truncation_guard_rejects_truncated_copy(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        remote_bytes = b"X" * 1000
+        truncated_local = b"X" * 500  # 50% < 90% threshold
+        intact_local = b"X" * 1020  # >= 90% threshold
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[
+                (1, 1, 0, "k1", 0, 1600000000000, 1, 0),
+                (2, 1, 0, "k2", 0, 1600000000000, 1, 0),
+            ],
+            media_rows=[
+                (1, 1, "Media/WhatsApp Images/IMG-TRUNC.jpg", "image/jpeg"),
+                (2, 1, "Media/WhatsApp Images/IMG-OK.jpg", "image/jpeg"),
+            ],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-TRUNC.jpg",
+                    "archive_path": "Contacts/Alice/IMG-TRUNC.jpg",
+                    "raw_bytes": remote_bytes,
+                    "disk_bytes": truncated_local,
+                    "exif_stamped": 1,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-OK.jpg",
+                    "archive_path": "Contacts/Alice/IMG-OK.jpg",
+                    "raw_bytes": remote_bytes,
+                    "disk_bytes": intact_local,
+                    "exif_stamped": 1,
+                },
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-TRUNC.jpg", remote_bytes)
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-OK.jpg", remote_bytes)
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir)))
+        plan = plan_sweep(cfg, _make_logger())
+        assert [c.original_path for c in plan.candidates] == ["Media/WhatsApp Images/IMG-OK.jpg"]
+        assert len(plan.skipped) == 1
+        assert plan.skipped[0].reason == "hash_mismatch"
+        assert "truncated" in plan.skipped[0].details.lower()
+
+    def test_plan_restore_retries_size_mismatch_and_incomplete_restore_state(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        b_ok = b"INTACT-REMOTE-FILE-001"
+        b_mismatch = b"MISMATCH-REMOTE-FILE-002"
+        b_pushed = b"PUSHED-STATE-FILE-003"
+        b_failed = b"FAILED-STATE-FILE-004"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[
+                (1, 1, 0, "k1", 0, 1600000000000, 1, 0),
+                (2, 1, 0, "k2", 0, 1600000000000, 1, 0),
+                (3, 1, 0, "k3", 0, 1600000000000, 1, 0),
+                (4, 1, 0, "k4", 0, 1600000000000, 1, 0),
+            ],
+            media_rows=[
+                (1, 1, "Media/WhatsApp Images/IMG-OK.jpg", "image/jpeg"),
+                (2, 1, "Media/WhatsApp Images/IMG-MISMATCH.jpg", "image/jpeg"),
+                (3, 1, "Media/WhatsApp Images/IMG-PUSHED.jpg", "image/jpeg"),
+                (4, 1, "Media/WhatsApp Images/IMG-FAILED.jpg", "image/jpeg"),
+            ],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-OK.jpg",
+                    "archive_path": "Contacts/Alice/IMG-OK.jpg",
+                    "raw_bytes": b_ok,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-MISMATCH.jpg",
+                    "archive_path": "Contacts/Alice/IMG-MISMATCH.jpg",
+                    "raw_bytes": b_mismatch,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-PUSHED.jpg",
+                    "archive_path": "Contacts/Alice/IMG-PUSHED.jpg",
+                    "raw_bytes": b_pushed,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-FAILED.jpg",
+                    "archive_path": "Contacts/Alice/IMG-FAILED.jpg",
+                    "raw_bytes": b_failed,
+                },
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-OK.jpg", b_ok)
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-MISMATCH.jpg", b_mismatch[:5])
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-PUSHED.jpg", b_pushed)
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-FAILED.jpg", b_failed)
+
+        conn = open_sweeper_db(str(archive_dir))
+        try:
+            conn.executemany(
+                """
+                INSERT INTO adb_restore_state (
+                    restore_id, device_serial, remote_path, archive_path,
+                    size_bytes, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "r1",
+                        dev.serial,
+                        f"{media_root}/WhatsApp Images/IMG-PUSHED.jpg",
+                        "Contacts/Alice/IMG-PUSHED.jpg",
+                        len(b_pushed),
+                        "pushed",
+                        "2026-01-01T00:00:00Z",
+                    ),
+                    (
+                        "r1",
+                        dev.serial,
+                        f"{media_root}/WhatsApp Images/IMG-FAILED.jpg",
+                        "Contacts/Alice/IMG-FAILED.jpg",
+                        len(b_failed),
+                        "failed",
+                        "2026-01-01T00:00:00Z",
+                    ),
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir)))
+        _, _, _, restore_items = plan_restore(cfg, _make_logger())
+        planned_remote = {item["remote_path"] for item in restore_items}
+        assert planned_remote == {
+            f"{media_root}/WhatsApp Images/IMG-MISMATCH.jpg",
+            f"{media_root}/WhatsApp Images/IMG-PUSHED.jpg",
+            f"{media_root}/WhatsApp Images/IMG-FAILED.jpg",
+        }
+
+    def test_exclude_sent_protects_mixed_from_me_and_unreferenced_sent_folder(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        b_mixed = b"MIXED-SENT-RECEIVED-001"
+        b_sent_unref = b"UNREF-SENT-FOLDER-002"
+        b_recv = b"PURE-RECEIVED-003"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[
+                (1, 1, 0, "k1", 0, 1600000000000, 1, 0),
+                (2, 1, 1, "k2", 0, 1600000000000, 1, 0),
+                (3, 1, 0, "k3", 0, 1600000000000, 1, 0),
+            ],
+            media_rows=[
+                (1, 1, "Media/WhatsApp Images/IMG-MIXED.jpg", "image/jpeg"),
+                (2, 1, "Media/WhatsApp Images/IMG-MIXED.jpg", "image/jpeg"),
+                (3, 1, "Media/WhatsApp Images/IMG-RECV.jpg", "image/jpeg"),
+            ],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-MIXED.jpg",
+                    "archive_path": "Contacts/Alice/IMG-MIXED.jpg",
+                    "raw_bytes": b_mixed,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/Sent/IMG-SENT-UNREF.jpg",
+                    "archive_path": "Contacts/Alice/IMG-SENT-UNREF.jpg",
+                    "raw_bytes": b_sent_unref,
+                    "timestamp_ms": 1600000000000,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-RECV.jpg",
+                    "archive_path": "Contacts/Alice/IMG-RECV.jpg",
+                    "raw_bytes": b_recv,
+                },
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-MIXED.jpg", b_mixed)
+        dev.put_file(f"{media_root}/WhatsApp Images/Sent/IMG-SENT-UNREF.jpg", b_sent_unref)
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-RECV.jpg", b_recv)
+
+        cfg_path = tmp_path / "cfg.toml"
+        cfg_path.write_text(
+            f'[general]\narchive = "{archive_dir.as_posix()}"\ndry_run = true\n\n'
+            '[sweep]\nolder_than = "1y"\nexclude_sent = true\n',
+            encoding="utf-8",
+        )
+        plan = plan_sweep(load_config(str(cfg_path)), _make_logger())
+        assert [c.original_path for c in plan.candidates] == ["Media/WhatsApp Images/IMG-RECV.jpg"]
+
+    def test_null_message_media_chat_row_id_coalesced_from_message(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        raw_bytes = b"NULL-MM-CHAT-ROW-ID-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[(1, 1, "Media/WhatsApp Images/IMG-NULL-CID.jpg", "image/jpeg")],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-NULL-CID.jpg",
+                    "archive_path": "Contacts/Alice/IMG-NULL-CID.jpg",
+                    "raw_bytes": raw_bytes,
+                }
+            ],
+        )
+        with sqlite3.connect(str(archive_dir / "msgstore.db")) as mconn:
+            mconn.executescript(
+                """
+                DROP TABLE message_media;
+                CREATE TABLE message_media (
+                    message_row_id INTEGER PRIMARY KEY,
+                    chat_row_id INTEGER,
+                    file_path TEXT,
+                    mime_type TEXT
+                );
+                INSERT INTO message_media (message_row_id, chat_row_id, file_path, mime_type)
+                VALUES (1, NULL, 'Media/WhatsApp Images/IMG-NULL-CID.jpg', 'image/jpeg');
+                """
+            )
+            mconn.commit()
+
+        chats = list_archive_chats(str(archive_dir), None)
+        assert len(chats) == 1
+        assert chats[0].jid == "15550101@s.whatsapp.net"
+        assert chats[0].media_count == 1
+
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-NULL-CID.jpg", raw_bytes)
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir)))
+        plan = plan_sweep(cfg, _make_logger())
+        assert [c.original_path for c in plan.candidates] == [
+            "Media/WhatsApp Images/IMG-NULL-CID.jpg"
+        ]
+        assert plan.candidates[0].chat_jid == "15550101@s.whatsapp.net"
+
+    def test_dry_run_sweep_writes_skipped_report(self, tmp_path: Path, monkeypatch):
+        archive_dir = tmp_path / "archive"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[],
+            archive_files=[],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-UNARCHIVED.jpg", b"UNARCHIVED-BYTES")
+
+        cfg_path = _write_cfg(tmp_path / "cfg.toml", archive_dir, dry_run=True)
+        rc = run_cli(["sweep", "--config", str(cfg_path)])
+        assert rc == 0
+
+        reports = list(archive_dir.glob("unprotected_skipped_report_*.csv"))
+        assert len(reports) == 1
+        with reports[0].open("r", encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert len(rows) == 1
+        assert rows[0]["reason"] == "not_in_archive"
+
+
+class TestExecutorAndSweeperDbAuditFixes:
+    def test_validate_remote_media_path_and_protected_folder(self):
+        from wab_sweeper.executor import _is_protected_folder, _validate_remote_media_path
+
+        root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        assert (
+            _validate_remote_media_path(f"{root}/WhatsApp Images/IMG-001.jpg", root)
+            == f"{root}/WhatsApp Images/IMG-001.jpg"
+        )
+        for bad in (
+            "",
+            root,
+            f"{root}/../outside.jpg",
+            f"{root}/WhatsApp Images/../../outside.jpg",
+            f"{root}/WhatsApp Images/bad\x00name.jpg",
+            f"{root}/WhatsApp Images/bad\nname.jpg",
+            f"{root}/WhatsApp Images/bad\rname.jpg",
+            f"{root}/WhatsApp Images/bad\x7fname.jpg",
+            "/etc/passwd",
+        ):
+            assert _validate_remote_media_path(bad, root) is None
+            assert _is_protected_folder(bad, root) is True
+
+    def test_open_sweeper_db_explicit_transactions_and_finalize_quick_check(self, tmp_path: Path):
+        from wab_sweeper.sweeper_db import finalize_sweeper_db
+
+        conn = open_sweeper_db(str(tmp_path))
+        try:
+            assert conn.isolation_level is None
+            finalize_sweeper_db(conn)
+        finally:
+            conn.close()
+
+    def test_execute_undo_last_dry_run_does_not_create_db(self, tmp_path: Path, monkeypatch):
+        archive_dir = tmp_path / "archive"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[],
+            archive_files=[],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+
+        res = execute_undo_last(str(archive_dir), None, 0, _make_logger(), dry_run=True)
+        assert res["sweep_id"] is None
+        assert res["candidate_count"] == 0
+        assert not (archive_dir / ".wab-sweeper.db").exists()
+
+    def test_execute_undo_last_reconciles_staged_rows_from_crashed_sweep(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        raw_old = b"OLD-SWEEP-FILE-001"
+        raw_new = b"NEW-CRASHED-SWEEP-002"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[
+                (1, 1, 0, "k1", 0, 1600000000000, 1, 0),
+                (2, 1, 0, "k2", 0, 1600000000000, 1, 0),
+            ],
+            media_rows=[
+                (1, 1, "Media/WhatsApp Images/OLD.jpg", "image/jpeg"),
+                (2, 1, "Media/WhatsApp Images/NEW.jpg", "image/jpeg"),
+            ],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/OLD.jpg",
+                    "archive_path": "Contacts/Alice/OLD.jpg",
+                    "raw_bytes": raw_old,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/NEW.jpg",
+                    "archive_path": "Contacts/Alice/NEW.jpg",
+                    "raw_bytes": raw_new,
+                },
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+
+        # Seed an older completed sweep and a newer crashed sweep whose staged file is already gone
+        conn = open_sweeper_db(str(archive_dir))
+        try:
+            conn.executemany(
+                """
+                INSERT INTO adb_sweep_state (
+                    sweep_id, device_serial, remote_path, archive_path,
+                    chat_jid, size_bytes, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        "sweep_old",
+                        dev.serial,
+                        f"{media_root}/WhatsApp Images/OLD.jpg",
+                        "Contacts/Alice/OLD.jpg",
+                        "15550101@s.whatsapp.net",
+                        len(raw_old),
+                        "deleted",
+                        "2026-01-01T00:00:00Z",
+                    ),
+                    (
+                        "sweep_new",
+                        dev.serial,
+                        f"{media_root}/WhatsApp Images/NEW.jpg",
+                        "Contacts/Alice/NEW.jpg",
+                        "15550101@s.whatsapp.net",
+                        len(raw_new),
+                        "staged",
+                        "2026-01-02T00:00:00Z",
+                    ),
+                ],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        # Dry-run reconciles in memory without mutating DB and targets sweep_new
+        dry_res = execute_undo_last(str(archive_dir), None, 0, _make_logger(), dry_run=True)
+        assert dry_res["sweep_id"] == "sweep_new"
+        assert dry_res["candidate_count"] == 1
+
+        # Execute reconciles staged -> deleted and restores NEW.jpg
+        res = execute_undo_last(str(archive_dir), None, 0, _make_logger(), dry_run=False)
+        assert res["sweep_id"] == "sweep_new"
+        assert res["restored_count"] == 1
+        assert dev.exists(f"{media_root}/WhatsApp Images/NEW.jpg")
+
+    def test_execute_sweep_uses_batch_index_and_scopes_reconciliation(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        raw_bytes = b"INDEX-BATCH-TEST-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[(1, 1, "Media/WhatsApp Images/IMG-001.jpg", "image/jpeg")],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/IMG-001.jpg",
+                    "archive_path": "Contacts/Alice/IMG-001.jpg",
+                    "raw_bytes": raw_bytes,
+                }
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        dev.put_file(f"{media_root}/WhatsApp Images/IMG-001.jpg", raw_bytes)
+
+        # Seed a staged row from a DIFFERENT config_hash; must NOT be marked 'deleted'
+        conn = open_sweeper_db(str(archive_dir))
+        try:
+            create_sweep_batch(
+                conn,
+                "sweep_other_cfg",
+                dev.serial,
+                [
+                    {
+                        "remote_path": "/other/root/Media/WhatsApp Images/OTHER.jpg",
+                        "archive_path": "Contacts/Alice/OTHER.jpg",
+                        "chat_jid": "15550101@s.whatsapp.net",
+                        "size_bytes": 100,
+                    }
+                ],
+                "2026-01-01T00:00:00Z",
+                config_hash="deadbeef00000000",
+            )
+        finally:
+            conn.close()
+
+        captured_scripts: list[str] = []
+        orig_run = adb.run_adb_shell_script
+
+        def spy_run(serial, script, logger):
+            captured_scripts.append(script)
+            return orig_run(serial, script, logger)
+
+        monkeypatch.setattr(adb, "run_adb_shell_script", spy_run)
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir, dry_run=False)))
+        plan = plan_sweep(cfg, _make_logger())
+        res = execute_sweep(cfg, plan, _make_logger())
+        assert res["deleted_count"] == 1
+        assert any("printf 'OK\\t0\\n'" in s for s in captured_scripts)
+        assert not any("printf 'OK\\t%s\\n' \"$p\"" in s for s in captured_scripts)
+
+        with sqlite3.connect(str(archive_dir / ".wab-sweeper.db")) as check_conn:
+            st = check_conn.execute(
+                "SELECT status FROM adb_sweep_state WHERE sweep_id = 'sweep_other_cfg'"
+            ).fetchone()
+            assert st == ("failed",)
+
+    def test_push_items_removes_partial_file_on_push_error_and_md5_mismatch(
+        self, tmp_path: Path, monkeypatch
+    ):
+        local_file = tmp_path / "sample.jpg"
+        data = b"GOOD-RESTORE-BYTES-123"
+        local_file.write_bytes(data)
+
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        remote_p = f"{media_root}/WhatsApp Images/sample.jpg"
+
+        item = {
+            "remote_path": remote_p,
+            "archive_path": "Contacts/Alice/sample.jpg",
+            "abs_archive_path": str(local_file),
+            "size_bytes": len(data),
+            "expected_md5": hashlib.md5(data).digest(),
+            "exif_stamped": 0,
+            "timestamp_ms": 1600000000000,
+        }
+
+        # 1. Push writes partial file then raises -> partial file must be cleaned
+        def partial_push_fail(serial, local_path, rp, logger):
+            dev.put_file(rp, b"PARTIAL")
+            raise RuntimeError("usb drop during push")
+
+        monkeypatch.setattr(adb, "push_file", partial_push_fail)
+        with pytest.raises(RuntimeError, match="usb drop"):
+            _push_items_to_device(
+                dev.serial, media_root, str(tmp_path), [item], _make_logger(), None, None, None
+            )
+        assert not dev.exists(remote_p)
+
+        # 2. Push succeeds with corrupt bytes -> MD5 mismatch cleans remote file
+        def corrupt_push(serial, local_path, rp, logger):
+            dev.put_file(rp, b"CORRUPT")
+
+        monkeypatch.setattr(adb, "push_file", corrupt_push)
+        with pytest.raises(RuntimeError, match="Post-push MD5 verification failed"):
+            _push_items_to_device(
+                dev.serial, media_root, str(tmp_path), [item], _make_logger(), None, None, None
+            )
+        assert not dev.exists(remote_p)
+
+    def test_execute_restore_closes_stale_pending_entries(self, tmp_path: Path, monkeypatch):
+        archive_dir = tmp_path / "archive"
+        data = b"FRESH-RESTORE-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[(1, 1, "Media/WhatsApp Images/FRESH.jpg", "image/jpeg")],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/FRESH.jpg",
+                    "archive_path": "Contacts/Alice/FRESH.jpg",
+                    "raw_bytes": data,
+                }
+            ],
+        )
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        stale_rp = f"{media_root}/WhatsApp Images/STALE.jpg"
+
+        conn = open_sweeper_db(str(archive_dir))
+        try:
+            conn.execute(
+                """
+                INSERT INTO adb_restore_state (
+                    restore_id, device_serial, remote_path, archive_path,
+                    size_bytes, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'staged', ?)
+                """,
+                ("r_old", dev.serial, stale_rp, "Contacts/Alice/STALE.jpg", 10, "2026-01-01"),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        cfg = load_config(str(_write_cfg(tmp_path / "cfg.toml", archive_dir, dry_run=False)))
+        _, _, pkg, items = plan_restore(cfg, _make_logger())
+        res = execute_restore(cfg, dev.serial, media_root, pkg, items, _make_logger())
+        assert res["restored_count"] == 1
+
+        with sqlite3.connect(str(archive_dir / ".wab-sweeper.db")) as check_conn:
+            st = check_conn.execute(
+                "SELECT status FROM adb_restore_state WHERE remote_path = ?",
+                (stale_rp,),
+            ).fetchone()
+            assert st == ("failed",)
+
+    def test_execute_undo_last_tries_multiple_copies_for_original_path(
+        self, tmp_path: Path, monkeypatch
+    ):
+        archive_dir = tmp_path / "archive"
+        data = b"MULTI-COPY-UNDO-001"
+        create_synthetic_archive(
+            archive_dir,
+            contacts=[("15550101", "Alice", "Alice")],
+            groups=[],
+            jids=[(1, "15550101", "s.whatsapp.net")],
+            chats=[(1, 1, None)],
+            messages=[(1, 1, 0, "k1", 0, 1600000000000, 1, 0)],
+            media_rows=[(1, 1, "Media/WhatsApp Images/DUP.jpg", "image/jpeg")],
+            archive_files=[
+                {
+                    "original_path": "Media/WhatsApp Images/DUP.jpg",
+                    "archive_path": "Contacts/Alice/dup_live.jpg",
+                    "raw_bytes": data,
+                },
+                {
+                    "original_path": "Media/WhatsApp Images/DUP.jpg",
+                    "archive_path": "Contacts/Alice/dup_missing.jpg",
+                    "raw_bytes": data,
+                },
+            ],
+        )
+        # Remove the recorded copy AND the second copy so only dup_live.jpg exists
+        (archive_dir / "Contacts" / "Alice" / "dup_missing.jpg").unlink()
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        media_root = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
+        rp = f"{media_root}/WhatsApp Images/DUP.jpg"
+
+        conn = open_sweeper_db(str(archive_dir))
+        try:
+            conn.execute(
+                """
+                INSERT INTO adb_sweep_state (
+                    sweep_id, device_serial, remote_path, archive_path,
+                    chat_jid, size_bytes, status, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'deleted', ?)
+                """,
+                (
+                    "sweep_dup",
+                    dev.serial,
+                    rp,
+                    "Contacts/Alice/dup_missing.jpg",
+                    "15550101@s.whatsapp.net",
+                    len(data),
+                    "2026-01-01T00:00:00Z",
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        res = execute_undo_last(str(archive_dir), None, 0, _make_logger(), dry_run=False)
+        assert res["restored_count"] == 1
+        assert dev.read_bytes(rp) == data

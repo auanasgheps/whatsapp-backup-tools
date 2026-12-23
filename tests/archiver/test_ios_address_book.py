@@ -122,8 +122,13 @@ def test_extract_address_book_encrypted_itunes_backup(tmp_path: Path) -> None:
     _create_address_book_db(ab_src)
 
     def _fake_extract(relative_path: str, domain_like: str, output_filename: str) -> None:
-        assert relative_path == "Library/AddressBook/AddressBook.sqlitedb"
         assert domain_like == "HomeDomain"
+        if relative_path in (
+            "Library/AddressBook/AddressBook.sqlitedb-wal",
+            "Library/AddressBook/AddressBook.sqlitedb-shm",
+        ):
+            raise FileNotFoundError(relative_path)
+        assert relative_path == "Library/AddressBook/AddressBook.sqlitedb"
         shutil.copy2(ab_src, output_filename)
 
     mock_backup = MagicMock()

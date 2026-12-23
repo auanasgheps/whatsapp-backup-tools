@@ -83,19 +83,34 @@ class FakeAndroidDevice:
             if line.startswith("p="):
                 raw_p = shlex.split(line[2:])[0]
                 host_p = self._to_host(raw_p)
+                block_lines: list[str] = []
+                # Capture the if/else/fi block
+                while i < len(lines) and lines[i].strip() != "fi":
+                    block_lines.append(lines[i])
+                    i += 1
+                if i + 1 < len(lines) and lines[i + 1].strip() == "fi":
+                    block_lines.append(lines[i + 1])
+                    i += 1
+                ok_token = raw_p
+                fail_token = raw_p
+                for bl in block_lines:
+                    s = bl.strip()
+                    if s.startswith("printf 'OK\\t") and s.endswith("\\n'"):
+                        ok_token = s[len("printf 'OK\\t") : -len("\\n'")]
+                    elif s.startswith("printf 'FAIL\\t") and s.endswith("\\n'"):
+                        fail_token = s[len("printf 'FAIL\\t") : -len("\\n'")]
                 if not host_p.exists():
-                    out_lines.append(f"OK\t{raw_p}")
+                    out_lines.append(f"OK\t{ok_token}")
                 elif raw_p in self.readonly_paths:
-                    out_lines.append(f"FAIL\t{raw_p}")
+                    out_lines.append(f"FAIL\t{fail_token}")
                 else:
                     host_p.unlink()
-                    out_lines.append(f"OK\t{raw_p}")
-                # Skip the if/else/fi block (8 lines after p=...)
-                while i < len(lines) and lines[i].strip() != "fi":
-                    i += 1
-                # Also skip outer fi if nested
-                if i + 1 < len(lines) and lines[i + 1].strip() == "fi":
-                    i += 1
+                    out_lines.append(f"OK\t{ok_token}")
+            elif line.startswith("rm -f -- "):
+                target = shlex.split(line.split("2>/dev/null")[0][len("rm -f -- ") :])[0]
+                host_p = self._to_host(target)
+                if host_p.is_file():
+                    host_p.unlink()
             elif line.startswith("rmdir -- "):
                 target = shlex.split(line.split("2>/dev/null")[0][len("rmdir -- ") :])[0]
                 self._rmdir_calls.append(target)

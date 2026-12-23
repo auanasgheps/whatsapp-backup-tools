@@ -12,8 +12,8 @@ def detect_source(output_root: str):
     for base_dir in (wa_db_dir, output_root):
         msgstore = os.path.join(base_dir, "msgstore.db")
         chat_storage = os.path.join(base_dir, "ChatStorage.sqlite")
-        if os.path.exists(msgstore):
+        if os.path.isfile(msgstore):
             return ("android", msgstore)
-        if os.path.exists(chat_storage):
+        if os.path.isfile(chat_storage):
             return ("ios", chat_storage)
     return (None, None)

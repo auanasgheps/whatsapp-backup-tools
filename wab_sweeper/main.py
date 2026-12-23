@@ -424,6 +424,7 @@ def _dispatch_cli(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         print(_render_sweep_summary(cfg, plan, do_execute))
 
         if not do_execute:
+            write_dry_run_skipped_report(cfg.archive_dir, plan)
             if not cfg.dry_run:
                 logger.info(
                     "Note: 'dry_run = false' in your config file requires '--execute' on the CLI."

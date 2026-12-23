@@ -6,6 +6,7 @@ import argparse
 import logging
 import os
 import sqlite3
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1442,8 +1443,7 @@ class TestIosHandlerEdgeCoverage:
 
         corrupt = tmp_path / "corrupt.sqlite"
         corrupt.write_bytes(b"not a sqlite db at all")
-        with pytest.raises(sqlite3.DatabaseError):
-            ios.verify_ios_call_history_db(str(corrupt), logger)
+        assert ios.verify_ios_call_history_db(str(corrupt), logger) is False
 
         no_table = tmp_path / "empty.sqlite"
         conn = sqlite3.connect(str(no_table))
@@ -1453,7 +1453,7 @@ class TestIosHandlerEdgeCoverage:
         assert ios.verify_ios_call_history_db(str(no_table), logger) is False
 
         with patch(
-            "wab_archiver.ios_handler.sqlite3.connect",
+            "wab_archiver.ios_handler.db.open_readonly_sqlite",
             side_effect=sqlite3.OperationalError("locked"),
         ):
             assert ios.verify_ios_call_history_db(str(no_table), logger) is False
@@ -1592,12 +1592,13 @@ class TestIosHandlerEdgeCoverage:
         gl.close()
         assert ios.load_ios_lid_db_map(str(good_lid), logger) == {"900002": "15550102"}
 
-        # DatabaseError on corrupt LID.sqlite / ContactsV2.sqlite
+        # sqlite3.Error caught cleanly on corrupt LID.sqlite / ContactsV2.sqlite
         corrupt_lid = tmp_path / "corrupt_lid.sqlite"
         corrupt_lid.write_bytes(b"not a db")
         assert ios.load_ios_lid_db_map(str(corrupt_lid), logger) == {}
-        with pytest.raises(sqlite3.DatabaseError):
-            ios.load_ios_lid_map(str(corrupt_lid), logger)
+        assert ios.load_ios_lid_map(str(corrupt_lid), logger) == {}
+        assert ios.load_ios_contacts(str(corrupt_lid), logger) == {}
+        assert ios.verify_ios_call_history_db(str(corrupt_lid), logger) is False
 
         # Missing ContactsV2 file
         assert ios.load_ios_contacts(str(tmp_path / "absent_contacts.sqlite"), logger) == {}
@@ -1616,3 +1617,167 @@ class TestIosHandlerEdgeCoverage:
         wa_ext = wa_db_dir / "ExtChatDatabase.sqlite"
         wa_ext.write_bytes(b"")
         assert ios.find_ios_ext_db([str(tmp_path / "wa_wrap")]) == str(wa_ext)
+
+
+class TestWave1BackupReaderAndIosFixes:
+    def test_build_ios_query_limit_one_and_type_53_and_path_guards(self):
+        from wab_archiver import ios_handler as ios
+
+        q = ios.build_ios_query(1, None, False, True, True, True, True)
+        assert "LIMIT 0" not in q
+        assert "LIMIT 1" in q
+        assert "53" in q
+        assert "LIKE 'Message/%'" in q
+        assert "!= ''" in q
+
+        q_vcard = ios.build_ios_vcard_query(1, None)
+        assert "LIMIT 0" not in q_vcard
+        assert q_vcard.strip().endswith("LIMIT 1")
+
+    def test_build_ios_query_executes_with_limit_one_and_already_prefixed_paths(self, tmp_path):
+        from wab_archiver import ios_handler as ios
+
+        db_path = tmp_path / "ChatStorage.sqlite"
+        conn = make_ios_db(db_path)
+        conn.executescript("""
+            INSERT INTO ZWACHATSESSION (Z_PK, ZGROUPINFO, ZPARTNERNAME, ZCONTACTJID)
+            VALUES (1, NULL, 'Alice', '15550101@s.whatsapp.net');
+            INSERT INTO ZWAMEDIAITEM (Z_PK, ZMEDIALOCALPATH, ZXMPPTHUMBPATH, ZMEDIAURL, ZTITLE)
+            VALUES (10, 'Message/Media/audio.opus', '', NULL, NULL);
+            INSERT INTO ZWAMESSAGE (Z_PK, ZMESSAGEDATE, ZMESSAGETYPE, ZISFROMME, ZCHATSESSION, ZMEDIAITEM, ZGROUPMEMBER, ZPUSHNAME, ZSTANZAID)
+            VALUES (100, 1000.0, 53, 0, 1, 10, NULL, 'Alice', 'S1');
+            INSERT INTO ZWAMEDIAITEM (Z_PK, ZMEDIALOCALPATH, ZXMPPTHUMBPATH, ZMEDIAURL, ZTITLE)
+            VALUES (11, 'Media/photo.jpg', 'Message/Thumb/p.thumb', NULL, NULL);
+            INSERT INTO ZWAMESSAGE (Z_PK, ZMESSAGEDATE, ZMESSAGETYPE, ZISFROMME, ZCHATSESSION, ZMEDIAITEM, ZGROUPMEMBER, ZPUSHNAME, ZSTANZAID)
+            VALUES (101, 1001.0, 1, 0, 1, 11, NULL, 'Alice', 'S2');
+        """)
+        rows = conn.execute(ios.build_ios_query(1, None, False, True, True, True, True)).fetchall()
+        assert len(rows) == 1
+        assert rows[0][2] == "Message/Media/audio.opus"
+        assert rows[0][10] is None  # empty thumb string -> NULL
+        assert rows[0][3] == "audio/ogg"
+
+        all_rows = conn.execute(
+            ios.build_ios_query(None, None, False, True, True, True, True)
+        ).fetchall()
+        assert len(all_rows) == 2
+        photo = next(r for r in all_rows if r[0] == 101)
+        assert photo[2] == "Message/Media/photo.jpg"
+        assert photo[10] == "Message/Thumb/p.thumb"
+        conn.close()
+
+    def test_check_ios_hd_association_does_not_leave_ext_attached_on_invalid(self, tmp_path):
+        from wab_archiver import ios_handler as ios
+
+        logger = logging.getLogger("test_ext_detach")
+        corrupt = tmp_path / "corrupt.sqlite"
+        corrupt.write_bytes(b"not a sqlite db")
+        empty_ext = tmp_path / "empty_ext.sqlite"
+        with sqlite3.connect(str(empty_ext)) as econn:
+            econn.execute("CREATE TABLE other (x INTEGER)")
+        no_hd_ext = tmp_path / "no_hd_ext.sqlite"
+        with sqlite3.connect(str(no_hd_ext)) as econn:
+            econn.execute("CREATE TABLE message_parent_association (type INTEGER)")
+            econn.execute("INSERT INTO message_parent_association VALUES (99)")
+
+        conn = sqlite3.connect(":memory:")
+        cur = conn.cursor()
+        for bad in (corrupt, empty_ext, no_hd_ext):
+            assert ios.check_ios_hd_association(cur, str(bad), logger) is False
+            dbs = [r[1] for r in cur.execute("PRAGMA database_list").fetchall()]
+            assert "ext" not in dbs
+
+        # If ATTACH itself fails, still returns False cleanly
+        good_ext = tmp_path / "good_ext.sqlite"
+        with sqlite3.connect(str(good_ext)) as econn:
+            econn.execute("CREATE TABLE message_parent_association (type INTEGER)")
+            econn.execute("INSERT INTO message_parent_association VALUES (10)")
+        conn.execute("ATTACH DATABASE ':memory:' AS ext")
+        assert ios.check_ios_hd_association(cur, str(good_ext), logger) is False
+        conn.close()
+
+    def test_save_db_to_output_checkpoints_wal_sidecar(self, tmp_path):
+        from wab_archiver import backup_reader as br
+
+        src = tmp_path / "chat.sqlite"
+        conn = sqlite3.connect(str(src))
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("CREATE TABLE t (v TEXT)")
+        conn.execute("INSERT INTO t VALUES ('from-wal')")
+        conn.commit()
+        # Keep WAL sidecar populated by copying before closing/checkpointing
+        src_wal = Path(str(src) + "-wal")
+        assert src_wal.is_file() and src_wal.stat().st_size > 0
+        out_dir = tmp_path / "out"
+        logger = logging.getLogger("test_wal_cp")
+        dest = br._save_db_to_output(str(src), str(out_dir), "ChatStorage.sqlite", logger)
+        conn.close()
+
+        # Checkpointed destination DB must contain the WAL row cleanly without sidecar
+        assert not (out_dir / "ChatStorage.sqlite-wal").exists()
+        with sqlite3.connect(dest) as check_conn:
+            assert check_conn.execute("SELECT v FROM t").fetchall() == [("from-wal",)]
+
+    def test_extract_encrypted_media_resolver_rejects_traversal_and_cleans_temps(
+        self, tmp_path, monkeypatch
+    ):
+        from wab_archiver import backup_reader as br
+
+        mock_backup = MagicMock()
+
+        def fake_extract(relative_path, domain_like, output_filename):
+            if relative_path == "ChatStorage.sqlite":
+                Path(output_filename).write_bytes(b"CHAT_DB")
+            elif relative_path == "Message/Media/ok.jpg":
+                Path(output_filename).write_bytes(b"OK_IMG")
+            else:
+                raise FileNotFoundError(relative_path)
+
+        mock_backup.extract_file.side_effect = fake_extract
+        monkeypatch.setattr(br, "_unlock_encrypted_backup", lambda *a, **kw: mock_backup)
+
+        logger = logging.getLogger("test_enc_resolver")
+        _, _, resolver = br.extract_encrypted(
+            str(tmp_path), "pw", str(tmp_path / "out"), None, False, logger
+        )
+        ok_path = resolver("Message/Media/ok.jpg")
+        assert ok_path is not None and Path(ok_path).read_bytes() == b"OK_IMG"
+
+        for bad_path in (
+            "../evil.jpg",
+            "Message/../../evil.jpg",
+            "Message\\evil.jpg",
+            "/etc/passwd",
+            "C:/Windows/System32/cmd.exe",
+            "C:relative.txt",
+            "",
+            "Message/\x00bad.jpg",
+        ):
+            with pytest.raises(ValueError):
+                resolver(bad_path)
+
+    def test_extract_encrypted_chatstorage_missing_cleans_temp_file(self, tmp_path, monkeypatch):
+        import tempfile
+
+        from wab_archiver import backup_reader as br
+
+        created_paths: list[str] = []
+        real_ntf = tempfile.NamedTemporaryFile
+
+        def spy_ntf(*args, **kwargs):
+            f = real_ntf(*args, **kwargs)
+            created_paths.append(f.name)
+            return f
+
+        mock_backup = MagicMock()
+        mock_backup.extract_file.side_effect = RuntimeError("decrypt failure")
+        monkeypatch.setattr(br, "_unlock_encrypted_backup", lambda *a, **kw: mock_backup)
+        monkeypatch.setattr(br.tempfile, "NamedTemporaryFile", spy_ntf)
+
+        logger = logging.getLogger("test_cleanup_tmp")
+        with pytest.raises(RuntimeError, match="decrypt failure"):
+            br.extract_encrypted(str(tmp_path), "pw", str(tmp_path / "out"), None, False, logger)
+
+        assert created_paths
+        for p in created_paths:
+            assert not os.path.exists(p)

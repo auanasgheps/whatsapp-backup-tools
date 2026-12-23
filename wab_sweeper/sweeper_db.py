@@ -24,7 +24,7 @@ def open_readonly_sqlite(db_path: str) -> sqlite3.Connection:
 def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
     """Open or initialize .wab-sweeper.db in archive_dir with safe durability and tuning PRAGMAs."""
     db_path = os.path.join(archive_dir, SWEEPER_DB_NAME)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, isolation_level=None)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA auto_vacuum = INCREMENTAL")
@@ -98,10 +98,13 @@ def open_sweeper_db(archive_dir: str) -> sqlite3.Connection:
 
 
 def finalize_sweeper_db(conn: sqlite3.Connection) -> None:
-    """Run incremental vacuum, query-planner optimization, and WAL truncation before closing."""
+    """Run incremental vacuum, optimize, WAL truncation, and quick_check before closing."""
     conn.execute("PRAGMA incremental_vacuum(500)")
     conn.execute("PRAGMA optimize")
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    check = conn.execute("PRAGMA quick_check").fetchall()
+    if [tuple(r) for r in check] != [("ok",)]:
+        raise sqlite3.DatabaseError(f"Sweeper DB integrity check failed on finalize: {check}")
 
 
 def create_sweep_batch(
@@ -140,7 +143,8 @@ def create_sweep_batch(
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
 
 
@@ -215,18 +219,19 @@ def mark_sweep_entries_status(
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
 
 
 def get_last_undoable_sweep_id(conn: sqlite3.Connection, device_serial: str) -> str | None:
-    """Return the most recent sweep_id that has deleted entries not yet undone."""
+    """Return the most recent sweep_id with 'deleted' or 'staged' entries not yet undone."""
     row = conn.execute(
         """
         SELECT sweep_id
         FROM adb_sweep_state
-        WHERE device_serial = ? AND status = 'deleted' AND undone_at IS NULL
-        ORDER BY created_at DESC
+        WHERE device_serial = ? AND status IN ('deleted', 'staged') AND undone_at IS NULL
+        ORDER BY created_at DESC, rowid DESC
         LIMIT 1
         """,
         (device_serial,),
@@ -272,7 +277,8 @@ def mark_sweep_entries_undone(
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
 
 
@@ -309,7 +315,8 @@ def create_restore_batch(
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
 
 
@@ -365,5 +372,6 @@ def mark_restore_entry_status(
         )
         conn.commit()
     except Exception:
-        conn.rollback()
+        if conn.in_transaction:
+            conn.rollback()
         raise
