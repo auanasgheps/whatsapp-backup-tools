@@ -117,16 +117,29 @@ The archiver tracks every file it pulls in `.wa_media_archiver.db` inside your a
 
 ### Understanding `staging` vs `output`
 
-When `pull_media = true`, `staging` is **required**. Here is why there are two folders:
+When `pull_media = true`, `wab-archiver` uses two separate folders — `staging` is **required**:
 
-- **`staging`** = a raw, permanent mirror of your phone's WhatsApp media (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.). Keeping it means future USB runs only download newly added files instead of re-transferring everything.
-- **`output`** = your organized archive (`Contacts/`, `Groups/`, `Whatsapp Databases/`). **This is the folder you browse and open in `wab-viewer`.**
+```text
+📱 Phone  ──(1. pull new files only)──▶  staging/  ──(2. copy & organize)──▶  output/
+```
 
-Keep these rules in mind for `staging`:
+| Folder | What it contains | What it's for |
+| :--- | :--- | :--- |
+| **`staging`** | A raw mirror of your phone's WhatsApp media (`Media/WhatsApp Images`, `Media/WhatsApp Video`, etc.) | **Permanent cache.** Keeps pulled files so future USB runs only download *new* media from your phone. |
+| **`output`** | Your organized archive (`Contacts/`, `Groups/`, `Whatsapp Databases/`) | **Your finished archive.** This is the folder you browse and open in `wab-viewer`. |
 
-- **Never deleted**: After pulling media, `wab-archiver` copies organized files from `staging` into `output`. Files inside `staging` are never deleted or moved — **do not point `staging` at a temporary folder** (like `/tmp`) and do not delete it between runs.
-- **Storage requirements (~2× disk space)**: Because media is stored raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free (or place `staging` on a separate drive). *(Note: `link_duplicates = true` deduplicates shared files across chats inside `output`, not between `staging` and `output`.)*
-- **Fast future runs**: Keeping `staging` intact means future runs only pull newly added media from your phone.
+**Why is `staging` required instead of pulling straight into `output`?**
+
+`wab-archiver` deliberately separates *downloading from your phone* and *organizing your archive* into two steps:
+
+1. **Matches your phone 1:1 for fast incremental runs:** `staging` keeps files with their exact original names, paths (`Media/...`), and untouched contents. On future runs, `wab-archiver` checks `staging` to skip files it already downloaded instead of re-transferring everything over USB. Once files are organized into `output` (renamed, grouped by chat, or modified with EXIF timestamps), they no longer match the phone's raw layout.
+2. **Protects your finished archive:** Interrupted USB transfers leave partial files in `staging`, where they are automatically cleaned up and re-pulled on the next run without touching `output`.
+3. **Reuses the same archiving engine:** After pulling, `wab-archiver` treats `staging` just like a local `wa_root` folder — matching each file to its chat and copying it into `output`.
+
+**Good to know before choosing a location:**
+
+- **Despite the name, `staging` is permanent — not temporary.** `wab-archiver` copies files from `staging` into `output` and never deletes or moves them from `staging`. Do **not** point `staging` at a temporary folder (like `/tmp`) and do not delete it between runs.
+- **Plan for ~2× disk space.** Because media lives raw in `staging` and organized in `output`, ensure you have roughly double your phone's WhatsApp media size free — or place `staging` on a separate drive. *(Enabling `link_duplicates = true` only deduplicates shared files across chats inside `output`, not between `staging` and `output`.)*
 
 ### Configure & Run
 
