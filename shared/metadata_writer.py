@@ -120,9 +120,9 @@ def format_iso_datetime(timestamp_ms: int, tz: tzinfo | None) -> str:
     return dt_str
 
 
-def build_jpeg_exif_app1(dt_str: str, tz_offset_str: str | None) -> bytes:
+def build_exif_tiff_payload(dt_str: str, tz_offset_str: str | None) -> bytes:
     """
-    Construct a complete JPEG APP1 EXIF segment containing IFD0 and Exif Sub-IFD.
+    Construct a raw little-endian TIFF payload containing IFD0 and Exif Sub-IFD.
 
     Tags written:
     - IFD0:
@@ -183,7 +183,12 @@ def build_jpeg_exif_app1(dt_str: str, tz_offset_str: str | None) -> bytes:
     # Next IFD offset: 0
     exif += struct.pack(endian + "I", 0)
 
-    tiff_payload = header + ifd0 + exif + dt_bytes + tz_bytes
+    return header + ifd0 + exif + dt_bytes + tz_bytes
+
+
+def build_jpeg_exif_app1(dt_str: str, tz_offset_str: str | None) -> bytes:
+    """Construct a complete JPEG APP1 EXIF segment containing IFD0 and Exif Sub-IFD."""
+    tiff_payload = build_exif_tiff_payload(dt_str, tz_offset_str)
     app1_payload = b"Exif\x00\x00" + tiff_payload
 
     length = len(app1_payload) + 2
@@ -370,19 +375,27 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
     qt_time_32 = qt_time & 0xFFFFFFFF
     lp_dest = ensure_long_path(dest_path)
 
-    def _read_box_version_and_times(f, box_offset: int) -> tuple[int, int, int] | None:
+    def _read_box_version_and_times(
+        f, box_offset: int, box_end: int
+    ) -> tuple[int, int, int] | None:
+        if box_offset + 12 > box_end:
+            return None
         f.seek(box_offset + 8)
         vf = f.read(4)
         if len(vf) < 4:
             return None
         version = vf[0]
         if version == 0:
+            if box_offset + 20 > box_end:
+                return None
             raw = f.read(8)
             if len(raw) < 8:
                 return None
             creation_time, modification_time = struct.unpack(">II", raw)
             return 0, creation_time, modification_time
         if version == 1:
+            if box_offset + 28 > box_end:
+                return None
             raw = f.read(16)
             if len(raw) < 16:
                 return None
@@ -393,8 +406,8 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
     def _has_valid_box_timestamp(creation_time: int, modification_time: int) -> bool:
         return creation_time >= EPOCH_1904 or modification_time >= EPOCH_1904
 
-    def _patch_box_at(f, box_offset: int) -> bool:
-        info = _read_box_version_and_times(f, box_offset)
+    def _patch_box_at(f, box_offset: int, box_end: int) -> bool:
+        info = _read_box_version_and_times(f, box_offset, box_end)
         if info is None:
             return False
         version, existing_creation, existing_mod = info
@@ -414,8 +427,8 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
             f.seek(0)
 
             pos = 0
-            mvhd_offsets: list[int] = []
-            track_box_offsets: list[int] = []
+            mvhd_boxes: list[tuple[int, int]] = []
+            track_boxes: list[tuple[int, int]] = []
 
             while pos < file_size:
                 f.seek(pos)
@@ -442,7 +455,7 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                     break
 
                 if box_type_bytes == b"moov":
-                    moov_end = pos + box_size
+                    moov_end = min(pos + box_size, file_size)
                     curr = pos + header_len
 
                     while curr < moov_end:
@@ -455,11 +468,12 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                         c_type_bytes = struct.pack(">I", c_type)
                         if c_size < 8:
                             break
+                        child_end = min(curr + c_size, moov_end)
 
                         if c_type_bytes == b"mvhd":
-                            mvhd_offsets.append(curr)
+                            mvhd_boxes.append((curr, child_end))
                         elif c_type_bytes == b"trak":
-                            trak_end = curr + c_size
+                            trak_end = child_end
                             t_curr = curr + 8
                             while t_curr < trak_end:
                                 f.seek(t_curr)
@@ -470,11 +484,12 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                                 t_type_bytes = struct.pack(">I", t_type)
                                 if t_size < 8:
                                     break
+                                t_end = min(t_curr + t_size, trak_end)
 
                                 if t_type_bytes == b"tkhd":
-                                    track_box_offsets.append(t_curr)
+                                    track_boxes.append((t_curr, t_end))
                                 elif t_type_bytes == b"mdia":
-                                    mdia_end = t_curr + t_size
+                                    mdia_end = t_end
                                     m_curr = t_curr + 8
                                     while m_curr < mdia_end:
                                         f.seek(m_curr)
@@ -485,8 +500,9 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
                                         m_type_bytes = struct.pack(">I", m_type)
                                         if m_size < 8:
                                             break
+                                        m_end = min(m_curr + m_size, mdia_end)
                                         if m_type_bytes == b"mdhd":
-                                            track_box_offsets.append(m_curr)
+                                            track_boxes.append((m_curr, m_end))
                                         m_curr += m_size
                                 t_curr += t_size
 
@@ -494,20 +510,20 @@ def patch_mp4_timestamps(dest_path: str, timestamp_ms: int) -> bool:
 
                 pos += box_size
 
-            if not mvhd_offsets:
+            if not mvhd_boxes:
                 return False
 
-            for offset in mvhd_offsets:
-                info = _read_box_version_and_times(f, offset)
+            for offset, box_end in mvhd_boxes:
+                info = _read_box_version_and_times(f, offset, box_end)
                 if info is None or _has_valid_box_timestamp(info[1], info[2]):
                     return False
 
             patched = False
-            for offset in mvhd_offsets:
-                if _patch_box_at(f, offset):
+            for offset, box_end in mvhd_boxes:
+                if _patch_box_at(f, offset, box_end):
                     patched = True
-            for offset in track_box_offsets:
-                _patch_box_at(f, offset)
+            for offset, box_end in track_boxes:
+                _patch_box_at(f, offset, box_end)
 
             return patched
     except (OSError, struct.error) as e:
@@ -587,8 +603,7 @@ def write_media_timestamp(
                 raw_bytes = f.read()
 
             dt_str, tz_offset_str = format_exif_datetime(timestamp_ms, tz)
-            # Strip 10-byte JPEG APP1 prefix (FF E1 + 2-byte length + "Exif\x00\x00") to get raw TIFF
-            tiff_payload = build_jpeg_exif_app1(dt_str, tz_offset_str)[10:]
+            tiff_payload = build_exif_tiff_payload(dt_str, tz_offset_str)
             modified = inject_png_exif(raw_bytes, tiff_payload)
             if modified is None:
                 return False

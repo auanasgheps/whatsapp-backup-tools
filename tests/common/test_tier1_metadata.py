@@ -98,13 +98,44 @@ def _build_id3v2_tag(major: int, flags: int, frames: bytes, padding: int) -> byt
 
 
 def _make_id3_frame(frame_id: bytes, text: str, major: int, encoding: bytes) -> bytes:
-    payload = encoding + text.encode("utf-8" if encoding == b"\x03" else "latin-1")
+    if encoding == b"\x03":
+        raw_text = text.encode("utf-8")
+    elif encoding == b"\x01":
+        raw_text = text.encode("utf-16")
+    elif encoding == b"\x02":
+        raw_text = text.encode("utf-16-be")
+    else:
+        raw_text = text.encode("latin-1")
+    payload = encoding + raw_text
     if major == 4:
         size_bytes = mp3_metadata._encode_syncsafe(len(payload))
         assert size_bytes is not None
     else:
         size_bytes = struct.pack(">I", len(payload))
     return frame_id + size_bytes + b"\x00\x00" + payload
+
+
+def _parse_id3_frames(data: bytes) -> list[tuple[bytes, bytes]]:
+    assert data[:3] == b"ID3"
+    major = data[3]
+    tag_size = mp3_metadata._decode_syncsafe(data[6:10])
+    assert tag_size is not None
+    tag_end = 10 + tag_size
+    assert tag_end <= len(data)
+    pos = 10
+    frames: list[tuple[bytes, bytes]] = []
+    while pos < tag_end and data[pos] != 0:
+        frame_id = data[pos : pos + 4]
+        size_raw = data[pos + 4 : pos + 8]
+        if major == 4:
+            frame_size = mp3_metadata._decode_syncsafe(size_raw)
+            assert frame_size is not None
+        else:
+            frame_size = struct.unpack(">I", size_raw)[0]
+        payload = data[pos + 10 : pos + 10 + frame_size]
+        frames.append((frame_id, payload))
+        pos += 10 + frame_size
+    return frames
 
 
 def _build_id3v1_footer(year: bytes) -> bytes:
@@ -186,6 +217,33 @@ def test_write_media_timestamp_supports_m4v(tmp_path):
     assert _read_mp4_creation_times(p.read_bytes(), 0) == (expected_qt, expected_qt, expected_qt)
 
 
+def test_patch_mp4_rejects_truncated_mvhd_and_preserves_truncated_tkhd(tmp_path):
+    target_ms = 1_778_416_200_000
+    expected_qt = int(target_ms / 1000.0) + metadata_writer.EPOCH_1904
+    ftyp = _make_box(b"ftyp", b"isom" + struct.pack(">I", 512) + b"isomiso2mp41")
+
+    # Truncated mvhd (only 12 bytes total: 8-byte header + 4-byte version/flags, no timestamps)
+    bad_mvhd = _make_fullbox(b"mvhd", 0, 0, b"")
+    sentinel_box = _make_box(b"free", b"SENTINEL12345678")
+    original_bad = ftyp + _make_box(b"moov", bad_mvhd + sentinel_box)
+    p_bad = tmp_path / "truncated_mvhd.mp4"
+    p_bad.write_bytes(original_bad)
+    assert metadata_writer.patch_mp4_timestamps(str(p_bad), target_ms) is False
+    assert p_bad.read_bytes() == original_bad
+
+    # Valid zero mvhd + truncated tkhd followed by sentinel box: sentinel must stay intact
+    mvhd_body = struct.pack(">IIII", 0, 0, 1000, 5000) + b"\x00" * 80
+    bad_tkhd = _make_fullbox(b"tkhd", 0, 1, b"")
+    trak = _make_box(b"trak", bad_tkhd + sentinel_box)
+    p_tkhd = tmp_path / "truncated_tkhd.mp4"
+    p_tkhd.write_bytes(ftyp + _make_box(b"moov", _make_fullbox(b"mvhd", 0, 0, mvhd_body) + trak))
+    assert metadata_writer.patch_mp4_timestamps(str(p_tkhd), target_ms) is True
+    patched_bytes = p_tkhd.read_bytes()
+    assert b"SENTINEL12345678" in patched_bytes
+    mvhd_idx = patched_bytes.index(b"mvhd") + 8
+    assert struct.unpack(">I", patched_bytes[mvhd_idx : mvhd_idx + 4])[0] == expected_qt
+
+
 # ---------------------------------------------------------------------------
 # PNG eXIf metadata
 # ---------------------------------------------------------------------------
@@ -210,7 +268,7 @@ def test_png_inject_exif_roundtrip_and_crc(tmp_path):
 
 
 def test_png_skips_existing_exif_time_and_xmp_date():
-    tiff_payload = metadata_writer.build_jpeg_exif_app1("2020:01:01 10:00:00", None)[10:]
+    tiff_payload = metadata_writer.build_exif_tiff_payload("2020:01:01 10:00:00", None)
 
     with_exif = _build_minimal_png(_make_png_chunk(b"eXIf", tiff_payload))
     assert png_metadata.inject_png_exif(with_exif, tiff_payload) is None
@@ -259,7 +317,7 @@ def test_png_skips_existing_exif_time_and_xmp_date():
 
 
 def test_png_rejects_malformed_or_missing_iend():
-    tiff_payload = metadata_writer.build_jpeg_exif_app1("2026:05:10 12:30:00", None)[10:]
+    tiff_payload = metadata_writer.build_exif_tiff_payload("2026:05:10 12:30:00", None)
     assert png_metadata.inject_png_exif(b"not a png", tiff_payload) is None
     assert (
         png_metadata.inject_png_exif(
@@ -271,6 +329,22 @@ def test_png_rejects_malformed_or_missing_iend():
         b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
     )
     assert png_metadata.inject_png_exif(no_iend, tiff_payload) is None
+
+    # First chunk must be IHDR
+    missing_ihdr = (
+        png_metadata.PNG_SIGNATURE
+        + _make_png_chunk(b"IDAT", zlib.compress(b"\x00"))
+        + _make_png_chunk(b"IEND", b"")
+    )
+    assert png_metadata.inject_png_exif(missing_ihdr, tiff_payload) is None
+
+    # IEND must have zero length
+    nonzero_iend = (
+        png_metadata.PNG_SIGNATURE
+        + _make_png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+        + _make_png_chunk(b"IEND", b"\x00")
+    )
+    assert png_metadata.inject_png_exif(nonzero_iend, tiff_payload) is None
 
 
 # ---------------------------------------------------------------------------
@@ -289,9 +363,21 @@ def test_mp3_prepends_id3v24_on_bare_audio(tmp_path):
 
     updated = p.read_bytes()
     assert updated.startswith(b"ID3\x04\x00\x00")
-    assert b"TDRC" in updated
-    assert b"2026-05-10T12:30:00+00:00" in updated
+    frames = _parse_id3_frames(updated)
+    assert frames == [(b"TDRC", b"\x032026-05-10T12:30:00")]
     assert updated.endswith(bare_audio)
+
+
+def test_mp3_rejects_non_mpeg_bare_files():
+    for non_mp3 in (
+        b"not an mp3",
+        b"\x00\x00\x00\x18ftypisom",  # misnamed M4A/MP4
+        b"OggS\x00\x02" + b"\x00" * 20,  # misnamed Ogg
+        b"RIFF\x24\x00\x00\x00WAVE",  # misnamed WAV
+        b"\xff\xe8\x90\x64",  # reserved MPEG version (01)
+        b"\xff\xf8\x90\x64",  # reserved MPEG layer (00)
+    ):
+        assert mp3_metadata.inject_mp3_timestamp(non_mp3, "2026-05-10T12:30:00+00:00") is None
 
 
 def test_mp3_appends_to_existing_id3v24_and_preserves_padding():
@@ -302,9 +388,8 @@ def test_mp3_appends_to_existing_id3v24_and_preserves_padding():
     updated = mp3_metadata.inject_mp3_timestamp(raw, "2026-05-10T14:30:00+02:00")
     assert updated is not None
     assert updated.startswith(b"ID3\x04\x00\x00")
-    assert b"TIT2" in updated
-    assert b"TDRC" in updated
-    assert b"2026-05-10T14:30:00+02:00" in updated
+    frames = _parse_id3_frames(updated)
+    assert frames == [(b"TIT2", b"\x03Sample"), (b"TDRC", b"\x032026-05-10T14:30:00")]
     assert updated.endswith(b"\x00" * 16 + audio)
 
 
@@ -337,19 +422,44 @@ def test_mp3_skips_existing_date_tags_and_unsupported_headers():
         existing = _build_id3v2_tag(4, 0, _make_id3_frame(frame_id, value, 4, b"\x03"), 0) + audio
         assert mp3_metadata.inject_mp3_timestamp(existing, "2026-05-10T12:30:00+00:00") is None
 
-    # Dummy zero years are treated as absent so timestamp injection proceeds
+    # Dummy zero years are stripped and replaced cleanly without duplicate frames
+    tit2_v4 = _make_id3_frame(b"TIT2", "Sample", 4, b"\x03")
     for frame_id, dummy in ((b"TYER", "0000"), (b"TDRC", "0000-00-00")):
-        with_dummy = _build_id3v2_tag(4, 0, _make_id3_frame(frame_id, dummy, 4, b"\x03"), 0) + audio
-        assert (
-            mp3_metadata.inject_mp3_timestamp(with_dummy, "2026-05-10T12:30:00+00:00") is not None
+        with_dummy = (
+            _build_id3v2_tag(4, 0, tit2_v4 + _make_id3_frame(frame_id, dummy, 4, b"\x03"), 8)
+            + audio
         )
+        updated = mp3_metadata.inject_mp3_timestamp(with_dummy, "2026-05-10T12:30:00+00:00")
+        assert updated is not None
+        frames = _parse_id3_frames(updated)
+        assert frames == [(b"TIT2", b"\x03Sample"), (b"TDRC", b"\x032026-05-10T12:30:00")]
+        assert updated.endswith(b"\x00" * 8 + audio)
 
-    # Dummy zero years are treated as absent so timestamp injection proceeds
-    for frame_id, dummy in ((b"TYER", "0000"), (b"TDRC", "0000-00-00")):
-        with_dummy = _build_id3v2_tag(4, 0, _make_id3_frame(frame_id, dummy, 4, b"\x03"), 0) + audio
-        assert (
-            mp3_metadata.inject_mp3_timestamp(with_dummy, "2026-05-10T12:30:00+00:00") is not None
-        )
+    # UTF-16 with BOM: empty BOM and dummy "0000" are replaced; valid year is skipped
+    utf16_empty_payload = b"\x01\xff\xfe\x00\x00"
+    utf16_empty_size = mp3_metadata._encode_syncsafe(len(utf16_empty_payload))
+    assert utf16_empty_size is not None
+    utf16_empty_frame = b"TDRC" + utf16_empty_size + b"\x00\x00" + utf16_empty_payload
+    with_utf16_empty = _build_id3v2_tag(4, 0, utf16_empty_frame, 0) + audio
+    updated_utf16_empty = mp3_metadata.inject_mp3_timestamp(
+        with_utf16_empty, "2026-05-10T12:30:00+00:00"
+    )
+    assert updated_utf16_empty is not None
+    assert _parse_id3_frames(updated_utf16_empty) == [(b"TDRC", b"\x032026-05-10T12:30:00")]
+
+    with_utf16_dummy = (
+        _build_id3v2_tag(4, 0, _make_id3_frame(b"TDRC", "0000-00-00", 4, b"\x01"), 0) + audio
+    )
+    updated_utf16_dummy = mp3_metadata.inject_mp3_timestamp(
+        with_utf16_dummy, "2026-05-10T12:30:00+00:00"
+    )
+    assert updated_utf16_dummy is not None
+    assert _parse_id3_frames(updated_utf16_dummy) == [(b"TDRC", b"\x032026-05-10T12:30:00")]
+
+    with_utf16_valid = (
+        _build_id3v2_tag(4, 0, _make_id3_frame(b"TYER", "2021", 4, b"\x01"), 0) + audio
+    )
+    assert mp3_metadata.inject_mp3_timestamp(with_utf16_valid, "2026-05-10T12:30:00+00:00") is None
 
     # ID3v1 with valid year skipped
     with_v1 = audio + _build_id3v1_footer(b"2019")
@@ -430,3 +540,58 @@ def test_update_metadata_tier1_backfill_and_shared_mp3_skip(tmp_path):
 
     # Shared MP3 must remain completely untouched
     assert mp3_shared_path.read_bytes() == b"\xff\xfb\x90\x64" + b"\x55" * 32
+
+
+def test_update_metadata_tier1_backfill_dry_run_and_idempotency(tmp_path):
+    output_root = tmp_path / "archive"
+    output_root.mkdir()
+    media_dir = output_root / "Contacts" / "Alice"
+    media_dir.mkdir(parents=True)
+
+    # PNG with pre-existing tIME chunk (will remain skipped = 2)
+    png_path = media_dir / "existing.png"
+    png_bytes = _build_minimal_png(
+        _make_png_chunk(b"tIME", struct.pack(">HBBBBB", 2020, 1, 1, 10, 0, 0))
+    )
+    png_path.write_bytes(png_bytes)
+
+    ts_ms = 1_778_416_200_000
+    conn = archive_db.open_archive_db(str(output_root))
+    cur = conn.cursor()
+    archive_db.record_file_archived(
+        cur,
+        "Media/WhatsApp Images/existing.png",
+        b"1",
+        "Contacts/Alice/existing.png",
+        len(png_bytes),
+        0,
+        ts_ms,
+    )
+    archive_db.mark_metadata_stamped(cur, "Contacts/Alice/existing.png", 2)
+    archive_db.mark_opus_backfill_done(cur)
+    conn.commit()
+    conn.close()
+
+    # Dry-run must NOT mark tier1_metadata_backfill_done
+    dry_args = argparse.Namespace(
+        output=str(output_root), timezone="UTC", force=False, dry_run=True
+    )
+    main.run_update_metadata_mode(dry_args, logging.getLogger("test_tier1_dry"))
+    conn = archive_db.open_archive_db(str(output_root))
+    try:
+        assert archive_db.is_tier1_backfill_done(conn) is False
+    finally:
+        conn.close()
+
+    # Real run marks tier1_metadata_backfill_done even when all candidates are skipped
+    real_args = argparse.Namespace(
+        output=str(output_root), timezone="UTC", force=False, dry_run=False
+    )
+    main.run_update_metadata_mode(real_args, logging.getLogger("test_tier1_real"))
+    conn = archive_db.open_archive_db(str(output_root))
+    try:
+        assert archive_db.is_tier1_backfill_done(conn) is True
+        # Second run sees zero pending files because backfill flag is now set
+        assert archive_db.get_pending_metadata_copies_with_origin(conn) == []
+    finally:
+        conn.close()

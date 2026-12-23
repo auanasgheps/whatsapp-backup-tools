@@ -53,16 +53,50 @@ def _has_id3v1_year(data: bytes) -> bool:
     return False
 
 
+def _has_mpeg_frame_sync(data: bytes) -> bool:
+    """Return True if data begins with a valid MPEG audio frame sync header."""
+    if len(data) < 2:
+        return False
+    b0, b1 = data[0], data[1]
+    if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
+        return False
+    mpeg_version = (b1 >> 3) & 0x03
+    layer = (b1 >> 1) & 0x03
+    return mpeg_version != 0x01 and layer != 0x00
+
+
+def _decode_id3_text(payload: bytes) -> str | None:
+    """Decode an ID3v2 text frame payload according to its leading encoding byte."""
+    if len(payload) <= 1:
+        return ""
+    encoding_byte = payload[0]
+    raw = payload[1:]
+    try:
+        if encoding_byte == 0x00:
+            text = raw.decode("latin-1", errors="replace")
+        elif encoding_byte == 0x01:
+            text = raw.decode("utf-16", errors="replace")
+        elif encoding_byte == 0x02:
+            text = raw.decode("utf-16-be", errors="replace")
+        elif encoding_byte == 0x03:
+            text = raw.decode("utf-8", errors="replace")
+        else:
+            return None
+    except UnicodeError:
+        return None
+    return text.replace("\x00", "").replace("\ufeff", "").strip()
+
+
 def _has_valid_date_payload(frame_id: bytes, payload: bytes) -> bool:
     """Return True if an ID3v2 date frame payload contains a non-empty, non-dummy date."""
-    if len(payload) <= 1:
-        return False
-    text_bytes = payload[1:].replace(b"\x00", b"").strip()
-    if not text_bytes:
+    text_str = _decode_id3_text(payload)
+    if text_str is None:
+        # Conservatively treat unknown or unparseable encodings as present
+        return True
+    if not text_str:
         return False
     if frame_id in _ID3_YEAR_BEARING_FRAMES:
         # Treat dummy zero years (e.g. "0000" or "0000-00-00") as absent
-        text_str = text_bytes.decode("latin-1", errors="replace")
         if len(text_str) >= 4 and text_str[:4] == "0000":
             return False
     return True
@@ -88,17 +122,34 @@ def _build_id3_text_frame(
 
 def _build_new_date_frames(iso_dt: str, major_version: int) -> bytes | None:
     """Build TDRC (ID3v2.4) or TYER/TDAT/TIME (ID3v2.3) frames from an ISO-8601 string."""
-    if major_version == 4:
-        return _build_id3_text_frame(b"TDRC", iso_dt, 4, b"\x03")
-
-    # Parse YYYY-MM-DDTHH:MM:SS from iso_dt
-    if len(iso_dt) < 19 or iso_dt[4] != "-" or iso_dt[7] != "-" or iso_dt[10] != "T":
+    # Validate YYYY-MM-DDTHH:MM:SS prefix (ID3v2.4.0 Section 4 omits timezone offsets)
+    if (
+        len(iso_dt) < 19
+        or iso_dt[4] != "-"
+        or iso_dt[7] != "-"
+        or iso_dt[10] != "T"
+        or iso_dt[13] != ":"
+        or iso_dt[16] != ":"
+    ):
         return None
     year = iso_dt[0:4]
     month = iso_dt[5:7]
     day = iso_dt[8:10]
     hour = iso_dt[11:13]
     minute = iso_dt[14:16]
+    second = iso_dt[17:19]
+    if not (
+        year.isdigit()
+        and month.isdigit()
+        and day.isdigit()
+        and hour.isdigit()
+        and minute.isdigit()
+        and second.isdigit()
+    ):
+        return None
+
+    if major_version == 4:
+        return _build_id3_text_frame(b"TDRC", iso_dt[:19], 4, b"\x03")
 
     tyer = _build_id3_text_frame(b"TYER", year, 3, b"\x00")
     tdat = _build_id3_text_frame(b"TDAT", f"{day}{month}", 3, b"\x00")
@@ -123,6 +174,8 @@ def inject_mp3_timestamp(data: bytes, iso_dt: str) -> bytes | None:
         return None
 
     if len(data) < 3 or data[:3] != b"ID3":
+        if not _has_mpeg_frame_sync(data):
+            return None
         frames = _build_new_date_frames(iso_dt, 4)
         if frames is None:
             return None
@@ -150,6 +203,7 @@ def inject_mp3_timestamp(data: bytes, iso_dt: str) -> bytes | None:
 
     pos = 10
     insert_pos = tag_end
+    dummy_spans: list[tuple[int, int]] = []
 
     while pos < tag_end:
         # Padding starts at the first zero byte in frame header position
@@ -180,6 +234,7 @@ def inject_mp3_timestamp(data: bytes, iso_dt: str) -> bytes | None:
         if frame_id in _ID3_DATE_FRAMES:
             if _has_valid_date_payload(frame_id, data[payload_start:payload_end]):
                 return None
+            dummy_spans.append((pos, payload_end))
 
         pos = payload_end
 
@@ -187,10 +242,26 @@ def inject_mp3_timestamp(data: bytes, iso_dt: str) -> bytes | None:
     if new_frames is None:
         return None
 
-    new_tag_size = tag_size + len(new_frames)
+    if dummy_spans:
+        kept_parts: list[bytes] = []
+        cursor = 10
+        removed_bytes = 0
+        for span_start, span_end in dummy_spans:
+            if span_start > cursor:
+                kept_parts.append(data[cursor:span_start])
+            removed_bytes += span_end - span_start
+            cursor = span_end
+        if cursor < insert_pos:
+            kept_parts.append(data[cursor:insert_pos])
+        preserved_frames = b"".join(kept_parts)
+    else:
+        removed_bytes = 0
+        preserved_frames = data[10:insert_pos]
+
+    new_tag_size = tag_size - removed_bytes + len(new_frames)
     new_size_bytes = _encode_syncsafe(new_tag_size)
     if new_size_bytes is None:
         return None
 
     new_header = b"ID3" + bytes([major, minor, flags]) + new_size_bytes
-    return new_header + data[10:insert_pos] + new_frames + data[insert_pos:]
+    return new_header + preserved_frames + new_frames + data[insert_pos:]

@@ -103,6 +103,9 @@ def inject_png_exif(data: bytes, tiff_payload: bytes) -> bytes | None:
         if chunk_end > data_len:
             return None
 
+        if pos == len(PNG_SIGNATURE) and chunk_type != b"IHDR":
+            return None
+
         if chunk_type in (b"eXIf", b"tIME"):
             return None
 
@@ -112,6 +115,8 @@ def inject_png_exif(data: bytes, tiff_payload: bytes) -> bytes | None:
                 return None
 
         if chunk_type == b"IEND":
+            if chunk_len != 0:
+                return None
             iend_offset = pos
             break
 
