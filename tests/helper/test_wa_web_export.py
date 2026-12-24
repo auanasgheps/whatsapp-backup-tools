@@ -613,7 +613,7 @@ def test_write_export_zip_and_cli_list_profiles(tmp_path: Path) -> None:
     ):
         rc = exporter.main(["--list-profiles"])
     assert rc == 1
-    assert "No Chromium profiles" in stdout.getvalue()
+    assert "No browser profiles" in stdout.getvalue()
 
 
 def _make_blockfile_addr(file_type: int, file_num: int, start_block: int, num_blocks: int) -> int:

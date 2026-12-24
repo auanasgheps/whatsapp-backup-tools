@@ -6,7 +6,7 @@
 
 | Subcommand | Platform | Purpose |
 | --- | --- | --- |
-| `web-export` | Windows, macOS, Linux | Export WhatsApp Web contact names, group titles, bios, Business profiles, and cached avatars from a local Chromium browser into a `.zip` file for `wab-viewer`. |
+| `web-export` | Windows, macOS, Linux | Export WhatsApp Web contact names, group titles, bios, Business profiles, and cached avatars from a local Chromium browser or Firefox into a `.zip` file for `wab-viewer`. |
 | `icloud-backup` | macOS | Download iCloud-only files and collect an end-to-end encrypted WhatsApp iOS backup from iCloud Drive with integrity checks. |
 
 ## Ways to Run
@@ -34,11 +34,12 @@ python3 wab-helper.pyz icloud-backup
 
 ### `wab-helper web-export`
 
-Scans local Chromium browsers (Chrome, Microsoft Edge, Brave, etc.) for locally cached WhatsApp Web contact info and profile pictures, and saves them to a `.zip` file for `wab-viewer`. See [WhatsApp Web Import](../viewer/whatsapp-web-import.md) for the full guide.
+Scans local Chromium browsers (Chrome, Microsoft Edge, Brave, etc.) and Firefox for locally cached WhatsApp Web contact info and profile pictures, and saves them to a `.zip` file for `wab-viewer`. See [WhatsApp Web Import](../viewer/whatsapp-web-import.md) for the full guide.
 
 ```bash
 wab-helper web-export --list-profiles
 wab-helper web-export --browser Chrome --profile Default -o wa_web_export.zip
+wab-helper web-export --browser Firefox -o wa_web_firefox.zip
 ```
 
 ### `wab-helper icloud-backup`

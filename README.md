@@ -146,7 +146,7 @@ Safely reclaim storage on your Android phone by removing media already verified 
 ### WhatsApp Backup Helper
 Lightweight, zero-dependency desktop utilities (also available as a standalone `wab-helper.pyz` download on GitHub Releases).
 
-- **WhatsApp Web export**: Extracts contact/group avatars, unsaved push names, About bios, and Business profiles from a local Chromium session for offline import into the viewer.
+- **WhatsApp Web export**: Extracts contact/group avatars, unsaved push names, About bios, and Business profiles from a local Chromium or Firefox session for offline import into the viewer.
 - **macOS iCloud backup collector**: Downloads and verifies end-to-end encrypted WhatsApp iOS backups from iCloud Drive with SHA-256 checks.
 
 → **[Full Helper Guide](docs/helper/index.md)**

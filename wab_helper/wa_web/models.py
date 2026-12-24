@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 
 LEVELDB_FOOTER_MAGIC = b"\x57\xfb\x80\x8b\x24\x75\x47\xdb"
 IDB_ORIGIN_PREFIX = "https_web.whatsapp.com_0.indexeddb.leveldb"
+GECKO_ORIGIN_DIR = "https+++web.whatsapp.com"
 TARGET_DB_NAME = "model-storage"
 TARGET_STORE_NAMES = ("contact", "verified-business-name", "profile-pic-thumb")
 SKIP_PROFILE_DIRS = frozenset({"System Profile", "Guest Profile", "Snapshot"})
@@ -25,6 +27,27 @@ SIMPLECACHE_FLAG_HAS_KEY_SHA256 = 1 << 1
 MAX_AVATAR_BYTES = 16 * 1024 * 1024
 MAX_SSV_DEPTH = 256
 MAX_SIMPLE_CACHE_KEY_BYTES = 65536
+CACHE2_CHUNK_SIZE = 262144
+CACHE2_MAX_KEY_BYTES = 65536
+CACHE2_MAX_FILE_BYTES = MAX_AVATAR_BYTES + 1024 * 1024
+
+SCTAG_FLOAT_MAX = 0xFFF00000
+SCTAG_HEADER = 0xFFF10000
+SCTAG_NULL = 0xFFFF0000
+SCTAG_UNDEFINED = 0xFFFF0001
+SCTAG_BOOLEAN = 0xFFFF0002
+SCTAG_INT32 = 0xFFFF0003
+SCTAG_STRING = 0xFFFF0004
+SCTAG_DATE_OBJECT = 0xFFFF0005
+SCTAG_REGEXP_OBJECT = 0xFFFF0006
+SCTAG_ARRAY_OBJECT = 0xFFFF0007
+SCTAG_OBJECT_OBJECT = 0xFFFF0008
+SCTAG_ARRAY_BUFFER_OBJECT = 0xFFFF0009
+SCTAG_BOOLEAN_OBJECT = 0xFFFF000A
+SCTAG_NUMBER_OBJECT = 0xFFFF000B
+SCTAG_STRING_OBJECT = 0xFFFF000C
+SCTAG_BACK_REFERENCE_OBJECT = 0xFFFF000D
+SCTAG_END_OF_KEYS = 0xFFFF0013
 
 _T61_PATH_RE = re.compile(r"(/v/t61\.[^?\s\x00]+)")
 
@@ -44,6 +67,10 @@ class LevelDBParseError(ExporterError):
     """Raised when LevelDB files or manifests cannot be parsed cleanly."""
 
 
+class GeckoParseError(ExporterError):
+    """Raised when Firefox IndexedDB SQLite or StructuredClone data cannot be parsed cleanly."""
+
+
 @dataclass(frozen=True)
 class BrowserSpec:
     """Chromium browser definition across desktop operating systems."""
@@ -60,7 +87,7 @@ class BrowserSpec:
 
 @dataclass(frozen=True)
 class DiscoveredProfile:
-    """Discovered Chromium profile containing WhatsApp Web IndexedDB data."""
+    """Discovered browser profile containing WhatsApp Web IndexedDB data."""
 
     browser_name: str
     user_data_dir: Path
@@ -76,6 +103,7 @@ class DiscoveredProfile:
     browser_account_email: str | None = None
     last_active_ts: float | None = None
     storage_size_bytes: int | None = None
+    engine: str = "chromium"
 
 
 BROWSER_SPECS: tuple[BrowserSpec, ...] = (
@@ -204,6 +232,20 @@ BROWSER_SPECS: tuple[BrowserSpec, ...] = (
 )
 
 
+FIREFOX_SPECS: tuple[BrowserSpec, ...] = (
+    BrowserSpec(
+        name="Firefox",
+        windows_paths=("AppData/Roaming/Mozilla/Firefox/Profiles",),
+        macos_paths=("Library/Application Support/Firefox/Profiles",),
+        linux_paths=(".mozilla/firefox",),
+        flatpak_paths=(".var/app/org.mozilla.firefox/.mozilla/firefox",),
+        snap_paths=("snap/firefox/common/.mozilla/firefox",),
+        macos_cache_subpath="Firefox/Profiles",
+        linux_cache_subpath="mozilla/firefox",
+    ),
+)
+
+
 def normalize_os_name(sys_platform: str) -> str:
     """Normalize sys.platform into 'windows', 'macos', or 'linux'."""
     low = sys_platform.lower()
@@ -276,3 +318,31 @@ def canonicalize_jid(raw: Any) -> tuple[str, str] | None:
         if len(digits) >= 4:
             return ("contact", digits)
     return None
+
+
+def extract_phone_from_wid(raw_wid: str | None) -> str | None:
+    """Extract formatted E.164 phone number from a WhatsApp Web WID string."""
+    if not raw_wid:
+        return None
+    local_part = raw_wid.split("@", 1)[0]
+    digits = local_part.split(":", 1)[0].strip()
+    if digits.isdigit() and len(digits) >= 7:
+        return f"+{digits}"
+    return None
+
+
+def pid_is_alive(pid: int, ignore_other_uid: bool) -> bool:
+    """Check whether a POSIX PID currently exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # When user_data_dir is owned by the current user, a root-owned host PID
+        # (such as Flatpak/Snap PID namespace collision on PID 2) is not our browser.
+        return not ignore_other_uid
+    except OSError:
+        return True
+    return True

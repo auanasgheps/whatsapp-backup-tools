@@ -13,6 +13,8 @@ from typing import Any
 
 from .browsers import probe_profile_lock
 from .cache_store import extract_cached_avatars
+from .firefox import probe_firefox_lock
+from .gecko_sc import read_gecko_model_storage_stores
 from .leveldb import read_leveldb_snapshot
 from .models import (
     BrowserLockedError,
@@ -141,70 +143,65 @@ def _has_useful_metadata(
     return False
 
 
-def _collect_normalized_entries(
-    records: dict[bytes, bytes],
+def _collect_entries_from_stores(
+    store_objects: dict[str, list[dict[str, Any]]],
 ) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, str]]:
-    """Collect normalized entity dicts and @lid -> phone_digits mappings from IndexedDB records."""
-    model_db_id, stores = _find_model_storage_stores(records)
-
+    """Collect normalized entity dicts and @lid -> phone_digits mappings from parsed store objects."""
     entries: dict[tuple[str, str], dict[str, Any]] = {}
     lid_to_phone: dict[str, str] = {}
 
-    if "contact" in stores:
-        for obj in _extract_store_objects(records, model_db_id, stores["contact"]):
-            primary = canonicalize_jid(obj.get("id"))
-            if primary is None:
-                continue
-            fields = _pick_contact_record_fields(obj)
-            phone_key = canonicalize_jid(obj.get("phoneNumber"))
-            if primary[0] == "lid" and phone_key is not None and phone_key[0] == "contact":
-                lid_to_phone[primary[1]] = phone_key[1]
-                _merge_entry(entries, phone_key, fields)
-            _merge_entry(entries, primary, fields)
+    for obj in store_objects.get("contact", ()):
+        primary = canonicalize_jid(obj.get("id"))
+        if primary is None:
+            continue
+        fields = _pick_contact_record_fields(obj)
+        phone_key = canonicalize_jid(obj.get("phoneNumber"))
+        if primary[0] == "lid" and phone_key is not None and phone_key[0] == "contact":
+            lid_to_phone[primary[1]] = phone_key[1]
+            _merge_entry(entries, phone_key, fields)
+        _merge_entry(entries, primary, fields)
 
-    if "verified-business-name" in stores:
-        for obj in _extract_store_objects(records, model_db_id, stores["verified-business-name"]):
-            primary = canonicalize_jid(obj.get("id"))
-            if primary is None:
-                continue
-            verified_name = clean_text(obj.get("name"))
-            is_smb = 1 if obj.get("isSmb") else 0
-            is_api = 1 if obj.get("isApi") else 0
-            level = clean_text(obj.get("level"))
-            if not (verified_name or is_smb or is_api):
-                continue
-            _merge_entry(
-                entries,
-                primary,
-                {
-                    "is_business": 1,
-                    "verified_name": verified_name,
-                    "business_level": level,
-                    "is_smb": is_smb,
-                    "is_api": is_api,
-                    "source_updated_at": 0,
-                },
-            )
+    for obj in store_objects.get("verified-business-name", ()):
+        primary = canonicalize_jid(obj.get("id"))
+        if primary is None:
+            continue
+        verified_name = clean_text(obj.get("name"))
+        is_smb = 1 if obj.get("isSmb") else 0
+        is_api = 1 if obj.get("isApi") else 0
+        level = clean_text(obj.get("level"))
+        if not (verified_name or is_smb or is_api):
+            continue
+        _merge_entry(
+            entries,
+            primary,
+            {
+                "is_business": 1,
+                "verified_name": verified_name,
+                "business_level": level,
+                "is_smb": is_smb,
+                "is_api": is_api,
+                "source_updated_at": 0,
+            },
+        )
 
-    if "profile-pic-thumb" in stores:
-        for obj in _extract_store_objects(records, model_db_id, stores["profile-pic-thumb"]):
-            primary = canonicalize_jid(obj.get("id"))
-            if primary is None:
-                continue
-            t61_candidates = _extract_t61_candidates(obj)
-            t61 = t61_candidates[0] if t61_candidates else None
-            thumb_ts = normalize_timestamp_ms(obj.get("timestamp"))
-            if not t61 and thumb_ts is None:
-                continue
-            _merge_entry(
-                entries,
-                primary,
-                {
-                    "avatar_url_path": t61,
-                    "avatar_url_paths": t61_candidates,
-                    "source_updated_at": thumb_ts or 0,
-                },
-            )
+    for obj in store_objects.get("profile-pic-thumb", ()):
+        primary = canonicalize_jid(obj.get("id"))
+        if primary is None:
+            continue
+        t61_candidates = _extract_t61_candidates(obj)
+        t61 = t61_candidates[0] if t61_candidates else None
+        thumb_ts = normalize_timestamp_ms(obj.get("timestamp"))
+        if not t61 and thumb_ts is None:
+            continue
+        _merge_entry(
+            entries,
+            primary,
+            {
+                "avatar_url_path": t61,
+                "avatar_url_paths": t61_candidates,
+                "source_updated_at": thumb_ts or 0,
+            },
+        )
 
     # Propagate business and avatar URL metadata across known @lid <-> phone aliases.
     for lid, phone in lid_to_phone.items():
@@ -219,6 +216,20 @@ def _collect_normalized_entries(
             _merge_entry(entries, phone_key, lid_entry)
 
     return entries, lid_to_phone
+
+
+def _collect_normalized_entries(
+    records: dict[bytes, bytes],
+) -> tuple[dict[tuple[str, str], dict[str, Any]], dict[str, str]]:
+    """Collect normalized entity dicts and @lid -> phone_digits mappings from IndexedDB records."""
+    model_db_id, stores = _find_model_storage_stores(records)
+    store_objects: dict[str, list[dict[str, Any]]] = {}
+    for store_name in ("contact", "verified-business-name", "profile-pic-thumb"):
+        if store_name in stores:
+            store_objects[store_name] = _extract_store_objects(
+                records, model_db_id, stores[store_name]
+            )
+    return _collect_entries_from_stores(store_objects)
 
 
 def _build_manifest_from_entries(
@@ -353,15 +364,22 @@ def export_profile_to_zip(
     profile: DiscoveredProfile, output_path: Path, os_name: str
 ) -> dict[str, Any]:
     """Verify profile lock, extract IndexedDB + cached avatars, and write portable zip."""
-    locked, reason = probe_profile_lock(profile.user_data_dir, profile.leveldb_dir, os_name)
+    if profile.engine == "gecko":
+        locked, reason = probe_firefox_lock(profile.profile_dir, os_name)
+    else:
+        locked, reason = probe_profile_lock(profile.user_data_dir, profile.leveldb_dir, os_name)
     if locked:
         raise BrowserLockedError(
             f"{profile.browser_name} profile '{profile.profile_folder}' is currently locked "
             f"({reason}). Please close {profile.browser_name} completely and retry."
         )
 
-    records = read_leveldb_snapshot(profile.leveldb_dir)
-    entries, lid_to_phone = _collect_normalized_entries(records)
+    if profile.engine == "gecko":
+        store_objects = read_gecko_model_storage_stores(profile.leveldb_dir)
+        entries, lid_to_phone = _collect_entries_from_stores(store_objects)
+    else:
+        records = read_leveldb_snapshot(profile.leveldb_dir)
+        entries, lid_to_phone = _collect_normalized_entries(records)
     wanted_t61: set[str] = set()
     for e in entries.values():
         for cand in e.get("avatar_url_paths") or ():

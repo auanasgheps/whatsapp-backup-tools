@@ -145,7 +145,7 @@ def test_main_list_profiles_and_no_match(
     ):
         rc_empty = web_cli.main(["--yes"])
     assert rc_empty == 1
-    assert "No Chromium profiles" in capsys.readouterr().err
+    assert "No browser profiles" in capsys.readouterr().err
 
 
 def test_main_export_success_and_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

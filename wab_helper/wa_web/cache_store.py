@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import os
 import struct
 import zlib
 from pathlib import Path
@@ -12,6 +14,9 @@ from .models import (
     BLOCKFILE_DATA_HEADER_SIZE,
     BLOCKFILE_ENTRY_SIZE,
     BLOCKFILE_INDEX_MAGIC,
+    CACHE2_CHUNK_SIZE,
+    CACHE2_MAX_FILE_BYTES,
+    CACHE2_MAX_KEY_BYTES,
     MAX_AVATAR_BYTES,
     MAX_SIMPLE_CACHE_KEY_BYTES,
     SIMPLECACHE_FINAL_MAGIC,
@@ -285,10 +290,79 @@ def _scan_simple_cache(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tup
     return results
 
 
+def _scan_firefox_cache2(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tuple[bytes, str]]:
+    """Scan Firefox cache2/entries files for cached /v/t61 avatar payloads."""
+    results: dict[str, tuple[bytes, str]] = {}
+    try:
+        scanner = os.scandir(cache_dir)
+    except OSError:
+        return results
+
+    with scanner:
+        for entry in scanner:
+            if len(results) >= len(wanted_paths):
+                break
+            try:
+                if not entry.is_file():
+                    continue
+                file_size = entry.stat().st_size
+            except OSError:
+                continue
+            if file_size < 40 or file_size > CACHE2_MAX_FILE_BYTES:
+                continue
+
+            try:
+                with open(entry.path, "rb") as handle:
+                    handle.seek(file_size - 4)
+                    meta_offset = struct.unpack(">I", handle.read(4))[0]
+                    if meta_offset == 0 or meta_offset >= file_size - 4:
+                        continue
+                    hash_size = 4 + math.ceil(meta_offset / CACHE2_CHUNK_SIZE) * 2
+                    hdr_pos = meta_offset + hash_size
+                    if hdr_pos + 28 > file_size - 4:
+                        continue
+                    handle.seek(hdr_pos)
+                    raw_hdr = handle.read(32)
+                    if len(raw_hdr) < 28:
+                        continue
+                    version = struct.unpack_from(">I", raw_hdr, 0)[0]
+                    if version >= 2:
+                        if len(raw_hdr) < 32:
+                            continue
+                        key_size = struct.unpack_from(">I", raw_hdr, 24)[0]
+                        key_pos = hdr_pos + 32
+                    else:
+                        key_size = struct.unpack_from(">I", raw_hdr, 20)[0]
+                        key_pos = hdr_pos + 28
+                    if key_size <= 0 or key_size > CACHE2_MAX_KEY_BYTES:
+                        continue
+                    if key_pos + key_size > file_size - 4:
+                        continue
+                    handle.seek(key_pos)
+                    key_text = (
+                        handle.read(key_size).decode("utf-8", errors="replace").rstrip("\x00")
+                    )
+                    t61 = _extract_t61_from_cache_key(key_text)
+                    if t61 is None or t61 not in wanted_paths or t61 in results:
+                        continue
+                    if meta_offset > MAX_AVATAR_BYTES:
+                        continue
+                    handle.seek(0)
+                    payload = handle.read(meta_offset)
+            except OSError:
+                continue
+
+            validated = _decode_and_validate_image(payload)
+            if validated is not None:
+                results[t61] = validated
+
+    return results
+
+
 def extract_cached_avatars(
     cache_dirs: tuple[Path, ...], wanted_paths: set[str]
 ) -> dict[str, tuple[bytes, str]]:
-    """Extract validated avatar payloads from available Blockfile or SimpleCache directories."""
+    """Extract validated avatar payloads from Blockfile, SimpleCache, or Firefox cache2 dirs."""
     if not wanted_paths:
         return {}
     collected: dict[str, tuple[bytes, str]] = {}
@@ -298,7 +372,9 @@ def extract_cached_avatars(
         remaining = wanted_paths - set(collected.keys())
         if not remaining:
             break
-        if (cache_dir / "data_0").is_file() or (cache_dir / "data_1").is_file():
+        if cache_dir.name == "entries" and cache_dir.parent.name == "cache2":
+            collected.update(_scan_firefox_cache2(cache_dir, remaining))
+        elif (cache_dir / "data_0").is_file() or (cache_dir / "data_1").is_file():
             collected.update(_scan_blockfile_cache(cache_dir, remaining))
         else:
             collected.update(_scan_simple_cache(cache_dir, remaining))

@@ -42,7 +42,7 @@ def _format_timestamp(ts: float) -> str:
 
 
 def _print_discovery_summary(profiles: list[DiscoveredProfile]) -> None:
-    """Display discovered Chromium WhatsApp Web profiles and lock states."""
+    """Display discovered browser WhatsApp Web profiles and lock states."""
     print(f"\nFound {len(profiles)} WhatsApp Web browser profile(s):")
     for idx, prof in enumerate(profiles, start=1):
         status = f"LOCKED ({prof.lock_reason})" if prof.is_locked else "Ready"
@@ -125,7 +125,7 @@ def _add_arguments(parser: argparse.ArgumentParser) -> None:
         "--browser",
         type=str,
         default=None,
-        help="Filter discovered profiles by browser name (e.g. Chrome, Microsoft Edge, Brave)",
+        help="Filter discovered profiles by browser name (e.g. Chrome, Firefox, Microsoft Edge, Brave)",
     )
     parser.add_argument(
         "--profile",
@@ -158,8 +158,8 @@ def register_subparser(
     """Register the ``web-export`` subcommand on the unified helper CLI."""
     parser = subparsers.add_parser(
         "web-export",
-        help="Extract offline WhatsApp Web metadata from local Chromium browsers",
-        description="Extract offline WhatsApp Web metadata from local Chromium browsers.",
+        help="Extract offline WhatsApp Web metadata from local desktop browsers",
+        description="Extract offline WhatsApp Web metadata from local desktop browsers.",
     )
     _add_arguments(parser)
     return parser
@@ -169,7 +169,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     """Create standalone CLI argument parser for ``wab_helper.wa_web``."""
     parser = argparse.ArgumentParser(
         prog="wab-helper web-export",
-        description="Extract offline WhatsApp Web metadata from local Chromium browsers.",
+        description="Extract offline WhatsApp Web metadata from local desktop browsers.",
     )
     _add_arguments(parser)
     return parser
@@ -183,14 +183,14 @@ def run_from_args(args: argparse.Namespace) -> int:
 
     if args.list_profiles:
         if not matched:
-            print("No Chromium profiles containing WhatsApp Web IndexedDB data were found.")
+            print("No browser profiles containing WhatsApp Web IndexedDB data were found.")
             return 1
         _print_discovery_summary(matched)
         return 0
 
     if not matched:
         print(
-            "Error: No Chromium profiles containing WhatsApp Web IndexedDB data matched your criteria.",
+            "Error: No browser profiles containing WhatsApp Web IndexedDB data matched your criteria.",
             file=sys.stderr,
         )
         return 1
@@ -199,7 +199,8 @@ def run_from_args(args: argparse.Namespace) -> int:
         selected = _select_profile_interactive(matched, args.yes)
         out_path = args.output if args.output is not None else _default_output_path(selected)
         if args.verbose:
-            print(f"\nReading LevelDB from {selected.leveldb_dir} ...")
+            source_kind = "IndexedDB SQLite" if selected.engine == "gecko" else "LevelDB"
+            print(f"\nReading {source_kind} from {selected.leveldb_dir} ...")
         manifest = export_profile_to_zip(selected, out_path, os_name)
     except KeyboardInterrupt:
         print("\nCancelled by user.", file=sys.stderr)

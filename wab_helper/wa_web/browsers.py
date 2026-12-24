@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .firefox import discover_firefox_profiles
 from .leveldb import read_leveldb_snapshot
 from .models import (
     BROWSER_SPECS,
@@ -17,6 +18,12 @@ from .models import (
     DiscoveredProfile,
     LevelDBParseError,
     clean_text,
+)
+from .models import (
+    extract_phone_from_wid as _extract_phone_from_wid,
+)
+from .models import (
+    pid_is_alive as _pid_is_alive,
 )
 
 _LS_WA_ORIGIN_PREFIX = b"_https://web.whatsapp.com\x00"
@@ -133,17 +140,6 @@ def _decode_local_storage_value(raw_val: bytes) -> str | None:
     return clean_text(text)
 
 
-def _extract_phone_from_wid(raw_wid: str | None) -> str | None:
-    """Extract formatted E.164 phone number from a WhatsApp Web WID string."""
-    if not raw_wid:
-        return None
-    local_part = raw_wid.split("@", 1)[0]
-    digits = local_part.split(":", 1)[0].strip()
-    if digits.isdigit() and len(digits) >= 7:
-        return f"+{digits}"
-    return None
-
-
 def _read_wa_local_storage_info(profile_dir: Path) -> tuple[str | None, str | None]:
     """Read WhatsApp Web phone number and pushname from Local Storage without failing discovery."""
     ls_dir = profile_dir / "Local Storage" / "leveldb"
@@ -219,23 +215,6 @@ def _probe_windows_lock(leveldb_dir: Path) -> tuple[bool, str]:
     except OSError as exc:
         return True, f"LOCK file inaccessible ({exc})"
     return False, ""
-
-
-def _pid_is_alive(pid: int, ignore_other_uid: bool) -> bool:
-    """Check whether a POSIX PID currently exists."""
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # When user_data_dir is owned by the current user, a root-owned host PID
-        # (such as Flatpak/Snap PID namespace collision on PID 2) is not our browser.
-        return not ignore_other_uid
-    except OSError:
-        return True
-    return True
 
 
 def _probe_posix_lock(user_data_dir: Path, leveldb_dir: Path) -> tuple[bool, str]:
@@ -381,7 +360,7 @@ def _resolve_profile_cache_dirs(
 
 
 def discover_profiles(home_dir: Path, os_name: str) -> list[DiscoveredProfile]:
-    """Scan all supported Chromium browser paths for WhatsApp Web IndexedDB profiles."""
+    """Scan all supported Chromium and Firefox browser paths for WhatsApp Web profiles."""
     found: list[DiscoveredProfile] = []
     for spec in BROWSER_SPECS:
         for root in _expand_browser_roots(home_dir, spec, os_name):
@@ -416,4 +395,5 @@ def discover_profiles(home_dir: Path, os_name: str) -> list[DiscoveredProfile]:
                         storage_size_bytes=storage_size_bytes,
                     )
                 )
+    found.extend(discover_firefox_profiles(home_dir, os_name))
     return found
