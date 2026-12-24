@@ -3,15 +3,41 @@
 {% block extrahead %}
   {% set og_title = page.meta.title if page and page.meta and page.meta.title else config.site_name %}
   {% set og_description = page.meta.description if page and page.meta and page.meta.description else config.site_description %}
-  {% set og_image = config.site_url ~ "images/viewer_dark_1_shots_so.png" %}
+  {% set og_image = config.site_url ~ "images/social-preview/social_preview_isometric_1280x640.jpg" %}
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ config.site_name }}">
   <meta property="og:title" content="{{ og_title }}">
   <meta property="og:description" content="{{ og_description }}">
   <meta property="og:url" content="{{ page.canonical_url if page else config.site_url }}">
   <meta property="og:image" content="{{ og_image }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="WhatsApp Backup Tools: Archive, search &amp; own your chats offline">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="{{ og_title }}">
   <meta name="twitter:description" content="{{ og_description }}">
   <meta name="twitter:image" content="{{ og_image }}">
+  {% if page and page.is_homepage %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "WhatsApp Backup Tools",
+    "description": {{ og_description | tojson }},
+    "url": {{ config.site_url | tojson }},
+    "image": {{ og_image | tojson }},
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "softwareRequirements": "Python 3.11+ or Docker",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "sameAs": "https://github.com/auanasgheps/whatsapp-backup-tools"
+  }
+  </script>
+  {% endif %}
 {% endblock %}
