@@ -1474,7 +1474,8 @@ def run_restore_mode(args, logger):
         archive_db.check_db_health(conn, logger)
         file_count = conn.execute(
             "SELECT COUNT(DISTINCT original_path) FROM archive_copies "
-            "WHERE original_path NOT LIKE 'vcard:%'"
+            "WHERE original_path NOT LIKE 'vcard:%' AND original_path NOT LIKE ?",
+            (f"{db.EXPORT_ZIP_PREFIX}%",),
         ).fetchone()[0]
         if file_count == 0:
             logger.error(
@@ -1511,8 +1512,9 @@ def run_restore_mode(args, logger):
         restore_map: dict[str, list[str]] = {}
         for original_path, archive_path in conn.execute(
             "SELECT original_path, archive_path FROM archive_copies "
-            "WHERE original_path NOT LIKE 'vcard:%' "
-            "ORDER BY original_path, rowid"
+            "WHERE original_path NOT LIKE 'vcard:%' AND original_path NOT LIKE ? "
+            "ORDER BY original_path, rowid",
+            (f"{db.EXPORT_ZIP_PREFIX}%",),
         ):
             restore_map.setdefault(original_path, []).append(archive_path)
 
@@ -1932,6 +1934,7 @@ _VALID_CONFIG_KEYS = {
     "group",
     "extra_marker",
     "extra_attached",
+    "no_merge",
     "ping_url",
     "ping_format",
 }
@@ -2181,6 +2184,12 @@ me = ["Your Name"]
 # Write chat message timestamps into EXIF/QuickTime/Ogg/MP3 headers (disabled by default).
 # Filesystem created/modified dates are always applied from chat timestamps.
 # exif_timestamps = false
+
+# Hardlink identical media files instead of copying (reduces disk usage; shares with live archive).
+# link_duplicates = false
+
+# Always import exports as standalone chats (never merge into existing live chats).
+# no_merge = false
 
 # Custom log file path (default: <output>/wab-archiver.log).
 # log = "/path/to/archive/wab-archiver.log"
@@ -2646,6 +2655,21 @@ def parse_args() -> argparse.Namespace:
         help="Additional attached-file template (with %%s/%%@) or regex with 1 capture group for --import-zip (repeatable).",
     )
     archive_p.add_argument(
+        "--merge-into",
+        dest="merge_into",
+        default=None,
+        metavar="CHAT_ID",
+        help="Explicitly merge a single older export ZIP into an existing live chat_id "
+        "(enforces the Strict Prepend Gate: export must end >24h before live chat starts).",
+    )
+    archive_p.add_argument(
+        "--no-merge",
+        dest="no_merge",
+        action="store_true",
+        default=False,
+        help="Always import export ZIP(s) as standalone chats without merging into live chats.",
+    )
+    archive_p.add_argument(
         "--ping-url",
         dest="ping_url",
         default=None,
@@ -2835,6 +2859,8 @@ def parse_args() -> argparse.Namespace:
             archive_p.error("--import-zip and --pull-media are mutually exclusive.")
         if args.ios_backup:
             archive_p.error("--import-zip and --ios-backup are mutually exclusive.")
+        if args.merge_into and args.no_merge:
+            archive_p.error("--merge-into and --no-merge are mutually exclusive.")
         if not args.me:
             archive_p.error("--me <name_or_phone> is required when using --import-zip.")
         return args
@@ -4393,8 +4419,13 @@ def main():
             extra_attached=list(args.extra_attached or []),
             timezone_name=args.timezone,
             exif_timestamps=bool(args.exif_timestamps),
+            link_duplicates=bool(getattr(args, "link_duplicates", False)),
             dry_run=bool(args.dry_run),
             set_file_times_fn=set_file_times,
+            merge_into=getattr(args, "merge_into", None),
+            no_merge=bool(getattr(args, "no_merge", False)),
+            interactive=sys.stdin.isatty() and sys.stdout.isatty(),
+            prompt_fn=input,
         )
         try:
             batch = export_importer.run_import_zip(list(args.import_zip), cfg, logger)

@@ -5,6 +5,9 @@ import sqlite3
 
 from shared import hashing
 from shared.db import (
+    EXPORT_ZIP_PREFIX as _EXPORT_ZIP_PREFIX,
+)
+from shared.db import (
     build_contact_folder_name as _build_contact_folder_name,
 )
 from shared.db import (
@@ -914,7 +917,10 @@ def build_archive_filename_index(conn: sqlite3.Connection) -> dict:
     match is sufficient to identify a file as already archived.
     """
     index = {}
-    for original_path, md5, size in conn.execute("SELECT original_path, md5, size FROM files"):
+    for original_path, md5, size in conn.execute(
+        "SELECT original_path, md5, size FROM files WHERE original_path NOT LIKE ?",
+        (f"{_EXPORT_ZIP_PREFIX}%",),
+    ):
         basename = os.path.basename(original_path.replace("\\", "/"))
         index[basename] = (size, md5)
     return index
@@ -926,7 +932,9 @@ def build_verified_archive_filename_index(conn: sqlite3.Connection, output_root:
     rows = conn.execute(
         "SELECT f.original_path, f.md5, f.size, ac.archive_path "
         "FROM files f "
-        "JOIN archive_copies ac ON ac.original_path = f.original_path"
+        "JOIN archive_copies ac ON ac.original_path = f.original_path "
+        "WHERE f.original_path NOT LIKE ?",
+        (f"{_EXPORT_ZIP_PREFIX}%",),
     ).fetchall()
     for original_path, md5, size, archive_path in rows:
         if output_root and not os.path.isfile(os.path.join(output_root, archive_path)):
@@ -945,7 +953,8 @@ def build_verified_exif_stamped_paths(
         "SELECT f.original_path, ac.archive_path "
         "FROM files f "
         "JOIN archive_copies ac ON ac.original_path = f.original_path "
-        "WHERE ac.exif_stamped = 1"
+        "WHERE ac.exif_stamped = 1 AND f.original_path NOT LIKE ?",
+        (f"{_EXPORT_ZIP_PREFIX}%",),
     ).fetchall()
     for original_path, archive_path in rows:
         abs_path = os.path.join(output_root, archive_path) if output_root else archive_path

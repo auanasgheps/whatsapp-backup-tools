@@ -390,3 +390,38 @@ class TestCliDryRunConfirmationAndReports:
         assert exc_info.value.code == 0
         captured = capsys.readouterr()
         assert "WhatsApp Backup Tools - Sweeper v" in captured.out
+
+    def test_plan_restore_ignores_export_zip_entries(self, tmp_path: Path, monkeypatch):
+        import hashlib
+
+        archive_dir, cfg_path, media_root, _ = _setup_sweep_fixture(tmp_path, count=1)
+        # Seed an export_zip/... media row into .wa_media_archiver.db and disk
+        exp_rel = "Contacts/Alice (0015550101)/2025/Received/EXP-1.jpg"
+        exp_abs = archive_dir / exp_rel
+        exp_abs.parent.mkdir(parents=True, exist_ok=True)
+        exp_bytes = b"EXPORT-ZIP-MEDIA"
+        exp_abs.write_bytes(exp_bytes)
+        with sqlite3.connect(archive_dir / ".wa_media_archiver.db") as conn:
+            conn.execute(
+                "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+                (
+                    "export_zip/abcdef0123456789/EXP-1.jpg",
+                    hashlib.md5(exp_bytes).digest(),
+                    len(exp_bytes),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO archive_copies (original_path, archive_path, is_hardlink, timestamp_ms) "
+                "VALUES (?, ?, 0, 1700000000000)",
+                ("export_zip/abcdef0123456789/EXP-1.jpg", exp_rel),
+            )
+            conn.commit()
+
+        # Simulate empty device so every restorable file is queued
+        dev = FakeAndroidDevice(tmp_path / "phone")
+        install_fake_device(monkeypatch, dev)
+        cfg = load_config(str(cfg_path))
+        _, _, _, restore_items = plan_restore(cfg, _make_logger())
+        remote_targets = [item["remote_path"] for item in restore_items]
+        assert f"{media_root}/WhatsApp Images/IMG-001.jpg" in remote_targets
+        assert not any("export_zip" in rp for rp in remote_targets)

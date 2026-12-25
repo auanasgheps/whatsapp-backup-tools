@@ -6,6 +6,12 @@ import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+# Namespace prefix stored in .wa_media_archiver.db (files.original_path and
+# archive_copies.original_path) and preserved_messages.original_path for media
+# imported from WhatsApp "Export chat" ZIP archives. Must stay excluded from
+# Android/iOS restore and ADB pull/sweeper flows.
+EXPORT_ZIP_PREFIX = "export_zip/"
+
 
 def sanitize_filename(name: str) -> str:
     """Remove filesystem-unsafe characters from a name."""

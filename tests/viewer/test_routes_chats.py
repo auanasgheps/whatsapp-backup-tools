@@ -1306,6 +1306,74 @@ class TestChatInfoMediaSizeAndStatus:
             assert resp.status_code == 200
             assert resp.get_json()["bytes"] == 10
 
+    def test_chat_info_media_size_ios_preserved_fallback_without_contacts_row(self, tmp_path):
+        """Merged export media is counted even when contacts and live media tables are empty."""
+        from wab_archiver import archive_db, preservation
+
+        arc_conn = archive_db.open_archive_db(str(tmp_path))
+        arc_conn.execute(
+            "INSERT INTO files (original_path, md5, size) VALUES (?, ?, ?)",
+            ("export_zip/abc123def4567890/photo.jpg", b"\x01" * 16, 42),
+        )
+        arc_conn.execute(
+            "INSERT INTO archive_copies (original_path, archive_path, is_hardlink, timestamp_ms, exif_stamped) "
+            "VALUES (?, ?, 0, 1700000000000, 0)",
+            (
+                "export_zip/abc123def4567890/photo.jpg",
+                "Contacts/Alice (004415550100)/2025/Received/photo.jpg",
+            ),
+        )
+        arc_conn.commit()
+        arc_conn.close()
+
+        conn = sqlite3.connect(str(tmp_path / "ChatStorage.sqlite"))
+        conn.executescript("""
+            CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZGROUPINFO INTEGER, ZPARTNERNAME TEXT, ZHIDDEN INTEGER DEFAULT 0);
+            CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZMEDIALOCALPATH TEXT, ZTITLE TEXT);
+            CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT, ZCONTACTNAME TEXT);
+            CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
+            CREATE TABLE ZWAMESSAGE (Z_PK INTEGER PRIMARY KEY, ZCHATSESSION INTEGER, ZISFROMME INTEGER, ZMESSAGEDATE REAL, ZMESSAGETYPE INTEGER, ZTEXT TEXT, ZMEDIAITEM INTEGER, ZFROMJID TEXT, ZSTANZAID TEXT, ZPARENTMESSAGE INTEGER, ZPUSHNAME TEXT, ZGROUPMEMBER INTEGER);
+        """)
+        conn.execute(
+            "INSERT INTO ZWACHATSESSION (Z_PK, ZCONTACTJID, ZGROUPINFO, ZPARTNERNAME) "
+            "VALUES (7, '4415550100@s.whatsapp.net', NULL, 'Alice')"
+        )
+        conn.execute(
+            "INSERT INTO ZWAMESSAGE (Z_PK, ZCHATSESSION, ZISFROMME, ZMESSAGEDATE, ZMESSAGETYPE, ZTEXT, ZMEDIAITEM) "
+            "VALUES (1, 7, 1, 760000000.0, 0, 'Live hello', NULL)"
+        )
+        conn.commit()
+        conn.close()
+
+        pconn = preservation.open_preservation_db(str(tmp_path))
+        pconn.execute(
+            """
+            INSERT INTO preserved_messages (
+                chat_id, chat_jid, chat_type, stanza_id, msg_id,
+                timestamp_ms, sender, sender_jid, sender_phone, from_me,
+                text_body, media_type, media_name, archive_path, original_path,
+                media_size, is_view_once, is_edited, preserved_at,
+                preservation_reason, source_platform
+            ) VALUES (
+                '7', '4415550100@s.whatsapp.net', 'contact', 'export:synthetic1', 1,
+                1700000000000, 'Alice', NULL, '4415550100', 0,
+                '', 'image', 'photo.jpg',
+                'Contacts/Alice (004415550100)/2025/Received/photo.jpg',
+                'export_zip/abc123def4567890/photo.jpg',
+                42, 0, 0, 1700000001000,
+                'imported_export', 'export_zip'
+            )
+            """
+        )
+        pconn.commit()
+        pconn.close()
+
+        app = viewer.create_app(tmp_path, rescan=False)
+        with app.test_client() as client:
+            resp = client.get("/api/chat-info/media-size?chat_id=7&chat_type=contact")
+            assert resp.status_code == 200
+            assert resp.get_json()["bytes"] == 42
+
     def test_chat_info_media_size_android_lid_contact(self, tmp_path):
         from tests.conftest import make_archive_db
 

@@ -18,7 +18,7 @@ from typing import Any
 
 from shared import db, hashing, metadata_writer
 from shared.media_mime import sniff_mime_type
-from wab_archiver import preservation
+from wab_archiver import archive_db, preservation
 from wab_archiver.progress import ProgressReporter
 
 from .attachments import (
@@ -40,6 +40,7 @@ from .dates import (
     resolve_timezone,
 )
 from .identity import MeMatcher, normalize_name, normalize_phone_digits
+from .live_merge import load_live_chat_candidates, resolve_merge_target
 from .parser import ParsedMessage, parse_transcript
 from .zipio import (
     ZipChatBundle,
@@ -68,8 +69,13 @@ class ImportConfig:
     extra_attached: list[str]
     timezone_name: str | None
     exif_timestamps: bool
+    link_duplicates: bool
     dry_run: bool
     set_file_times_fn: Callable[[str, int], None]
+    merge_into: str | None
+    no_merge: bool
+    interactive: bool
+    prompt_fn: Callable[[str], str]
 
 
 @dataclass
@@ -88,6 +94,7 @@ class ZipImportResult:
     media_copied: int = 0
     media_reused: int = 0
     media_missing: int = 0
+    merged_into_live: bool = False
 
 
 @dataclass
@@ -237,19 +244,40 @@ def _build_folder_root(chat_title: str, chat_type: str, other_phone: str | None)
     return os.path.join("Contacts", folder_name)
 
 
+def _compute_zip_hash(zip_path: str) -> str:
+    """Return a deterministic 16-hex-char SHA-256 prefix for a ZIP archive's contents."""
+    digest = hashlib.sha256()
+    with open(db.ensure_long_path(zip_path), "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()[:16]
+
+
+def _build_export_original_path(zip_hash: str, member_name: str) -> str:
+    """Return the namespaced archive DB original_path for a ZIP member."""
+    norm_member = member_name.replace("\\", "/")
+    while norm_member.startswith("./"):
+        norm_member = norm_member[2:]
+    norm_member = norm_member.lstrip("/")
+    return f"{db.EXPORT_ZIP_PREFIX}{zip_hash}/{norm_member}"
+
+
 def _write_media_with_collision_check(
     dest_path: str,
     data: bytes,
     timestamp_ms: int,
     tz: tzinfo | None,
     exif_timestamps: bool,
+    link_duplicates: bool,
+    hash_to_canonical: dict[bytes, str],
     set_file_times_fn: Callable[[str, int], None],
     created_files: list[str],
-) -> tuple[str, bool]:
-    """Write media bytes to dest_path handling genuine disk collisions via MD5.
+    logger: logging.Logger,
+) -> tuple[str, bool, int, int, bytes]:
+    """Write or hardlink media bytes to dest_path handling disk collisions via MD5.
 
     Returns:
-        (final_path, was_newly_written)
+        (final_path, was_newly_written, is_hardlink, exif_stamped_val, src_md5)
     """
     src_md5 = hashlib.md5(data).digest()
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
@@ -259,19 +287,51 @@ def _write_media_with_collision_check(
 
     while os.path.exists(candidate):
         if hashing.file_md5(candidate) == src_md5:
-            return candidate, False
+            existing_hardlink = 0
+            try:
+                if os.stat(db.ensure_long_path(candidate)).st_nlink > 1:
+                    existing_hardlink = 1
+            except OSError:
+                pass
+            if src_md5 not in hash_to_canonical:
+                hash_to_canonical[src_md5] = candidate
+            return candidate, False, existing_hardlink, 0, src_md5
         counter += 1
         candidate = f"{base}_{counter}{ext}"
 
     lp_candidate = db.ensure_long_path(candidate)
-    with open(lp_candidate, "wb") as f:
-        f.write(data)
-    created_files.append(candidate)
+    is_hardlink = 0
+    if link_duplicates:
+        canonical = hash_to_canonical.get(src_md5)
+        if canonical and canonical != candidate and os.path.isfile(canonical):
+            try:
+                os.link(db.ensure_long_path(canonical), lp_candidate)
+                is_hardlink = 1
+                created_files.append(candidate)
+                logger.debug(f"LINKED: {canonical} -> {candidate}")
+            except OSError as e:
+                logger.warning(
+                    f"Could not hard link {canonical} -> {candidate} ({e}). Falling back to copy."
+                )
 
-    if exif_timestamps:
-        metadata_writer.write_media_timestamp(candidate, timestamp_ms, tz, is_hardlink=False)
-    set_file_times_fn(candidate, timestamp_ms)
-    return candidate, True
+    if not is_hardlink:
+        with open(lp_candidate, "wb") as f:
+            f.write(data)
+        created_files.append(candidate)
+
+    exif_stamped_val = 0
+    if exif_timestamps and not is_hardlink:
+        injected = metadata_writer.write_media_timestamp(
+            candidate, timestamp_ms, tz, is_hardlink=False
+        )
+        exif_stamped_val = 1 if injected else 2
+
+    if not is_hardlink:
+        set_file_times_fn(candidate, timestamp_ms)
+
+    if src_md5 not in hash_to_canonical:
+        hash_to_canonical[src_md5] = candidate
+    return candidate, True, is_hardlink, exif_stamped_val, src_md5
 
 
 def _prepare_messages(
@@ -481,6 +541,7 @@ def _refresh_preserved_chat_rollup(
     chat_id: str,
     chat_type: str,
     chat_title: str,
+    chat_jid: str | None,
 ) -> None:
     """Recompute preserved_chats rollup stats from persisted preserved_messages rows."""
     row = conn.execute(
@@ -515,10 +576,24 @@ def _refresh_preserved_chat_rollup(
         conn.execute(
             """
             UPDATE preserved_chats
-            SET subject = ?, oldest_ts = ?, newest_ts = ?, msg_count = ?, members_json = ?
+            SET chat_jid = COALESCE(?, chat_jid),
+                subject = ?,
+                oldest_ts = ?,
+                newest_ts = ?,
+                msg_count = ?,
+                members_json = ?
             WHERE chat_id = ? AND chat_type = ?
             """,
-            (chat_title, oldest_ts, newest_ts, msg_count, members_json, chat_id, chat_type),
+            (
+                chat_jid,
+                chat_title,
+                oldest_ts,
+                newest_ts,
+                msg_count,
+                members_json,
+                chat_id,
+                chat_type,
+            ),
         )
     else:
         conn.execute(
@@ -527,9 +602,18 @@ def _refresh_preserved_chat_rollup(
                 chat_id, chat_type, chat_jid, subject, description, created_ts,
                 creator_jid, oldest_ts, newest_ts, msg_count, members_json,
                 ephemeral_duration, is_archived
-            ) VALUES (?, ?, NULL, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, 0)
+            ) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 0, 0)
             """,
-            (chat_id, chat_type, chat_title, oldest_ts, newest_ts, msg_count, members_json),
+            (
+                chat_id,
+                chat_type,
+                chat_jid,
+                chat_title,
+                oldest_ts,
+                newest_ts,
+                msg_count,
+                members_json,
+            ),
         )
 
 
@@ -563,10 +647,10 @@ def import_single_zip(
             override_title=config.chat_title,
             force_group=config.force_group,
         )
-        chat_id = f"export:{_make_slug(chat_title)}"
+        standalone_chat_id = f"export:{_make_slug(chat_title)}"
         prepared, missing_media = _prepare_messages(
             bundle=bundle,
-            chat_id=chat_id,
+            chat_id=standalone_chat_id,
             chat_title=chat_title,
             platform=parsed.platform,
             parsed_messages=parsed.messages,
@@ -577,14 +661,78 @@ def import_single_zip(
             extra_omitted=extra_omitted,
         )
 
+        export_timestamps = [pm.timestamp_ms for pm in prepared if pm.timestamp_ms > 0]
+        export_min_ts = min(export_timestamps) if export_timestamps else None
+        export_max_ts = max(export_timestamps) if export_timestamps else None
+        candidates = [] if config.no_merge else load_live_chat_candidates(config.output_root)
+
+        def _compute_stanzas_for_chat(target_chat_id: str) -> set[str]:
+            target_msgs, _ = _prepare_messages(
+                bundle=bundle,
+                chat_id=target_chat_id,
+                chat_title=chat_title,
+                platform=parsed.platform,
+                parsed_messages=parsed.messages,
+                date_order=date_order,
+                tz=tz,
+                me_matcher=me_matcher,
+                extra_attached=extra_attached,
+                extra_omitted=extra_omitted,
+            )
+            return {m.stanza_id for m in target_msgs}
+
+        pres_db_path = preservation.get_preserved_db_path(config.output_root)
+        merge_target = resolve_merge_target(
+            candidates=candidates,
+            chat_title=chat_title,
+            chat_type=chat_type,
+            other_phone=other_phone,
+            export_min_ts=export_min_ts,
+            export_max_ts=export_max_ts,
+            merge_into=config.merge_into,
+            no_merge=config.no_merge,
+            interactive=config.interactive,
+            pres_db_path=pres_db_path,
+            compute_stanzas_for_chat=_compute_stanzas_for_chat,
+            prompt_fn=config.prompt_fn,
+            logger=logger,
+        )
+
+        if merge_target is not None:
+            chat_id = merge_target.chat_id
+            chat_type = merge_target.chat_type
+            chat_jid: str | None = merge_target.chat_jid
+            chat_title_for_rollup = merge_target.display_name
+            folder_root = merge_target.folder_root
+            merged_into_live = True
+            prepared, missing_media = _prepare_messages(
+                bundle=bundle,
+                chat_id=chat_id,
+                chat_title=chat_title,
+                platform=parsed.platform,
+                parsed_messages=parsed.messages,
+                date_order=date_order,
+                tz=tz,
+                me_matcher=me_matcher,
+                extra_attached=extra_attached,
+                extra_omitted=extra_omitted,
+            )
+        else:
+            chat_id = standalone_chat_id
+            chat_jid = None
+            chat_title_for_rollup = chat_title
+            folder_root = _build_folder_root(chat_title, chat_type, other_phone)
+            merged_into_live = False
+
         result = ZipImportResult(
             zip_path=zip_path,
             chat_id=chat_id,
             chat_type=chat_type,
-            chat_title=chat_title,
+            chat_title=chat_title_for_rollup,
             platform=parsed.platform,
             date_order=date_order,
             media_missing=missing_media,
+            merged_into_live=merged_into_live,
         )
 
         if config.dry_run:
@@ -615,28 +763,36 @@ def import_single_zip(
                         result.media_copied += 1
             return result
 
-        # Real import: open preserved_messages.db and run atomic transaction
+        # Real import: open preserved_messages.db + .wa_media_archiver.db and run atomic transactions
+        zip_hash = _compute_zip_hash(zip_path)
         conn = preservation.open_preservation_db(config.output_root)
+        archive_conn = archive_db.open_archive_db(config.output_root)
         created_files: list[str] = []
-        folder_root = _build_folder_root(chat_title, chat_type, other_phone)
         preserved_at = datetime.now(UTC).isoformat()
 
         try:
+            hash_to_canonical = (
+                archive_db.load_canonical_copies(archive_conn, config.output_root)
+                if config.link_duplicates
+                else {}
+            )
             existing_rows: dict[
-                str, tuple[str | None, str, str, str | None, int | None, int, str | None]
+                str,
+                tuple[str | None, str, str, str | None, str | None, int | None, int, str | None],
             ] = {
                 r["stanza_id"]: (
                     r["archive_path"],
                     r["text_body"] or "",
                     r["media_type"] or "text",
                     r["media_name"],
+                    r["original_path"],
                     r["media_size"],
                     int(r["is_edited"] or 0),
                     r["service_metadata"],
                 )
                 for r in conn.execute(
                     "SELECT stanza_id, archive_path, text_body, media_type, media_name, "
-                    "media_size, is_edited, service_metadata "
+                    "original_path, media_size, is_edited, service_metadata "
                     "FROM preserved_messages WHERE chat_id = ?",
                     (chat_id,),
                 )
@@ -653,7 +809,9 @@ def import_single_zip(
                 sys.stderr,
                 0.2,
             )
+            arc_cursor = archive_conn.cursor()
             conn.execute("BEGIN")
+            archive_conn.execute("BEGIN")
 
             for idx, pm in enumerate(prepared, 1):
                 existing = existing_rows.get(pm.stanza_id)
@@ -663,7 +821,9 @@ def import_single_zip(
                 needs_edited = False
 
                 if already_exists and existing is not None:
-                    ex_arc, ex_text, ex_mtype, ex_mname, ex_msize, ex_ed, ex_meta = existing
+                    ex_arc, ex_text, ex_mtype, ex_mname, ex_orig, ex_msize, ex_ed, ex_meta = (
+                        existing
+                    )
                     needs_media = not ex_arc and pm.zip_member is not None
                     needs_caption = not ex_text and bool(pm.text_body)
                     needs_edited = not ex_ed and bool(pm.is_edited)
@@ -679,10 +839,11 @@ def import_single_zip(
                         )
                         continue
                 else:
-                    ex_arc, ex_text, ex_mtype, ex_mname, ex_msize, ex_ed, ex_meta = (
+                    ex_arc, ex_text, ex_mtype, ex_mname, ex_orig, ex_msize, ex_ed, ex_meta = (
                         None,
                         "",
                         pm.media_type,
+                        None,
                         None,
                         None,
                         0,
@@ -691,6 +852,7 @@ def import_single_zip(
 
                 # Extract & copy media only when inserting or upgrading an unarchived row
                 rel_archive_path: str | None = ex_arc
+                orig_path: str | None = ex_orig
                 media_size: int | None = ex_msize
                 meta = dict(pm.service_metadata)
                 safe_name = ex_mname if already_exists and not needs_media else pm.media_name
@@ -699,6 +861,7 @@ def import_single_zip(
                     data = read_member_bytes(zf, extract_member)
                     media_size = len(data)
                     safe_name = safe_member_basename(extract_member.filename)
+                    orig_path = _build_export_original_path(zip_hash, extract_member.filename)
                     mime_type = sniff_mime_type(data[:32], safe_name)
                     if mime_type:
                         meta["media_mime"] = mime_type
@@ -713,14 +876,19 @@ def import_single_zip(
                         direction,
                         safe_name,
                     )
-                    final_path, was_written = _write_media_with_collision_check(
-                        dest_path=abs_dest,
-                        data=data,
-                        timestamp_ms=pm.timestamp_ms,
-                        tz=tz,
-                        exif_timestamps=config.exif_timestamps,
-                        set_file_times_fn=config.set_file_times_fn,
-                        created_files=created_files,
+                    final_path, was_written, is_hardlink, exif_stamped_val, src_md5 = (
+                        _write_media_with_collision_check(
+                            dest_path=abs_dest,
+                            data=data,
+                            timestamp_ms=pm.timestamp_ms,
+                            tz=tz,
+                            exif_timestamps=config.exif_timestamps,
+                            link_duplicates=config.link_duplicates,
+                            hash_to_canonical=hash_to_canonical,
+                            set_file_times_fn=config.set_file_times_fn,
+                            created_files=created_files,
+                            logger=logger,
+                        )
                     )
                     if was_written:
                         result.media_copied += 1
@@ -729,6 +897,19 @@ def import_single_zip(
                     rel_archive_path = os.path.relpath(final_path, config.output_root).replace(
                         "\\", "/"
                     )
+                    archive_db.record_file_archived(
+                        arc_cursor,
+                        orig_path,
+                        src_md5,
+                        rel_archive_path,
+                        media_size,
+                        is_hardlink,
+                        pm.timestamp_ms,
+                    )
+                    if exif_stamped_val != 0:
+                        archive_db.mark_metadata_stamped(
+                            arc_cursor, rel_archive_path, exif_stamped_val
+                        )
 
                 if already_exists:
                     # Targeted non-destructive upgrade: never overwrite existing media/caption
@@ -751,6 +932,7 @@ def import_single_zip(
                             media_type = ?,
                             media_name = ?,
                             archive_path = ?,
+                            original_path = ?,
                             media_size = ?,
                             is_edited = ?,
                             service_metadata = ?,
@@ -762,6 +944,7 @@ def import_single_zip(
                             merged_mtype,
                             safe_name,
                             rel_archive_path,
+                            orig_path,
                             media_size,
                             merged_edited,
                             merged_meta_json,
@@ -775,6 +958,7 @@ def import_single_zip(
                         merged_text,
                         merged_mtype,
                         safe_name,
+                        orig_path,
                         media_size,
                         merged_edited,
                         merged_meta_json,
@@ -791,10 +975,11 @@ def import_single_zip(
                             media_size, is_view_once, is_edited, latitude, longitude,
                             location_url, poll_data, service_metadata,
                             preserved_at, preservation_reason, source_platform
-                        ) VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             chat_id,
+                            chat_jid,
                             chat_type,
                             pm.stanza_id,
                             next_msg_id,
@@ -806,6 +991,7 @@ def import_single_zip(
                             pm.media_type,
                             safe_name,
                             rel_archive_path,
+                            orig_path,
                             media_size,
                             pm.is_view_once,
                             pm.is_edited,
@@ -825,6 +1011,7 @@ def import_single_zip(
                         pm.text_body,
                         pm.media_type,
                         safe_name,
+                        orig_path,
                         media_size,
                         pm.is_edited,
                         meta_json,
@@ -848,11 +1035,15 @@ def import_single_zip(
                 }
             )
 
-            _refresh_preserved_chat_rollup(conn, chat_id, chat_type, chat_title)
+            _refresh_preserved_chat_rollup(
+                conn, chat_id, chat_type, chat_title_for_rollup, chat_jid
+            )
+            merge_note = f"; merged_into={chat_id}" if merged_into_live else ""
             notes = (
                 f"zip={os.path.basename(zip_path)}; platform={parsed.platform}; "
                 f"date_order={date_order}; inserted={result.messages_inserted}; "
                 f"upgraded={result.messages_upgraded}; skipped={result.messages_skipped}"
+                f"{merge_note}"
             )
             conn.execute(
                 """
@@ -868,13 +1059,19 @@ def import_single_zip(
                     notes,
                 ),
             )
+            archive_conn.commit()
             conn.commit()
+            archive_db.check_db_health(archive_conn, logger)
             preservation.check_preserved_db_health(conn, logger)
             conn.execute("PRAGMA optimize")
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            archive_conn.execute("PRAGMA optimize")
+            archive_conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
         except BaseException:
             if conn.in_transaction:
                 conn.rollback()
+            if archive_conn.in_transaction:
+                archive_conn.rollback()
             for fpath in created_files:
                 try:
                     if os.path.exists(fpath):
@@ -884,6 +1081,7 @@ def import_single_zip(
             raise
         finally:
             conn.close()
+            archive_conn.close()
 
     return result
 
@@ -897,6 +1095,8 @@ def run_import_zip(
     zip_paths = discover_zip_paths(raw_paths)
     if len(zip_paths) > 1 and config.chat_title:
         raise ValueError("--chat-title can only be used when importing a single ZIP file.")
+    if len(zip_paths) > 1 and config.merge_into:
+        raise ValueError("--merge-into can only be used when importing a single ZIP file.")
 
     batch = BatchImportResult()
     logger.info(f"Found {len(zip_paths)} export ZIP file(s) to import.")
@@ -907,8 +1107,11 @@ def run_import_zip(
             res = import_single_zip(zp, config, logger)
             batch.succeeded.append(res)
             prefix = "Would import" if config.dry_run else "Imported"
+            target_info = (
+                f" -> merged into live chat_id={res.chat_id}" if res.merged_into_live else ""
+            )
             logger.info(
-                f"  {prefix} '{res.chat_title}' ({res.chat_type}, {res.platform}, {res.date_order}): "
+                f"  {prefix} '{res.chat_title}' ({res.chat_type}, {res.platform}, {res.date_order}){target_info}: "
                 f"{res.messages_inserted} new, {res.messages_upgraded} upgraded, "
                 f"{res.messages_skipped} skipped | "
                 f"media: {res.media_copied} copied, {res.media_reused} reused, {res.media_missing} missing"

@@ -170,6 +170,24 @@ def _resolve_group_prefix(
     return _prefix_from_sample(sample)
 
 
+def _prefix_from_preserved(ctx: Any, chat_id: str, chat_type: str) -> str | None:
+    """Resolve a chat's archive folder prefix from preserved_messages."""
+    pres = ctx.get_preserved()
+    if pres is None:
+        return None
+    sample = pres.execute(
+        """
+        SELECT archive_path
+        FROM preserved_messages
+        WHERE chat_id = ? AND chat_type = ?
+          AND archive_path IS NOT NULL AND archive_path != ''
+        LIMIT 1
+        """,
+        (chat_id, chat_type),
+    ).fetchone()
+    return _prefix_from_sample(sample)
+
+
 def get_chat_media_size(ctx: Any, chat_id: str, chat_type: str) -> int:
     """Compute total archived media size in bytes for a given chat."""
     conn = ctx.get_wa()
@@ -195,6 +213,8 @@ def get_chat_media_size(ctx: Any, chat_id: str, chat_type: str) -> int:
             if chat_type == "contact"
             else _resolve_group_prefix(archive_conn, conn, ctx, chat_id)
         )
+        if prefix is None:
+            prefix = _prefix_from_preserved(ctx, chat_id, chat_type)
         if prefix is None:
             return 0
 

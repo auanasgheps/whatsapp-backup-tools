@@ -10,17 +10,27 @@ from .importer import (
     import_single_zip,
     run_import_zip,
 )
+from .live_merge import (
+    PREPEND_GAP_MS,
+    LiveChatCandidate,
+    check_strict_prepend_gate,
+    load_live_chat_candidates,
+)
 from .zipio import discover_zip_paths
 
 __all__ = [
     "AmbiguousDateOrder",
     "BatchImportResult",
     "ImportConfig",
+    "LiveChatCandidate",
+    "PREPEND_GAP_MS",
     "PRESERVATION_REASON_IMPORT",
     "SOURCE_PLATFORM_EXPORT",
     "VALID_DATE_ORDERS",
     "ZipImportResult",
+    "check_strict_prepend_gate",
     "discover_zip_paths",
     "import_single_zip",
+    "load_live_chat_candidates",
     "run_import_zip",
 ]

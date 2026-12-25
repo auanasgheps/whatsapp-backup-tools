@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from shared import adb, hashing
+from shared.db import EXPORT_ZIP_PREFIX
 
 from .config import SweeperConfig, parse_duration_to_cutoff_ms
 from .sweeper_db import SWEEPER_DB_NAME, open_readonly_sqlite
@@ -930,6 +931,8 @@ def plan_restore(
 
     restore_items: list[dict[str, Any]] = []
     for orig_path, cat_entry in catalog.items():
+        if orig_path.startswith(EXPORT_ZIP_PREFIX):
+            continue
         existing_copies = [
             copy
             for copy in cat_entry["copies"]

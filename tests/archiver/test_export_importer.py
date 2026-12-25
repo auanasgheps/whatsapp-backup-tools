@@ -67,7 +67,11 @@ def _make_config(
     extra_attached: list[str] | None = None,
     tz_name: str | None = "UTC",
     exif_timestamps: bool = False,
+    link_duplicates: bool = False,
     dry_run: bool = False,
+    merge_into: str | None = None,
+    no_merge: bool = False,
+    interactive: bool = False,
 ) -> ImportConfig:
     return ImportConfig(
         output_root=str(output_root),
@@ -79,8 +83,13 @@ def _make_config(
         extra_attached=extra_attached or [],
         timezone_name=tz_name,
         exif_timestamps=exif_timestamps,
+        link_duplicates=link_duplicates,
         dry_run=dry_run,
         set_file_times_fn=lambda p, ts_ms: os.utime(p, (ts_ms / 1000.0, ts_ms / 1000.0)),
+        merge_into=merge_into,
+        no_merge=no_merge,
+        interactive=interactive,
+        prompt_fn=lambda _msg: "",
     )
 
 
@@ -616,3 +625,157 @@ def test_polls_and_shared_locations_parsed_and_persisted(tmp_path: Path) -> None
     pdata = _json.loads(rows[1]["poll_data"])
     assert pdata["total_votes"] == 3
     assert [o["name"] for o in pdata["options"]] == ["Pasta", "Salad"]
+
+
+def test_archive_db_tracking_and_exif_and_link_duplicates(tmp_path: Path) -> None:
+    import hashlib
+
+    from shared.db import EXPORT_ZIP_PREFIX
+    from wab_archiver import archive_db
+
+    logger = logging.getLogger("test_export_importer")
+    out_dir = tmp_path / "archive"
+    img_bytes = _make_minimal_jpeg()
+    raw_md5 = hashlib.md5(img_bytes).digest()
+
+    txt = (
+        "14/03/2025, 09:00 - Alice: Look\n"
+        "14/03/2025, 09:01 - Bob: IMG-20250314-WA0001.jpg (file attached)\n"
+    )
+    z_path = _make_zip(
+        tmp_path / "media.zip",
+        {"WhatsApp Chat with Bob.txt": txt, "IMG-20250314-WA0001.jpg": img_bytes},
+    )
+
+    # Dry run must NOT create .wa_media_archiver.db
+    dry_out = tmp_path / "dry_archive"
+    import_single_zip(str(z_path), _make_config(dry_out, me=["Alice"], dry_run=True), logger)
+    assert not (dry_out / ".wa_media_archiver.db").exists()
+
+    # Real import with EXIF stamping: stores raw pre-EXIF MD5 and marks exif_stamped = 1
+    cfg = _make_config(out_dir, me=["Alice"], exif_timestamps=True)
+    import_single_zip(str(z_path), cfg, logger)
+
+    rows = _read_preserved_rows(out_dir)
+    media_row = rows[1]
+    assert media_row["original_path"] is not None
+    assert media_row["original_path"].startswith(EXPORT_ZIP_PREFIX)
+    assert media_row["original_path"].endswith("/IMG-20250314-WA0001.jpg")
+
+    arc_conn = archive_db.open_archive_db(str(out_dir))
+    try:
+        f_row = arc_conn.execute(
+            "SELECT original_path, md5, size FROM files WHERE original_path = ?",
+            (media_row["original_path"],),
+        ).fetchone()
+        assert f_row is not None
+        assert bytes(f_row[1]) == raw_md5
+        assert int(f_row[2]) == len(img_bytes)
+
+        ac_row = arc_conn.execute(
+            "SELECT archive_path, is_hardlink, timestamp_ms, exif_stamped "
+            "FROM archive_copies WHERE original_path = ?",
+            (media_row["original_path"],),
+        ).fetchone()
+        assert ac_row is not None
+        assert ac_row[0] == media_row["archive_path"]
+        assert int(ac_row[1]) == 0
+        assert int(ac_row[2]) == media_row["timestamp_ms"]
+        assert int(ac_row[3]) == 1
+
+        # Excluded from ADB pull delta pre-filters, included in load_canonical_copies
+        assert archive_db.build_archive_filename_index(arc_conn) == {}
+        assert archive_db.build_verified_archive_filename_index(arc_conn, str(out_dir)) == {}
+        assert archive_db.build_verified_exif_stamped_paths(arc_conn, str(out_dir)) == {}
+        canonical = archive_db.load_canonical_copies(arc_conn, str(out_dir))
+        assert raw_md5 in canonical
+    finally:
+        arc_conn.close()
+
+    # Cross-source --link-duplicates hardlinks against an existing canonical live copy
+    link_out = tmp_path / "link_archive"
+    live_file = link_out / "Contacts" / "Existing (0015550100)" / "2024" / "Received" / "live.jpg"
+    live_file.parent.mkdir(parents=True)
+    live_file.write_bytes(img_bytes)
+    live_mtime = 1_700_000_000
+    os.utime(live_file, (live_mtime, live_mtime))
+    arc_conn2 = archive_db.open_archive_db(str(link_out))
+    try:
+        archive_db.record_file_archived(
+            arc_conn2.cursor(),
+            "Media/WhatsApp Images/live.jpg",
+            raw_md5,
+            "Contacts/Existing (0015550100)/2024/Received/live.jpg",
+            len(img_bytes),
+            0,
+            live_mtime * 1000,
+        )
+        arc_conn2.commit()
+    finally:
+        arc_conn2.close()
+
+    import_single_zip(
+        str(z_path), _make_config(link_out, me=["Alice"], link_duplicates=True), logger
+    )
+    imported_file = link_out / "Contacts" / "Bob" / "2025" / "Received" / "IMG-20250314-WA0001.jpg"
+    assert imported_file.is_file()
+    assert os.path.samefile(live_file, imported_file)
+    assert int(os.stat(live_file).st_mtime) == live_mtime
+
+    arc_conn2 = archive_db.open_archive_db(str(link_out))
+    try:
+        ac_link = arc_conn2.execute(
+            "SELECT is_hardlink FROM archive_copies WHERE archive_path = ?",
+            ("Contacts/Bob/2025/Received/IMG-20250314-WA0001.jpg",),
+        ).fetchone()
+        assert ac_link is not None and int(ac_link[0]) == 1
+    finally:
+        arc_conn2.close()
+
+
+def test_export_zip_excluded_from_archiver_restore(tmp_path: Path) -> None:
+    import hashlib
+    from types import SimpleNamespace
+
+    from wab_archiver import archive_db
+
+    logger = logging.getLogger("test_export_importer")
+    out_dir = tmp_path / "archive"
+    img_bytes = _make_minimal_jpeg()
+    arc_file = out_dir / "Contacts" / "Bob" / "2025" / "Received" / "IMG-1.jpg"
+    arc_file.parent.mkdir(parents=True)
+    arc_file.write_bytes(img_bytes)
+    live_file = out_dir / "Contacts" / "Alice" / "2025" / "Received" / "IMG-2.jpg"
+    live_file.parent.mkdir(parents=True)
+    live_file.write_bytes(img_bytes + b"\x00")
+
+    conn = archive_db.open_archive_db(str(out_dir))
+    try:
+        cur = conn.cursor()
+        archive_db.record_file_archived(
+            cur,
+            "export_zip/abcdef0123456789/IMG-1.jpg",
+            hashlib.md5(img_bytes).digest(),
+            "Contacts/Bob/2025/Received/IMG-1.jpg",
+            len(img_bytes),
+            0,
+            1_700_000_000_000,
+        )
+        archive_db.record_file_archived(
+            cur,
+            "Media/WhatsApp Images/IMG-2.jpg",
+            hashlib.md5(img_bytes + b"\x00").digest(),
+            "Contacts/Alice/2025/Received/IMG-2.jpg",
+            len(img_bytes) + 1,
+            0,
+            1_700_000_000_000,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    args = SimpleNamespace(output=str(out_dir), dry_run=False, timezone="UTC")
+    archiver_main.run_restore_mode(args, logger)
+
+    assert (out_dir / "Media" / "WhatsApp Images" / "IMG-2.jpg").is_file()
+    assert not (out_dir / "export_zip").exists()

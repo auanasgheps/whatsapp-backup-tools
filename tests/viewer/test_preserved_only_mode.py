@@ -45,8 +45,13 @@ def _seed_imported_archive(tmp_path: Path) -> Path:
         extra_attached=[],
         timezone_name="UTC",
         exif_timestamps=False,
+        link_duplicates=False,
         dry_run=False,
         set_file_times_fn=lambda p, ts_ms: os.utime(p, (ts_ms / 1000.0, ts_ms / 1000.0)),
+        merge_into=None,
+        no_merge=False,
+        interactive=False,
+        prompt_fn=lambda _msg: "",
     )
     import_single_zip(str(zip_path), cfg, logging.getLogger("test_preserved_only"))
     return out_dir
