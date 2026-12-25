@@ -5,6 +5,11 @@ import sqlite3
 
 from shared import hashing
 from shared.db import (
+    ARCHIVE_COPIES_INDEXES_DDL,
+    ARCHIVE_FILES_TABLE_DDL,
+    build_archive_copies_ddl,
+)
+from shared.db import (
     EXPORT_ZIP_PREFIX as _EXPORT_ZIP_PREFIX,
 )
 from shared.db import (
@@ -44,21 +49,13 @@ def open_archive_db(output_root: str) -> sqlite3.Connection:
             folder       TEXT NOT NULL,
             subject      TEXT NOT NULL DEFAULT ''
         );
-        CREATE TABLE IF NOT EXISTS files (
-            original_path  TEXT PRIMARY KEY,
-            md5            BLOB NOT NULL,
-            size           INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS archive_copies (
-            original_path  TEXT NOT NULL REFERENCES files(original_path),
-            archive_path   TEXT NOT NULL,
-            is_hardlink    INTEGER NOT NULL DEFAULT 0,
-            timestamp_ms   INTEGER,
-            exif_stamped   INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (original_path, archive_path)
-        );
-        CREATE INDEX IF NOT EXISTS idx_archive_copies_path ON archive_copies(archive_path);
-        CREATE INDEX IF NOT EXISTS idx_files_md5 ON files(md5);
+    """)
+    conn.executescript(
+        ARCHIVE_FILES_TABLE_DDL
+        + build_archive_copies_ddl("archive_copies")
+        + ARCHIVE_COPIES_INDEXES_DDL
+    )
+    conn.executescript("""
         CREATE TABLE IF NOT EXISTS recent_messages (
             chat_id        TEXT NOT NULL,
             chat_type      TEXT NOT NULL,

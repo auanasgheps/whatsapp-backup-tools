@@ -12,6 +12,34 @@ from pathlib import Path
 # Android/iOS restore and ADB pull/sweeper flows.
 EXPORT_ZIP_PREFIX = "export_zip/"
 
+ARCHIVE_FILES_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS files (
+        original_path  TEXT PRIMARY KEY,
+        md5            BLOB NOT NULL,
+        size           INTEGER
+    );
+"""
+
+
+def build_archive_copies_ddl(table_name: str) -> str:
+    """Return canonical CREATE TABLE DDL for archive_copies (or a staging rebuild table)."""
+    return f"""
+    CREATE TABLE IF NOT EXISTS {table_name} (
+        original_path  TEXT NOT NULL REFERENCES files(original_path),
+        archive_path   TEXT NOT NULL,
+        is_hardlink    INTEGER NOT NULL DEFAULT 0,
+        timestamp_ms   INTEGER,
+        exif_stamped   INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (original_path, archive_path)
+    );
+"""
+
+
+ARCHIVE_COPIES_INDEXES_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_archive_copies_path ON archive_copies(archive_path);
+    CREATE INDEX IF NOT EXISTS idx_files_md5 ON files(md5);
+"""
+
 
 def sanitize_filename(name: str) -> str:
     """Remove filesystem-unsafe characters from a name."""

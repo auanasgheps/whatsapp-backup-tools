@@ -1177,13 +1177,19 @@ def open_and_migrate_archive_db(
             folder TEXT NOT NULL DEFAULT '',
             subject TEXT NOT NULL DEFAULT ''
         );
-        CREATE TABLE IF NOT EXISTS archive_copies (
-            original_path TEXT PRIMARY KEY,
-            archive_path TEXT NOT NULL,
-            sha256 TEXT,
-            is_hardlink INTEGER NOT NULL DEFAULT 0,
-            timestamp_ms INTEGER
-        );
+    """)
+    from shared.db import (
+        ARCHIVE_COPIES_INDEXES_DDL,
+        ARCHIVE_FILES_TABLE_DDL,
+        build_archive_copies_ddl,
+    )
+
+    archive_conn.executescript(
+        ARCHIVE_FILES_TABLE_DDL
+        + build_archive_copies_ddl("archive_copies")
+        + ARCHIVE_COPIES_INDEXES_DDL
+    )
+    archive_conn.executescript("""
         CREATE TABLE IF NOT EXISTS recent_messages (
             chat_id        TEXT NOT NULL,
             chat_type      TEXT NOT NULL,
@@ -1220,8 +1226,6 @@ def open_and_migrate_archive_db(
         );
         CREATE INDEX IF NOT EXISTS idx_recent_chat_ts
             ON recent_messages(chat_id, chat_type, timestamp_ms DESC);
-        CREATE INDEX IF NOT EXISTS idx_archive_copies_path
-            ON archive_copies(archive_path);
 
         CREATE TABLE IF NOT EXISTS reactions_cache (
             chat_id    TEXT NOT NULL,
@@ -1238,13 +1242,53 @@ def open_and_migrate_archive_db(
     if "updated_at" not in contact_cols:
         archive_conn.execute("ALTER TABLE contacts ADD COLUMN updated_at INTEGER")
 
-    copy_cols = [r[1] for r in archive_conn.execute("PRAGMA table_info(archive_copies)").fetchall()]
+    copy_info = archive_conn.execute("PRAGMA table_info(archive_copies)").fetchall()
+    copy_cols = [r[1] for r in copy_info]
     if "is_hardlink" not in copy_cols:
         archive_conn.execute(
             "ALTER TABLE archive_copies ADD COLUMN is_hardlink INTEGER NOT NULL DEFAULT 0"
         )
     if "timestamp_ms" not in copy_cols:
         archive_conn.execute("ALTER TABLE archive_copies ADD COLUMN timestamp_ms INTEGER")
+    if "exif_stamped" not in copy_cols:
+        archive_conn.execute(
+            "ALTER TABLE archive_copies ADD COLUMN exif_stamped INTEGER NOT NULL DEFAULT 0"
+        )
+
+    # Older viewer versions created archive_copies with PRIMARY KEY(original_path) instead of
+    # the canonical composite PRIMARY KEY(original_path, archive_path) expected by wab-archiver.
+    copy_pk_cols = [r[1] for r in sorted(copy_info, key=lambda r: r[5]) if r[5] > 0]
+    if copy_pk_cols != ["original_path", "archive_path"]:
+        archive_conn.commit()
+        archive_conn.execute("BEGIN TRANSACTION")
+        try:
+            archive_conn.execute("DROP TABLE IF EXISTS archive_copies_new")
+            archive_conn.execute(build_archive_copies_ddl("archive_copies_new"))
+            archive_conn.execute("""
+                INSERT INTO archive_copies_new
+                    (original_path, archive_path, is_hardlink, timestamp_ms, exif_stamped)
+                SELECT original_path, archive_path, is_hardlink, timestamp_ms, exif_stamped
+                FROM archive_copies
+            """)
+            archive_conn.execute("DROP TABLE archive_copies")
+            archive_conn.execute("ALTER TABLE archive_copies_new RENAME TO archive_copies")
+            archive_conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_archive_copies_path ON archive_copies(archive_path)"
+            )
+            archive_conn.commit()
+        except Exception:
+            archive_conn.execute("ROLLBACK")
+            raise
+        qc = archive_conn.execute("PRAGMA quick_check").fetchone()[0]
+        if qc != "ok":
+            raise sqlite3.DatabaseError(
+                f"archive_copies migration integrity check failed for {archive_db_path}: {qc}"
+            )
+
+    archive_conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_archive_copies_stamped "
+        "ON archive_copies(exif_stamped, is_hardlink)"
+    )
 
     arch_user_ver = archive_conn.execute("PRAGMA user_version").fetchone()[0]
     cols = [r[1] for r in archive_conn.execute("PRAGMA table_info(recent_messages)").fetchall()]

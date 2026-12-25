@@ -152,13 +152,19 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     if Flask is None or Request is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
 
+    from .export_import_jobs import resolve_max_import_zip_bytes
+
+    max_import_zip_bytes = resolve_max_import_zip_bytes()
+
     class WebViewerRequest(Request):
-        """Flask Request allowing larger streamed ZIP imports on /api/web-import/upload."""
+        """Flask Request allowing larger streamed ZIP imports on import endpoints."""
 
         @property
         def max_content_length(self) -> int | None:
             if self.path == "/api/web-import/upload":
                 return 256 * 1024 * 1024
+            if self.path == "/api/export-import/inspect":
+                return max_import_zip_bytes
             return super().max_content_length
 
         @max_content_length.setter
@@ -281,6 +287,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import collections as collections_routes
     from .routes import contacts as contacts_routes
     from .routes import export as export_routes
+    from .routes import export_import as export_import_routes
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
@@ -292,6 +299,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.register_blueprint(collections_routes.bp)
     app.register_blueprint(contacts_routes.bp)
     app.register_blueprint(export_routes.bp)
+    app.register_blueprint(export_import_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)

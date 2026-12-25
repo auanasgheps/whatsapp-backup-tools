@@ -436,7 +436,13 @@
     closeMediaGallery();
 
     if (emptyPane) {
-      emptyPane.textContent = emptyText;
+      const textEl = document.getElementById('empty-pane-text');
+      const importBtn = document.getElementById('empty-pane-import-btn');
+      if (textEl) textEl.textContent = emptyText;
+      else emptyPane.textContent = emptyText;
+      if (importBtn) {
+        importBtn.style.display = (currentNavTab === 'chats') ? 'inline-flex' : 'none';
+      }
       emptyPane.style.display = 'flex';
     }
   }

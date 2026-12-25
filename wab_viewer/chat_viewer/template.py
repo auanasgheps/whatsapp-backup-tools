@@ -188,6 +188,16 @@ HTML_TEMPLATE = (
                 </svg>
                 <span class="chat-menu-item-text" data-i18n="vt.menu_item">Voice transcription</span>
               </button>
+              {% if not is_preserved_only_mode %}
+              <button id="chat-import-zip-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
+                <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+                <span class="chat-menu-item-text" data-i18n="export_import.chat_menu_import">Import history (.zip)</span>
+              </button>
+              {% endif %}
               <button id="chat-export-btn" class="chat-menu-item" role="menuitem" tabindex="-1">
                 <svg class="chat-menu-item-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -254,7 +264,13 @@ HTML_TEMPLATE = (
         <span class="jump-hud-spinner"></span>
         <span id="chat-jump-hud-text" class="jump-hud-text" data-i18n="chat.jumping">Jumping to message…</span>
       </div>
-      <div id="empty-pane" data-i18n="sidebar.select_chat">Select a chat to browse messages</div>
+      <div id="empty-pane">
+        <span id="empty-pane-text" data-i18n="sidebar.select_chat">Select a chat to browse messages</span>
+        <button id="empty-pane-import-btn" type="button" class="contacts-btn empty-pane-import-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span data-i18n="export_import.empty_cta">Import a WhatsApp export (.zip)</span>
+        </button>
+      </div>
       <div id="chat-loading">
         <div class="loading-spinner"></div>
         <span data-i18n="chat.loading">Loading chat…</span>
@@ -897,6 +913,16 @@ HTML_TEMPLATE = (
               </div>
             </div>
 
+            <div class="settings-group" id="settings-export-zip-group" data-settings-item="storage" data-search-keywords="import chat export zip history messages media android ios">
+              <div class="settings-setting-row">
+                <div class="settings-setting-info">
+                  <div class="settings-label" data-i18n="export_import.settings_card_title">Chat Export (.zip)</div>
+                  <div class="settings-hint" data-i18n="export_import.settings_card_hint">Import Android or iOS WhatsApp chat exports (with or without media)</div>
+                </div>
+                <button id="settings-import-zip-btn" type="button" class="pref-btn" data-i18n="export_import.settings_open_btn">Import chat export…</button>
+              </div>
+            </div>
+
             <div class="settings-group" data-settings-item="storage" data-search-keywords="full-text search index fts chats clear">
               <div class="settings-group-title" data-i18n="settings.search_index">Search index</div>
               <div class="settings-label sr-only" data-i18n="settings.search_index">Search index</div>
@@ -1237,6 +1263,205 @@ HTML_TEMPLATE = (
     <div class="contacts-modal-footer">
       <button id="contacts-import-cancel" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
       <button id="contacts-import-review-btn" type="button" class="contacts-btn is-primary" style="display:none;" data-i18n="contacts.import_review_btn">Review &amp; Apply Selected</button>
+    </div>
+  </div>
+</div>
+
+<div id="export-zip-modal" class="contacts-modal-backdrop export-zip-backdrop" role="dialog" aria-modal="true" aria-labelledby="export-zip-title">
+  <div class="contacts-modal-panel export-zip-panel">
+    <div class="contacts-modal-header">
+      <div class="export-zip-header-title">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <h3 id="export-zip-title" data-i18n="export_import.title">Import WhatsApp Chat Export</h3>
+      </div>
+      <button id="export-zip-close" type="button" class="stats-close-btn" aria-label="Close" data-i18n-aria="common.close">&#10005;</button>
+    </div>
+
+    <div class="export-zip-stepper" aria-hidden="true">
+      <span id="ez-step-dot-1" class="ez-step-dot is-active">1</span>
+      <span id="ez-step-lbl-1" class="ez-step-label is-active" data-i18n="export_import.step_select">Select ZIP</span>
+      <span class="ez-step-line"></span>
+      <span id="ez-step-dot-2" class="ez-step-dot">2</span>
+      <span id="ez-step-lbl-2" class="ez-step-label" data-i18n="export_import.step_configure">Configure</span>
+      <span class="ez-step-line"></span>
+      <span id="ez-step-dot-3" class="ez-step-dot">3</span>
+      <span id="ez-step-lbl-3" class="ez-step-label" data-i18n="export_import.step_import">Import</span>
+    </div>
+
+    <div class="contacts-modal-body export-zip-body">
+      <!-- Step 1: Upload & Inspect -->
+      <div id="ez-view-step1" class="ez-view">
+        <div id="ez-target-banner" class="ez-target-banner" style="display:none;">
+          <div id="ez-target-banner-title" class="ez-target-banner-title"></div>
+          <div id="ez-target-banner-sub" class="ez-target-banner-sub"></div>
+        </div>
+        <p class="ez-intro" data-i18n="export_import.intro">Drop an Android or iOS WhatsApp "Export chat" .zip file (with or without media). It is inspected first before anything is written to your archive.</p>
+        <div id="ez-dropzone" class="ez-dropzone" tabindex="0" role="button" aria-label="Select WhatsApp export ZIP file" data-i18n-aria="export_import.dropzone_aria">
+          <div class="ez-dropzone-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          </div>
+          <div class="ez-dropzone-title" data-i18n="export_import.drop_title">Drag &amp; drop your .zip export here</div>
+          <div class="ez-dropzone-sub" data-i18n="export_import.drop_sub">or click to choose a file — large media ZIPs supported</div>
+          <input id="ez-file-input" type="file" accept=".zip,application/zip" style="display:none;">
+          <button id="ez-pick-btn" type="button" class="contacts-btn" data-i18n="export_import.choose_btn">Choose .zip file…</button>
+        </div>
+
+        <div id="ez-upload-progress" class="ez-upload-progress" style="display:none;">
+          <div class="ez-progress-track">
+            <div id="ez-upload-bar" class="ez-progress-bar"></div>
+          </div>
+          <div id="ez-upload-text" class="ez-progress-text"></div>
+        </div>
+
+        <div id="ez-step1-error" class="contacts-error-box" style="display:none;" role="alert"></div>
+
+        <details class="ez-advanced">
+          <summary data-i18n="export_import.advanced_toggle">Advanced options (optional)</summary>
+          <div class="ez-advanced-grid">
+            <label class="ez-field">
+              <span data-i18n="export_import.timezone_label">Timezone</span>
+              <input id="ez-timezone" type="text" class="ez-input" placeholder="e.g. Europe/Rome or UTC" autocomplete="off">
+            </label>
+            <label class="ez-field">
+              <span data-i18n="export_import.extra_markers_label">Custom missing-media text</span>
+              <input id="ez-extra-markers" type="text" class="ez-input" placeholder="Optional (one per line or phrase)" autocomplete="off">
+            </label>
+          </div>
+        </details>
+      </div>
+
+      <!-- Step 2: Configure & Confirm -->
+      <div id="ez-view-step2" class="ez-view" style="display:none;">
+        <div class="ez-summary-card">
+          <div class="ez-summary-top">
+            <span id="ez-sum-filename" class="ez-sum-filename"></span>
+            <span id="ez-sum-platform" class="ez-platform-pill"></span>
+          </div>
+          <div id="ez-sum-stats" class="ez-sum-stats"></div>
+        </div>
+
+        <div class="ez-title-type-grid">
+          <label class="ez-field ez-field-grow">
+            <span class="ez-field-label" data-i18n="export_import.chat_title_label">Chat title</span>
+            <input id="ez-chat-title" type="text" class="ez-input" autocomplete="off">
+          </label>
+          <div class="ez-field">
+            <span class="ez-field-label" data-i18n="export_import.chat_type_label">Chat type</span>
+            <div class="ez-segmented">
+              <button id="ez-type-contact" type="button" class="ez-seg-btn active" data-i18n="export_import.type_direct">Direct</button>
+              <button id="ez-type-group" type="button" class="ez-seg-btn" data-i18n="export_import.type_group">Group</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ez-section-card">
+          <div class="ez-section-head">
+            <span class="ez-section-title"><span data-i18n="export_import.me_label">Which sender is you?</span> <span class="ez-required">*</span></span>
+            <span class="ez-section-hint" data-i18n="export_import.me_hint">Select 1 or more</span>
+          </div>
+          <div id="ez-speaker-chips" class="ez-speaker-chips"></div>
+        </div>
+
+        <div id="ez-date-auto" class="ez-date-auto" style="display:none;">
+          <div id="ez-date-auto-text"></div>
+          <button id="ez-date-change-btn" type="button" class="ez-link-btn" data-i18n="export_import.date_change">Change</button>
+        </div>
+
+        <div id="ez-date-ambig" class="contacts-warn-box ez-date-ambig" style="display:none;">
+          <div class="ez-warn-title" data-i18n="export_import.date_ambig_title">Date order is ambiguous — please choose:</div>
+          <div id="ez-date-sample-line" class="ez-date-sample-line"></div>
+          <div class="ez-date-choices">
+            <button id="ez-date-dmy-btn" type="button" class="ez-choice-card" data-order="dmy"></button>
+            <button id="ez-date-mdy-btn" type="button" class="ez-choice-card" data-order="mdy"></button>
+            <button id="ez-date-ymd-btn" type="button" class="ez-choice-card" data-order="ymd" style="display:none;"></button>
+          </div>
+        </div>
+
+        <div id="ez-merge-section" class="ez-section-card" style="display:none;">
+          <div class="ez-section-head">
+            <span id="ez-merge-title" class="ez-section-title"></span>
+            <span id="ez-merge-badge" class="ez-platform-pill" style="display:none;"></span>
+          </div>
+          <div id="ez-merge-timeline" class="ez-merge-timeline" style="display:none;">
+            <div class="ez-timeline-bar">
+              <div class="ez-timeline-export"></div>
+              <div class="ez-timeline-gap"></div>
+              <div class="ez-timeline-live"></div>
+            </div>
+            <div id="ez-timeline-labels" class="ez-timeline-labels"></div>
+          </div>
+          <div id="ez-merge-options" class="ez-merge-options"></div>
+        </div>
+
+        <div id="ez-merge-blocked" class="contacts-warn-box" style="display:none;"></div>
+
+        <div id="ez-media-options" class="ez-section-card" style="display:none;">
+          <div class="ez-section-title" data-i18n="export_import.media_opts_title">Media options</div>
+          <label class="ez-check-row">
+            <input id="ez-exif-timestamps" type="checkbox">
+            <span data-i18n="export_import.exif_label">Save original photo &amp; video dates inside the files (file dates are always updated)</span>
+          </label>
+          <label class="ez-check-row">
+            <input id="ez-link-duplicates" type="checkbox">
+            <span data-i18n="export_import.hardlink_label">Share space for duplicate files (avoids storing identical copies twice)</span>
+          </label>
+        </div>
+
+        <div id="ez-step2-error" class="contacts-error-box" style="display:none;" role="alert"></div>
+      </div>
+
+      <!-- Step 3a: Progress -->
+      <div id="ez-view-progress" class="ez-view ez-center-view" style="display:none;">
+        <div class="ez-spinner"></div>
+        <div id="ez-job-title" class="ez-job-title"></div>
+        <div id="ez-job-msg" class="ez-job-msg"></div>
+        <div class="ez-progress-track">
+          <div id="ez-job-bar" class="ez-progress-bar"></div>
+        </div>
+        <div class="ez-job-note" data-i18n="export_import.keep_open_note">Keep this tab open until the import finishes.</div>
+      </div>
+
+      <!-- Step 3b: Done -->
+      <div id="ez-view-done" class="ez-view" style="display:none;">
+        <div class="ez-done-header">
+          <div class="ez-done-icon" aria-hidden="true">&#10003;</div>
+          <div>
+            <div id="ez-done-title" class="ez-done-title"></div>
+            <div id="ez-done-sub" class="ez-done-sub"></div>
+          </div>
+        </div>
+        <div class="ez-kpi-grid">
+          <div class="ez-kpi-card"><div id="ez-kpi-inserted" class="ez-kpi-val is-accent">0</div><div class="ez-kpi-lbl" data-i18n="export_import.kpi_inserted">Added</div></div>
+          <div class="ez-kpi-card"><div id="ez-kpi-upgraded" class="ez-kpi-val">0</div><div class="ez-kpi-lbl" data-i18n="export_import.kpi_upgraded">Updated</div></div>
+          <div class="ez-kpi-card"><div id="ez-kpi-skipped" class="ez-kpi-val">0</div><div class="ez-kpi-lbl" data-i18n="export_import.kpi_skipped">Skipped</div></div>
+          <div class="ez-kpi-card"><div id="ez-kpi-media" class="ez-kpi-val">0</div><div class="ez-kpi-lbl" data-i18n="export_import.kpi_media">Copied / Reused</div></div>
+        </div>
+        <div id="ez-done-note" class="ez-done-note"></div>
+      </div>
+
+      <!-- Step 3c: Error -->
+      <div id="ez-view-error" class="ez-view" style="display:none;">
+        <div class="contacts-error-box">
+          <div class="ez-warn-title" data-i18n="export_import.error_title">Import failed — nothing was changed</div>
+          <div id="ez-error-detail"></div>
+        </div>
+        <div class="ez-safety-box">
+          <div class="ez-safety-title" data-i18n="export_import.safety_title">Safety status</div>
+          <div data-i18n="export_import.safety_rollback">• No changes were saved to your archive.</div>
+          <div data-i18n="export_import.safety_cleanup">• Temporary upload file removed automatically.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="contacts-modal-footer export-zip-footer">
+      <div id="ez-footer-hint" class="ez-footer-hint"></div>
+      <div class="ez-footer-actions">
+        <button id="ez-cancel-btn" type="button" class="contacts-btn" data-i18n="common.cancel">Cancel</button>
+        <button id="ez-back-btn" type="button" class="contacts-btn" style="display:none;" data-i18n="common.back">Back</button>
+        <button id="ez-another-btn" type="button" class="contacts-btn" style="display:none;" data-i18n="export_import.import_another">Import another</button>
+        <button id="ez-start-btn" type="button" class="contacts-btn is-primary" style="display:none;" data-i18n="export_import.import_btn">Import chat</button>
+        <button id="ez-open-chat-btn" type="button" class="contacts-btn is-primary" style="display:none;" data-i18n="export_import.open_chat_btn">Open chat</button>
+      </div>
     </div>
   </div>
 </div>

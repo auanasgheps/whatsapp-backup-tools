@@ -49,6 +49,7 @@ MODULE_ORDER = [
     "35d_vt_drawer_actions.js",
     "35e_vt_settings_and_tasks.js",
     "36_export.js",
+    "37_export_zip_import.js",
 ]
 
 CSS_MODULE_ORDER = [
@@ -81,6 +82,7 @@ CSS_MODULE_ORDER = [
     "26_voice_transcription_schedule.css",
     "27_export_modal.css",
     "28_stats_sections.css",
+    "29_export_zip_import.css",
 ]
 
 _CACHED_BUNDLE: str | None = None

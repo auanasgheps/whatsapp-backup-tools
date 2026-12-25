@@ -4330,7 +4330,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                     raw_msg_type: 28,
                     is_video_note: 1,
                     media_duration: 14,
-                    archive_path: 'Contacts/Alice Smith/2026/Received/VID-1.mp4',
+                    archive_path: 'Groups/Alpine Hikers/2026/PTT-20260511-WA0010_Elena Rostova.mp4',
                     text_body: '',
                 },
                 {
@@ -4342,7 +4342,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                     raw_msg_type: 28,
                     is_video_note: 1,
                     media_duration: 7,
-                    archive_path: 'Contacts/Alice Smith/2026/Received/VID-2.mp4',
+                    archive_path: 'Groups/Alpine Hikers/2026/PTT-20260511-WA0010_Elena Rostova.mp4',
                     text_body: '',
                 },
                 {
@@ -4354,7 +4354,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                     raw_msg_type: 54,
                     is_video_note: 1,
                     media_duration: 25,
-                    archive_path: 'Contacts/Alice Smith/2026/Received/VID-3.mp4',
+                    archive_path: 'Groups/Alpine Hikers/2026/PTT-20260511-WA0010_Elena Rostova.mp4',
                     text_body: '',
                 },
                 {
@@ -4366,7 +4366,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                     raw_msg_type: 28,
                     is_video_note: 1,
                     media_duration: 62,
-                    archive_path: 'Contacts/Alice Smith/2026/Received/VID-4.mp4',
+                    archive_path: 'Groups/Alpine Hikers/2026/PTT-20260511-WA0010_Elena Rostova.mp4',
                     text_body: '',
                 },
                 {
@@ -4415,7 +4415,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                 const missing = document.querySelector('.media-missing-card.is-video-note');
                 const grids = document.querySelectorAll('.media-grid');
                 const firstRect = notes[0] ? notes[0].getBoundingClientRect() : null;
-                const firstStyle = notes[0] ? getComputedStyle(notes[0]) : null;
+                const borderRadius = notes[0] ? getComputedStyle(notes[0]).borderRadius : '';
                 const firstEnlargeBtn = notes[0] ? notes[0].querySelectorAll('.video-note-action-btn')[1] : null;
                 let enlargedWidth = 0;
                 let enlargedSquare = false;
@@ -4439,7 +4439,7 @@ def test_round_video_note_player_and_exclusion_from_grouping(
                     hasPlayBtn: notes.every(n => !!n.querySelector('.video-note-play-btn')),
                     hasActions: notes.every(n => n.querySelectorAll('.video-note-action-btn').length === 2),
                     isSquare: firstRect ? Math.abs(firstRect.width - firstRect.height) <= 2 : false,
-                    borderRadius: firstStyle ? firstStyle.borderRadius : '',
+                    borderRadius,
                     missingLabel: missing ? missing.querySelector('.media-missing-label')?.textContent?.trim() : '',
                     missingMeta: missing ? missing.querySelector('.media-missing-meta')?.textContent?.trim() : '',
                     firstWidth: firstRect ? firstRect.width : 0,
@@ -8254,3 +8254,227 @@ def test_global_stats_section_visibility_controls(
     assert result["storageSkippedOnOpen"] is True, result
     assert result["storageLoadedOnUnhide"] is True, result
     browser.capture_screenshot(screenshot_dir / "global_stats_sections_menu.png", 5.0)
+
+
+def _cdp_call(session: CDPSession, method: str, params: dict, timeout: float) -> dict:
+    """Send a single CDP command and wait for its matching response."""
+    req_id = session._next_id
+    session._next_id += 1
+    session.ws.send_json({"id": req_id, "method": method, "params": params})
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        remaining = max(0.5, deadline - time.time())
+        try:
+            msg = session.ws.recv_json(min(remaining, 2.0))
+        except TimeoutError:
+            continue
+        if msg.get("id") == req_id:
+            if "error" in msg:
+                raise RuntimeError(f"CDP {method} error: {msg['error']}")
+            return msg.get("result", {})
+    raise TimeoutError(f"CDP {method} timed out after {timeout}s")
+
+
+def test_export_zip_import_modal_flows(
+    browser: CDPSession, screenshot_dir: Path, tmp_path: Path
+) -> None:
+    """Validate Export ZIP import entry points, a11y focus trap, raw upload, and completion."""
+    import zipfile
+
+    zip_path = tmp_path / "WhatsApp Chat with Legacy Friend.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "WhatsApp Chat with Legacy Friend.txt",
+            "25/04/2020, 10:00 - Legacy Friend: Hello from 2020!\n"
+            "25/04/2020, 10:01 - Bob Demo: Great to find this chat!\n",
+        )
+
+    # Reload to confirm fresh empty-pane state without an active chat
+    browser.evaluate("location.reload()", 5.0)
+    time.sleep(0.5)
+    entry_state = browser.evaluate(
+        """
+        (async () => {
+            for (let i = 0; i < 100; i++) {
+                if (document.querySelectorAll('.chat-item').length > 0) break;
+                await new Promise(r => setTimeout(r, 100));
+            }
+            const chatsVis = getComputedStyle(document.getElementById('empty-pane-import-btn')).display;
+            const callsBtn = document.getElementById('tab-btn-calls');
+            let callsVis = 'n/a';
+            if (callsBtn && !callsBtn.disabled) {
+                callsBtn.click();
+                await new Promise(r => setTimeout(r, 150));
+                callsVis = getComputedStyle(document.getElementById('empty-pane-import-btn')).display;
+                document.getElementById('tab-btn-chats').click();
+                await new Promise(r => setTimeout(r, 150));
+            }
+            const hasHeaderBtn = !!document.getElementById('import-zip-btn');
+            return { chatsVis, callsVis, hasHeaderBtn };
+        })()
+        """,
+        15.0,
+    )
+    assert entry_state["hasHeaderBtn"] is False
+    assert entry_state["chatsVis"] != "none"
+    if entry_state["callsVis"] != "n/a":
+        assert entry_state["callsVis"] == "none"
+
+    # Settings entry closes Settings, focuses #ez-dropzone, traps Tab, closes on Escape
+    a11y_state = browser.evaluate(
+        """
+        (() => {
+            const settingsBtn = document.getElementById('settings-btn');
+            settingsBtn.click();
+            const openBtn = document.getElementById('settings-import-zip-btn');
+            openBtn.click();
+            const modal = document.getElementById('export-zip-modal');
+            const focusedId = document.activeElement ? document.activeElement.id : '';
+            const settingsDisplay = document.getElementById('settings-modal')?.style.display;
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }));
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+            const trappedInside = modal.contains(document.activeElement);
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            return {
+                focusedId,
+                settingsDisplay,
+                trappedInside,
+                closedDisplay: modal.style.display,
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert a11y_state["focusedId"] == "ez-dropzone"
+    assert a11y_state["settingsDisplay"] in ("none", "", None)
+    assert a11y_state["trappedInside"] is True
+    assert a11y_state["closedDisplay"] == "none"
+
+    # Open modal via a live chat's menu and verify targeted banner appears
+    open_group_chat_in_browser(browser, 15.0)
+    banner_state = browser.evaluate(
+        """
+        (() => {
+            document.getElementById('chat-menu-btn').click();
+            const btn = document.getElementById('chat-import-zip-btn');
+            const btnDisplay = btn ? btn.style.display : 'missing';
+            if (btn) btn.click();
+            return {
+                btnDisplay,
+                bannerDisplay: document.getElementById('ez-target-banner').style.display,
+                modalDisplay: document.getElementById('export-zip-modal').style.display,
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert banner_state["btnDisplay"] == "flex"
+    assert banner_state["bannerDisplay"] == "flex"
+    assert banner_state["modalDisplay"] == "flex"
+
+    # Upload real synthetic ZIP through raw-stream #ez-file-input
+    _cdp_call(browser, "DOM.enable", {}, 10.0)
+    doc = _cdp_call(browser, "DOM.getDocument", {"depth": 1}, 10.0)
+    node = _cdp_call(
+        browser,
+        "DOM.querySelector",
+        {"nodeId": doc["root"]["nodeId"], "selector": "#ez-file-input"},
+        10.0,
+    )
+    assert node.get("nodeId", 0) > 0
+    _cdp_call(
+        browser,
+        "DOM.setFileInputFiles",
+        {"nodeId": node["nodeId"], "files": [str(zip_path)]},
+        10.0,
+    )
+
+    step2 = browser.evaluate(
+        """
+        (async () => {
+            for (let i = 0; i < 100; i++) {
+                const s2 = document.getElementById('ez-view-step2');
+                if (s2 && s2.style.display === 'flex') {
+                    const startDisabledBefore = document.getElementById('ez-start-btn').disabled;
+                    const radios = Array.from(document.querySelectorAll('input[name="ez-merge-target"]'));
+                    let keptStandaloneAfterReinspect = true;
+                    if (radios.length > 1) {
+                        radios[0].click();
+                        const titleEl = document.getElementById('ez-chat-title');
+                        titleEl.value = 'Legacy Friend Check';
+                        titleEl.dispatchEvent(new Event('change'));
+                        await new Promise(r => setTimeout(r, 400));
+                        const checked = document.querySelector('input[name="ez-merge-target"]:checked');
+                        keptStandaloneAfterReinspect = checked ? checked.value === '' : false;
+                    }
+                    document.querySelector('#ez-speaker-chips button').click();
+                    const startDisabledAfter = document.getElementById('ez-start-btn').disabled;
+                    return {
+                        ok: true,
+                        chips: document.querySelectorAll('#ez-speaker-chips button').length,
+                        startDisabledBefore,
+                        startDisabledAfter,
+                        keptStandaloneAfterReinspect,
+                    };
+                }
+                const err = document.getElementById('ez-step1-error');
+                if (err && err.style.display !== 'none' && err.textContent) {
+                    return { ok: false, err: err.textContent };
+                }
+                await new Promise(r => setTimeout(r, 100));
+            }
+            return { ok: false, err: 'Timed out waiting for step 2' };
+        })()
+        """,
+        20.0,
+    )
+    assert step2["ok"] is True, step2
+    assert step2["chips"] == 2
+    assert step2["startDisabledBefore"] is True
+    assert step2["startDisabledAfter"] is False
+    assert step2["keptStandaloneAfterReinspect"] is True
+
+    done = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('ez-start-btn').click();
+            for (let i = 0; i < 150; i++) {
+                const d = document.getElementById('ez-view-done');
+                if (d && d.style.display === 'flex') {
+                    return {
+                        ok: true,
+                        inserted: document.getElementById('ez-kpi-inserted').textContent,
+                        note: document.getElementById('ez-done-note').textContent,
+                    };
+                }
+                const e = document.getElementById('ez-view-error');
+                if (e && e.style.display === 'flex') {
+                    return { ok: false, err: document.getElementById('ez-error-detail').textContent };
+                }
+                await new Promise(r => setTimeout(r, 150));
+            }
+            return { ok: false, err: 'Timed out waiting for import completion' };
+        })()
+        """,
+        30.0,
+    )
+    assert done["ok"] is True, done
+    assert done["inserted"] == "2"
+    browser.capture_screenshot(screenshot_dir / "export_zip_import_done.png", 5.0)
+
+    # Open chat closes modal cleanly and shows messages
+    opened = browser.evaluate(
+        """
+        (async () => {
+            document.getElementById('ez-open-chat-btn').click();
+            await new Promise(r => setTimeout(r, 600));
+            return {
+                modalDisplay: document.getElementById('export-zip-modal').style.display,
+                rows: document.querySelectorAll('#message-scroll .msg-row').length,
+            };
+        })()
+        """,
+        10.0,
+    )
+    assert opened["modalDisplay"] == "none"
+    assert opened["rows"] >= 2
