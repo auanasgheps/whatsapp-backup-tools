@@ -919,13 +919,13 @@ class TestGlobalStatsSectionPrefs:
             / "wab_viewer"
             / "chat_viewer"
             / "js"
-            / "32_stats.js"
+            / "32a_stats_shared.js"
         ).read_text(encoding="utf-8")
         block = re.search(
             r"const\s+GLOBAL_STATS_SECTIONS\s*=\s*\[(?P<body>.*?)\];",
             stats_js,
             re.DOTALL,
         )
-        assert block is not None, "GLOBAL_STATS_SECTIONS array not found in 32_stats.js"
+        assert block is not None, "GLOBAL_STATS_SECTIONS array not found in 32a_stats_shared.js"
         js_ids = set(re.findall(r"id:\s*'([a-z0-9_]+)'", block.group("body")))
         assert js_ids == set(GLOBAL_STATS_SECTION_IDS)

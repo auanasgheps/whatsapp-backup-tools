@@ -128,3 +128,103 @@ def screenshot_dir() -> Path:
     out_dir = REPO_ROOT / ".test_artifacts" / "screenshots"
     out_dir.mkdir(parents=True, exist_ok=True)
     return out_dir
+
+
+def open_group_chat_in_browser(browser: CDPSession, timeout: float) -> str:
+    """Wait for chat list, click the target group chat, and wait for messages to load."""
+    js_code = """
+    (async () => {
+        const loading = document.getElementById('chat-loading');
+        const preferred = document.querySelector('.chat-item[data-type="group"][data-id="2"]');
+        if (preferred && preferred.classList.contains('active') && loading && loading.style.display === 'none') {
+            return preferred.querySelector('.chat-name')?.textContent || '';
+        }
+        const active = !preferred ? document.querySelector('.chat-item.active[data-type="group"]') : null;
+        if (active && loading && loading.style.display === 'none') {
+            return active.querySelector('.chat-name')?.textContent || '';
+        }
+        for (let i = 0; i < 200; i++) {
+            const item =
+                document.querySelector('.chat-item[data-type="group"][data-id="2"]') ||
+                document.querySelector('.chat-item[data-type="group"]');
+            if (item) {
+                const name = item.querySelector('.chat-name')?.textContent || '';
+                item.click();
+                await new Promise(r => setTimeout(r, 100));
+
+                for (let j = 0; j < 80; j++) {
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') {
+                        await new Promise(r => setTimeout(r, 150));
+                        return name;
+                    }
+                }
+                return name;
+            }
+            await new Promise(r => setTimeout(r, 100));
+        }
+        return '';
+    })()
+    """
+    res = browser.evaluate(js_code, timeout)
+    if not isinstance(res, str) or not res:
+        raise RuntimeError("Failed to find or open a group chat in the browser.")
+    return res
+
+
+def open_chat_by_id(browser: CDPSession, chat_id: str, timeout: float) -> str:
+    """Wait for chat list, click chat matching data-id, and wait for messages to load."""
+    js_code = f"""
+    (async () => {{
+        for (let i = 0; i < 200; i++) {{
+            const item = document.querySelector('.chat-item[data-id="{chat_id}"]');
+            if (item) {{
+                const name = item.querySelector('.chat-name')?.textContent || '';
+                const loading = document.getElementById('chat-loading');
+                const alreadyActive = item.classList.contains('active') && loading && loading.style.display === 'none';
+                if (alreadyActive) {{
+                    return name;
+                }}
+                item.click();
+                for (let j = 0; j < 160; j++) {{
+                    await new Promise(r => setTimeout(r, 50));
+                    if (loading && loading.style.display === 'none') {{
+                        await new Promise(r => setTimeout(r, 150));
+                        return name;
+                    }}
+                }}
+                return '';
+            }}
+            await new Promise(r => setTimeout(r, 100));
+        }}
+        return '';
+    }})()
+    """
+    res = browser.evaluate(js_code, timeout)
+    if not isinstance(res, str) or not res:
+        raise RuntimeError(f"Failed to find or open chat id '{chat_id}' in the browser.")
+    return res
+
+
+def set_viewport_size(session: CDPSession, width: int, height: int) -> None:
+    """Resize the headless browser viewport via CDP Emulation."""
+    req_id = session._next_id
+    session._next_id += 1
+    session.ws.send_json(
+        {
+            "id": req_id,
+            "method": "Emulation.setDeviceMetricsOverride",
+            "params": {
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": 1,
+                "mobile": False,
+            },
+        }
+    )
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        msg = session.ws.recv_json(1.0)
+        if msg.get("id") == req_id:
+            return
+    raise TimeoutError("Timed out setting CDP viewport size")
