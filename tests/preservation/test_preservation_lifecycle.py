@@ -1910,7 +1910,9 @@ def test_decrypt_msgstore_dry_run_preserve_deleted_is_readonly(tmp_path: Path, m
             c.commit()
         return dst
 
-    monkeypatch.setattr(wa, "decrypt_msgstore", _fake_decrypt)
+    from wab_archiver import decryption as wa_decryption
+
+    monkeypatch.setattr(wa_decryption, "decrypt_msgstore", _fake_decrypt)
 
     args = argparse.Namespace(
         output=str(out_dir),

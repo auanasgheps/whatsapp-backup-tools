@@ -1,4 +1,4 @@
-"""Unit tests for extract_context_info in wab_archiver.increment_merger.
+"""Unit tests for extract_context_info in wab_archiver.merger.
 
 Tests pure-Python Protobuf wire decoding of quoted messages, nested mentions,
 and multimedia metadata with 100% synthetic data.
@@ -12,7 +12,7 @@ from tests.fixtures.protobuf_factory import (
     build_context_info,
     build_field,
 )
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 
 class TestContextInfoExtraction:

@@ -890,8 +890,8 @@ class TestE2EAndroidEncryptedAndIncrementalSimulation:
 
         with (
             patch("wab_archiver.main.check_dependencies"),
-            patch("wab_archiver.main.decrypt_msgstore", mock_decrypt),
-            patch("wab_archiver.increment_merger.merge_increments", mock_merge),
+            patch("wab_archiver.decryption.decrypt_msgstore", mock_decrypt),
+            patch("wab_archiver.merger.merge_increments", mock_merge),
         ):
             cmd_args = [
                 "wab-archiver",

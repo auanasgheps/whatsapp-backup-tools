@@ -13,7 +13,7 @@ from tests.merger.conftest import (
     _build_text_wmi,
     _encode_varint,
 )
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 logger = logging.getLogger("test_increment_multi_cycle_integration")
 

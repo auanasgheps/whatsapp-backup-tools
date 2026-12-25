@@ -469,7 +469,9 @@ class TestPreserveDeletedMessagesOrchestrator:
         new_db.write_text("dummy")
         from unittest.mock import patch
 
-        with patch.object(preservation, "verify_account_match", return_value=True):
+        from wab_archiver.preservation import storage as pres_storage
+
+        with patch.object(pres_storage, "verify_account_match", return_value=True):
             res = preservation.preserve_deleted_messages(
                 str(old_db), str(new_db), str(tmp_path), str(tmp_path / "arc.db"), "windows", logger
             )
@@ -484,13 +486,15 @@ class TestPreserveDeletedMessagesOrchestrator:
 
         from unittest.mock import patch
 
+        from wab_archiver.preservation import storage as pres_storage
+
         with (
-            patch.object(preservation, "verify_account_match", return_value=True),
+            patch.object(pres_storage, "verify_account_match", return_value=True),
             patch(
                 "wab_archiver.archive_db.open_archive_db", return_value=sqlite3.connect(":memory:")
             ),
             patch.object(
-                preservation,
+                pres_storage,
                 "diff_and_extract_android",
                 return_value=[
                     {
@@ -503,7 +507,7 @@ class TestPreserveDeletedMessagesOrchestrator:
                 ],
             ),
             patch.object(
-                preservation,
+                pres_storage,
                 "diff_and_extract_android_calls",
                 return_value=[
                     {
@@ -517,11 +521,11 @@ class TestPreserveDeletedMessagesOrchestrator:
                 ],
             ),
             patch.object(
-                preservation,
+                pres_storage,
                 "record_preserved_messages",
                 return_value=preservation.PreservationResult(1, 1),
             ) as mock_rec_msg,
-            patch.object(preservation, "record_preserved_calls", return_value=1) as mock_rec_call,
+            patch.object(pres_storage, "record_preserved_calls", return_value=1) as mock_rec_call,
         ):
             res = preservation.preserve_deleted_messages(
                 str(old_db), str(new_db), str(tmp_path), str(arc_db), "android", logger
@@ -539,13 +543,15 @@ class TestPreserveDeletedMessagesOrchestrator:
 
         from unittest.mock import patch
 
+        from wab_archiver.preservation import storage as pres_storage
+
         with (
-            patch.object(preservation, "verify_account_match", return_value=True),
+            patch.object(pres_storage, "verify_account_match", return_value=True),
             patch(
                 "wab_archiver.archive_db.open_archive_db", return_value=sqlite3.connect(":memory:")
             ),
-            patch.object(preservation, "diff_and_extract_ios", return_value=[]),
-            patch.object(preservation, "diff_and_extract_ios_calls", return_value=[]),
+            patch.object(pres_storage, "diff_and_extract_ios", return_value=[]),
+            patch.object(pres_storage, "diff_and_extract_ios_calls", return_value=[]),
         ):
             res = preservation.preserve_deleted_messages(
                 str(old_db), str(new_db), str(tmp_path), str(tmp_path / "arc.db"), "ios", logger

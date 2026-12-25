@@ -27,7 +27,7 @@ from wab_archiver.export_importer import (
 from wab_archiver.export_importer.attachments import compile_extra_attached_patterns
 from wab_archiver.export_importer.dates import resolve_timezone
 from wab_archiver.export_importer.identity import MeMatcher
-from wab_archiver.main import set_file_times
+from wab_archiver.file_utils import set_file_times
 
 from .db_cache import _save_source_stamp
 from .fts import _build_fts_chat, rebuild_indexed_fts

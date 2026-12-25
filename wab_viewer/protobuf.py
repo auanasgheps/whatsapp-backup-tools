@@ -5,66 +5,10 @@ from __future__ import annotations
 import base64
 import binascii
 
+from shared.protobuf import iter_wire_fields as _iter_wire_fields
+from shared.protobuf import read_varint as _read_varint
+
 _IGNORED_EMOJI_MODIFIERS = frozenset({"\u200d", "\ufe0f"})
-
-
-def _read_varint(data: bytes, offset: int) -> tuple[int, int]:
-    """Read a base-128 varint from data starting at offset."""
-    val = 0
-    shift = 0
-    n = len(data)
-    while offset < n:
-        if shift >= 70:
-            raise ValueError("Varint exceeds 70-bit limit in protobuf payload")
-        b = data[offset]
-        offset += 1
-        val |= (b & 0x7F) << shift
-        if not (b & 0x80):
-            return val, offset
-        shift += 7
-    raise ValueError("Truncated varint in protobuf payload")
-
-
-def _iter_wire_fields(data: bytes) -> list[tuple[int, int, bytes | int]]:
-    """Decode top-level protobuf wire fields as (field_num, wire_type, value)."""
-    fields: list[tuple[int, int, bytes | int]] = []
-    offset = 0
-    n = len(data)
-    while offset < n:
-        try:
-            tag, offset = _read_varint(data, offset)
-        except ValueError:
-            break
-        field_num = tag >> 3
-        wire_type = tag & 0x07
-        if wire_type == 0:
-            try:
-                val, offset = _read_varint(data, offset)
-            except ValueError:
-                break
-            fields.append((field_num, wire_type, val))
-        elif wire_type == 2:
-            try:
-                length, offset = _read_varint(data, offset)
-            except ValueError:
-                break
-            if length < 0 or offset + length > n:
-                break
-            fields.append((field_num, wire_type, data[offset : offset + length]))
-            offset += length
-        elif wire_type == 1:
-            if offset + 8 > n:
-                break
-            fields.append((field_num, wire_type, data[offset : offset + 8]))
-            offset += 8
-        elif wire_type == 5:
-            if offset + 4 > n:
-                break
-            fields.append((field_num, wire_type, data[offset : offset + 4]))
-            offset += 4
-        else:
-            break
-    return fields
 
 
 def _parse_ios_chat_session_meta(raw_b64: str) -> tuple[int, bool, int]:

@@ -882,7 +882,7 @@ def test_post_commit_health_check_failure_preserves_committed_media(tmp_path: Pa
     with (
         patch(
             "wab_archiver.preservation.check_preserved_db_health",
-            side_effect=[None, RuntimeError("simulated post-commit check failure")],
+            side_effect=RuntimeError("simulated post-commit check failure"),
         ),
         pytest.raises(RuntimeError, match="simulated post-commit check failure"),
     ):

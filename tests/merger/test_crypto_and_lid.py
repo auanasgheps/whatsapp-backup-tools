@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 logger = logging.getLogger(__name__)
 
@@ -571,7 +571,7 @@ class TestArchiveDecryptionAndUnpack:
             return dest_zip_path
 
         with patch(
-            "wab_archiver.increment_merger.decrypt_increment_archive", side_effect=fake_decrypt
+            "wab_archiver.merger.archive_io.decrypt_increment_archive", side_effect=fake_decrypt
         ):
             out = increment_merger.unpack_increment_archive(
                 str(enc_file), "FAKE_KEY", str(dest_dir), logger

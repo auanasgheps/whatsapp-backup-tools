@@ -1,4 +1,4 @@
-"""Tests for wab_archiver.increment_merger."""
+"""Tests for wab_archiver.merger."""
 
 from __future__ import annotations
 
@@ -35,7 +35,7 @@ from tests.merger.conftest import (
     _build_wmi_with_receipts,
     _make_two_pass_test_db,
 )
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 _encode_varint = encode_varint
 _build_field = build_field

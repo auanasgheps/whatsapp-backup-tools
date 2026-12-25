@@ -63,7 +63,7 @@ from shared.adb import (
     sh_quote as sh_quote,
 )
 
-from .increment_merger import filter_active_increments
+from .merger import filter_active_increments
 from .progress import ProgressReporter
 
 _MSGSTORE_PATH = (

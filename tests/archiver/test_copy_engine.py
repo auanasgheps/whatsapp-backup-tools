@@ -744,7 +744,7 @@ class TestCopyOrSkip:
         src = tmp_path / "src.jpg"
         src.write_bytes(b"test content")
         dest_path = tmp_path / "out" / "dest.jpg"
-        with patch("wab_archiver.main.set_file_times", side_effect=OSError("no access")):
+        with patch("wab_archiver.copy_engine.set_file_times", side_effect=OSError("no access")):
             result = wa._copy_or_skip(
                 str(src),
                 str(dest_path),

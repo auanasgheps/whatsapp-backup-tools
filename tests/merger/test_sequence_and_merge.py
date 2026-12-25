@@ -1,4 +1,4 @@
-"""Tests for wab_archiver.increment_merger."""
+"""Tests for wab_archiver.merger."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from tests.merger.conftest import (
     _build_quoted_wmi,
     _build_wmi_with_receipts,
 )
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 _encode_varint = encode_varint
 _build_field = build_field
@@ -200,8 +200,10 @@ def test_main_decrypt_with_increments_cleanup_on_success(mock_db, tmp_path, monk
     base_db.write_bytes(b"dummy_encrypted")
 
     # Mock decrypt_msgstore to simply copy mock_db
+    from wab_archiver import decryption as wa_decryption
+
     monkeypatch.setattr(
-        main, "decrypt_msgstore", lambda src, key, dst, log: shutil.copy2(mock_db, dst)
+        wa_decryption, "decrypt_msgstore", lambda src, key, dst, log: shutil.copy2(mock_db, dst)
     )
 
     args = argparse.Namespace(
@@ -249,8 +251,10 @@ def test_main_decrypt_with_increments_retained_on_failure(mock_db, tmp_path, mon
     base_db = staging_dir / "msgstore.db.crypt15"
     base_db.write_bytes(b"dummy_encrypted")
 
+    from wab_archiver import decryption as wa_decryption
+
     monkeypatch.setattr(
-        main, "decrypt_msgstore", lambda src, key, dst, log: shutil.copy2(mock_db, dst)
+        wa_decryption, "decrypt_msgstore", lambda src, key, dst, log: shutil.copy2(mock_db, dst)
     )
 
     args = argparse.Namespace(
@@ -978,7 +982,9 @@ def test_decrypt_msgstore_if_needed_warns_on_local_legacy_crypt14_increments(tmp
             fh.write(b"SQLite")
         return output_path
 
-    monkeypatch.setattr(archiver_main, "decrypt_msgstore", _fake_decrypt)
+    from wab_archiver import decryption as wa_decryption
+
+    monkeypatch.setattr(wa_decryption, "decrypt_msgstore", _fake_decrypt)
     with patch.object(logger, "warning") as mock_warn:
         archiver_main._decrypt_msgstore_if_needed(args, logger)
 

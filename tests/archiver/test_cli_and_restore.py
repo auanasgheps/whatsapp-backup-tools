@@ -383,7 +383,7 @@ link_duplicates = true
         ],
     )
     def test_config_command_exits(self, argv, expected_platform):
-        with patch("wab_archiver.main._generate_config", side_effect=SystemExit(0)) as mock_gen:
+        with patch("wab_archiver.cli._generate_config", side_effect=SystemExit(0)) as mock_gen:
             with patch("sys.argv", argv):
                 with pytest.raises(SystemExit):
                     wa.parse_args()
@@ -520,7 +520,7 @@ link_duplicates = true
     def test_config_command_returns_args_when_mocked(self):
         with (
             patch("sys.argv", ["wa", "config", "generate"]),
-            patch("wab_archiver.main._generate_config", return_value=None),
+            patch("wab_archiver.cli._generate_config", return_value=None),
         ):
             args = wa.parse_args()
             assert args.command == "config"
@@ -2041,7 +2041,7 @@ class TestMsgstoreAutoDetection:
         crypt15.write_bytes(b"enc")
         args = self._make_args(tmp_path, [wa_root])
 
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert args.msgstore == str(crypt15)
@@ -2056,7 +2056,7 @@ class TestMsgstoreAutoDetection:
         latest.write_bytes(b"new")
         args = self._make_args(tmp_path, [wa_root])
 
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert args.msgstore == str(latest)
@@ -2068,7 +2068,7 @@ class TestMsgstoreAutoDetection:
         chat_db.write_bytes(b"sqlite")
         args = self._make_args(tmp_path, [wa_root])
 
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert args.msgstore == str(chat_db)
@@ -2084,7 +2084,7 @@ class TestMsgstoreAutoDetection:
         custom_db.write_bytes(b"custom-db")
 
         args = self._make_args(tmp_path, [wa_root], msgstore=str(custom_dir))
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert args.msgstore == str(custom_db)
@@ -2121,7 +2121,7 @@ class TestMsgstoreAutoDetection:
 
         with patch("sys.argv", ["wa", "--config", str(cfg)]):
             args = wa.parse_args()
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert os.path.normpath(args.msgstore) == os.path.normpath(str(explicit_file))
@@ -2134,7 +2134,7 @@ class TestMsgstoreAutoDetection:
         monkeypatch.chdir(tmp_path)
 
         args = self._make_args(tmp_path, [wa_root])
-        with patch("wab_archiver.main._decrypt_msgstore_if_needed"):
+        with patch("wab_archiver.input_prep._decrypt_msgstore_if_needed"):
             wa._prepare_input(args, None, logger)
 
         assert args.msgstore == "msgstore.db"
@@ -2168,7 +2168,7 @@ class TestMsgstoreAutoDetection:
         args = self._make_args(tmp_path, [wa_root])
         with (
             patch(
-                "wab_archiver.increment_merger.find_increment_files", return_value=[str(inc1)]
+                "wab_archiver.merger.find_increment_files", return_value=[str(inc1)]
             ) as mock_find,
             patch("wab_archiver.main.decrypt_msgstore", side_effect=SystemExit(0)),
             pytest.raises(SystemExit),

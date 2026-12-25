@@ -15,7 +15,7 @@ from tests.fixtures.protobuf_factory import (
     build_live_location_wmi,
     build_view_once_v2_wmi,
 )
-from wab_archiver import increment_merger
+from wab_archiver import merger as increment_merger
 
 logger = logging.getLogger(__name__)
 

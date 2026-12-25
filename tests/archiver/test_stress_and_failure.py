@@ -21,8 +21,9 @@ from unittest.mock import patch
 import pytest
 from shared.source_detection import WA_DATABASES_DIR_NAME
 from tests.conftest import make_android_db, make_archive_db, make_ios_db
-from wab_archiver import increment_merger, preservation
 from wab_archiver import main as archiver_main
+from wab_archiver import merger as increment_merger
+from wab_archiver import preservation
 from wab_viewer import main as viewer_main
 
 _TEST_LOGGER = logging.getLogger("stress_test_logger")
@@ -66,7 +67,7 @@ class TestFailureModeInterruptedMerge:
                 raise RuntimeError("Simulated process crash or disk failure during increment 2")
             return original_apply(conn, work_dir, *args, **kwargs)
 
-        with patch.object(increment_merger, "apply_increment_folder", side_effect=fail_on_second):
+        with patch("wab_archiver.merger.runner.apply_increment_folder", side_effect=fail_on_second):
             with pytest.raises(RuntimeError, match="Simulated process crash"):
                 increment_merger.merge_increments(
                     str(base_db),

@@ -71,6 +71,6 @@ def test_sync_chat_settings_db_copies_plaintext_and_decrypts_crypt15(tmp_path):
         c.close()
         return incoming
 
-    with patch("wab_archiver.main.decrypt_msgstore", side_effect=_fake_decrypt):
+    with patch("wab_archiver.input_prep.decrypt_msgstore", side_effect=_fake_decrypt):
         archiver_main._sync_chat_settings_db(args, logger)
     assert dest.is_file()

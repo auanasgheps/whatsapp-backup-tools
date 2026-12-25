@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.conftest import make_archive_db, make_ios_db
-from wab_archiver.increment_merger import apply_messages_bin, extract_context_info
+from wab_archiver.merger import apply_messages_bin, extract_context_info
 from wab_archiver.preservation import (
     hydrate_android_mentions_for_preservation,
     hydrate_ios_mentions_for_preservation,
