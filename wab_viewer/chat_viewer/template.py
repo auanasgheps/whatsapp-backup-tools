@@ -1324,7 +1324,7 @@ HTML_TEMPLATE = (
             </label>
             <label class="ez-field">
               <span data-i18n="export_import.extra_markers_label">Custom missing-media text</span>
-              <input id="ez-extra-markers" type="text" class="ez-input" placeholder="Optional (one per line or phrase)" autocomplete="off">
+              <textarea id="ez-extra-markers" class="ez-input" rows="2" placeholder="Optional (one per line or phrase)" autocomplete="off"></textarea>
             </label>
           </div>
         </details>

@@ -9,7 +9,11 @@ from dataclasses import dataclass
 
 from shared.db import sanitize_filename
 
+from .attachments import normalize_export_text, strip_chat_title_prefix
+from .parser import has_transcript_headers
+
 _SKIP_PREFIXES = ("__MACOSX/",)
+_MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024  # 256 MiB safety cap against ZIP bombs
 
 
 @dataclass(frozen=True)
@@ -103,11 +107,55 @@ def safe_member_basename(member_name: str) -> str:
     return safe
 
 
+def _choose_android_transcript(
+    zf: zipfile.ZipFile,
+    zip_path: str,
+    root_txts: list[zipfile.ZipInfo],
+) -> zipfile.ZipInfo:
+    """Disambiguate the Android chat transcript when root-level .txt attachments exist."""
+    zip_stem = (
+        normalize_export_text(os.path.splitext(os.path.basename(zip_path))[0]).strip().casefold()
+    )
+
+    name_matches: list[zipfile.ZipInfo] = []
+    for info in root_txts:
+        base = posixpath.basename(info.filename.replace("\\", "/"))
+        stem = os.path.splitext(base)[0]
+        norm_stem = normalize_export_text(stem).strip()
+        if norm_stem.casefold() == zip_stem or (
+            strip_chat_title_prefix(stem).casefold() != norm_stem.casefold()
+        ):
+            name_matches.append(info)
+
+    if len(name_matches) == 1:
+        return name_matches[0]
+
+    candidates = name_matches if name_matches else root_txts
+    header_matches: list[zipfile.ZipInfo] = []
+    for info in candidates:
+        try:
+            with zf.open(info, "r") as fh:
+                sample = fh.read(65536).decode("utf-8-sig", errors="replace")
+        except (OSError, zipfile.BadZipFile):
+            continue
+        if has_transcript_headers(sample):
+            header_matches.append(info)
+
+    if len(header_matches) == 1:
+        return header_matches[0]
+
+    names = ", ".join(sorted(i.filename for i in root_txts))
+    raise ValueError(
+        f"Multiple root-level .txt files found in {zip_path} ({names}); cannot choose transcript."
+    )
+
+
 def read_zip_bundle(zf: zipfile.ZipFile, zip_path: str) -> ZipChatBundle:
     """Locate and decode the chat transcript and index safe media members in a ZIP.
 
-    Prefers '_chat.txt' at the root (iOS convention); otherwise expects a single
-    root-level '.txt' transcript (Android convention).
+    Prefers '_chat.txt' at the root (iOS convention); otherwise selects the root-level
+    '.txt' transcript (Android convention) and preserves any other root '.txt' files
+    as media attachments.
     """
     members: dict[str, zipfile.ZipInfo] = {}
     root_txts: list[zipfile.ZipInfo] = []
@@ -137,12 +185,25 @@ def read_zip_bundle(zf: zipfile.ZipFile, zip_path: str) -> ZipChatBundle:
     elif len(root_txts) == 0:
         raise ValueError(f"No chat transcript (.txt) found at root of ZIP: {zip_path}")
     else:
-        names = ", ".join(sorted(i.filename for i in root_txts))
-        raise ValueError(
-            f"Multiple root-level .txt files found in {zip_path} ({names}); cannot choose transcript."
-        )
+        chosen = _choose_android_transcript(zf, zip_path, root_txts)
 
-    raw_bytes = zf.read(chosen)
+    for info in root_txts:
+        if info is not chosen:
+            base = posixpath.basename(info.filename.replace("\\", "/"))
+            members.setdefault(base, info)
+
+    if chosen.file_size > _MAX_TRANSCRIPT_BYTES:
+        raise ValueError(
+            f"Chat transcript '{chosen.filename}' in {zip_path} exceeds maximum supported "
+            f"uncompressed size ({_MAX_TRANSCRIPT_BYTES // (1024 * 1024)} MiB)."
+        )
+    with zf.open(chosen, "r") as fh:
+        raw_bytes = fh.read(_MAX_TRANSCRIPT_BYTES + 1)
+    if len(raw_bytes) > _MAX_TRANSCRIPT_BYTES:
+        raise ValueError(
+            f"Chat transcript '{chosen.filename}' in {zip_path} exceeds maximum supported "
+            f"uncompressed size ({_MAX_TRANSCRIPT_BYTES // (1024 * 1024)} MiB)."
+        )
     try:
         txt_text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError as e:
@@ -158,10 +219,16 @@ def read_zip_bundle(zf: zipfile.ZipFile, zip_path: str) -> ZipChatBundle:
     )
 
 
-def read_member_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
-    """Safely read bytes for a validated ZIP member."""
+def open_member_stream(zf: zipfile.ZipFile, info: zipfile.ZipInfo):
+    """Safely open a streaming binary reader for a validated ZIP member."""
     if _is_unsafe_member_path(info.filename):
         raise ValueError(f"Unsafe ZIP member path rejected: {info.filename!r}")
     if info.is_dir():
         raise ValueError(f"Cannot extract directory ZIP member: {info.filename!r}")
-    return zf.read(info)
+    return zf.open(info, "r")
+
+
+def read_member_bytes(zf: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+    """Safely read bytes for a validated ZIP member."""
+    with open_member_stream(zf, info) as fh:
+        return fh.read()

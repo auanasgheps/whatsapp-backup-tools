@@ -366,14 +366,16 @@ def strip_edited_marker(body: str) -> tuple[str, int]:
 def _find_normalized_suffix_start(text: str, folded_marker: str) -> int | None:
     """Return index in text where the normalized trailing marker begins."""
     matched: list[str] = []
+    matched_len = 0
     target_len = len(folded_marker)
     idx = len(text)
-    while idx > 0 and len(matched) < target_len:
+    while idx > 0 and matched_len < target_len:
         idx -= 1
         norm_ch = normalize_export_text(text[idx]).casefold()
         if not norm_ch:
             continue
         matched.append(norm_ch)
+        matched_len += len(norm_ch)
     if "".join(reversed(matched)) == folded_marker:
         return idx
     return None

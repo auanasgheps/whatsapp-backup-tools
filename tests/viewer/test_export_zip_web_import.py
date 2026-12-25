@@ -478,3 +478,170 @@ def test_raw_stream_unicode_filename_and_review_fixes(
     )
     assert conflict_resp.status_code == 400
     assert "no_merge" in conflict_resp.get_json()["error"]
+
+
+def test_web_import_chat_type_override_group_to_contact(tmp_path: Path) -> None:
+    """Switching an auto-detected 2-speaker group back to 'contact' must persist."""
+    app = _make_android_app(
+        tmp_path,
+        lambda wa, arc, root: _seed_live_diana(wa, arc, root, _ts_ms(2024, 6, 1)),
+    )
+    client = app.test_client()
+    # Android 2-speaker chat whose filename doesn't match either speaker -> auto-detected as group
+    zip_bytes = _build_zip_bytes(
+        {
+            "WhatsApp Chat with Project Alpha.txt": (
+                "25/04/2021, 10:00 - Alice: Hello\n25/04/2021, 10:01 - Bob: Hi there\n"
+            )
+        }
+    )
+    resp = client.post(
+        "/api/export-import/inspect?filename=WhatsApp%20Chat%20with%20Project%20Alpha.zip&timezone=UTC",
+        data=zip_bytes,
+        content_type="application/octet-stream",
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert data["chat_type"] == "group"
+
+    # Re-inspect with explicit chat_type='contact' -> stays 'contact'
+    re_resp = client.post(
+        "/api/export-import/inspect",
+        json={
+            "upload_id": data["upload_id"],
+            "date_order": "dmy",
+            "chat_type": "contact",
+            "timezone": "UTC",
+        },
+    )
+    assert re_resp.status_code == 200
+    assert re_resp.get_json()["chat_type"] == "contact"
+
+    # Start import with chat_type='contact' -> imported as contact
+    start_resp = client.post(
+        "/api/export-import/start",
+        json={
+            "upload_id": data["upload_id"],
+            "me": ["Bob"],
+            "date_order": "dmy",
+            "chat_title": "Project Alpha",
+            "chat_type": "contact",
+            "timezone": "UTC",
+            "no_merge": True,
+        },
+    )
+    assert start_resp.status_code == 202
+    job_id = start_resp.get_json()["job_id"]
+    final = None
+    for _ in range(100):
+        st = client.get(f"/api/export-import/status/{job_id}")
+        assert st.status_code == 200
+        final = st.get_json()
+        if final["status"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    assert final is not None
+    assert final["status"] == "done"
+    assert final["result"]["chat_type"] == "contact"
+
+
+def test_web_import_sync_validation_preserves_staging_and_progress_cb(tmp_path: Path) -> None:
+    """Invalid start params return 400 without deleting staged upload; progress_cb fires."""
+    from wab_archiver.export_importer import import_single_zip
+    from wab_viewer.export_import_jobs import ExportImportJobManager, build_import_config
+
+    app = _make_android_app(
+        tmp_path,
+        lambda wa, arc, root: _seed_live_diana(wa, arc, root, _ts_ms(2024, 6, 1)),
+    )
+    client = app.test_client()
+    zip_bytes = _build_zip_bytes(
+        {
+            "WhatsApp Chat with Clara.txt": (
+                "25/04/2021, 10:00 - Clara: Hello\n25/04/2021, 10:01 - Bob: Hi!\n"
+            )
+        }
+    )
+    resp = client.post(
+        "/api/export-import/inspect?filename=WhatsApp%20Chat%20with%20Clara.zip&timezone=UTC",
+        data=zip_bytes,
+        content_type="application/octet-stream",
+    )
+    assert resp.status_code == 200
+    upload_id = resp.get_json()["upload_id"]
+
+    # Bad timezone rejected synchronously with 400, leaving staged ZIP intact
+    bad = client.post(
+        "/api/export-import/start",
+        json={
+            "upload_id": upload_id,
+            "me": ["Bob"],
+            "date_order": "dmy",
+            "timezone": "Invalid/Not_A_Zone",
+            "no_merge": True,
+        },
+    )
+    assert bad.status_code == 400
+    assert "Unknown timezone" in bad.get_json()["error"]
+
+    # Retrying with a valid timezone succeeds using the same staged upload
+    ok = client.post(
+        "/api/export-import/start",
+        json={
+            "upload_id": upload_id,
+            "me": ["Bob"],
+            "date_order": "dmy",
+            "timezone": "UTC",
+            "no_merge": True,
+        },
+    )
+    assert ok.status_code == 202
+    job_id = ok.get_json()["job_id"]
+    final = None
+    for _ in range(100):
+        st = client.get(f"/api/export-import/status/{job_id}")
+        assert st.status_code == 200
+        final = st.get_json()
+        if final["status"] in ("done", "error"):
+            break
+        time.sleep(0.05)
+    assert final is not None and final["status"] == "done"
+
+    # Direct progress_cb test on import_single_zip
+    import logging
+
+    events: list[tuple[str, int, int]] = []
+    zp_path = tmp_path / "prog.zip"
+    zp_path.write_bytes(zip_bytes)
+    cfg = build_import_config(
+        output_root=tmp_path / "prog_out",
+        me_values=["Bob"],
+        date_order="dmy",
+        chat_title=None,
+        force_group=False,
+        extra_markers=[],
+        extra_attached=[],
+        timezone_name="UTC",
+        exif_timestamps=False,
+        link_duplicates=False,
+        merge_into=None,
+        no_merge=True,
+    )
+    from dataclasses import replace
+
+    import_single_zip(
+        str(zp_path),
+        replace(cfg, progress_cb=lambda ph, cur, tot: events.append((ph, cur, tot))),
+        logging.getLogger("test_progress"),
+    )
+    assert any(ph == "importing" and cur == tot and tot == 2 for ph, cur, tot in events)
+
+    # Staged upload cap evicts oldest unclaimed upload
+    mgr = ExportImportJobManager(tmp_path / "cap_root", max_staged_uploads=2)
+    s1 = mgr.spool_upload(io.BytesIO(zip_bytes), "a.zip", None)
+    s2 = mgr.spool_upload(io.BytesIO(zip_bytes), "b.zip", None)
+    s3 = mgr.spool_upload(io.BytesIO(zip_bytes), "c.zip", None)
+    assert not s1.path.exists()
+    assert s2.path.is_file()
+    assert s3.path.is_file()
+    mgr.cleanup_all()

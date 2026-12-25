@@ -779,3 +779,174 @@ def test_export_zip_excluded_from_archiver_restore(tmp_path: Path) -> None:
 
     assert (out_dir / "Media" / "WhatsApp Images" / "IMG-2.jpg").is_file()
     assert not (out_dir / "export_zip").exists()
+
+
+def test_root_txt_attachment_android_and_ios(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+
+    # Android: WhatsApp Chat with Bob.txt + root notes.txt attachment
+    android_zip = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: notes.txt (file attached)\n"
+                "14/03/2025, 09:01 - Alice: Thanks!\n"
+            ),
+            "notes.txt": "grocery list\n- milk\n",
+        },
+    )
+    out_a = tmp_path / "out_android"
+    res_a = import_single_zip(str(android_zip), _make_config(out_a), logger)
+    assert res_a.messages_inserted == 2
+    assert res_a.media_copied == 1
+    assert res_a.media_missing == 0
+    assert (out_a / "Contacts" / "Bob" / "2025" / "Received" / "notes.txt").is_file()
+
+    # iOS: _chat.txt + root notes.txt attachment
+    ios_zip = _make_zip(
+        tmp_path / "WhatsApp Chat - Bob.zip",
+        {
+            "_chat.txt": (
+                "[14/03/2025, 09:00:00] Bob: \u200e<attached: notes.txt>\n"
+                "[14/03/2025, 09:01:00] Alice: Got it\n"
+            ),
+            "notes.txt": "ios note content\n",
+        },
+    )
+    out_i = tmp_path / "out_ios"
+    res_i = import_single_zip(str(ios_zip), _make_config(out_i), logger)
+    assert res_i.messages_inserted == 2
+    assert res_i.media_copied == 1
+    assert res_i.media_missing == 0
+    assert (out_i / "Contacts" / "Bob" / "2025" / "Received" / "notes.txt").is_file()
+
+
+def test_rename_1on1_chat_stays_contact_and_ios_filename_mismatch(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+
+    # Android 1:1 with --chat-title override should remain a contact, not become a group
+    android_zip = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: IMG-1.jpg (file attached)\n"
+                "14/03/2025, 09:01 - Alice: Nice!\n"
+            ),
+            "IMG-1.jpg": _make_minimal_jpeg(),
+        },
+    )
+    out_a = tmp_path / "out_rename"
+    res_a = import_single_zip(
+        str(android_zip),
+        _make_config(out_a, chat_title="Bob Work"),
+        logger,
+    )
+    assert res_a.chat_type == "contact"
+    assert res_a.chat_title == "Bob Work"
+    assert (out_a / "Contacts" / "Bob Work" / "2025" / "Received" / "IMG-1.jpg").is_file()
+
+    # iOS 1:1 where ZIP stem differs from speaker display name in _chat.txt
+    ios_zip = _make_zip(
+        tmp_path / "WhatsApp Chat - Bob.zip",
+        {
+            "_chat.txt": (
+                "[14/03/2025, 09:00:00] +1 555 0100: \u200e<attached: IMG-2.jpg>\n"
+                "[14/03/2025, 09:01:00] Alice: Hi\n"
+            ),
+            "IMG-2.jpg": _make_minimal_jpeg(),
+        },
+    )
+    out_i = tmp_path / "out_ios_mismatch"
+    res_i = import_single_zip(
+        str(ios_zip),
+        _make_config(out_i, chat_title="Bob"),
+        logger,
+    )
+    assert res_i.chat_type == "contact"
+    assert (out_i / "Contacts" / "Bob (0015550100)" / "2025" / "Received" / "IMG-2.jpg").is_file()
+
+
+def test_post_commit_health_check_failure_preserves_committed_media(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+    zp = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: IMG-1.jpg (file attached)\n"
+                "14/03/2025, 09:01 - Alice: Ok\n"
+            ),
+            "IMG-1.jpg": _make_minimal_jpeg(),
+        },
+    )
+    out_dir = tmp_path / "out_health_fail"
+    with (
+        patch(
+            "wab_archiver.preservation.check_preserved_db_health",
+            side_effect=[None, RuntimeError("simulated post-commit check failure")],
+        ),
+        pytest.raises(RuntimeError, match="simulated post-commit check failure"),
+    ):
+        import_single_zip(str(zp), _make_config(out_dir), logger)
+
+    # Media file must NOT have been unlinked after DBs already committed
+    assert (out_dir / "Contacts" / "Bob" / "2025" / "Received" / "IMG-1.jpg").is_file()
+
+
+def test_dry_run_special_path_and_streaming_collision(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+    out_dir = tmp_path / "archive #1 with spaces"
+    img_a = _make_minimal_jpeg()
+    img_b = img_a + b"\x01\x02\x03"
+
+    zp = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: photo.jpg (file attached)\n"
+                "14/03/2025, 09:01 - Alice: Got it\n"
+            ),
+            "photo.jpg": img_a,
+        },
+    )
+    # Pre-seed an existing different file at destination to verify streaming _1 collision
+    dest = out_dir / "Contacts" / "Bob" / "2025" / "Received" / "photo.jpg"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(img_b)
+
+    res = import_single_zip(str(zp), _make_config(out_dir), logger)
+    assert res.messages_inserted == 2
+    assert res.media_copied == 1
+    assert (out_dir / "Contacts" / "Bob" / "2025" / "Received" / "photo_1.jpg").is_file()
+
+    # Subsequent dry-run against path containing '#' and spaces must succeed cleanly
+    dry = import_single_zip(str(zp), _make_config(out_dir, dry_run=True), logger)
+    assert dry.messages_skipped == 2
+    assert dry.messages_inserted == 0
+
+
+def test_parser_spaced_ampm_and_casefold_suffix_expansion() -> None:
+    from wab_archiver.export_importer.attachments import _find_normalized_suffix_start
+
+    es_text = (
+        "14/03/2025, 9:15 a. m. - Bob: Buenos dias\n14/03/2025, 3:45 p. m. - Alice: Buenas tardes\n"
+    )
+    parsed_es = parse_transcript(es_text)
+    assert parsed_es.platform == "android"
+    assert len(parsed_es.messages) == 2
+    tz = resolve_timezone("UTC")
+    ts1 = parse_timestamp_ms(parsed_es.messages[0].raw_date, "dmy", tz)
+    ts2 = parse_timestamp_ms(parsed_es.messages[1].raw_date, "dmy", tz)
+    assert ts2 > ts1
+
+    it_text = (
+        "[14/03/2025, 9:15:00 matt.] Bob: Buongiorno\n"
+        "[14/03/2025, 3:45:00 pom.] Alice: Buon pomeriggio\n"
+    )
+    parsed_it = parse_transcript(it_text)
+    assert parsed_it.platform == "ios"
+    assert len(parsed_it.messages) == 2
+
+    # Casefold-expanding character ('ß' -> 'ss') must slice exact start index
+    raw = "Hallo Welt <groß>"
+    cut = _find_normalized_suffix_start(raw, "<gross>")
+    assert cut == raw.index("<groß>")

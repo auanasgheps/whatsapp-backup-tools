@@ -13,6 +13,7 @@
     forceDateChoice: false,
     chatTitle: '',
     forceGroup: false,
+    chatTypeOverride: null,
     mergeTarget: '', // '' = standalone, otherwise chat_id
     mergeChoiceTouched: false,
     targetChat: null, // { id, name, type } when opened directly from an existing live chat
@@ -149,6 +150,7 @@
     state.forceDateChoice = false;
     state.chatTitle = '';
     state.forceGroup = false;
+    state.chatTypeOverride = null;
     state.mergeTarget = '';
     state.mergeChoiceTouched = false;
     state.jobId = null;
@@ -161,6 +163,8 @@
     el('ez-step2-error').style.display = 'none';
     el('ez-exif-timestamps').checked = false;
     el('ez-link-duplicates').checked = false;
+    el('ez-timezone').value = '';
+    el('ez-extra-markers').value = '';
   }
 
   function _renderTargetBanner() {
@@ -406,6 +410,7 @@
         date_order: state.selectedDateOrder,
         chat_title: state.chatTitle || null,
         force_group: state.forceGroup,
+        chat_type: state.chatTypeOverride,
         timezone: el('ez-timezone').value.trim() || null,
         extra_markers: el('ez-extra-markers').value.trim() || null,
         target_chat_id: state.targetChat ? state.targetChat.id : null,
@@ -472,6 +477,7 @@
         state.selectedMe = new Set();
         state.selectedDateOrder = data.date_order || null;
         state.forceDateChoice = false;
+        state.chatTypeOverride = null;
         state.mergeChoiceTouched = false;
         _showView('step2');
         _renderStep2(data);
@@ -499,6 +505,7 @@
       date_order: state.selectedDateOrder,
       chat_title: el('ez-chat-title').value.trim() || null,
       force_group: state.forceGroup,
+      chat_type: state.chatTypeOverride,
       timezone: el('ez-timezone').value.trim() || null,
       extra_markers: el('ez-extra-markers').value.trim() || null,
       exif_timestamps: el('ez-exif-timestamps').checked,
@@ -676,12 +683,14 @@
   el('ez-type-contact').addEventListener('click', () => {
     if (!state.forceGroup) return;
     state.forceGroup = false;
-    _reInspect({ force_group: false });
+    state.chatTypeOverride = 'contact';
+    _reInspect({ force_group: false, chat_type: 'contact' });
   });
   el('ez-type-group').addEventListener('click', () => {
     if (state.forceGroup) return;
     state.forceGroup = true;
-    _reInspect({ force_group: true });
+    state.chatTypeOverride = 'group';
+    _reInspect({ force_group: true, chat_type: 'group' });
   });
   el('ez-chat-title').addEventListener('change', () => {
     state.chatTitle = el('ez-chat-title').value.trim();

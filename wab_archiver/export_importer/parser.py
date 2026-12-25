@@ -13,7 +13,7 @@ _IOS_HEADER_RE = re.compile(
     r"^\s*\[(?P<p1>\d{1,4})[/.\-](?P<p2>\d{1,2})[/.\-](?P<p3>\d{1,4})"
     r"(?:,|\s)+\s*"
     r"(?P<hour>\d{1,2})[:.](?P<minute>\d{2})(?:[:.](?P<second>\d{2}))?"
-    r"(?:\s*(?P<ampm>[AaPp]\.?[Mm]\.?|vorm\.?|nachm\.?))?\]\s*"
+    r"(?:\s*(?P<ampm>[AaPp]\.?\s?[Mm]\.?|vorm\.?|nachm\.?|matt\.?|pom\.?))?\]\s*"
     r"(?P<rest>.*)$"
 )
 
@@ -22,7 +22,7 @@ _ANDROID_HEADER_RE = re.compile(
     r"^\s*(?P<p1>\d{1,4})[/.\-](?P<p2>\d{1,2})[/.\-](?P<p3>\d{1,4})"
     r"(?:,|\s)+\s*"
     r"(?P<hour>\d{1,2})[:.](?P<minute>\d{2})(?:[:.](?P<second>\d{2}))?"
-    r"(?:\s*(?P<ampm>[AaPp]\.?[Mm]\.?|vorm\.?|nachm\.?))?"
+    r"(?:\s*(?P<ampm>[AaPp]\.?\s?[Mm]\.?|vorm\.?|nachm\.?|matt\.?|pom\.?))?"
     r"\s+[\-\u2013]\s+"
     r"(?P<rest>.*)$"
 )
@@ -62,6 +62,16 @@ def _split_sender_and_body(rest: str) -> tuple[str | None, str, bool]:
             return sender, "", False
     # Otherwise this is a system/service event (e.g. encryption notice, group rename)
     return None, normalize_export_text(rest).strip(), True
+
+
+def has_transcript_headers(text: str) -> bool:
+    """Return True if text contains recognizable Android or iOS WhatsApp message headers."""
+    normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
+    for raw_line in normalized_text.split("\n")[:50]:
+        line = normalize_export_text(raw_line)
+        if _IOS_HEADER_RE.match(line) or _ANDROID_HEADER_RE.match(line):
+            return True
+    return False
 
 
 def _detect_platform(lines: list[str]) -> str:

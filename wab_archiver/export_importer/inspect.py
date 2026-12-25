@@ -68,6 +68,7 @@ class ExportInspectionOptions:
     extra_markers: list[str]
     extra_attached: list[str]
     target_chat_id: str | None = None
+    chat_type_override: str | None = None
 
 
 def _format_date_interpretation(raw: RawDateParts, order: str) -> str:
@@ -113,15 +114,21 @@ def _derive_preview_title_and_type(
     messages: list[ParsedMessage],
     override_title: str | None,
     force_group: bool,
+    chat_type_override: str | None = None,
 ) -> tuple[str, str, list[tuple[str, int]], str | None]:
     """Derive title, chat_type, sorted (speaker, msg_count) list, and candidate phone."""
+    if chat_type_override is not None and chat_type_override not in ("contact", "group"):
+        raise ValueError(
+            f"Invalid chat_type_override {chat_type_override!r}; expected 'contact' or 'group'."
+        )
     real_msgs = [m for m in messages if not m.is_service and m.sender and not is_e2e_notice(m.body)]
     raw_counts: dict[str, int] = {}
     for m in real_msgs:
         assert m.sender is not None
         raw_counts[m.sender] = raw_counts.get(m.sender, 0) + 1
 
-    if override_title and override_title.strip():
+    has_override_title = bool(override_title and override_title.strip())
+    if has_override_title and override_title is not None:
         title = override_title.strip()
     elif platform == "android":
         txt_stem = os.path.splitext(os.path.basename(txt_name))[0]
@@ -152,12 +159,17 @@ def _derive_preview_title_and_type(
         counts = raw_counts
 
     speakers = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].casefold()))
-    is_group = bool(force_group or len(speakers) >= 3)
-    if not is_group and len(speakers) == 2 and platform == "android":
-        # On Android, if neither speaker matches the chat title, it is a group chat
-        norm_title = normalize_name(title)
-        if all(normalize_name(name) != norm_title for name, _ in speakers):
-            is_group = True
+    if chat_type_override == "group":
+        is_group = True
+    elif chat_type_override == "contact":
+        is_group = False
+    else:
+        is_group = bool(force_group or len(speakers) >= 3)
+        if not is_group and len(speakers) == 2 and platform == "android" and not has_override_title:
+            # On Android, if neither speaker matches the chat title, it is a group chat
+            norm_title = normalize_name(title)
+            if all(normalize_name(name) != norm_title for name, _ in speakers):
+                is_group = True
 
     chat_type = "group" if is_group else "contact"
     other_phone: str | None = None
@@ -309,6 +321,7 @@ def inspect_export_zip(
             messages=parsed.messages,
             override_title=options.chat_title,
             force_group=options.force_group,
+            chat_type_override=options.chat_type_override,
         )
 
         zip_member_names = set(bundle.members.keys())

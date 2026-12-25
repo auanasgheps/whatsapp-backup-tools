@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -9,6 +10,7 @@ import os
 import re
 import sqlite3
 import sys
+import uuid
 import zipfile
 from collections import defaultdict
 from collections.abc import Callable
@@ -40,12 +42,12 @@ from .dates import (
     resolve_timezone,
 )
 from .identity import MeMatcher, normalize_name, normalize_phone_digits
-from .live_merge import load_live_chat_candidates, resolve_merge_target
+from .live_merge import _open_readonly, load_live_chat_candidates, resolve_merge_target
 from .parser import ParsedMessage, parse_transcript
 from .zipio import (
     ZipChatBundle,
     discover_zip_paths,
-    read_member_bytes,
+    open_member_stream,
     read_zip_bundle,
     safe_member_basename,
 )
@@ -54,6 +56,7 @@ SOURCE_PLATFORM_EXPORT = "export_zip"
 PRESERVATION_REASON_IMPORT = "imported_export"
 _SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _HAS_LETTER_RE = re.compile(r"[^\W\d_]")
+_STREAM_CHUNK_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,8 @@ class ImportConfig:
     no_merge: bool
     interactive: bool
     prompt_fn: Callable[[str], str]
+    chat_type_override: str | None = None
+    progress_cb: Callable[[str, int, int], None] | None = None
 
 
 @dataclass
@@ -169,8 +174,14 @@ def _derive_chat_title_and_type(
     me_matcher: MeMatcher,
     override_title: str | None,
     force_group: bool,
+    chat_type_override: str | None = None,
 ) -> tuple[str, str, str | None]:
     """Derive (chat_title, chat_type, other_phone) for an exported chat."""
+    if chat_type_override is not None and chat_type_override not in ("contact", "group"):
+        raise ValueError(
+            f"Invalid chat_type_override {chat_type_override!r}; expected 'contact' or 'group'."
+        )
+
     # Pre-filter E2E banners before counting speakers so group banners don't skew classification
     real_msgs = [m for m in messages if not m.is_service and m.sender and not is_e2e_notice(m.body)]
     non_me_speakers = sorted(
@@ -178,8 +189,9 @@ def _derive_chat_title_and_type(
     )
     all_speakers = sorted({m.sender for m in real_msgs if m.sender})
     other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
+    has_override_title = bool(override_title and override_title.strip())
 
-    if override_title and override_title.strip():
+    if has_override_title and override_title is not None:
         title = override_title.strip()
     elif platform == "android":
         txt_stem = os.path.splitext(os.path.basename(bundle.txt_name))[0]
@@ -188,7 +200,12 @@ def _derive_chat_title_and_type(
             title = other_speaker
     else:
         # iOS: 1:1 uses other speaker; groups use outer ZIP stem
-        if not force_group and len(all_speakers) <= 2 and other_speaker:
+        if (
+            chat_type_override != "group"
+            and not force_group
+            and len(all_speakers) <= 2
+            and other_speaker
+        ):
             title = other_speaker
         else:
             zip_stem = os.path.splitext(os.path.basename(bundle.zip_path))[0]
@@ -208,11 +225,21 @@ def _derive_chat_title_and_type(
         )
         other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
 
-    is_group = bool(
-        force_group
-        or len(all_speakers) >= 3
-        or (other_speaker is not None and normalize_name(title) != normalize_name(other_speaker))
-    )
+    if chat_type_override == "group":
+        is_group = True
+    elif chat_type_override == "contact":
+        is_group = False
+    else:
+        is_group = bool(
+            force_group
+            or len(all_speakers) >= 3
+            or (
+                platform == "android"
+                and not has_override_title
+                and other_speaker is not None
+                and normalize_name(title) != normalize_name(other_speaker)
+            )
+        )
     chat_type = "group" if is_group else "contact"
     other_phone = None if is_group else _extract_phone_if_phone_only(other_speaker or title)
     return title, chat_type, other_phone
@@ -262,9 +289,10 @@ def _build_export_original_path(zip_hash: str, member_name: str) -> str:
     return f"{db.EXPORT_ZIP_PREFIX}{zip_hash}/{norm_member}"
 
 
-def _write_media_with_collision_check(
+def _stream_media_with_collision_check(
+    zf: zipfile.ZipFile,
+    member: zipfile.ZipInfo,
     dest_path: str,
-    data: bytes,
     timestamp_ms: int,
     tz: tzinfo | None,
     exif_timestamps: bool,
@@ -273,65 +301,95 @@ def _write_media_with_collision_check(
     set_file_times_fn: Callable[[str, int], None],
     created_files: list[str],
     logger: logging.Logger,
-) -> tuple[str, bool, int, int, bytes]:
-    """Write or hardlink media bytes to dest_path handling disk collisions via MD5.
+) -> tuple[str, bool, int, int, bytes, int, bytes]:
+    """Stream a ZIP member to disk in bounded memory, handling collisions and hardlinks.
 
     Returns:
-        (final_path, was_newly_written, is_hardlink, exif_stamped_val, src_md5)
+        (final_path, was_newly_written, is_hardlink, exif_stamped_val, src_md5, media_size, header)
     """
-    src_md5 = hashlib.md5(data).digest()
-    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-    base, ext = os.path.splitext(dest_path)
-    candidate = dest_path
-    counter = 0
+    parent_dir = os.path.dirname(dest_path)
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = os.path.join(parent_dir, f".export_tmp_{uuid.uuid4().hex[:12]}")
+    lp_tmp = db.ensure_long_path(tmp_path)
 
-    while os.path.exists(candidate):
-        if hashing.file_md5(candidate) == src_md5:
-            existing_hardlink = 0
-            try:
-                if os.stat(db.ensure_long_path(candidate)).st_nlink > 1:
-                    existing_hardlink = 1
-            except OSError:
-                pass
-            if src_md5 not in hash_to_canonical:
-                hash_to_canonical[src_md5] = candidate
-            return candidate, False, existing_hardlink, 0, src_md5
-        counter += 1
-        candidate = f"{base}_{counter}{ext}"
+    md5_hasher = hashlib.md5()
+    media_size = 0
+    header_parts: list[bytes] = []
+    header_len = 0
 
-    lp_candidate = db.ensure_long_path(candidate)
-    is_hardlink = 0
-    if link_duplicates:
-        canonical = hash_to_canonical.get(src_md5)
-        if canonical and canonical != candidate and os.path.isfile(canonical):
-            try:
-                os.link(db.ensure_long_path(canonical), lp_candidate)
-                is_hardlink = 1
-                created_files.append(candidate)
-                logger.debug(f"LINKED: {canonical} -> {candidate}")
-            except OSError as e:
-                logger.warning(
-                    f"Could not hard link {canonical} -> {candidate} ({e}). Falling back to copy."
-                )
+    try:
+        with open_member_stream(zf, member) as src_f, open(lp_tmp, "wb") as out_f:
+            while chunk := src_f.read(_STREAM_CHUNK_BYTES):
+                out_f.write(chunk)
+                md5_hasher.update(chunk)
+                media_size += len(chunk)
+                if header_len < 32:
+                    take = chunk[: 32 - header_len]
+                    header_parts.append(take)
+                    header_len += len(take)
 
-    if not is_hardlink:
-        with open(lp_candidate, "wb") as f:
-            f.write(data)
-        created_files.append(candidate)
+        src_md5 = md5_hasher.digest()
+        header = b"".join(header_parts)
 
-    exif_stamped_val = 0
-    if exif_timestamps and not is_hardlink:
-        injected = metadata_writer.write_media_timestamp(
-            candidate, timestamp_ms, tz, is_hardlink=False
-        )
-        exif_stamped_val = 1 if injected else 2
+        base, ext = os.path.splitext(dest_path)
+        candidate = dest_path
+        counter = 0
 
-    if not is_hardlink:
-        set_file_times_fn(candidate, timestamp_ms)
+        while os.path.exists(candidate):
+            if hashing.file_md5(candidate) == src_md5:
+                os.remove(lp_tmp)
+                existing_hardlink = 0
+                try:
+                    if os.stat(db.ensure_long_path(candidate)).st_nlink > 1:
+                        existing_hardlink = 1
+                except OSError:
+                    pass
+                if src_md5 not in hash_to_canonical:
+                    hash_to_canonical[src_md5] = candidate
+                return candidate, False, existing_hardlink, 0, src_md5, media_size, header
+            counter += 1
+            candidate = f"{base}_{counter}{ext}"
 
-    if src_md5 not in hash_to_canonical:
-        hash_to_canonical[src_md5] = candidate
-    return candidate, True, is_hardlink, exif_stamped_val, src_md5
+        lp_candidate = db.ensure_long_path(candidate)
+        is_hardlink = 0
+        if link_duplicates:
+            canonical = hash_to_canonical.get(src_md5)
+            if canonical and canonical != candidate and os.path.isfile(canonical):
+                try:
+                    os.link(db.ensure_long_path(canonical), lp_candidate)
+                    is_hardlink = 1
+                    os.remove(lp_tmp)
+                    created_files.append(candidate)
+                    logger.debug(f"LINKED: {canonical} -> {candidate}")
+                except OSError as e:
+                    logger.warning(
+                        f"Could not hard link {canonical} -> {candidate} ({e}). Falling back to copy."
+                    )
+
+        if not is_hardlink:
+            os.replace(lp_tmp, lp_candidate)
+            created_files.append(candidate)
+
+        exif_stamped_val = 0
+        if exif_timestamps and not is_hardlink:
+            injected = metadata_writer.write_media_timestamp(
+                candidate, timestamp_ms, tz, is_hardlink=False
+            )
+            exif_stamped_val = 1 if injected else 2
+
+        if not is_hardlink:
+            set_file_times_fn(candidate, timestamp_ms)
+
+        if src_md5 not in hash_to_canonical:
+            hash_to_canonical[src_md5] = candidate
+        return candidate, True, is_hardlink, exif_stamped_val, src_md5, media_size, header
+    except BaseException:
+        try:
+            if os.path.exists(lp_tmp):
+                os.remove(lp_tmp)
+        except OSError:
+            pass
+        raise
 
 
 def _prepare_messages(
@@ -646,6 +704,7 @@ def import_single_zip(
             me_matcher=me_matcher,
             override_title=config.chat_title,
             force_group=config.force_group,
+            chat_type_override=config.chat_type_override,
         )
         standalone_chat_id = f"export:{_make_slug(chat_title)}"
         prepared, missing_media = _prepare_messages(
@@ -666,19 +725,23 @@ def import_single_zip(
         export_max_ts = max(export_timestamps) if export_timestamps else None
         candidates = [] if config.no_merge else load_live_chat_candidates(config.output_root)
 
+        prepared_cache: dict[str, tuple[list[_PreparedMessage], int]] = {}
+
         def _compute_stanzas_for_chat(target_chat_id: str) -> set[str]:
-            target_msgs, _ = _prepare_messages(
-                bundle=bundle,
-                chat_id=target_chat_id,
-                chat_title=chat_title,
-                platform=parsed.platform,
-                parsed_messages=parsed.messages,
-                date_order=date_order,
-                tz=tz,
-                me_matcher=me_matcher,
-                extra_attached=extra_attached,
-                extra_omitted=extra_omitted,
-            )
+            if target_chat_id not in prepared_cache:
+                prepared_cache[target_chat_id] = _prepare_messages(
+                    bundle=bundle,
+                    chat_id=target_chat_id,
+                    chat_title=chat_title,
+                    platform=parsed.platform,
+                    parsed_messages=parsed.messages,
+                    date_order=date_order,
+                    tz=tz,
+                    me_matcher=me_matcher,
+                    extra_attached=extra_attached,
+                    extra_omitted=extra_omitted,
+                )
+            target_msgs, _ = prepared_cache[target_chat_id]
             return {m.stanza_id for m in target_msgs}
 
         pres_db_path = preservation.get_preserved_db_path(config.output_root)
@@ -705,18 +768,21 @@ def import_single_zip(
             chat_title_for_rollup = merge_target.display_name
             folder_root = merge_target.folder_root
             merged_into_live = True
-            prepared, missing_media = _prepare_messages(
-                bundle=bundle,
-                chat_id=chat_id,
-                chat_title=chat_title,
-                platform=parsed.platform,
-                parsed_messages=parsed.messages,
-                date_order=date_order,
-                tz=tz,
-                me_matcher=me_matcher,
-                extra_attached=extra_attached,
-                extra_omitted=extra_omitted,
-            )
+            if chat_id in prepared_cache:
+                prepared, missing_media = prepared_cache[chat_id]
+            else:
+                prepared, missing_media = _prepare_messages(
+                    bundle=bundle,
+                    chat_id=chat_id,
+                    chat_title=chat_title,
+                    platform=parsed.platform,
+                    parsed_messages=parsed.messages,
+                    date_order=date_order,
+                    tz=tz,
+                    me_matcher=me_matcher,
+                    extra_attached=extra_attached,
+                    extra_omitted=extra_omitted,
+                )
         else:
             chat_id = standalone_chat_id
             chat_jid = None
@@ -740,11 +806,11 @@ def import_single_zip(
             db_path = preservation.get_preserved_db_path(config.output_root)
             existing_map: dict[str, tuple[str | None, str, int]] = {}
             if os.path.isfile(db_path):
-                with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as ro_conn:
+                with contextlib.closing(_open_readonly(db_path)) as ro_conn:
                     for row in ro_conn.execute(
                         "SELECT stanza_id, archive_path, COALESCE(text_body, ''), COALESCE(is_edited, 0) "
-                        "FROM preserved_messages WHERE chat_id = ?",
-                        (chat_id,),
+                        "FROM preserved_messages WHERE chat_id = ? AND chat_type = ?",
+                        (chat_id, chat_type),
                     ):
                         existing_map[row[0]] = (row[1], row[2], int(row[3]))
             for pm in prepared:
@@ -768,6 +834,7 @@ def import_single_zip(
         conn = preservation.open_preservation_db(config.output_root)
         archive_conn = archive_db.open_archive_db(config.output_root)
         created_files: list[str] = []
+        archive_committed = False
         preserved_at = datetime.now(UTC).isoformat()
 
         try:
@@ -793,18 +860,23 @@ def import_single_zip(
                 for r in conn.execute(
                     "SELECT stanza_id, archive_path, text_body, media_type, media_name, "
                     "original_path, media_size, is_edited, service_metadata "
-                    "FROM preserved_messages WHERE chat_id = ?",
-                    (chat_id,),
+                    "FROM preserved_messages WHERE chat_id = ? AND chat_type = ?",
+                    (chat_id, chat_type),
                 )
             }
             next_msg_id = conn.execute(
-                "SELECT COALESCE(MAX(msg_id), 0) + 1 FROM preserved_messages WHERE chat_id = ?",
-                (chat_id,),
+                "SELECT COALESCE(MAX(msg_id), 0) + 1 FROM preserved_messages "
+                "WHERE chat_id = ? AND chat_type = ?",
+                (chat_id, chat_type),
             ).fetchone()[0]
 
+            total_prepared = len(prepared)
+            progress_step = max(1, total_prepared // 50)
+            if config.progress_cb is not None:
+                config.progress_cb("importing", 0, total_prepared)
             progress = ProgressReporter(
                 f"Import {os.path.basename(zip_path)}",
-                len(prepared),
+                total_prepared,
                 logger,
                 sys.stderr,
                 0.2,
@@ -814,6 +886,10 @@ def import_single_zip(
             archive_conn.execute("BEGIN")
 
             for idx, pm in enumerate(prepared, 1):
+                if config.progress_cb is not None and (
+                    idx == 1 or idx == total_prepared or idx % progress_step == 0
+                ):
+                    config.progress_cb("importing", idx, total_prepared)
                 existing = existing_rows.get(pm.stanza_id)
                 already_exists = existing is not None
                 needs_media = False
@@ -858,13 +934,8 @@ def import_single_zip(
                 safe_name = ex_mname if already_exists and not needs_media else pm.media_name
                 extract_member = pm.zip_member if (not already_exists or needs_media) else None
                 if extract_member is not None:
-                    data = read_member_bytes(zf, extract_member)
-                    media_size = len(data)
                     safe_name = safe_member_basename(extract_member.filename)
                     orig_path = _build_export_original_path(zip_hash, extract_member.filename)
-                    mime_type = sniff_mime_type(data[:32], safe_name)
-                    if mime_type:
-                        meta["media_mime"] = mime_type
                     year_str = datetime.fromtimestamp(pm.timestamp_ms / 1000.0, tz=tz).strftime(
                         "%Y"
                     )
@@ -876,20 +947,30 @@ def import_single_zip(
                         direction,
                         safe_name,
                     )
-                    final_path, was_written, is_hardlink, exif_stamped_val, src_md5 = (
-                        _write_media_with_collision_check(
-                            dest_path=abs_dest,
-                            data=data,
-                            timestamp_ms=pm.timestamp_ms,
-                            tz=tz,
-                            exif_timestamps=config.exif_timestamps,
-                            link_duplicates=config.link_duplicates,
-                            hash_to_canonical=hash_to_canonical,
-                            set_file_times_fn=config.set_file_times_fn,
-                            created_files=created_files,
-                            logger=logger,
-                        )
+                    (
+                        final_path,
+                        was_written,
+                        is_hardlink,
+                        exif_stamped_val,
+                        src_md5,
+                        media_size,
+                        header_bytes,
+                    ) = _stream_media_with_collision_check(
+                        zf=zf,
+                        member=extract_member,
+                        dest_path=abs_dest,
+                        timestamp_ms=pm.timestamp_ms,
+                        tz=tz,
+                        exif_timestamps=config.exif_timestamps,
+                        link_duplicates=config.link_duplicates,
+                        hash_to_canonical=hash_to_canonical,
+                        set_file_times_fn=config.set_file_times_fn,
+                        created_files=created_files,
+                        logger=logger,
                     )
+                    mime_type = sniff_mime_type(header_bytes, safe_name)
+                    if mime_type:
+                        meta["media_mime"] = mime_type
                     if was_written:
                         result.media_copied += 1
                     else:
@@ -937,7 +1018,7 @@ def import_single_zip(
                             is_edited = ?,
                             service_metadata = ?,
                             preserved_at = ?
-                        WHERE chat_id = ? AND stanza_id = ?
+                        WHERE chat_id = ? AND chat_type = ? AND stanza_id = ?
                         """,
                         (
                             merged_text,
@@ -950,6 +1031,7 @@ def import_single_zip(
                             merged_meta_json,
                             preserved_at,
                             chat_id,
+                            chat_type,
                             pm.stanza_id,
                         ),
                     )
@@ -1060,25 +1142,32 @@ def import_single_zip(
                 ),
             )
             archive_conn.commit()
+            archive_committed = True
             conn.commit()
+            created_files.clear()
+        except BaseException:
+            if conn.in_transaction:
+                conn.rollback()
+            if archive_conn.in_transaction:
+                archive_conn.rollback()
+            if not archive_committed:
+                for fpath in created_files:
+                    try:
+                        if os.path.exists(fpath):
+                            os.remove(fpath)
+                    except OSError:
+                        pass
+            conn.close()
+            archive_conn.close()
+            raise
+
+        try:
             archive_db.check_db_health(archive_conn, logger)
             preservation.check_preserved_db_health(conn, logger)
             conn.execute("PRAGMA optimize")
             conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
             archive_conn.execute("PRAGMA optimize")
             archive_conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
-        except BaseException:
-            if conn.in_transaction:
-                conn.rollback()
-            if archive_conn.in_transaction:
-                archive_conn.rollback()
-            for fpath in created_files:
-                try:
-                    if os.path.exists(fpath):
-                        os.remove(fpath)
-                except OSError:
-                    pass
-            raise
         finally:
             conn.close()
             archive_conn.close()

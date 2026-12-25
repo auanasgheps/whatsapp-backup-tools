@@ -206,7 +206,11 @@ def test_preserved_only_viewer_end_to_end(tmp_path: Path) -> None:
         updated_path = conn.execute(
             "SELECT archive_path FROM preserved_messages WHERE archive_path IS NOT NULL"
         ).fetchone()[0]
+        updated_subject = conn.execute(
+            "SELECT subject FROM preserved_chats WHERE chat_id = 'export:bob'"
+        ).fetchone()[0]
     assert updated_path == "Contacts/Robert/2025/Received/IMG-20250314-WA0001.jpg"
+    assert updated_subject == "Robert"
 
 
 def test_source_changed_tracks_wal_sidecar(tmp_path: Path) -> None:

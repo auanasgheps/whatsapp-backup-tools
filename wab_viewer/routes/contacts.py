@@ -766,6 +766,16 @@ def api_contacts_apply():
                         (new_name, chat_id),
                     )
 
+                    if pres_conn is not None and str(chat_id).startswith("export:"):
+                        has_pc = pres_conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='preserved_chats'"
+                        ).fetchone()
+                        if has_pc:
+                            pres_conn.execute(
+                                "UPDATE preserved_chats SET subject = ? WHERE chat_id = ? AND chat_type = 'contact'",
+                                (new_name, chat_id),
+                            )
+
                     if old_folder and old_folder != new_folder:
                         old_prefix = f"Contacts/{old_folder}/"
                         new_prefix = f"Contacts/{new_folder}/"

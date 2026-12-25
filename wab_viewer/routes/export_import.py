@@ -63,6 +63,7 @@ def api_export_import_inspect():
                 extra_markers=_clean_str_list(body.get("extra_markers")),
                 extra_attached=_clean_str_list(body.get("extra_attached")),
                 target_chat_id=_clean_optional_str(body.get("target_chat_id")),
+                chat_type_override=_clean_optional_str(body.get("chat_type")),
             )
         except ExportImportValidationError as exc:
             return jsonify({"error": str(exc)}), 400
@@ -92,6 +93,7 @@ def api_export_import_inspect():
     chat_title = _clean_optional_str(params.get("chat_title"))
     force_group = params.get("force_group", "").lower() in ("1", "true", "yes")
     target_chat_id = _clean_optional_str(params.get("target_chat_id"))
+    chat_type_override = _clean_optional_str(params.get("chat_type"))
 
     try:
         staged = mgr.spool_upload(stream, raw_filename, max_bytes)
@@ -104,6 +106,7 @@ def api_export_import_inspect():
             extra_markers=extra_markers,
             extra_attached=extra_attached,
             target_chat_id=target_chat_id,
+            chat_type_override=chat_type_override,
         )
     except ExportImportTooLargeError as exc:
         return jsonify({"error": str(exc)}), 413
@@ -127,6 +130,7 @@ def api_export_import_start():
     date_order = _clean_optional_str(body.get("date_order"))
     chat_title = _clean_optional_str(body.get("chat_title"))
     force_group = bool(body.get("force_group", False))
+    chat_type_override = _clean_optional_str(body.get("chat_type"))
     timezone_name = _clean_optional_str(body.get("timezone"))
     extra_markers = _clean_str_list(body.get("extra_markers"))
     extra_attached = _clean_str_list(body.get("extra_attached"))
@@ -150,6 +154,7 @@ def api_export_import_start():
         link_duplicates=link_duplicates,
         merge_into=merge_into,
         no_merge=no_merge,
+        chat_type_override=chat_type_override,
     )
     try:
         job = mgr.start_import(ctx, upload_id, config, chat_title or "")

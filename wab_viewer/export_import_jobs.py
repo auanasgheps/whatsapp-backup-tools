@@ -11,18 +11,22 @@ import threading
 import time
 import uuid
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
 from wab_archiver import preservation
 from wab_archiver.export_importer import (
+    VALID_DATE_ORDERS,
     ExportInspectionOptions,
     ImportConfig,
     ZipImportResult,
     import_single_zip,
     inspect_export_zip,
 )
+from wab_archiver.export_importer.attachments import compile_extra_attached_patterns
+from wab_archiver.export_importer.dates import resolve_timezone
+from wab_archiver.export_importer.identity import MeMatcher
 from wab_archiver.main import set_file_times
 
 from .db_cache import _save_source_stamp
@@ -34,8 +38,10 @@ if TYPE_CHECKING:
 _STAGING_DIR_NAME = ".export_zip_staging"
 _STAGING_TTL_SECONDS = 3600
 _JOB_TTL_SECONDS = 1800
+_MAX_STAGED_UPLOADS = 5
 _STREAM_CHUNK_BYTES = 64 * 1024
 _UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+_IMPORT_LOGGER = logging.getLogger("wab_viewer.export_import")
 
 
 class ExportImportValidationError(ValueError):
@@ -145,6 +151,7 @@ def build_import_config(
     link_duplicates: bool,
     merge_into: str | None,
     no_merge: bool,
+    chat_type_override: str | None = None,
 ) -> ImportConfig:
     """Build an explicit non-interactive ImportConfig for browser ZIP imports."""
     return ImportConfig(
@@ -164,6 +171,7 @@ def build_import_config(
         no_merge=no_merge,
         interactive=False,
         prompt_fn=_no_interactive_prompt,
+        chat_type_override=chat_type_override,
     )
 
 
@@ -245,14 +253,33 @@ class _JobProgressLogHandler(logging.Handler):
 class ExportImportJobManager:
     """Manages staged ZIP uploads and single-flight background export ZIP import jobs."""
 
-    def __init__(self, output_root: Path) -> None:
+    def __init__(self, output_root: Path, max_staged_uploads: int = _MAX_STAGED_UPLOADS) -> None:
         self._output_root = output_root
         self._staging_dir = output_root / "Whatsapp Databases" / _STAGING_DIR_NAME
+        self._max_staged_uploads = max(1, int(max_staged_uploads))
         self._lock = threading.Lock()
         self._staged: dict[str, StagedUpload] = {}
         self._jobs: dict[str, ExportImportJob] = {}
         self._active_job_id: str | None = None
         atexit.register(self.cleanup_all)
+
+    def _is_upload_in_use_locked(self, upload_id: str) -> bool:
+        return any(
+            j.upload_id == upload_id and j.status in ("queued", "running")
+            for j in self._jobs.values()
+        )
+
+    def _evict_excess_staged_locked(self, reserve_slots: int) -> None:
+        """Evict oldest unclaimed staged uploads so disk usage stays bounded."""
+        unclaimed = sorted(
+            (item for uid, item in self._staged.items() if not self._is_upload_in_use_locked(uid)),
+            key=lambda item: item.created_at,
+        )
+        max_keep = max(0, self._max_staged_uploads - reserve_slots)
+        while len(unclaimed) > max_keep:
+            oldest = unclaimed.pop(0)
+            self._staged.pop(oldest.upload_id, None)
+            oldest.path.unlink(missing_ok=True)
 
     def _prune_expired_locked(self) -> None:
         """Remove expired staged uploads and finished job records (caller holds _lock)."""
@@ -320,6 +347,7 @@ class ExportImportJobManager:
         )
         with self._lock:
             self._prune_expired_locked()
+            self._evict_excess_staged_locked(reserve_slots=1)
             self._staged[upload_id] = staged
         return staged
 
@@ -333,6 +361,7 @@ class ExportImportJobManager:
         extra_markers: list[str],
         extra_attached: list[str],
         target_chat_id: str | None,
+        chat_type_override: str | None = None,
     ) -> dict[str, Any]:
         """Inspect a previously staged ZIP without writing to any archive database."""
         uid = _validate_upload_id(upload_id)
@@ -354,6 +383,7 @@ class ExportImportJobManager:
             extra_markers=extra_markers,
             extra_attached=extra_attached,
             target_chat_id=target_chat_id,
+            chat_type_override=chat_type_override,
         )
         try:
             payload = inspect_export_zip(str(staged.path), options)
@@ -391,8 +421,26 @@ class ExportImportJobManager:
         config: ImportConfig,
         chat_title_hint: str,
     ) -> ExportImportJob:
-        """Start a background import job for a staged ZIP upload."""
+        """Validate config synchronously and start a background import job for a staged ZIP."""
         uid = _validate_upload_id(upload_id)
+        try:
+            if config.date_order is not None and config.date_order not in VALID_DATE_ORDERS:
+                raise ValueError(
+                    f"Invalid date_order {config.date_order!r}; choose from {', '.join(VALID_DATE_ORDERS)}"
+                )
+            if config.chat_type_override is not None and config.chat_type_override not in (
+                "contact",
+                "group",
+            ):
+                raise ValueError(
+                    f"Invalid chat_type {config.chat_type_override!r}; expected 'contact' or 'group'."
+                )
+            resolve_timezone(config.timezone_name)
+            compile_extra_attached_patterns(config.extra_attached)
+            MeMatcher(config.me_values)
+        except ValueError as exc:
+            raise ExportImportValidationError(str(exc)) from exc
+
         with self._lock:
             self._prune_expired_locked()
             if self._active_job_id is not None:
@@ -438,11 +486,18 @@ class ExportImportJobManager:
         staged: StagedUpload,
         config: ImportConfig,
     ) -> None:
-        logger = logging.getLogger(f"wab_viewer.export_import.{job.job_id[:8]}")
-        logger.setLevel(logging.INFO)
-        logger.propagate = False
-        handler = _JobProgressLogHandler(job, self._lock)
-        logger.addHandler(handler)
+        logger = _IMPORT_LOGGER
+
+        def _on_progress(phase: str, current: int, total: int) -> None:
+            with self._lock:
+                if phase == "importing":
+                    job.phase = "importing"
+                    ratio = (current / total) if total > 0 else 1.0
+                    pct = 15 + int(round(70.0 * min(1.0, max(0.0, ratio))))
+                    job.percent = max(job.percent, min(84, pct))
+                    job.message = "Writing messages and media…"
+
+        run_config = replace(config, progress_cb=_on_progress)
 
         with self._lock:
             job.status = "running"
@@ -451,7 +506,7 @@ class ExportImportJobManager:
             job.message = "Parsing chat export…"
 
         try:
-            res = import_single_zip(str(staged.path), config, logger)
+            res = import_single_zip(str(staged.path), run_config, logger)
 
             # Expose newly created preserved_messages.db to live archives immediately
             if ctx.preserved_db_path is None:
@@ -489,7 +544,6 @@ class ExportImportJobManager:
                 if self._active_job_id == job.job_id:
                     self._active_job_id = None
         finally:
-            logger.removeHandler(handler)
             ctx.close_thread_conns()
             with self._lock:
                 self._staged.pop(staged.upload_id, None)

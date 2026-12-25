@@ -1934,6 +1934,7 @@ _VALID_CONFIG_KEYS = {
     "group",
     "extra_marker",
     "extra_attached",
+    "merge_into",
     "no_merge",
     "ping_url",
     "ping_format",
