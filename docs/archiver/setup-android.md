@@ -4,6 +4,8 @@
 
 WhatsApp Backup Tools supports three ways to archive WhatsApp data from an Android device — **no root required**:
 
+> **Only have an exported chat `.zip` file (no phone or full backup)?** Skip this guide and go straight to the **[Chat Export `.zip` Import Guide](import-export-zip.md)**.
+
 | Method | Media | Database | Contacts | Complexity |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. Automatic USB via ADB *(Easiest)*** | Automatic over USB (`staging`) | Automatic over USB (`from_adb = true`) | **Automatic** over USB | **Simple** (single config) |
@@ -492,4 +494,5 @@ Now that your Android backup is configured:
 2. 🧪 Run `wab-archiver archive --dry-run` to preview your archive, then run `wab-archiver archive`.
 3. 🌐 Launch the **[WhatsApp Backup Viewer](../viewer/index.md)** (`wab-viewer /path/to/output`) to browse and search your chats.
 4. 🖼️ *(Optional)* Want profile pictures, unsaved push names (`~Name`), About bios, and Business profiles without root? Extract them offline from a local WhatsApp Web browser session and import into `wab-viewer` — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
-5. 🧹 *(Optional)* Once verified, reclaim phone storage safely with the **[WhatsApp Sweeper](../sweeper/index.md)**.
+5. 📦 *(Optional)* Have older WhatsApp "Export chat" `.zip` files from before this backup? Import them into your archive—and add older messages before matching chats automatically—see the **[Chat Export `.zip` Import Guide](import-export-zip.md)**.
+6. 🧹 *(Optional)* Once verified, reclaim phone storage safely with the **[WhatsApp Sweeper](../sweeper/index.md)**.

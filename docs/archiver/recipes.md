@@ -151,6 +151,56 @@ For users with WhatsApp in-app E2E backup enabled (see [iOS Setup](setup-ios.md#
 
 ---
 
+## Chat Export `.zip` Recipes
+
+Already have WhatsApp "Export chat" `.zip` files (Android or iOS, with or without media)? See the **[Chat Export `.zip` Import Guide](import-export-zip.md)** for the full walkthrough (including browser drag-and-drop import in `wab-viewer`).
+
+### 1. Import a Single Export `.zip`
+
+```bash
+wab-archiver \
+  --import-zip "/path/to/WhatsApp Chat.zip" \
+  --me "Your Name" \
+  --output /path/to/output \
+  --dry-run
+```
+
+*(Remove `--dry-run` to save the chat. Add `--date-order dmy` / `mdy` / `ymd` if dates in the chat are ambiguous.)*
+
+### 2. Import an Entire Folder of `.zip` Exports
+
+```bash
+wab-archiver \
+  --import-zip "/path/to/exports-folder" \
+  --me "Your Name" \
+  --me "+1 555 0100" \
+  --output /path/to/output
+```
+
+*(All `.zip` files directly inside the folder are processed in sorted order. A single invalid `.zip` logs an error without stopping the remaining files.)*
+
+### 3. Force Standalone or Merge Before a Specific Chat
+
+```bash
+# Always save as separate imported chats
+wab-archiver \
+  --import-zip "/path/to/exports-folder" \
+  --me "Your Name" \
+  --no-merge \
+  --output /path/to/output
+
+# Explicitly add a single older export before an existing chat
+wab-archiver \
+  --import-zip "/path/to/older-chat.zip" \
+  --me "Your Name" \
+  --merge-into "<chat_id>" \
+  --output /path/to/output
+```
+
+> 💡 `--merge-into` only accepts exports that end more than **24 hours before** the existing chat's first message, preventing duplicate messages.
+
+---
+
 ## Advanced Archiving Features
 
 ### 1. Test Runs (`--since`, `--limit`)

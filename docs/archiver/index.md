@@ -12,7 +12,8 @@
 - **Supported Media**: Images, videos, audio, voice notes, video messages, animated GIFs, documents, stickers, and contact cards (`.vcf`).
 - **EXIF & Media Metadata**: Embeds original WhatsApp message timestamps directly into JPEG/PNG EXIF headers, MP4/MOV/3GP/M4A/M4V containers, `.opus`/`.ogg` voice notes, and `.mp3` files (never overriding existing metadata) so photo managers (Google Photos, Immich, Apple Photos) place media accurately on timelines, plus `update-metadata` to backfill existing archives in-place.
 - **Android Incremental Backup Merging**: Discovers, decrypts, and sequentially merges Android incremental backups (`msgstore-increment*.db.crypt14/15`).
-- **Cross-Platform & Restore Mode**: Works with Android (USB/ADB or local backup folder) and iOS (local device backups & E2E iCloud), with an optional `restore` mode to reconstruct Android `Media/` layouts.
+- **Cross-Platform & Restore Mode**: Works with Android (USB/ADB or local backup folder), iOS (local device backups & E2E iCloud), and WhatsApp chat export `.zip` files (single or bulk folders), with an optional `restore` mode to reconstruct Android `Media/` layouts.
+- **WhatsApp Chat Export `.zip` Import**: Import Android or iOS "Export chat" `.zip` files (with or without media) standalone—no full phone backup required—or safely add older messages before an existing chat. Upgrading a text-only export with media later fills in missing files with zero duplicates.
 - **Smart Identity Tracking**: Detects contact renames, phone number migrations, and groups with identical names across runs so folders stay consolidated.
 - **Deleted Message & Chat Preservation**: Retains messages and chats deleted from your phone or revoked by senders across backup cycles (`-P`/`--preserve-deleted`), including call logs, polls, shared locations, and edit history.
 - **Safe & Incremental Runs**: Skips identical files, never overwrites existing media, merges multiple backup roots (`--wa-root`), exports CSV audit reports, and supports webhook monitoring (`--ping-url`).
@@ -38,10 +39,11 @@
 
 ### Step 1: Set Up Your Device Platform
 
-Choose your mobile platform to extract the necessary databases and media files:
+Choose one of **three ways to start**:
 
 - 📱 **[Android Setup Guide](setup-android.md)**: Enable in-app E2E encryption (save your 64-digit key) and pull media via **ADB** or **Syncthing** (no root required).
 - 🍏 **[iOS Setup Guide](setup-ios.md)**: Recommended: disable in-app WhatsApp E2E encryption and create a local backup via **Finder** (macOS) or **Apple Devices / iTunes** (Windows). Also supports **E2E encrypted iCloud backups**, but the process is longer and backup retrieval is limited to macOS.
+- 📦 **[Chat Export `.zip` Import Guide](import-export-zip.md)**: Start right away with WhatsApp's built-in "Export chat" `.zip` files (Android or iOS, with or without media)—no full phone backup needed, or add older history to an existing archive.
 
 ---
 
@@ -112,7 +114,7 @@ After a successful run, the archive is organized into a clean, human-readable hi
 │   │   └── Sent/
 │   └── WhatsApp Documents/
 ├── 🗄️ Whatsapp Databases/          # Decrypted ChatStorage.sqlite, msgstore.db, etc.
-├── 🛡️ preserved_messages.db        # Deleted messages, polls & edits (when using -P)
+├── 🛡️ preserved_messages.db        # Deleted messages, polls, edits (-P) & imported .zip chats
 ├── ⚙️ .wa_media_archiver.db        # Archive cache & state tracking
 ├── 📝 wab-archiver.log             # Execution audit log
 ├── 📊 missing_media_report.csv     # Missing media report
@@ -139,6 +141,8 @@ wab-viewer /path/to/archive
 ```
 
 See the **[WhatsApp Backup Viewer Guide](../viewer/index.md)** for browsing, search, and media playback.
+
+> 💡 **Have older WhatsApp chat export `.zip` files?** After your Android or iOS archive is ready, you can import older exported chats right into the same archive (either from the browser in `wab-viewer` or via `wab-archiver --import-zip`) — see the **[Chat Export `.zip` Import Guide](import-export-zip.md)**.
 
 > 💡 **Optional — Enrich Avatars, Bios & Push Names:** Mobile backups omit profile pictures (and Android backups omit push names, bios, and Business profiles without root). After archiving, you can run `wab-helper web-export` (or standalone `python3 wab-helper.pyz web-export`) on a closed Chromium browser with WhatsApp Web and import the `.zip` in `wab-viewer` (**Settings → Search & Database**) — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
 
@@ -180,6 +184,7 @@ The archiver is **safe to re-run** on an existing archive:
 - **Reference Guides**:
   - 🤖 **[Android Setup Guide](setup-android.md)**
   - 🍎 **[iOS Setup Guide](setup-ios.md)**
+  - 📦 **[Chat Export `.zip` Import Guide](import-export-zip.md)**
   - ⚙️ **[Configuration Guide](configuration.md)**
   - 📖 **[CLI Command Reference](command-reference.md)**
   - 💡 **[CLI Recipes & Workflows](recipes.md)**

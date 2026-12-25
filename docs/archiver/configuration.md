@@ -14,9 +14,10 @@ Generate a ready-to-edit configuration template directly from the CLI:
 wab-archiver config generate           # Full config (Android + iOS)
 wab-archiver config generate android   # Android-only config
 wab-archiver config generate ios       # iOS-only config
+wab-archiver config generate zip       # Chat export .zip import config (writes example-import-config.toml)
 ```
 
-This writes `example-config.toml` in your current working folder. Open it in any text editor, fill in your paths and settings, and save it as `config.toml`.
+For Android, iOS, or full templates, this writes `example-config.toml` — open it, fill in your settings, and save it as `config.toml`. For `zip`, it writes a separate **`example-import-config.toml`** so any regular Android/iOS `config.toml` stays untouched (see [Export ZIP Import Configuration](#5-export-zip-import-configuration) below).
 
 ---
 
@@ -206,8 +207,37 @@ When running `wab-archiver`, the configuration file is resolved using the follow
 
 ---
 
+## 5. Export ZIP Import Configuration
+
+To import WhatsApp "Export chat" `.zip` files without mixing settings into your regular Android or iOS `config.toml`, generate the dedicated template:
+
+```bash
+wab-archiver config generate zip
+```
+
+Rename `example-import-config.toml` to `import-config.toml` (or `config.toml` for a `.zip`-only archive), edit your paths, and run `wab-archiver --config import-config.toml` (add `--dry-run` to preview first).
+
+| Key | Required | Description |
+| :--- | :--- | :--- |
+| `output` | **Yes** | Archive destination folder (Windows backslashes are normalized automatically). |
+| `import_zip` | **Yes** | Single `.zip` file, directory of `.zip` files, or list of paths (Windows backslashes are normalized automatically). |
+| `me` | **Yes** | Your sender name(s) and/or phone number(s) inside the export (string or list of strings). |
+| `date_order` | No | Override when dates are ambiguous: `"dmy"`, `"mdy"`, or `"ymd"`. |
+| `extra_marker` | No | Custom missing-media line(s) matched case-insensitively (string or list). |
+| `extra_attached` | No | Custom attached-file template(s) with `%s`/`%@` or single-group regexes (string or list). |
+| `timezone` | No | IANA timezone for message dates and year folders (default: system local timezone). |
+| `exif_timestamps` | No | Save original message dates inside photo/video/audio files (default: `false`; file dates on disk are always updated). |
+| `link_duplicates` | No | Avoid storing duplicate copies of identical media shared across chats (default: `false`). |
+| `no_merge` | No | Always keep imported chats separate instead of merging into existing live chats (default: `false`). |
+| `log` / `debug` | No | Custom log file path and debug logging toggle. |
+
+> See the **[Chat Export `.zip` Import Guide](import-export-zip.md)** for a full walkthrough.
+
+---
+
 ## Next Steps
 
+- 📦 **[Chat Export `.zip` Import Guide](import-export-zip.md)** — Import exported `.zip` chats in the browser or from the command line.
 - 📖 **[CLI Command Reference](command-reference.md)** — Detailed syntax and flag tables for all subcommands.
 - 💡 **[CLI Recipes & Workflows](recipes.md)** — Practical examples for Android, iOS, hardlinks, and metadata stamping.
 - 🌐 **[WhatsApp Backup Viewer Guide](../viewer/index.md)** — Browse and search your archived chats.

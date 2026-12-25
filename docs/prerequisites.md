@@ -78,6 +78,11 @@ When using manual execution, you must manually install required packages (`pip i
   - **E2E iCloud Backup**: Longer, multi-step workflow requiring a Mac signed into iCloud (`wab-helper icloud-backup` or standalone `python3 wab-helper.pyz icloud-backup`), your 64-digit E2E key, and optionally a local device backup (`--ios-backup`) for saved contact names.
   - Review the [iOS Setup Guide](archiver/setup-ios.md).
 
+- **WhatsApp Chat Export (`.zip`) Users**:
+  - **No phone backup tools required** — no ADB, no 64-digit key, and no iTunes/Finder backup needed.
+  - Just the `.zip` file from WhatsApp's built-in **Export chat** menu (Android or iOS, with or without media) and your display name or phone number.
+  - Import right in the browser with `wab-viewer` or in bulk with `wab-archiver` — see the [Chat Export `.zip` Import Guide](archiver/import-export-zip.md).
+
 ---
 
 ## 4. Third-Party Libraries & Dependencies

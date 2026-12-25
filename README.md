@@ -12,7 +12,7 @@
 <p align="center">
  <a href="https://www.python.org/downloads"><img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python 3.11+"></a>
  <a href="#installation--quick-start"><img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platforms"></a>
- <a href="#installation--quick-start"><img src="https://img.shields.io/badge/backups-Android%20%26%20iOS-25D366.svg" alt="Mobile Backups"></a>
+ <a href="#installation--quick-start"><img src="https://img.shields.io/badge/backups-Android%20%7C%20iOS%20%7C%20Export%20ZIP-25D366.svg" alt="Supported Backups"></a>
 <a href="https://github.com/auanasgheps/whatsapp-backup-tools/tree/master/tests"><img src="https://img.shields.io/badge/tests-1000%2B%20passed-brightgreen" alt="Tests Count"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
 </p>
@@ -27,7 +27,7 @@
   <img src="docs/images/viewer_dark_1_shots_so.png" alt="WhatsApp Backup Tools Viewer Hero" width="100%"/>
 </p>
 
-> **⚡️ 100% Local & Private** — No cloud accounts, no telemetry, no data leaves your machine. Full native support for **Android & iOS** backups on Windows, macOS, and Linux.
+> **⚡️ 100% Local & Private** — No cloud accounts, no telemetry, no data leaves your machine. Full native support for **Android backups, iOS backups & WhatsApp chat export `.zip` files** on Windows, macOS, and Linux.
 
 ## Overview
 
@@ -35,8 +35,8 @@ WhatsApp Backup Tools is a suite to archive, manage, and access your WhatsApp da
 
 | Tool | Purpose | Platform | Guide |
 | :--- | :--- | :--- | :--- |
-| **`wab-archiver`** | Organizes WhatsApp media into a clean, browsable folder hierarchy with original timestamps preserved | Android & iOS | [Archiver Guide →](docs/archiver/index.md) |
-| **`wab-viewer`** | Lets you browse, search, and export your archived chats in a local web UI like WhatsApp Web | Android & iOS | [Viewer Guide →](docs/viewer/index.md) |
+| **`wab-archiver`** | Organizes WhatsApp media into a clean, browsable folder hierarchy with original timestamps preserved (including bulk chat export `.zip` imports) | Android, iOS & Export `.zip` | [Archiver Guide →](docs/archiver/index.md) |
+| **`wab-viewer`** | Lets you browse, search, export, and drag-and-drop import chat export `.zip` files in a local web UI like WhatsApp Web | Android, iOS & Export `.zip` | [Viewer Guide →](docs/viewer/index.md) |
 | **`wab-sweeper`** | Safely reclaims phone storage by removing media already verified in your archive | Android only | [Sweeper Guide →](docs/sweeper/index.md) |
 | **`wab-helper`** | Standalone desktop utilities for WhatsApp Web avatars/metadata export and macOS iCloud backup collection (`wab-helper.pyz`) | Desktop (all / macOS) | [Helper Guide →](docs/helper/index.md) |
 
@@ -101,7 +101,7 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 │   └── Work Team/2024/
 ├── _Orphaned/                      # Unreferenced Android media (--archive-orphans)
 ├── Whatsapp Databases/             # Decrypted msgstore.db, ChatStorage.sqlite, etc.
-├── preserved_messages.db           # Deleted messages, polls & edits (-P)
+├── preserved_messages.db           # Deleted messages, polls, edits (-P) & imported .zip chats
 ├── .wa_media_archiver.db           # Archive cache & state tracking
 ├── wab-archiver.log                # Execution audit log
 ├── missing_media_report.csv        # Missing media report
@@ -114,6 +114,7 @@ Organise and preserve your WhatsApp media in a clean, human-readable structure.
 
 - **Clean, chronological archives**: Sorts media into `Contacts/` and `Groups/` by year and direction (`Sent/` & `Received/`), preserving original message timestamps and optionally embedding EXIF/video dates for Google Photos, Immich, and Apple Photos.
 - **Cross-platform & incremental backups**: Supports Android (including automatic incremental backup merging) and iOS (local device backups & E2E iCloud), with smart tracking for contact renames and phone number changes.
+- **WhatsApp chat export `.zip` import**: Import single or bulk folders of Android/iOS "Export chat" `.zip` files (with or without media)—either standalone with no phone backup required or safely added before an existing chat. Re-importing a text-only export with media later fills in missing files with zero duplicates.
 - **Deleted message & chat preservation**: Retains deleted or revoked messages, chats, calls, polls, shared locations, and edit history across backup cycles.
 - **Safe, repeatable runs**: Never overwrites existing media, skips identical files, merges multiple backup sources, and generates CSV audit reports.
 
@@ -130,6 +131,7 @@ Explore and search your archived chats through a local web UI replicating WhatsA
 - **Rich conversations & search**: Full-text and date search, interactive polls, in-chat call bubbles, pinned messages, edit history, group `@mentions`, and detailed chat info.
 - **Media & offline voice transcription**: Voice note waveforms, circular video notes, full-screen gallery lightbox, and optional local AI transcription & summaries ([Voice Transcription Guide](docs/viewer/voice-transcription.md)).
 - **Insights, contacts & static exports**: Global and per-chat statistics, contact renaming and address book import, offline WhatsApp Web avatar/bio enrichment ([Import Guide](docs/viewer/whatsapp-web-import.md)), and per-chat Markdown or offline HTML/ZIP export.
+- **Built-in chat export `.zip` importer**: Drag and drop Android or iOS "Export chat" `.zip` files directly in the browser—works standalone with no full phone backup (marked with an **Imported** badge) or adds older history before an existing chat ([Chat Export Guide](docs/archiver/import-export-zip.md)).
 - **Local-first deployment**: Runs offline with official Docker multi-arch images, reverse-proxy sub-path support, and external drive media links.
 
 → **[Full Viewer Feature List & Guide](docs/viewer/index.md)**
@@ -203,12 +205,12 @@ pip install whatsapp-backup-tools
 
 ### Step 2: Get the Files from Your Phone
 
-Choose your platform for a complete end-to-end walkthrough (getting your files, filling in `config.toml`, and running your first archive):
+Choose one of **three ways to start** for a complete end-to-end walkthrough:
 
-| 🤖 Android | 🍏 iOS / iPhone |
-| :--- | :--- |
-| **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** |
-| • **E2E Encrypted Backup**: **Enabled** (64-character key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-character key); longer setup and backup only on macOS |
+| 🤖 Android Backup | 🍏 iOS / iPhone Backup | 📦 Chat Export (`.zip`) |
+| :--- | :--- | :--- |
+| **[Open Android Setup Guide →](docs/archiver/setup-android.md)** | **[Open iOS Setup Guide →](docs/archiver/setup-ios.md)** | **[Open Chat Export Guide →](docs/archiver/import-export-zip.md)** |
+| • **E2E Encrypted Backup**: **Enabled** (64-character key)<br>• **Media Sync**: Pull automatically over USB or via Syncthing<br>• **Root**: *Not required* | • **E2E Encrypted Backup**: **Disabled**; recommended, back up via Finder (macOS) or Apple Devices / iTunes (Windows)<br>• **E2E Encrypted Backup**: **Enabled** (64-character key); longer setup and backup only on macOS | • **No full phone backup needed** (great quick start or for rescued/older chats)<br>• Drag-and-drop in `wab-viewer` or bulk import via `wab-archiver`<br>• Android & iOS exports, with or without media |
 
 ---
 
@@ -222,9 +224,10 @@ Generate a platform-specific starter template in your current folder:
 ```bash
 wab-archiver config generate android   # For Android
 wab-archiver config generate ios       # For iOS / iPhone
+wab-archiver config generate zip       # For Chat Export .zip files (writes example-import-config.toml)
 ```
 
-Open `example-config.toml`, enter your settings (destination path, backup source, and encryption key or iOS backup path), and save it as `config.toml`. See the [Configuration Guide](docs/archiver/configuration.md) for full descriptions of all options.
+Open `example-config.toml` (or `example-import-config.toml` for `.zip` imports), enter your settings (destination path, backup source, and encryption key, iOS backup path, or `.zip` folder), and save it as `config.toml` (or `import-config.toml`). See the [Configuration Guide](docs/archiver/configuration.md) for full descriptions of all options.
 
 #### 2. Run the Archiver
 Run a preview (`--dry-run`) first to verify your configuration and paths:
@@ -248,7 +251,7 @@ Point `wab-viewer` to your archive output folder:
 wab-viewer "/path/to/my-archive"
 ```
 
-Your browser will open automatically at `http://127.0.0.1:5000` (keep the terminal window open while browsing, and press `Ctrl+C` in the terminal when you're done). See the [Viewer Guide](docs/viewer/index.md) for all features.
+Your browser will open automatically at `http://127.0.0.1:5000` (keep the terminal window open while browsing, and press `Ctrl+C` in the terminal when you're done). You can also open an empty folder and drag-and-drop a WhatsApp "Export chat" `.zip` directly in the browser. See the [Viewer Guide](docs/viewer/index.md) for all features.
 
 > 💡 **Optional — Restore Profile Pictures, Bios & Push Names:** Local mobile backups omit contact avatars (and Android backups omit push names, bios, and Business profiles without root). You can enrich them offline from a local WhatsApp Web browser session—see the [WhatsApp Web Import Guide](docs/viewer/whatsapp-web-import.md).
 

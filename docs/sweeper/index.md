@@ -253,6 +253,7 @@ All state and audit artifacts are written to your archive directory:
 ## Known Limitations
 
 - **iOS is not supported**: Apple locks down app storage on iPhones and iPads, so external tools cannot delete or restore individual WhatsApp media files directly on the device. Because iOS backups on your computer are read-only snapshots rather than live phone storage, `wab-sweeper` only works with Android devices via ADB.
+- **Chat export `.zip` media is ignored**: Files imported from WhatsApp "Export chat" `.zip` files are completely ignored during both `sweep` and `restore`, so they are never deleted from or pushed to your Android phone.
 - **Stale archive warning**: If the latest message in your archive's `msgstore.db` is more than 7 days old, `wab-sweeper` emits a warning recommending that you run `wab-archiver` first so recent media is archived before sweeping.
 
 ---

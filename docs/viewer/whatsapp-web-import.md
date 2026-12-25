@@ -5,6 +5,8 @@
 `wab-viewer` can enrich your offline archive with **contact and group profile pictures**, **unsaved contact push names (`~Name`)**, **"About" bios**, and **verified WhatsApp Business profiles** extracted locally from a Chromium-based desktop browser or **Firefox** where you have used **WhatsApp Web**—without rooting your phone.
 
 > **100% Local & Offline** — `wab-helper web-export` reads only the contact details and cached profile pictures your browser has already saved on your computer when you used WhatsApp Web. No network requests are made, no login tokens are touched, and no message content leaves your machine.
+>
+> **Looking to import messages and media instead?** This guide is for enriching avatars, bios, and push names from your browser. To import a WhatsApp *"Export chat"* `.zip` file containing chat history and media, see the **[Chat Export `.zip` Import Guide](../archiver/import-export-zip.md)**.
 
 ---
 

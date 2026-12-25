@@ -4,6 +4,8 @@
 
 WhatsApp Backup Tools supports two ways to archive WhatsApp data from an iPhone or iPad:
 
+> **Only have an exported chat `.zip` file (no iPhone or full backup)?** Skip this guide and go straight to the **[Chat Export `.zip` Import Guide](import-export-zip.md)**.
+
 | Method | In-App E2E Backup | Operating System | Complexity | Contacts Support |
 | :--- | :--- | :--- | :--- | :--- |
 | **1. Local iPhone Backup *(Recommended)*** | **Disabled** | **Any OS*** | **Simple** (single step) | **Automatic** (built into iPhone backup) |
@@ -278,4 +280,5 @@ Now that your iOS backup is configured:
 1. 📖 Explore all `config.toml` options in the **[Configuration Guide](configuration.md)** or CLI flags in the **[Command Reference](command-reference.md)**.
 2. 🧪 Run `wab-archiver archive --dry-run` to preview your archive, then run `wab-archiver archive`.
 3. 🌐 Launch the **[WhatsApp Backup Viewer](../viewer/index.md)** (`wab-viewer /path/to/output`) to browse and search your chats.
-4. 🖼️ *(Optional)* Want contact and group profile pictures, push names, and bios? Extract them offline from a local WhatsApp Web browser session and import into `wab-viewer` — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.
+4. 📦 *(Optional)* Have older WhatsApp "Export chat" `.zip` files from before this backup? Import them into your archive—and add older messages before matching chats automatically—see the **[Chat Export `.zip` Import Guide](import-export-zip.md)**.
+5. 🖼️ *(Optional)* Want contact and group profile pictures, push names, and bios? Extract them offline from a local WhatsApp Web browser session and import into `wab-viewer` — see the **[WhatsApp Web Import Guide](../viewer/whatsapp-web-import.md)**.

@@ -25,7 +25,7 @@ If no subcommand is specified, `archive` is invoked by default.
 | `archive` *(default)* | Ingest, decrypt, organize, and archive WhatsApp media and databases |
 | `restore` | Reconstruct the flat `Media/` tree and `Databases/msgstore.db` from an archive |
 | `update-metadata` | Retroactively inject EXIF and container timestamps into existing archived media |
-| `config generate [android\|ios]` | Write an `example-config.toml` template (full, Android-only, or iOS-only) to the current working folder |
+| `config generate [android\|ios\|zip]` | Write an `example-config.toml` template (full, Android-only, or iOS-only), or `example-import-config.toml` for `zip`, to the current working folder |
 
 ---
 
@@ -36,9 +36,12 @@ The `archive` command processes source databases and media folders, maps contact
 ### Syntax
 
 ```bash
-wab-archiver archive [--wa-root PATH | --ios-backup PATH]
+wab-archiver archive [--wa-root PATH | --ios-backup PATH | --import-zip PATH]
                      [--from-adb] [--msgstore PATH] [--e2e-key KEY]
                      [-c PATH] [--ios-password PASSWORD] [--ios-contacts PATH]
+                     [--me NAME_OR_PHONE] [--date-order ORDER] [--chat-title NAME]
+                     [--group] [--extra-marker TEXT] [--extra-attached PATTERN]
+                     [--merge-into CHAT_ID | --no-merge]
                      [--business] [--pull-media] [--staging PATH]
                      -o PATH [-l PATH] [--timezone TZ] [--config PATH]
                      [--dry-run] [--limit N] [--since DATE]
@@ -56,7 +59,7 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | `--from-adb` | Flag | ADB Mode | Pull `msgstore.db.crypt15`, daily increments, and contacts automatically from a connected Android device. Mutually exclusive with `--ios-backup`. |
 | `--msgstore PATH` | Path | No | Path to `msgstore.db[.crypt15]`, `ChatStorage.sqlite`, or a folder containing it. When omitted (and not using `--from-adb`), auto-detects inside `--wa-root` (`<wa_root>/Databases/` then `<wa_root>/`) with a fallback to `./msgstore.db` in the current folder. Explicit `--msgstore` always takes precedence. |
 | `--e2e-key KEY` | String | If Encrypted | 64-character hexadecimal key for Android `.crypt15` decryption or iOS E2E iCloud backup decryption. |
-| `-c`, `--contacts PATH` | Path | No | Path to an existing Android contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). Not supported for iOS backups (use `--ios-backup` instead). |
+| `-c`, `--contacts PATH` | Path | No | Path to an existing Android contacts file (CSV formatted as `phone,name` or exported `wa_contacts`). Not supported for iOS backups (use `--ios-backup` instead) and not used with `--import-zip`. |
 | `--ios-password PASSWORD` | String | No | Password for decrypting an encrypted iPhone backup. |
 | `--ios-contacts PATH` | Path | No | Path to `ContactsV2.sqlite`. Auto-extracted from `--ios-backup` if omitted. |
 | `--business` | Flag | No | Target **WhatsApp Business** (`com.whatsapp.w4b`) instead of regular WhatsApp. |
@@ -73,6 +76,15 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH]
 | `-P`, `--preserve-deleted` | Flag | No | Retain messages deleted on the phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), and deleted chats into `preserved_messages.db`. *(Off by default on the CLI; pre-enabled in generated `example-config.toml`.)* |
 | `--exif-timestamps` | Flag | No | Embed original WhatsApp message dates into photos, videos, and audio so gallery apps sort them chronologically *(off by default on the CLI; pre-enabled in generated `example-config.toml`)*. Writes EXIF `DateTimeOriginal` for JPEG and PNG `eXIf`, QuickTime `creation_time` for MP4/MOV/3GP/M4A/M4V when absent, `OpusTags` `DATE` for `.opus`/`.ogg`, and ID3v2 `TDRC` / `TYER`+`TDAT`+`TIME` for `.mp3`; existing metadata and Android shared audio folders are preserved/skipped. |
 | `--archive-orphans` | Flag | No | **Android only.** After archiving active chats, copy unreferenced media files from `WhatsApp/Media/` into `<output>/_Orphaned/` (preserving subfolder structure) and write `orphaned_media_report.csv`. Excludes cache/system folders (`.*` such as `.Links`, `.Statuses`, `.Shared`, `.thumbs`), `WhatsApp [Business] Profile Photos`, `WhatsApp [Business] Stickers`, `WhatsApp [Business] Backup Excluded Stickers`, junk/temp/encrypted files (`.nomedia`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.mcrypt1`, `*.crypt14`, `*.crypt15`, `*.tmp`, `*.part`), and 0-byte files. |
+| `--import-zip PATH` | Path | Export ZIP | Import one or more WhatsApp "Export chat" `.zip` files (or directories containing `.zip` files, scanned non-recursively in sorted order). **Repeat the flag** for multiple paths. Mutually exclusive with `--wa-root`, `--from-adb`, `--pull-media`, and `--ios-backup`. See the [Chat Export `.zip` Import Guide](import-export-zip.md). |
+| `--me NAME_OR_PHONE` | String | With `--import-zip` | Required with `--import-zip`: your sender display name or phone number as shown inside the export. **Repeat** if it varies across exports. |
+| `--date-order ORDER` | Choice | No | Override date-order detection for `--import-zip` when dates are ambiguous: `dmy`, `mdy`, or `ymd`. |
+| `--chat-title NAME` | String | No | Override the derived chat title when importing a single export `.zip`. |
+| `--group` | Flag | No | Force group chat classification when importing an export `.zip`. |
+| `--extra-marker TEXT` | String | No | Additional exact missing-media line (case-insensitive) for `--import-zip` (**repeatable**). |
+| `--extra-attached PATTERN` | String | No | Additional attached-file template (with `%s` / `%@`) or regex with one capture group for `--import-zip` (**repeatable**). |
+| `--merge-into CHAT_ID` | String | No | Explicitly add a single older export `.zip` before an existing live `chat_id` (only allowed when the export ends more than 24 hours before the live chat starts). Mutually exclusive with `--no-merge`. |
+| `--no-merge` | Flag | No | Always import export `.zip` files as standalone chats without merging into existing live chats. Mutually exclusive with `--merge-into`. |
 | `--ping-url URL` | URL | No | When the run ends, send an HTTP GET to this push URL to report success or failure (supports [Uptime Kuma](https://github.com/louislam/uptime-kuma) and [Healthchecks.io](https://healthchecks.io/)). Only the status is sent, never archive data. Skipped on `--dry-run`; a failed ping is logged and does not change the exit code. |
 | `--ping-format FORMAT` | String | No | Set payload format for `--ping-url`: `uptime-kuma` (for [Uptime Kuma](https://uptimekuma.co/)) or `healthchecks` (for [Healthchecks.io](https://healthchecks.io/)); both support success and failure reporting. |
 
@@ -137,10 +149,10 @@ Generates an annotated example configuration file template.
 ### Syntax
 
 ```bash
-wab-archiver config generate [android|ios]
+wab-archiver config generate [android|ios|zip]
 ```
 
-Writes `example-config.toml` to the current working folder and exits. Pass `android` or `ios` to generate a platform-specific template containing only relevant settings; omit the argument for the full template. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
+Writes `example-config.toml` (for full, `android`, or `ios`) or `example-import-config.toml` (for `zip`) to the current working folder and exits. Pass `android`, `ios`, or `zip` to generate a focused template containing only relevant settings; omit the argument for the full Android + iOS template. See the **[Configuration Guide](configuration.md)** for file format and discovery rules.
 
 ---
 
@@ -158,7 +170,7 @@ After execution, the following files and reports are created or updated inside y
 | `adb_conflicts_report.csv` | Audit CSV | Discrepancies when `--pull-media` finds a file with the same name but different content on device vs archive. Written only when conflicts exist. |
 | `restore_report.csv` | Audit CSV | Issues encountered during `restore` mode (e.g. missing files). Written only when issues occur. |
 | `.wa_media_archiver.db` | SQLite DB | Persistent archiver state database: contact folder map, group folder map, file archive index, and metadata stamping flags. Self-heals and verifies integrity on every open. |
-| `preserved_messages.db` | SQLite DB | Retained messages deleted from phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), voice/video calls (`preserved_calls`), interactive polls, shared locations, and deleted chats. Written only when `-P` / `--preserve-deleted` is enabled. |
+| `preserved_messages.db` | SQLite DB | Retained messages deleted from phone ("Delete for Me"), sender-revoked messages ("Delete for Everyone"), voice/video calls (`preserved_calls`), interactive polls, shared locations, and deleted chats (when `-P` / `--preserve-deleted` is enabled), plus chats imported from WhatsApp "Export chat" `.zip` files (via `--import-zip` or `wab-viewer`'s browser importer). |
 
 ---
 

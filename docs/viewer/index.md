@@ -16,7 +16,7 @@ Browse and search your archived WhatsApp chats offline through a local web UI re
 
 ## Quick Start
 
-Run `wab-archiver` first to create your archive folder, then point `wab-viewer` at that output folder:
+Run `wab-archiver` first to create your archive folder—or point `wab-viewer` at an empty folder and drag-and-drop a WhatsApp "Export chat" `.zip` right in the browser:
 
 ```bash
 wab-viewer /path/to/archive
@@ -58,9 +58,9 @@ On first run (or with `--rescan`), the viewer builds a local cache database (`.w
 
 1. **Source WhatsApp database** (`msgstore.db` for Android, `ChatStorage.sqlite` for iOS) — timestamps, sender names, and text message bodies
 2. **Archive database** (`.wa_media_archiver.db`) — maps original media paths to archived file locations
-3. **Preserved messages database** (`preserved_messages.db`, optional) — retains messages deleted or revoked from the device when archived with `-P`
+3. **Preserved messages database** (`preserved_messages.db`, optional) — retains messages deleted or revoked from the device when archived with `-P`, and stores chats imported from WhatsApp "Export chat" `.zip` files
 
-The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`) is strictly required in `Whatsapp Databases/` (or directly in the archive root) for the viewer to launch and resolve chat messages and media paths.
+> 💡 **No phone backup yet?** `wab-viewer` can also launch in **export-only mode** when only `preserved_messages.db` is present (from imported `.zip` chat exports) — no `msgstore.db` or `ChatStorage.sqlite` required. In that mode, tabs and filters that don't exist in `.zip` exports (**Calls**, **Starred**, **Archived**, **Unread**, and **Communities**) are hidden automatically.
 
 ## Features
 
@@ -95,6 +95,13 @@ The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`) is strictly
 - **Audio & Voice Note Differentiation**: Voice notes (PTT) and audio tracks are differentiated with dedicated gallery cards, duration badges, and built-in inline audio playback.
 - **Media Streaming**: Videos and audio stream directly with HTTP Range support and video seeking; animated GIFs loop cleanly with click-to-play controls.
 
+### 📦 Import WhatsApp Chat Exports (`.zip`)
+Import Android or iOS WhatsApp "Export chat" `.zip` files (with or without media) straight from the browser—no command line needed. See the **[Chat Export `.zip` Import Guide](../archiver/import-export-zip.md)** for full details.
+- **Three convenient entry points**: Click **Import a WhatsApp export (.zip)** on an empty Chats screen, open **Settings → Search & Database → Chat Export (.zip)**, or click **`⋮` → Import history (.zip)** inside any existing chat to target that chat directly.
+- **Guided 3-step wizard**: Choose your `.zip` file, confirm who **"you"** are (and date order if ambiguous), preview whether older messages can safely join an existing chat (allowed when the export ends more than 24 hours earlier), and track live import progress.
+- **Clear visual distinction**: Chats imported standalone from `.zip` exports show an **Imported** badge in the sidebar and chat header, and message details note their export origin rather than showing deleted-message badges.
+- **Works in export-only mode**: Even without a full phone backup, you get Chats, media & gallery, search, date jump, Statistics, Contacts (including manual renaming and adding phone numbers for name-only exports—note CSV/vCard import only matches contacts that have phone numbers), Settings, and Markdown/HTML export.
+
 ### 📊 Statistics & Contact Management
 - **Global & Per-Chat Statistics**: Explore archive-wide and per-chat analytics—message/media/call totals, archived vs. expected media space, hardlink deduplication savings, **Media Share by Chat** donut chart, 7×24 activity heatmaps, interactive time-series charts (`6M`–`All`) with hover tooltips, conversation streaks/starters, top active group members, largest groups, and accessible chart palettes in **Settings**.
 - **Contact Management & Address Book Import**: Browse saved and unsaved contacts (with iOS push name hints), open 1-to-1 chats directly, rename contacts or group multi-number identities (automatically renaming media folders across databases), and import `.vcf` (vCard) or `.csv` address books with user-lock persistence across future archive runs.
@@ -123,7 +130,7 @@ Export any individual or group conversation directly from the chat header's 3-do
 The cache database (`.wa_viewer.db`) is rebuilt automatically when:
 
 - You pass `--rescan` on startup
-- The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`) has changed (detected via file modification timestamp, file size, or inode)
+- The source WhatsApp database (`msgstore.db` or `ChatStorage.sqlite`)—or `preserved_messages.db` (including its active `-wal` file) in export-only mode—has changed (detected via file modification timestamp, file size, or inode)
 - An internal viewer database schema upgrade occurs
 
 ## Privacy, Network Access & Self-Hosting *(Advanced)*
@@ -188,17 +195,18 @@ handle_path /whatsapp/* {
 
 **No chats appear in the sidebar**
 
-- Verify `msgstore.db` (Android) or `ChatStorage.sqlite` (iOS) is in the `Whatsapp Databases` subfolder (or directly in the output directory) alongside `.wa_media_archiver.db`
+- Verify `msgstore.db` (Android), `ChatStorage.sqlite` (iOS), or `preserved_messages.db` (imported `.zip` chat exports) is in the `Whatsapp Databases` subfolder (or directly in the output directory)
+- If you haven't imported anything yet, click **Import a WhatsApp export (.zip)** directly in the empty Chats pane or run `wab-archiver` first
 - Run with `--rescan` to force a cache rebuild and check the console output for warnings
 
 **Media files return 404**
 
-- The source WA database must be present in the archive directory (`Whatsapp Databases/` or root) for the viewer to resolve `archive_path` from `original_path`
+- Ensure the source database (`msgstore.db`, `ChatStorage.sqlite`, or `preserved_messages.db`) is present in the archive directory (`Whatsapp Databases/` or root)
 - Verify that the archived media files have not been moved or renamed after archiving
 
 **Text messages are missing**
 
-- Ensure you have not excluded message tables or run with a corrupted WhatsApp database. The viewer requires a valid `msgstore.db` or `ChatStorage.sqlite` to load messages.
+- Ensure you have not excluded message tables or run with a corrupted WhatsApp database. The viewer requires a valid `msgstore.db`, `ChatStorage.sqlite`, or `preserved_messages.db` to load messages.
 
 ## Known Limitations
 
@@ -211,7 +219,7 @@ handle_path /whatsapp/* {
 
 ## Navigation
 
-- **Guides**: [Voice Transcription & AI Summary](voice-transcription.md) • [WhatsApp Web Data Import](whatsapp-web-import.md)
+- **Guides**: [Chat Export `.zip` Import](../archiver/import-export-zip.md) • [Voice Transcription & AI Summary](voice-transcription.md) • [WhatsApp Web Data Import](whatsapp-web-import.md)
 - **Previous**: [Archiver Guide & Workflow](../archiver/index.md)
 - **Next**: [Sweeper Guide (`wab-sweeper`)](../sweeper/index.md)
 - **Home**: [Main Project Readme](../../README.md)
