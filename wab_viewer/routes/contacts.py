@@ -193,7 +193,20 @@ def _load_ios_pushnames(ctx: ViewerContext, lid_to_phone: dict[str, str]) -> dic
 
 
 def _load_1on1_chat_counts(ctx: ViewerContext) -> dict[str, tuple[str, int]]:
-    """Return {canonical_digits: (chat_id, msg_count)} for active phone-numbered 1:1 chats."""
+    """Return {canonical_digits_or_export_id: (chat_id, msg_count)} for active 1:1 chats."""
+    if ctx.source_type == "preserved_only":
+        pres = ctx.get_preserved()
+        if pres is None:
+            return {}
+        result: dict[str, tuple[str, int]] = {}
+        rows = pres.execute(
+            "SELECT chat_id, msg_count FROM preserved_chats WHERE chat_type = 'contact'"
+        ).fetchall()
+        for r in rows:
+            cid = str(r["chat_id"])
+            result[cid] = (cid, int(r["msg_count"] or 0))
+        return result
+
     wa_conn = ctx.get_wa()
     if wa_conn is None:
         return {}
@@ -358,7 +371,7 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
 
     for r in db_rows:
         raw_num = str(r["number"] or "").strip()
-        canonical = _canonical_number(raw_num)
+        canonical = raw_num if raw_num.startswith("export:") else _canonical_number(raw_num)
         if not canonical:
             continue
         folder = str(r["folder"] or "").strip()
@@ -431,24 +444,43 @@ def _build_unified_contacts(ctx: ViewerContext) -> list[dict]:
                 if m in contacts_by_num:
                     contacts_by_num[m]["display_name"] = donor_name
 
+    preserved_subjects: dict[str, str] = {}
+    if ctx.source_type == "preserved_only":
+        pres = ctx.get_preserved()
+        if pres is not None:
+            for pr in pres.execute(
+                "SELECT chat_id, subject FROM preserved_chats WHERE chat_type = 'contact'"
+            ).fetchall():
+                if pr["subject"]:
+                    preserved_subjects[str(pr["chat_id"])] = str(pr["subject"]).strip()
+
     for canonical, (chat_id, msg_count) in chat_counts.items():
         if canonical in contacts_by_num:
             continue
-        ab_name = ios_ab_names.get(canonical, "")
-        if not ab_name:
+        is_export_id = canonical.startswith("export:")
+        ab_name = (
+            preserved_subjects.get(canonical, "")
+            if is_export_id
+            else ios_ab_names.get(canonical, "")
+        )
+        if not ab_name and not is_export_id:
             ab_name = number_change_name_by_num.get(canonical, "")
-        default_folder = build_contact_folder_name(ab_name, canonical)
-        has_folder = (contacts_root / default_folder).is_dir()
+        default_folder = (
+            build_contact_folder_name(ab_name, "")
+            if is_export_id
+            else build_contact_folder_name(ab_name, canonical)
+        )
+        has_folder = bool(default_folder) and (contacts_root / default_folder).is_dir()
         contacts_by_num[canonical] = {
             "number": canonical,
             "db_number": canonical,
             "display_name": ab_name,
-            "push_name": ios_pushnames.get(canonical, ""),
+            "push_name": "" if is_export_id else ios_pushnames.get(canonical, ""),
             "folder": default_folder if has_folder else None,
             "has_folder_on_disk": has_folder,
             "archived_media_count": media_counts.get(default_folder, 0) if has_folder else 0,
             "has_1on1_chat": True,
-            "is_e164": True,
+            "is_e164": not is_export_id,
             "chat_id": chat_id,
             "message_count": msg_count,
             "is_user_locked": False,
@@ -540,7 +572,10 @@ def _compute_preview_items(
         if not isinstance(entry, dict):
             errors.append("Each contact update must be an object.")
             continue
-        num = _canonical_number(str(entry.get("number") or ""))
+        raw_num = str(entry.get("number") or "").strip()
+        is_export_id = raw_num.startswith("export:")
+        num = raw_num if is_export_id else _canonical_number(raw_num)
+        assigned_phone = _canonical_number(str(entry.get("phone_number") or ""))
         new_name = str(entry.get("new_display_name") or "").strip()
         if not num:
             errors.append("Contact number is required.")
@@ -554,7 +589,8 @@ def _compute_preview_items(
         old_folder = cur["folder"] if cur else None
         db_number = cur["db_number"] if cur else num
         chat_id = cur["chat_id"] if cur else num
-        new_folder = build_contact_folder_name(new_name, num)
+        folder_phone = assigned_phone if assigned_phone else ("" if is_export_id else num)
+        new_folder = build_contact_folder_name(new_name, folder_phone)
 
         old_path = (contacts_root / old_folder) if old_folder else None
         new_path = contacts_root / new_folder

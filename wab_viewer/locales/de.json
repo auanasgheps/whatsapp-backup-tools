@@ -27,7 +27,8 @@
     "back": "Zurück",
     "unavailable": "Nicht verfügbar",
     "preserved": "Gesichert",
-    "save": "Speichern"
+    "save": "Speichern",
+    "imported": "Importiert"
   },
   "app": {
     "page_title": "WhatsApp Backup Tools",
@@ -81,7 +82,8 @@
     "disappearing_preserved_note": "Archivierung aktiv: abgelaufene Nachrichten können weiterhin sichtbar sein",
     "unread_tooltip_one": "{count} ungelesene Nachricht zum Zeitpunkt des Backups (schreibgeschütztes Archiv)",
     "unread_tooltip_other": "{count} ungelesene Nachrichten zum Zeitpunkt des Backups (schreibgeschütztes Archiv)",
-    "filter_communities": "Communitys"
+    "filter_communities": "Communitys",
+    "imported_badge_title": "Aus WhatsApp-Chatexport-ZIP importiert"
   },
   "chat": {
     "loading": "Chat wird geladen…",
@@ -375,7 +377,9 @@
     "read_time_not_stored": "Gelesen (Uhrzeit nicht gespeichert)",
     "no_reaction_data": "Keine Reaktionsdaten verfügbar.",
     "reactions_one": "{count} Reaktion",
-    "reactions_other": "{count} Reaktionen"
+    "reactions_other": "{count} Reaktionen",
+    "imported_from_export": "Aus Chatexport importiert",
+    "reason_imported_export": "Chatexport-ZIP"
   },
   "settings": {
     "title": "Einstellungen",

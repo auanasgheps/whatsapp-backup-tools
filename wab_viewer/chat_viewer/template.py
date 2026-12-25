@@ -75,11 +75,14 @@ HTML_TEMPLATE = (
         <button class="filter-btn active" data-filter="all" data-i18n="sidebar.filter_all">All</button>
         <button class="filter-btn" data-filter="contact" data-i18n="sidebar.filter_chats">Chats</button>
         <button class="filter-btn" data-filter="group" data-i18n="sidebar.filter_groups">Groups</button>
+        {% if not is_preserved_only_mode %}
         <button class="filter-btn" data-filter="communities" data-i18n="sidebar.filter_communities" style="display:none;">Communities</button>
         <button class="filter-btn" data-filter="unread" data-i18n="sidebar.filter_unread">Unread</button>
+        {% endif %}
       </div>
       <div id="search-results"></div>
       <div id="chat-list"></div>
+      {% if not is_preserved_only_mode %}
       <nav id="sidebar-bottom-bar" role="tablist" aria-label="Main Navigation" data-i18n-aria="nav.main_aria">
         <button id="tab-btn-chats" class="tab-btn active" role="tab" aria-selected="true" tabindex="0" data-tab="chats" title="Chats" data-i18n-title="nav.chats">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -98,6 +101,7 @@ HTML_TEMPLATE = (
           <span data-i18n="nav.archived">Archived</span>
         </button>
       </nav>
+      {% endif %}
     </div>
 
     <div id="chat-pane">

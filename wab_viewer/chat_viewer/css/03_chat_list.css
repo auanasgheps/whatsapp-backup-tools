@@ -180,6 +180,21 @@
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
+    .chat-imported-tag {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 1px 5px;
+      margin-left: 6px;
+      border-radius: 3px;
+      background: var(--surface2);
+      color: var(--accent);
+      border: 1px solid var(--border);
+      vertical-align: middle;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
 
     #search-results { display: none; transition: opacity 0.12s; }
     #search-results.has-results { display: block; }

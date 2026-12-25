@@ -53,7 +53,10 @@
       html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.participants'))}</span><span class="msg-details-value">${esc(String(c.participants))}</span></div>`;
     }
     if (msg.is_preserved) {
-      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.source'))}</span><span class="msg-details-value">${esc(t('details.preserved_from_backup'))}</span></div>`;
+      const srcVal = msg.preservation_reason === 'imported_export'
+        ? t('details.imported_from_export')
+        : t('details.preserved_from_backup');
+      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.source'))}</span><span class="msg-details-value">${esc(srcVal)}</span></div>`;
     }
 
     msgDetailsPopup.innerHTML = html;
@@ -65,14 +68,19 @@
     let html = '';
 
     if (presInfo) {
-      const reasonText = presInfo.reason === 'revoked_by_sender'
-        ? t('details.reason_msg_deleted')
-        : (presInfo.reason === 'chat_deleted' ? t('details.reason_chat_deleted') : t('details.reason_msg_deleted'));
       const presTs = typeof presInfo.at === 'number' ? presInfo.at * 1000 : Date.parse(presInfo.at);
       const atText = !isNaN(presTs) ? fmtTime(presTs) : (presInfo.at || '');
       const platformText = presInfo.platform ? (' • ' + esc(presInfo.platform)) : '';
-      const backupPrefix = atText ? `${t('details.preserved_from_backup')} (${atText})` : t('details.preserved_from_backup');
-      html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.preserved_label'))}</span><span class="msg-details-value">${backupPrefix} • ${reasonText}${platformText}</span></div>`;
+      if (presInfo.reason === 'imported_export') {
+        const importPrefix = atText ? `${t('details.imported_from_export')} (${atText})` : t('details.imported_from_export');
+        html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.source'))}</span><span class="msg-details-value">${importPrefix}${platformText}</span></div>`;
+      } else {
+        const reasonText = presInfo.reason === 'revoked_by_sender'
+          ? t('details.reason_msg_deleted')
+          : (presInfo.reason === 'chat_deleted' ? t('details.reason_chat_deleted') : t('details.reason_msg_deleted'));
+        const backupPrefix = atText ? `${t('details.preserved_from_backup')} (${atText})` : t('details.preserved_from_backup');
+        html += `<div class="msg-details-row"><span class="msg-details-label">${esc(t('details.preserved_label'))}</span><span class="msg-details-value">${backupPrefix} • ${reasonText}${platformText}</span></div>`;
+      }
     }
 
     if (editInfo && (editInfo.original_text || editInfo.edited_ts)) {

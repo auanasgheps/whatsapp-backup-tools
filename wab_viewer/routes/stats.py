@@ -22,6 +22,15 @@ from ..queries.stats import (
     query_global_storage,
     query_global_users,
 )
+from ..queries.stats.preserved_only import (
+    query_po_chat_overview,
+    query_po_chat_storage,
+    query_po_chat_timeline,
+    query_po_global_activity,
+    query_po_global_overview,
+    query_po_global_storage,
+    query_po_global_users,
+)
 
 bp = Blueprint("stats", __name__)
 
@@ -84,7 +93,7 @@ def _compute_global_cached(
     ctx: ViewerContext,
     widget_name: str,
     include_archived: bool,
-    compute_fn: Callable[[ViewerContext, sqlite3.Connection, bool], dict[str, Any]],
+    compute_fn: Callable[[ViewerContext, Any, bool], dict[str, Any]],
 ) -> dict[str, Any]:
     fingerprint = ctx.get_source_fingerprint()
     cache_key = f"global:{widget_name}:arch={int(include_archived)}"
@@ -112,7 +121,7 @@ def _compute_global_cached(
 
     try:
         conn = ctx.get_wa()
-        if conn is None:
+        if conn is None and ctx.source_type != "preserved_only":
             raise RuntimeError("No WhatsApp database loaded")
         result = compute_fn(ctx, conn, include_archived)
         _write_global_cache(ctx, cache_key, fingerprint, result)
@@ -132,7 +141,7 @@ def _compute_chat_cached(
     chat_id: str,
     chat_type: str,
     widget_name: str,
-    compute_fn: Callable[[ViewerContext, sqlite3.Connection, str, str], dict[str, Any]],
+    compute_fn: Callable[[ViewerContext, Any, str, str], dict[str, Any]],
 ) -> dict[str, Any]:
     fingerprint = ctx.get_source_fingerprint()
     lru_key = (f"chat:{chat_id}:{chat_type}", widget_name, fingerprint)
@@ -143,7 +152,7 @@ def _compute_chat_cached(
             return val
 
     conn = ctx.get_wa()
-    if conn is None:
+    if conn is None and ctx.source_type != "preserved_only":
         raise RuntimeError("No WhatsApp database loaded")
     result = compute_fn(ctx, conn, chat_id, chat_type)
 
@@ -164,7 +173,8 @@ def api_global_stats_overview():
     ctx = get_viewer_context()
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
-    data = _compute_global_cached(ctx, "overview", _parse_include_archived(), query_global_overview)
+    fn = query_po_global_overview if ctx.source_type == "preserved_only" else query_global_overview
+    data = _compute_global_cached(ctx, "overview", _parse_include_archived(), fn)
     return jsonify(data)
 
 
@@ -173,7 +183,8 @@ def api_global_stats_activity():
     ctx = get_viewer_context()
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
-    data = _compute_global_cached(ctx, "activity", _parse_include_archived(), query_global_activity)
+    fn = query_po_global_activity if ctx.source_type == "preserved_only" else query_global_activity
+    data = _compute_global_cached(ctx, "activity", _parse_include_archived(), fn)
     return jsonify(data)
 
 
@@ -182,7 +193,8 @@ def api_global_stats_users():
     ctx = get_viewer_context()
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
-    data = _compute_global_cached(ctx, "users", _parse_include_archived(), query_global_users)
+    fn = query_po_global_users if ctx.source_type == "preserved_only" else query_global_users
+    data = _compute_global_cached(ctx, "users", _parse_include_archived(), fn)
     return jsonify(data)
 
 
@@ -191,9 +203,8 @@ def api_global_stats_storage():
     ctx = get_viewer_context()
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
-    data = _compute_global_cached(
-        ctx, "storage_v4", _parse_include_archived(), query_global_storage
-    )
+    fn = query_po_global_storage if ctx.source_type == "preserved_only" else query_global_storage
+    data = _compute_global_cached(ctx, "storage_v4", _parse_include_archived(), fn)
     return jsonify(data)
 
 
@@ -216,7 +227,8 @@ def api_chat_stats_overview(chat_id: str):
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
     chat_type = request.args.get("chat_type", "contact")
-    data = _compute_chat_cached(ctx, chat_id, chat_type, "overview", query_chat_overview)
+    fn = query_po_chat_overview if ctx.source_type == "preserved_only" else query_chat_overview
+    data = _compute_chat_cached(ctx, chat_id, chat_type, "overview", fn)
     return jsonify(data)
 
 
@@ -226,7 +238,8 @@ def api_chat_stats_timeline(chat_id: str):
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
     chat_type = request.args.get("chat_type", "contact")
-    data = _compute_chat_cached(ctx, chat_id, chat_type, "timeline", query_chat_timeline)
+    fn = query_po_chat_timeline if ctx.source_type == "preserved_only" else query_chat_timeline
+    data = _compute_chat_cached(ctx, chat_id, chat_type, "timeline", fn)
     return jsonify(data)
 
 
@@ -236,5 +249,6 @@ def api_chat_stats_storage(chat_id: str):
     if ctx.source_type is None:
         return jsonify({"error": "No database loaded"}), 503
     chat_type = request.args.get("chat_type", "contact")
-    data = _compute_chat_cached(ctx, chat_id, chat_type, "storage", query_chat_storage)
+    fn = query_po_chat_storage if ctx.source_type == "preserved_only" else query_chat_storage
+    data = _compute_chat_cached(ctx, chat_id, chat_type, "storage", fn)
     return jsonify(data)

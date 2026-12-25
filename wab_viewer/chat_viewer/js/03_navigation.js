@@ -197,9 +197,12 @@
 
     const body = document.createElement('div');
     body.className = 'chat-item-body';
-    const tagHtml = (chat.is_preserved_only
-      ? `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
-      : '')
+    const originTagHtml = chat.is_imported_export
+      ? `<span class="chat-imported-tag" title="${esc(t('sidebar.imported_badge_title'))}">${esc(t('common.imported'))}</span>`
+      : (chat.is_preserved_only
+        ? `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`
+        : '');
+    const tagHtml = originTagHtml
       + (isAnn
         ? `<span class="community-ann-badge" title="${esc(t('communities.announcements'))}">${esc(t('communities.announcements'))}</span>`
         : '')
@@ -644,7 +647,9 @@
         let subHtml = chat.community_name
           ? `<button type="button" class="chat-header-community-link" data-community-id="${esc(chat.community_id || '')}">${esc(t('communities.header_subtitle', { name: chat.community_name }))}</button>`
           : esc(t('chat.group_conversation'));
-        if (chat.is_preserved_only) {
+        if (chat.is_imported_export) {
+          subHtml += ` <span class="chat-imported-tag" title="${esc(t('sidebar.imported_badge_title'))}">${esc(t('common.imported'))}</span>`;
+        } else if (chat.is_preserved_only) {
           subHtml += ` <span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
         }
         subtitleEl.innerHTML = subHtml;
@@ -660,7 +665,9 @@
       } else {
         const formattedPhone = formatPhoneNumber(chat.phone_number || chat.id);
         let subHtml = formattedPhone ? esc(formattedPhone) : '';
-        if (chat.is_preserved_only) {
+        if (chat.is_imported_export) {
+          subHtml += (subHtml ? ' ' : '') + `<span class="chat-imported-tag" title="${esc(t('sidebar.imported_badge_title'))}">${esc(t('common.imported'))}</span>`;
+        } else if (chat.is_preserved_only) {
           subHtml += (subHtml ? ' ' : '') + `<span class="chat-preserved-tag" title="${esc(t('sidebar.preserved_badge_title'))}">${esc(t('common.preserved'))}</span>`;
         }
         subtitleEl.innerHTML = subHtml;

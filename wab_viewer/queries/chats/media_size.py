@@ -173,6 +173,20 @@ def _resolve_group_prefix(
 def get_chat_media_size(ctx: Any, chat_id: str, chat_type: str) -> int:
     """Compute total archived media size in bytes for a given chat."""
     conn = ctx.get_wa()
+    if ctx.source_type == "preserved_only":
+        pres = ctx.get_preserved()
+        if pres is None:
+            return 0
+        row = pres.execute(
+            """
+            SELECT COALESCE(SUM(media_size), 0) AS total_bytes
+            FROM preserved_messages
+            WHERE chat_id = ? AND chat_type = ?
+              AND archive_path IS NOT NULL AND archive_path != ''
+            """,
+            (chat_id, chat_type),
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
     archive_conn = sqlite3.connect(str(ctx.archive_db_path), timeout=5.0)
     archive_conn.row_factory = sqlite3.Row
     try:

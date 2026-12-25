@@ -34,6 +34,7 @@ from . import (
     android_handler,
     archive_db,
     backup_reader,
+    export_importer,
     increment_merger,
     ios_e2e_reader,
     ios_handler,
@@ -1924,6 +1925,13 @@ _VALID_CONFIG_KEYS = {
     "preserve_deleted",
     "exif_timestamps",
     "archive_orphans",
+    "import_zip",
+    "me",
+    "date_order",
+    "chat_title",
+    "group",
+    "extra_marker",
+    "extra_attached",
     "ping_url",
     "ping_format",
 }
@@ -2131,8 +2139,61 @@ _CONFIG_SOURCE_IOS_DEDICATED = """\
 """
 
 
+_CONFIG_IMPORT_ZIP = """\
+# =============================================================================
+# wab-archiver config (Export ZIP Import)
+#
+# Quick start:
+#   1. Rename this file to import-config.toml (or config.toml) to activate it.
+#   2. Set 'output' (where your archive will be saved).
+#   3. Set 'import_zip' (one .zip file, a list of .zip files, or a folder).
+#   4. Set 'me' (your WhatsApp display name and/or phone number).
+#   5. Run: wab-archiver --config import-config.toml
+#
+# Windows tip: You can paste Windows paths as-is (e.g. C:\\Users\\...);
+# backslashes are automatically converted to forward slashes on the first run.
+# =============================================================================
+
+# [Required] Folder where your organized archive will be saved.
+output = "/path/to/archive"
+
+# [Required] WhatsApp "Export chat" .zip file, folder of .zip files, or list of paths.
+import_zip = "/path/to/WhatsApp Chat.zip"
+# import_zip = ["/path/to/chat1.zip", "/path/to/exports_folder"]
+
+# [Required] Your own sender name(s) and/or phone number(s) as shown in the export.
+me = ["Your Name"]
+# me = ["Your Name", "+1 555 0100"]
+
+# Optional date order override when day/month are ambiguous: "dmy", "mdy", or "ymd".
+# date_order = "dmy"
+
+# Optional custom omitted-media markers (case-insensitive exact line match).
+# extra_marker = ["<Custom omitted>"]
+
+# Optional custom attached-file templates (with %s/%@) or regexes with 1 capture group.
+# extra_attached = ["%s (allegato)"]
+
+# Timezone for converting export wall-clock timestamps and year folders.
+# Default: your computer's local timezone.
+# timezone = "Europe/Rome"
+
+# Write chat message timestamps into EXIF/QuickTime/Ogg/MP3 headers (disabled by default).
+# Filesystem created/modified dates are always applied from chat timestamps.
+# exif_timestamps = false
+
+# Custom log file path (default: <output>/wab-archiver.log).
+# log = "/path/to/archive/wab-archiver.log"
+
+# Enable debug logging in the log file.
+# debug = false
+"""
+
+
 def _build_example_config(platform: str | None) -> str:
-    """Build an annotated example-config.toml template for all, android, or ios."""
+    """Build an annotated example-config.toml template for all, android, ios, or zip."""
+    if platform == "zip":
+        return _CONFIG_IMPORT_ZIP
     if platform == "android":
         sections = [
             _CONFIG_HEADER.format(title_suffix=" (Android)"),
@@ -2189,6 +2250,7 @@ _ARCHIVER_PATH_KEYS = frozenset(
         "ios_backup",
         "ios_contacts",
         "staging",
+        "import_zip",
     }
 )
 
@@ -2207,11 +2269,17 @@ def _load_toml(path: str) -> dict:
 
 
 def _generate_config(output_dir: str, platform: str | None):
-    dest = os.path.join(output_dir, "example-config.toml")
+    filename = "example-import-config.toml" if platform == "zip" else "example-config.toml"
+    dest = os.path.join(output_dir, filename)
     with open(dest, "w", encoding="utf-8") as f:
         f.write(_build_example_config(platform))
     print(f"Written: {dest}")
-    print("Rename it to config.toml and edit the values to activate it.")
+    if platform == "zip":
+        print(
+            "Rename it to import-config.toml (or config.toml) and edit the values to activate it."
+        )
+    else:
+        print("Rename it to config.toml and edit the values to activate it.")
     sys.exit(0)
 
 
@@ -2321,6 +2389,20 @@ def parse_args() -> argparse.Namespace:
                     file=sys.stderr,
                 )
                 sys.exit(1)
+        for _list_key in ("import_zip", "me", "extra_marker", "extra_attached"):
+            if _list_key in _config:
+                _val = _config[_list_key]
+                if isinstance(_val, str):
+                    _config[_list_key] = [_val]
+                elif isinstance(_val, list) and all(isinstance(x, str) for x in _val):
+                    _config[_list_key] = _val
+                else:
+                    print(
+                        f"ERROR: '{_list_key}' in config must be a string or list of strings, "
+                        f"got {type(_val).__name__}",
+                        file=sys.stderr,
+                    )
+                    sys.exit(1)
 
     # Inject default subcommand so flags can be passed without typing 'archive'.
     _inject_default_archive_command()
@@ -2509,6 +2591,61 @@ def parse_args() -> argparse.Namespace:
         "(excluding cache/system/sticker folders) and write orphaned_media_report.csv.",
     )
     archive_p.add_argument(
+        "--import-zip",
+        dest="import_zip",
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="Import one or more WhatsApp 'Export chat' .zip files (or directories containing .zip files) "
+        "into preserved_messages.db and standard archive media folders. Repeat to specify multiple paths.",
+    )
+    archive_p.add_argument(
+        "--me",
+        dest="me",
+        action="append",
+        default=None,
+        metavar="NAME_OR_PHONE",
+        help="Required with --import-zip: your sender name or phone number as shown in the export. "
+        "Repeat if it varies across exports.",
+    )
+    archive_p.add_argument(
+        "--date-order",
+        dest="date_order",
+        choices=export_importer.VALID_DATE_ORDERS,
+        default=None,
+        help="Override date order inference for --import-zip when dates are ambiguous (dmy, mdy, ymd).",
+    )
+    archive_p.add_argument(
+        "--chat-title",
+        dest="chat_title",
+        default=None,
+        metavar="NAME",
+        help="Override the derived chat title when importing a single export ZIP.",
+    )
+    archive_p.add_argument(
+        "--group",
+        dest="group",
+        action="store_true",
+        default=False,
+        help="Force group chat classification when importing an export ZIP.",
+    )
+    archive_p.add_argument(
+        "--extra-marker",
+        dest="extra_marker",
+        action="append",
+        default=None,
+        metavar="TEXT",
+        help="Additional exact omitted-media marker line for --import-zip (repeatable).",
+    )
+    archive_p.add_argument(
+        "--extra-attached",
+        dest="extra_attached",
+        action="append",
+        default=None,
+        metavar="PATTERN",
+        help="Additional attached-file template (with %%s/%%@) or regex with 1 capture group for --import-zip (repeatable).",
+    )
+    archive_p.add_argument(
         "--ping-url",
         dest="ping_url",
         default=None,
@@ -2652,9 +2789,9 @@ def parse_args() -> argparse.Namespace:
     config_p.add_argument(
         "platform",
         nargs="?",
-        choices=["android", "ios"],
+        choices=["android", "ios", "zip"],
         default=None,
-        help="Optional platform template: 'android' or 'ios' (omit for the full config).",
+        help="Optional template: 'android', 'ios', or 'zip' (omit for the full config).",
     )
 
     # -------------------------------------------------------------------------
@@ -2688,6 +2825,19 @@ def parse_args() -> argparse.Namespace:
         )
     if not args.output:
         archive_p.error("the following arguments are required: -o/--output")
+
+    if args.import_zip:
+        if args.wa_roots:
+            archive_p.error("--import-zip and --wa-root are mutually exclusive.")
+        if args.from_adb:
+            archive_p.error("--import-zip and --from-adb are mutually exclusive.")
+        if args.pull_media:
+            archive_p.error("--import-zip and --pull-media are mutually exclusive.")
+        if args.ios_backup:
+            archive_p.error("--import-zip and --ios-backup are mutually exclusive.")
+        if not args.me:
+            archive_p.error("--me <name_or_phone> is required when using --import-zip.")
+        return args
 
     e2e_state = "none"
     if args.wa_roots:
@@ -4225,6 +4375,34 @@ def main():
         if args.dry_run:
             logger.info("*** DRY RUN MODE — no files will be modified ***")
         run_update_metadata_mode(args, logger)
+        return
+
+    if getattr(args, "import_zip", None):
+        logger.info(
+            "Mode: Export ZIP Import — Importing WhatsApp 'Export chat' ZIP(s) into preserved_messages.db."
+        )
+        if args.dry_run:
+            logger.info("*** DRY RUN MODE — no files or database rows will be modified ***")
+        cfg = export_importer.ImportConfig(
+            output_root=args.output,
+            me_values=list(args.me or []),
+            date_order=args.date_order,
+            chat_title=args.chat_title,
+            force_group=bool(args.group),
+            extra_markers=list(args.extra_marker or []),
+            extra_attached=list(args.extra_attached or []),
+            timezone_name=args.timezone,
+            exif_timestamps=bool(args.exif_timestamps),
+            dry_run=bool(args.dry_run),
+            set_file_times_fn=set_file_times,
+        )
+        try:
+            batch = export_importer.run_import_zip(list(args.import_zip), cfg, logger)
+        except (FileNotFoundError, ValueError) as e:
+            logger.error(f"Export ZIP import failed: {e}")
+            raise SystemExit(1) from e
+        if batch.failed:
+            raise SystemExit(1)
         return
 
     logger.info(

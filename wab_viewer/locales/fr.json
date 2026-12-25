@@ -27,7 +27,8 @@
     "back": "Retour",
     "unavailable": "Indisponible",
     "preserved": "Conservé",
-    "save": "Enregistrer"
+    "save": "Enregistrer",
+    "imported": "Importé"
   },
   "app": {
     "page_title": "WhatsApp Backup Tools",
@@ -81,7 +82,8 @@
     "disappearing_preserved_note": "Préservation activée : les messages expirés peuvent encore apparaître",
     "unread_tooltip_one": "{count} message non lu lors de la sauvegarde (archive en lecture seule)",
     "unread_tooltip_other": "{count} messages non lus lors de la sauvegarde (archive en lecture seule)",
-    "filter_communities": "Communautés"
+    "filter_communities": "Communautés",
+    "imported_badge_title": "Importé depuis une archive ZIP de discussion WhatsApp"
   },
   "chat": {
     "loading": "Chargement de la discussion…",
@@ -375,7 +377,9 @@
     "read_time_not_stored": "Lu (heure non enregistrée)",
     "no_reaction_data": "Aucune donnée de réaction disponible.",
     "reactions_one": "{count} réaction",
-    "reactions_other": "{count} réactions"
+    "reactions_other": "{count} réactions",
+    "imported_from_export": "Importé depuis un export de discussion",
+    "reason_imported_export": "Export ZIP"
   },
   "settings": {
     "title": "Paramètres",

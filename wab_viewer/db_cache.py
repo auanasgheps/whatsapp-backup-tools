@@ -645,7 +645,22 @@ def _detect_source_db(output_root: Path):
             return ("android", str(msgstore))
         if chat_storage.exists():
             return ("ios", str(chat_storage))
+    for base in (wa_db_dir, output_root):
+        preserved = base / "preserved_messages.db"
+        if preserved.exists():
+            return ("preserved_only", str(preserved))
     return (None, None)
+
+
+def _wal_stamp(source_path: str) -> tuple[str, str]:
+    wal_path = f"{source_path}-wal"
+    try:
+        wst = os.stat(wal_path)
+        if wst.st_size == 0:
+            return "none", "0"
+        return str(wst.st_mtime), str(wst.st_size)
+    except OSError:
+        return "none", "0"
 
 
 def _source_changed(cache_conn: sqlite3.Connection, source_path: str) -> bool:
@@ -655,18 +670,26 @@ def _source_changed(cache_conn: sqlite3.Connection, source_path: str) -> bool:
         current_size = str(st.st_size)
     except OSError:
         return True
+    current_wal_mtime, current_wal_size = _wal_stamp(source_path)
 
     rows = {
         r["key"]: r["value"]
         for r in cache_conn.execute(
-            "SELECT key, value FROM sync_meta WHERE key IN ('source_mtime', 'source_size')"
+            "SELECT key, value FROM sync_meta "
+            "WHERE key IN ('source_mtime', 'source_size', 'source_wal_mtime', 'source_wal_size')"
         ).fetchall()
     }
-    return rows.get("source_mtime") != current_mtime or rows.get("source_size") != current_size
+    return (
+        rows.get("source_mtime") != current_mtime
+        or rows.get("source_size") != current_size
+        or rows.get("source_wal_mtime", "none") != current_wal_mtime
+        or rows.get("source_wal_size", "0") != current_wal_size
+    )
 
 
 def _save_source_stamp(cache_conn: sqlite3.Connection, source_path: str):
     st = os.stat(source_path)
+    wal_mtime, wal_size = _wal_stamp(source_path)
     cache_conn.execute(
         "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('source_mtime', ?)",
         (str(st.st_mtime),),
@@ -674,6 +697,14 @@ def _save_source_stamp(cache_conn: sqlite3.Connection, source_path: str):
     cache_conn.execute(
         "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('source_size', ?)",
         (str(st.st_size),),
+    )
+    cache_conn.execute(
+        "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('source_wal_mtime', ?)",
+        (wal_mtime,),
+    )
+    cache_conn.execute(
+        "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('source_wal_size', ?)",
+        (wal_size,),
     )
     cache_conn.execute(
         "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_scanned_at', ?)",

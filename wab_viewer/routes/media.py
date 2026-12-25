@@ -1437,8 +1437,15 @@ def serve_favicon():
 def index():
     ctx = get_viewer_context()
     p_name = (
-        "iOS" if ctx.source_type == "ios" else ("Android" if ctx.source_type == "android" else "")
+        "iOS"
+        if ctx.source_type == "ios"
+        else (
+            "Android"
+            if ctx.source_type == "android"
+            else ("Imported Exports" if ctx.source_type == "preserved_only" else "")
+        )
     )
+    is_preserved_only_mode = ctx.source_type == "preserved_only"
     try:
         cache_conn = ctx.get_cache()
     except Exception:
@@ -1452,6 +1459,7 @@ def index():
         base_path=current_app.config.get("BASE_PATH", ""),
         version=get_version(),
         platform_name=p_name,
+        is_preserved_only_mode=is_preserved_only_mode,
         schema_alert=current_app.config.get("SCHEMA_ALERT"),
         lang=lang,
         locale_data=locale_data,

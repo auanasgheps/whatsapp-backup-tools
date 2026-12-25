@@ -451,7 +451,7 @@ class ViewerContext:
 
     def get_wa(self) -> sqlite3.Connection | None:
         """Return thread-local SQLite connection to the WhatsApp source DB with ancillary attaches."""
-        if self.source_type is None or self.wa_db_path is None:
+        if self.source_type in (None, "preserved_only") or self.wa_db_path is None:
             return None
         conn = getattr(self.wa_local, "conn", None)
         if (

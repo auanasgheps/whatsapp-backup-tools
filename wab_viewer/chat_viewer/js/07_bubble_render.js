@@ -225,7 +225,7 @@ function renderBubble(unit) {
       });
       meta.appendChild(infoBtn);
     }
-    if (msg.is_preserved) {
+    if (msg.is_preserved && msg.preservation_reason !== 'imported_export') {
       const presSpan = document.createElement('span');
       presSpan.className = 'msg-preserved';
       presSpan.textContent = t('common.preserved');

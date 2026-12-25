@@ -178,7 +178,8 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     source_type, wa_db_path = _detect_source_db(output_root)
     if not wa_db_path:
         raise FileNotFoundError(
-            f"WhatsApp database not found in {output_root} (msgstore.db or ChatStorage.sqlite)"
+            f"WhatsApp database not found in {output_root} "
+            "(msgstore.db, ChatStorage.sqlite, or preserved_messages.db)"
         )
     preserved_db_path = _detect_preserved_db(output_root)
     _ensure_writable(archive_db_path)
@@ -194,17 +195,18 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     schema_alert = None
     source_is_changed = False
     has_prior_stamp = False
-    with contextlib.closing(sqlite3.connect(str(wa_db_path))) as chk_conn:
-        schema_res = validate_viewer_schema(chk_conn.cursor(), source_type, get_version())
-        if not schema_res.is_valid:
-            print(schema_res.banner)
-            schema_alert = {
-                "summary": schema_res.summary,
-                "issue_url": schema_res.issue_url,
-                "platform": source_type,
-                "is_legacy": schema_res.is_legacy,
-            }
-            source_type = None
+    if source_type != "preserved_only":
+        with contextlib.closing(sqlite3.connect(str(wa_db_path))) as chk_conn:
+            schema_res = validate_viewer_schema(chk_conn.cursor(), source_type, get_version())
+            if not schema_res.is_valid:
+                print(schema_res.banner)
+                schema_alert = {
+                    "summary": schema_res.summary,
+                    "issue_url": schema_res.issue_url,
+                    "platform": source_type,
+                    "is_legacy": schema_res.is_legacy,
+                }
+                source_type = None
 
     app.config["SCHEMA_ALERT"] = schema_alert
     app.json = SoftbankEmojiJSONProvider(app)
@@ -213,6 +215,20 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
         print(
             "[wab_viewer] Notice: WhatsApp schema incompatibility detected. Chats cannot be loaded."
         )
+    elif source_type == "preserved_only":
+        print(f"[wab_viewer] Source DB: preserved_only at {wa_db_path}")
+        has_prior_stamp = bool(
+            cache_conn.execute("SELECT 1 FROM sync_meta WHERE key = 'source_mtime'").fetchone()
+        )
+        source_is_changed = bool(rescan or _source_changed(cache_conn, wa_db_path))
+        if source_is_changed:
+            _clear_fts_index(cache_conn)
+            cache_conn.execute("VACUUM")
+            _save_source_stamp(cache_conn, wa_db_path)
+            print("[wab_viewer] FTS cache cleared — imported chats will be indexed on first open")
+        else:
+            count = cache_conn.execute("SELECT COUNT(*) FROM indexed_chats").fetchone()[0]
+            print(f"[wab_viewer] {count} imported chat(s) already indexed")
     else:
         print(f"[wab_viewer] Source DB: {source_type} at {wa_db_path}")
 

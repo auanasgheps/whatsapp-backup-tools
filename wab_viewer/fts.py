@@ -421,7 +421,7 @@ def _build_fts_chat(
     if not cache_conn.in_transaction:
         cache_conn.execute("BEGIN IMMEDIATE")
     try:
-        if wa_db_path:
+        if wa_db_path and source_type in ("android", "ios"):
             with contextlib.closing(sqlite3.connect(wa_db_path)) as wa_conn:
                 wa_conn.row_factory = sqlite3.Row
                 if source_type == "android":
@@ -599,67 +599,75 @@ def bg_index_all(ctx: ViewerContext) -> None:
     try:
         if ctx.wa_db_path is None or ctx.source_type is None:
             return
-        with contextlib.closing(sqlite3.connect(ctx.wa_db_path)) as wa_conn_bulk:
-            wa_conn_bulk.row_factory = sqlite3.Row
-            if ctx.source_type == "android":
-                _ensure_jid_map_resolved(wa_conn_bulk, None)
-                bulk_jid_cols = {
-                    r["name"] if isinstance(r, sqlite3.Row) else r[1]
-                    for r in wa_conn_bulk.execute("PRAGMA table_info(jid)").fetchall()
-                }
-                has_b_server = "server" in bulk_jid_cols
-                has_b_raw = "raw_string" in bulk_jid_cols
-                from .queries.sql_builder import android_is_group_pred
+        if ctx.source_type == "preserved_only":
+            with contextlib.closing(open_readonly_sqlite(ctx.wa_db_path)) as p_conn:
+                p_conn.row_factory = sqlite3.Row
+                chat_rows = p_conn.execute(
+                    "SELECT chat_id AS id, chat_type AS type FROM preserved_chats"
+                ).fetchall()
+                total = p_conn.execute("SELECT COUNT(*) FROM preserved_messages").fetchone()[0]
+        else:
+            with contextlib.closing(sqlite3.connect(ctx.wa_db_path)) as wa_conn_bulk:
+                wa_conn_bulk.row_factory = sqlite3.Row
+                if ctx.source_type == "android":
+                    _ensure_jid_map_resolved(wa_conn_bulk, None)
+                    bulk_jid_cols = {
+                        r["name"] if isinstance(r, sqlite3.Row) else r[1]
+                        for r in wa_conn_bulk.execute("PRAGMA table_info(jid)").fetchall()
+                    }
+                    has_b_server = "server" in bulk_jid_cols
+                    has_b_raw = "raw_string" in bulk_jid_cols
+                    from .queries.sql_builder import android_is_group_pred
 
-                bulk_is_group = android_is_group_pred(has_b_server, has_b_raw, "c", "j")
+                    bulk_is_group = android_is_group_pred(has_b_server, has_b_raw, "c", "j")
 
-                chat_rows = wa_conn_bulk.execute(f"""
-                    SELECT
-                        CASE WHEN ({bulk_is_group}) THEN CAST(c._id AS TEXT)
-                             ELSE COALESCE(
-                                 {_clean_user_sql("j_real.user")},
-                                 {_clean_user_sql("j.user")},
-                                 CAST(c._id AS TEXT)
-                             )
-                        END AS id,
-                        CASE WHEN ({bulk_is_group}) THEN 'group' ELSE 'contact' END AS type
-                    FROM chat c
-                    LEFT JOIN _jid_map_resolved jm_c ON jm_c.lid_row_id = c.jid_row_id
-                    LEFT JOIN jid j_real ON j_real._id = jm_c.jid_row_id
-                    LEFT JOIN jid j ON j._id = c.jid_row_id
-                    WHERE (
-                        ({bulk_is_group} AND (c.hidden = 0 OR c.hidden IS NULL OR EXISTS (SELECT 1 FROM message m WHERE m.chat_row_id = c._id AND m.message_type NOT IN (7, 90))))
-                        OR
-                        (NOT ({bulk_is_group}) AND (
-                            EXISTS (
-                                SELECT 1 FROM message m
-                                WHERE m.chat_row_id = c._id
-                                  AND m.message_type NOT IN (25, 67, 74, 79, 90)
-                                  AND (
-                                      (m.text_data IS NOT NULL AND m.text_data != '' AND (m.message_type IS NULL OR m.message_type = 0 OR m.message_type IN (5, 16)))
-                                      OR (m.message_type IN (1, 2, 3, 4, 5, 9, 13, 14, 15, 16, 20, 28, 42, 43, 64, 66, 82))
-                                  )
-                            )
-                        ))
-                    )
-                """).fetchall()
-                total = wa_conn_bulk.execute("SELECT COUNT(*) FROM message").fetchone()[0]
-            else:
-                chat_rows = wa_conn_bulk.execute("""
-                    SELECT CAST(cs.Z_PK AS TEXT) AS id,
-                           CASE WHEN cs.ZGROUPINFO IS NOT NULL THEN 'group' ELSE 'contact' END AS type
-                    FROM ZWACHATSESSION cs
-                    WHERE cs.ZHIDDEN = 0
-                      AND (
-                          cs.ZGROUPINFO IS NOT NULL
-                          OR EXISTS (
-                              SELECT 1 FROM ZWAMESSAGE msg_real
-                              WHERE msg_real.ZCHATSESSION = cs.Z_PK
-                                AND (msg_real.ZMESSAGETYPE NOT IN (6, 10) OR msg_real.ZMESSAGETYPE IS NULL)
+                    chat_rows = wa_conn_bulk.execute(f"""
+                        SELECT
+                            CASE WHEN ({bulk_is_group}) THEN CAST(c._id AS TEXT)
+                                 ELSE COALESCE(
+                                     {_clean_user_sql("j_real.user")},
+                                     {_clean_user_sql("j.user")},
+                                     CAST(c._id AS TEXT)
+                                 )
+                            END AS id,
+                            CASE WHEN ({bulk_is_group}) THEN 'group' ELSE 'contact' END AS type
+                        FROM chat c
+                        LEFT JOIN _jid_map_resolved jm_c ON jm_c.lid_row_id = c.jid_row_id
+                        LEFT JOIN jid j_real ON j_real._id = jm_c.jid_row_id
+                        LEFT JOIN jid j ON j._id = c.jid_row_id
+                        WHERE (
+                            ({bulk_is_group} AND (c.hidden = 0 OR c.hidden IS NULL OR EXISTS (SELECT 1 FROM message m WHERE m.chat_row_id = c._id AND m.message_type NOT IN (7, 90))))
+                            OR
+                            (NOT ({bulk_is_group}) AND (
+                                EXISTS (
+                                    SELECT 1 FROM message m
+                                    WHERE m.chat_row_id = c._id
+                                      AND m.message_type NOT IN (25, 67, 74, 79, 90)
+                                      AND (
+                                          (m.text_data IS NOT NULL AND m.text_data != '' AND (m.message_type IS NULL OR m.message_type = 0 OR m.message_type IN (5, 16)))
+                                          OR (m.message_type IN (1, 2, 3, 4, 5, 9, 13, 14, 15, 16, 20, 28, 42, 43, 64, 66, 82))
+                                      )
+                                )
+                            ))
+                        )
+                    """).fetchall()
+                    total = wa_conn_bulk.execute("SELECT COUNT(*) FROM message").fetchone()[0]
+                else:
+                    chat_rows = wa_conn_bulk.execute("""
+                        SELECT CAST(cs.Z_PK AS TEXT) AS id,
+                               CASE WHEN cs.ZGROUPINFO IS NOT NULL THEN 'group' ELSE 'contact' END AS type
+                        FROM ZWACHATSESSION cs
+                        WHERE cs.ZHIDDEN = 0
+                          AND (
+                              cs.ZGROUPINFO IS NOT NULL
+                              OR EXISTS (
+                                  SELECT 1 FROM ZWAMESSAGE msg_real
+                                  WHERE msg_real.ZCHATSESSION = cs.Z_PK
+                                    AND (msg_real.ZMESSAGETYPE NOT IN (6, 10) OR msg_real.ZMESSAGETYPE IS NULL)
+                              )
                           )
-                      )
-                """).fetchall()
-                total = wa_conn_bulk.execute("SELECT COUNT(*) FROM ZWAMESSAGE").fetchone()[0]
+                    """).fetchall()
+                    total = wa_conn_bulk.execute("SELECT COUNT(*) FROM ZWAMESSAGE").fetchone()[0]
 
         with ctx.indexing_lock:
             ctx.bulk_index_state["total_msgs"] = total

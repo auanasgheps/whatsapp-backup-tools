@@ -126,6 +126,7 @@ def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
         d["is_frequently_forwarded"] = int(d.get("is_frequently_forwarded") or 0)
         d["is_broadcast"] = int(d.get("is_broadcast") or 0)
         d["view_once_state"] = int(d.get("view_once_state") or 0)
+        d["is_imported_export"] = 1 if d.get("preservation_reason") == "imported_export" else 0
         q_thumb = d.pop("quoted_thumbnail", None)
         if q_thumb:
             d["quoted_has_thumb"] = 1
@@ -198,14 +199,19 @@ def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
                     if isinstance(d["service_metadata"], str)
                     else d["service_metadata"]
                 )
-                if isinstance(sm, dict) and "link_preview" in sm:
-                    lp = sm["link_preview"]
-                    d["link_title"] = lp.get("title")
-                    d["link_desc"] = lp.get("desc")
-                    d["link_url"] = lp.get("url")
-                    d["link_preview_type"] = int(lp.get("preview_type", 0) or 0)
-                    if lp.get("thumbnail_b64"):
-                        d["has_thumbnail"] = 1
+                if isinstance(sm, dict):
+                    if sm.get("media_mime"):
+                        d["media_mime"] = sm["media_mime"]
+                    if sm.get("omitted"):
+                        d["is_omitted"] = 1
+                    if "link_preview" in sm:
+                        lp = sm["link_preview"]
+                        d["link_title"] = lp.get("title")
+                        d["link_desc"] = lp.get("desc")
+                        d["link_url"] = lp.get("url")
+                        d["link_preview_type"] = int(lp.get("preview_type", 0) or 0)
+                        if lp.get("thumbnail_b64"):
+                            d["has_thumbnail"] = 1
             except Exception:
                 pass
         if not d.get("link_url") and (d.get("link_title") or d.get("media_type") == "link"):
@@ -627,8 +633,10 @@ def _merge_preserved_chats(
                 display_name = "WhatsApp"
             elif con_row and con_row["folder"]:
                 display_name = con_row["folder"]
+            elif "subject" in pc.keys() and pc["subject"]:
+                display_name = str(pc["subject"])
             else:
-                display_name = f"+{cid}"
+                display_name = cid if cid.startswith("export:") else f"+{cid}"
 
         last_msg = pres_conn.execute(
             f"""
@@ -663,7 +671,9 @@ def _merge_preserved_chats(
             {
                 "id": cid,
                 "type": ctype,
-                "phone_number": "" if ctype == "group" else cid,
+                "phone_number": ""
+                if ctype == "group"
+                else ("" if cid.startswith("export:") else cid),
                 "display_name": display_name,
                 "description": description,
                 "newest_ts": pc["newest_ts"],
@@ -673,6 +683,15 @@ def _merge_preserved_chats(
                 "last_msg_mentions": last_mentions,
                 "is_view_once": is_vo,
                 "is_preserved_only": True,
+                "is_imported_export": bool(
+                    "preservation_reason" in pm_cols
+                    and pres_conn.execute(
+                        "SELECT 1 FROM preserved_messages "
+                        "WHERE chat_id = ? AND chat_type = ? AND preservation_reason = 'imported_export' "
+                        "LIMIT 1",
+                        (cid, ctype),
+                    ).fetchone()
+                ),
                 "is_archived": (int(pc["is_archived"] or 0) if "is_archived" in pc.keys() else 0),
                 "unread_count": 0,
                 "ephemeral_duration": (
