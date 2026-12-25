@@ -79,6 +79,7 @@
       gif: '🎞 ' + t('media.gif'),
       sticker: '🎭 ' + t('media.sticker'),
       document: '📄 ' + t('media.document'),
+      omitted: '📎 ' + t('media.omitted'),
       link: '🔗 ' + t('media.link'),
       location: '📍 ' + t('media.location'),
       live_location: '📍 ' + t('media.live_location'),

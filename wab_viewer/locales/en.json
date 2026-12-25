@@ -193,6 +193,7 @@
     "gif": "GIF",
     "sticker": "Sticker",
     "document": "Document",
+    "omitted": "Media omitted",
     "link": "Link",
     "location": "Location",
     "live_location": "Live location",

@@ -7,6 +7,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from shared.db import classify_media_type
 
@@ -37,7 +38,7 @@ _PLACEHOLDER_RE = re.compile(r"%(?:1\$)?[s@]")
 
 # Maps official locale key -> (media_type, is_view_once)
 _ANDROID_OMITTED_MAP: dict[str, tuple[str, int]] = {
-    "omitted_media": ("document", 0),
+    "omitted_media": ("omitted", 0),
     "omitted_video_note": ("video", 0),
     "omitted_view_once_voice": ("audio", 1),
     "omitted_view_once_text": ("text", 1),
@@ -59,6 +60,13 @@ _IOS_OMITTED_MAP: dict[str, tuple[str, int]] = {
 }
 
 
+_DELETED_KEYS: dict[str, str] = {
+    "deleted_other": "other",
+    "deleted_me": "me",
+    "deleted_admin": "admin",
+}
+
+
 @dataclass(frozen=True)
 class AttachmentMatch:
     """Result of classifying a message body as an attached or omitted media entry."""
@@ -71,11 +79,47 @@ class AttachmentMatch:
 
 
 @dataclass(frozen=True)
+class LocationMatch:
+    """Parsed coordinates and maps URL from an exported shared-location message."""
+
+    latitude: float
+    longitude: float
+    location_url: str
+
+
+@dataclass(frozen=True)
+class PollMatch:
+    """Parsed question and vote-counted options from an exported poll message."""
+
+    question: str
+    options: list[dict[str, Any]]
+    total_votes: int
+
+
+@dataclass(frozen=True)
 class _LocaleTables:
     android_attached: tuple[re.Pattern[str], ...]
     ios_attached: tuple[re.Pattern[str], ...]
     android_chat_with: tuple[re.Pattern[str], ...]
     omitted_lookup: dict[str, tuple[str, int]]
+    edited_markers: frozenset[str]
+    edited_markers_sorted: tuple[str, ...]
+    deleted_lookup: dict[str, str]
+    e2e_notices: frozenset[str]
+    poll_headers: frozenset[str]
+    poll_options: frozenset[str]
+    location_prefixes: frozenset[str]
+
+
+_MAPS_COORD_URL_RE = re.compile(
+    r"^(https?://maps\.google\.com/\?q=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)(?:&[^\s]*)?)$"
+)
+_POLL_VOTE_SUFFIX_RE = re.compile(r"\((\d+)\s+[^)]+\)\s*$")
+
+
+def _normalize_label_prefix(raw: str) -> str:
+    """Normalize a localized colon-terminated label prefix (e.g. 'SONDAGE  :' -> 'sondage')."""
+    return re.sub(r"\s*:\s*$", "", normalize_export_text(raw).strip()).casefold()
 
 
 def normalize_export_text(text: str) -> str:
@@ -107,6 +151,12 @@ def _load_locale_tables() -> _LocaleTables:
     android_chat_with: list[re.Pattern[str]] = []
     seen_chat_with: set[str] = set()
     omitted_lookup: dict[str, tuple[str, int]] = {}
+    edited_markers: set[str] = set()
+    deleted_lookup: dict[str, str] = {}
+    e2e_notices: set[str] = set()
+    poll_headers: set[str] = set()
+    poll_options: set[str] = set()
+    location_prefixes: set[str] = set()
 
     for entries in data.get("android", {}).values():
         att = entries.get("attached")
@@ -127,6 +177,26 @@ def _load_locale_tables() -> _LocaleTables:
                 if pat is not None:
                     android_chat_with.append(pat)
 
+        ed = entries.get("edited_message")
+        if ed:
+            norm_ed = normalize_export_text(ed).strip().casefold()
+            if norm_ed:
+                edited_markers.add(norm_ed)
+
+        for dkey, dk_role in _DELETED_KEYS.items():
+            dval = entries.get(dkey)
+            if dval:
+                norm_d = normalize_export_text(dval).strip().casefold().rstrip(".")
+                if norm_d:
+                    deleted_lookup.setdefault(norm_d, dk_role)
+
+        if entries.get("poll_header"):
+            poll_headers.add(_normalize_label_prefix(entries["poll_header"]))
+        if entries.get("poll_option"):
+            poll_options.add(_normalize_label_prefix(entries["poll_option"]))
+        if entries.get("location_prefix"):
+            location_prefixes.add(_normalize_label_prefix(entries["location_prefix"]))
+
         for key, spec in _ANDROID_OMITTED_MAP.items():
             val = entries.get(key)
             if val:
@@ -144,6 +214,32 @@ def _load_locale_tables() -> _LocaleTables:
                 if pat is not None:
                     ios_attached.append(pat)
 
+        ed = entries.get("edited_message")
+        if ed:
+            norm_ed = normalize_export_text(ed).strip().casefold()
+            if norm_ed:
+                edited_markers.add(norm_ed)
+
+        for dkey, dk_role in _DELETED_KEYS.items():
+            dval = entries.get(dkey)
+            if dval:
+                norm_d = normalize_export_text(dval).strip().casefold().rstrip(".")
+                if norm_d:
+                    deleted_lookup.setdefault(norm_d, dk_role)
+
+        e2e = entries.get("e2e_notice")
+        if e2e:
+            norm_e2e = normalize_export_text(e2e).strip().casefold()
+            if norm_e2e:
+                e2e_notices.add(norm_e2e)
+
+        if entries.get("poll_header"):
+            poll_headers.add(_normalize_label_prefix(entries["poll_header"]))
+        if entries.get("poll_option"):
+            poll_options.add(_normalize_label_prefix(entries["poll_option"]))
+        if entries.get("location_prefix"):
+            location_prefixes.add(_normalize_label_prefix(entries["location_prefix"]))
+
         for key, spec in _IOS_OMITTED_MAP.items():
             val = entries.get(key)
             if val:
@@ -151,12 +247,20 @@ def _load_locale_tables() -> _LocaleTables:
 
     # Sort chat_with patterns longest-static-first so more specific wrappers match first
     android_chat_with.sort(key=lambda p: len(p.pattern), reverse=True)
+    edited_sorted = tuple(sorted(edited_markers, key=len, reverse=True))
 
     return _LocaleTables(
         android_attached=tuple(android_attached),
         ios_attached=tuple(ios_attached),
         android_chat_with=tuple(android_chat_with),
         omitted_lookup=omitted_lookup,
+        edited_markers=frozenset(edited_markers),
+        edited_markers_sorted=edited_sorted,
+        deleted_lookup=deleted_lookup,
+        e2e_notices=frozenset(e2e_notices),
+        poll_headers=frozenset(poll_headers),
+        poll_options=frozenset(poll_options),
+        location_prefixes=frozenset(location_prefixes),
     )
 
 
@@ -231,27 +335,157 @@ def _match_attached_filename(
     return None
 
 
-def classify_attachment_line(
-    body: str,
-    zip_members: set[str],
-    extra_attached: list[re.Pattern[str]],
-    extra_omitted: set[str],
-) -> AttachmentMatch | None:
-    """Classify a message body if its first line represents attached or omitted media."""
+def strip_edited_marker(body: str) -> tuple[str, int]:
+    """Strip a localized '<This message was edited>' suffix and return (cleaned_body, is_edited)."""
+    if not body or "<" not in body:
+        return body, 0
+
+    tables = _load_locale_tables()
+    norm_full = normalize_export_text(body)
+    stripped_tail = norm_full.rstrip()
+    folded_tail = stripped_tail.casefold()
+
+    for marker in tables.edited_markers_sorted:
+        if not folded_tail.endswith(marker):
+            continue
+        cut = len(stripped_tail) - len(marker)
+        # Ensure marker stands alone, follows whitespace/newline, or closes an export suffix cleanly
+        if cut == 0 or stripped_tail[cut - 1].isspace():
+            # Trim matching tail from the original body while preserving untouched interior formatting
+            # Locate the start of the marker in the raw body from the right
+            raw_rstripped = body.rstrip()
+            raw_cut = _find_normalized_suffix_start(raw_rstripped, marker)
+            if raw_cut is not None:
+                cleaned = raw_rstripped[:raw_cut].rstrip()
+                return cleaned, 1
+            return stripped_tail[:cut].rstrip(), 1
+
+    return body, 0
+
+
+def _find_normalized_suffix_start(text: str, folded_marker: str) -> int | None:
+    """Return index in text where the normalized trailing marker begins."""
+    matched: list[str] = []
+    target_len = len(folded_marker)
+    idx = len(text)
+    while idx > 0 and len(matched) < target_len:
+        idx -= 1
+        norm_ch = normalize_export_text(text[idx]).casefold()
+        if not norm_ch:
+            continue
+        matched.append(norm_ch)
+    if "".join(reversed(matched)) == folded_marker:
+        return idx
+    return None
+
+
+def classify_deleted_message(body: str) -> str | None:
+    """Return 'other', 'me', or 'admin' if body matches a localized deleted-message notice."""
     if not body:
         return None
+    norm = normalize_export_text(body).strip().casefold().rstrip(".")
+    if not norm:
+        return None
+    return _load_locale_tables().deleted_lookup.get(norm)
 
-    lines = body.split("\n", 1)
-    first_raw = lines[0]
-    caption = lines[1] if len(lines) > 1 else ""
-    first_norm = normalize_export_text(first_raw).strip()
-    if not first_norm:
+
+def is_e2e_notice(body: str) -> bool:
+    """Return True if body matches an official localized end-to-end encryption banner."""
+    if not body:
+        return False
+    norm = normalize_export_text(body).strip().casefold()
+    return norm in _load_locale_tables().e2e_notices
+
+
+def classify_location(body: str) -> LocationMatch | None:
+    """Parse a localized WhatsApp exported shared-location message into coordinates and URL."""
+    if not body or "maps.google.com" not in body:
+        return None
+    norm = normalize_export_text(body).strip()
+    if "\n" in norm:
         return None
 
     tables = _load_locale_tables()
+    url_part = norm
+    if not norm.startswith(("http://", "https://")):
+        colon_idx = norm.find(":")
+        if colon_idx <= 0:
+            return None
+        prefix = _normalize_label_prefix(norm[:colon_idx])
+        if prefix not in tables.location_prefixes:
+            return None
+        url_part = norm[colon_idx + 1 :].strip()
 
-    # 1. User-supplied --extra-attached patterns take highest priority
-    extra_fn = _match_attached_filename(first_norm, extra_attached)
+    m = _MAPS_COORD_URL_RE.match(url_part)
+    if m is None:
+        return None
+    lat = float(m.group(2))
+    lon = float(m.group(3))
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    return LocationMatch(latitude=lat, longitude=lon, location_url=m.group(1))
+
+
+def classify_poll(body: str) -> PollMatch | None:
+    """Parse a localized WhatsApp exported poll message into question and vote-counted options."""
+    if not body or ":" not in body:
+        return None
+    lines = [
+        cleaned for raw_ln in body.split("\n") if (cleaned := normalize_export_text(raw_ln).strip())
+    ]
+    if len(lines) < 3:
+        return None
+
+    tables = _load_locale_tables()
+    hdr = lines[0]
+    if not hdr.endswith(":"):
+        return None
+    if _normalize_label_prefix(hdr) not in tables.poll_headers:
+        return None
+
+    question = lines[1]
+    options: list[dict[str, Any]] = []
+    for idx, opt_line in enumerate(lines[2:], 1):
+        colon_idx = opt_line.find(":")
+        if colon_idx <= 0:
+            return None
+        prefix = _normalize_label_prefix(opt_line[:colon_idx])
+        if prefix not in tables.poll_options:
+            return None
+        rhs = opt_line[colon_idx + 1 :].strip()
+        vote_count = 0
+        vm = _POLL_VOTE_SUFFIX_RE.search(rhs)
+        if vm is not None:
+            vote_count = int(vm.group(1))
+            rhs = rhs[: vm.start()].strip()
+        options.append(
+            {
+                "id": idx,
+                "name": rhs,
+                "vote_count": vote_count,
+                "user_selected": False,
+            }
+        )
+
+    if not options:
+        return None
+    total_votes = sum(o["vote_count"] for o in options)
+    return PollMatch(question=question, options=options, total_votes=total_votes)
+
+
+def _match_single_marker(
+    candidate: str,
+    caption: str,
+    zip_members: set[str],
+    extra_attached: list[re.Pattern[str]],
+    extra_omitted: set[str],
+    tables: _LocaleTables,
+) -> AttachmentMatch | None:
+    """Match a single normalized marker token against attached, zip-member, and omitted tables."""
+    if not candidate:
+        return None
+
+    extra_fn = _match_attached_filename(candidate, extra_attached)
     if extra_fn is not None:
         return AttachmentMatch(
             filename=extra_fn,
@@ -261,9 +495,8 @@ def classify_attachment_line(
             is_view_once=0,
         )
 
-    # 2. Official Android/iOS attached patterns
     for pat_group in (tables.ios_attached, tables.android_attached):
-        fn = _match_attached_filename(first_norm, pat_group)
+        fn = _match_attached_filename(candidate, pat_group)
         if fn is not None:
             return AttachmentMatch(
                 filename=fn,
@@ -273,23 +506,21 @@ def classify_attachment_line(
                 is_view_once=0,
             )
 
-    # 3. Language-agnostic exact ZIP member fallback
-    if first_norm in zip_members:
+    if candidate in zip_members:
         return AttachmentMatch(
-            filename=first_norm,
+            filename=candidate,
             caption=caption,
-            media_type=classify_media_type(first_norm, None),
+            media_type=classify_media_type(candidate, None),
             is_omitted=False,
             is_view_once=0,
         )
 
-    # 4. Omitted-media markers (official tables + user --extra-marker)
-    folded = first_norm.casefold()
+    folded = candidate.casefold()
     if folded in extra_omitted:
         return AttachmentMatch(
             filename=None,
             caption=caption,
-            media_type="document",
+            media_type="omitted",
             is_omitted=True,
             is_view_once=0,
         )
@@ -303,5 +534,58 @@ def classify_attachment_line(
             is_omitted=True,
             is_view_once=is_view_once,
         )
+
+    return None
+
+
+def classify_attachment_line(
+    body: str,
+    zip_members: set[str],
+    extra_attached: list[re.Pattern[str]],
+    extra_omitted: set[str],
+) -> AttachmentMatch | None:
+    """Classify a message body if it represents attached or omitted media (Android or iOS)."""
+    if not body:
+        return None
+
+    tables = _load_locale_tables()
+
+    # 1. Android / standalone format: marker on first line, optional caption on following lines
+    lines = body.split("\n", 1)
+    first_norm = normalize_export_text(lines[0]).strip()
+    caption_after = lines[1] if len(lines) > 1 else ""
+    first_match = _match_single_marker(
+        first_norm, caption_after, zip_members, extra_attached, extra_omitted, tables
+    )
+    if first_match is not None:
+        return first_match
+
+    # 2. iOS inline format: caption or document filename precedes '\u200e<marker>' at end of body
+    body_rstripped = body.rstrip().rstrip("\u200e\u200f")
+    lrm_idx = body_rstripped.rfind("\u200e")
+    if lrm_idx >= 0:
+        before_lrm = body_rstripped[:lrm_idx].lstrip("\u200e\u200f").rstrip()
+        after_lrm = normalize_export_text(body_rstripped[lrm_idx + 1 :]).strip()
+        tail_match = _match_single_marker(
+            after_lrm, before_lrm, zip_members, extra_attached, extra_omitted, tables
+        )
+        if tail_match is not None:
+            return tail_match
+
+    # 3. Fallback when invisible LRM was stripped: trailing bracketed '<attached: ...>' marker
+    lt_idx = body_rstripped.rfind("<")
+    if lt_idx >= 0 and body_rstripped.endswith(">"):
+        before_lt = body_rstripped[:lt_idx].rstrip()
+        after_lt = normalize_export_text(body_rstripped[lt_idx:]).strip()
+        for pat_group in (extra_attached, tables.ios_attached):
+            fn = _match_attached_filename(after_lt, pat_group)
+            if fn is not None:
+                return AttachmentMatch(
+                    filename=fn,
+                    caption=before_lt,
+                    media_type=classify_media_type(fn, None),
+                    is_omitted=False,
+                    is_view_once=0,
+                )
 
     return None

@@ -78,11 +78,21 @@ def _query_preserved_media(
     if media_types is not None:
         if not media_types:
             return []
-        sorted_types = sorted(media_types)
-        placeholders = ", ".join("?" for _ in sorted_types)
-        clauses.append(f"media_type IN ({placeholders})")
-        params.extend(sorted_types)
-        if "audio" in media_types:
+        non_link_types = sorted(t for t in media_types if t != "link")
+        has_link = "link" in media_types
+        type_conds: list[str] = []
+        if non_link_types:
+            placeholders = ", ".join("?" for _ in non_link_types)
+            type_conds.append(f"media_type IN ({placeholders})")
+            params.extend(non_link_types)
+        if has_link:
+            type_conds.append(
+                "(media_type = 'link' OR (media_type != 'service' AND "
+                "(LOWER(COALESCE(text_body, '')) LIKE '%http://%' "
+                "OR LOWER(COALESCE(text_body, '')) LIKE '%https://%')))"
+            )
+        clauses.append("(" + " OR ".join(type_conds) + ")")
+        if "audio" in non_link_types:
             vn_expr = (
                 "(LOWER(COALESCE(archive_path, original_path, '')) LIKE '%voice notes%' "
                 "OR LOWER(COALESCE(archive_path, original_path, '')) LIKE '%.opus')"
@@ -214,7 +224,11 @@ def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
                             d["has_thumbnail"] = 1
             except Exception:
                 pass
-        if not d.get("link_url") and (d.get("link_title") or d.get("media_type") == "link"):
+        if not d.get("link_url") and (
+            d.get("link_title")
+            or d.get("media_type") == "link"
+            or (d.get("is_imported_export") and d.get("text_body"))
+        ):
             m = re.search(r"(?:https?://|www\.)[^\s<>\"']+", d.get("text_body") or "")
             if m:
                 cand_url = m.group(0).rstrip(".,;:!?)'\"")

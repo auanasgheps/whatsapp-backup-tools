@@ -12,7 +12,14 @@
       "omitted_media": "<Media weggelaat>",
       "omitted_video_note": "<Videonota weggelaat>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<Eenkykteks weggelaat>"
+      "omitted_view_once_text": "<Eenkykteks weggelaat>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Hierdie boodskap is uitgevee",
+      "deleted_me": "Jy het hierdie boodskap uitgevee",
+      "deleted_admin": "Hierdie boodskap is deur ’n admin geskrap",
+      "poll_header": "MENINGSPEILING:",
+      "poll_option": "OPSIE:",
+      "location_prefix": "Ligging"
     },
     "am": {
       "chat_with": "የWhatsApp ጭውውት ከ%s ጋር",
@@ -20,7 +27,14 @@
       "omitted_media": "<Media omitted>",
       "omitted_video_note": "<የቪዲዮ ማስታወሻ ተትቷል>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<የአንድ ጊዜ ምልከታ ጽሁፍ ተገድፏል>"
+      "omitted_view_once_text": "<የአንድ ጊዜ ምልከታ ጽሁፍ ተገድፏል>",
+      "edited_message": "<ይህ መልዕክት ተስተካክሏል>",
+      "deleted_other": "ይህ መልዕክት ተሰርዟል",
+      "deleted_me": "ይህን መልዕክት እርስዎ ሰርዘውታል",
+      "deleted_admin": "ይህ መልዕክት በአስተዳዳሪ ተደምስሷል",
+      "poll_header": "ሐሳብ መስጫ፦",
+      "poll_option": "አማራጭ፦",
+      "location_prefix": "አካባቢ"
     },
     "ar": {
       "chat_with": "دردشة في واتساب مع %s",
@@ -28,7 +42,14 @@
       "omitted_media": "<تم استبعاد الوسائط>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<تم حذف الرسالة الصوتية المخصصة للعرض مرة واحدة>",
-      "omitted_view_once_text": "تم حذف نص العرض لمرة واحدة"
+      "omitted_view_once_text": "تم حذف نص العرض لمرة واحدة",
+      "edited_message": "<تم تعديل هذه الرسالة>",
+      "deleted_other": "تم حذف هذه الرسالة",
+      "deleted_me": "لقد حذفت أنت هذه الرسالة",
+      "deleted_admin": "حذف أحد المشرفين هذه الرسالة",
+      "poll_header": "اسنطلاع الرأي:",
+      "poll_option": "الخيار:",
+      "location_prefix": "الموقع"
     },
     "az": {
       "chat_with": "%s ilə WhatsApp söhbəti",
@@ -36,7 +57,14 @@
       "omitted_media": "<Media buraxıldı>",
       "omitted_video_note": "<Video qeydi buraxılıb>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<Bu mesaj redaktə edildi>",
+      "deleted_other": "Bu mesaj silindi",
+      "deleted_me": "Bu mesajı sildiniz",
+      "deleted_admin": "Bu mesaj idarəçi tərəfindən silindi",
+      "poll_header": "SƏSVERMƏ:",
+      "poll_option": "SEÇİM:",
+      "location_prefix": "Məkan"
     },
     "bg": {
       "chat_with": "Чат в WhatsApp с %s",
@@ -44,7 +72,14 @@
       "omitted_media": "<Media omitted>",
       "omitted_video_note": "<Видео бележката е пропусната>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<Това съобщение е редактирано>",
+      "deleted_other": "Това съобщение е изтрито",
+      "deleted_me": "Изтрихте това съобщение",
+      "deleted_admin": "Това съобщение е изтрито от администратор",
+      "poll_header": "АНКЕТА:",
+      "poll_option": "ОПЦИЯ:",
+      "location_prefix": "Местоположение"
     },
     "bn": {
       "chat_with": "%s এর সাথে WhatsApp চ্যাট",
@@ -52,7 +87,14 @@
       "omitted_media": "<মিডিয়া বাদ দেওয়া হয়েছে>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<এককালীন ভয়েস মেসেজ বাদ দেওয়া হয়েছে>",
-      "omitted_view_once_text": "<এককালীন টেক্সট বাদ দেওয়া হয়েছে>"
+      "omitted_view_once_text": "<এককালীন টেক্সট বাদ দেওয়া হয়েছে>",
+      "edited_message": "<এই মেসেজটি এডিট করা হয়েছে>",
+      "deleted_other": "এই মেসেজটি বাদ দেওয়া হয়েছে",
+      "deleted_me": "আপনি এই মেসেজটি বাদ দিয়েছেন",
+      "deleted_admin": "অ্যাডমিন এই মেসেজটি বাদ দিয়েছেন",
+      "poll_header": "জনমত:",
+      "poll_option": "বিকল্প:",
+      "location_prefix": "লোকেশন"
     },
     "ca": {
       "chat_with": "Xat de WhatsApp amb %s",
@@ -60,7 +102,14 @@
       "omitted_media": "<Fitxers multimèdia omesos>",
       "omitted_video_note": "<Nota de vídeo omesa>",
       "omitted_view_once_voice": "<S'ha omès el missatge de veu d'una reproducció>",
-      "omitted_view_once_text": "<Text d'una visualització omès>"
+      "omitted_view_once_text": "<Text d'una visualització omès>",
+      "edited_message": "<Aquest missatge s'ha editat>",
+      "deleted_other": "Aquest missatge s'ha suprimit",
+      "deleted_me": "Has suprimit aquest missatge",
+      "deleted_admin": "Aquest missatge l'ha suprimit un administrador",
+      "poll_header": "ENQUESTA:",
+      "poll_option": "OPCIÓ:",
+      "location_prefix": "Ubicació"
     },
     "cs": {
       "chat_with": "Chat WhatsApp s uživatelem %s",
@@ -68,7 +117,14 @@
       "omitted_media": "<Média vynechány>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Hlasová zpráva přehratelná jen jednou byla vynechána>",
-      "omitted_view_once_text": "<Textová zpráva zobrazitelná jen jednou byla vynechána>"
+      "omitted_view_once_text": "<Textová zpráva zobrazitelná jen jednou byla vynechána>",
+      "edited_message": "<Tato zpráva byla upravena>",
+      "deleted_other": "Zpráva byla odstraněna.",
+      "deleted_me": "Tuto zprávu jste odstranil/a.",
+      "deleted_admin": "Zprávu odstranil jeden ze správců skupiny.",
+      "poll_header": "ANKETA:",
+      "poll_option": "ODPOVĚĎ:",
+      "location_prefix": "Poloha"
     },
     "da": {
       "chat_with": "WhatsApp-chat med %s",
@@ -76,7 +132,14 @@
       "omitted_media": "<Medier udeladt>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Talebesked med engangsvisning er udeladt>",
-      "omitted_view_once_text": "<Tekstbesked med engangsvisning er udeladt>"
+      "omitted_view_once_text": "<Tekstbesked med engangsvisning er udeladt>",
+      "edited_message": "<Denne besked er blevet redigeret>",
+      "deleted_other": "Denne besked er blevet slettet",
+      "deleted_me": "Du har slettet denne besked",
+      "deleted_admin": "Denne besked er blevet slettet af en administrator",
+      "poll_header": "MENINGSMÅLING:",
+      "poll_option": "MULIGHED:",
+      "location_prefix": "Lokation"
     },
     "de": {
       "chat_with": "WhatsApp-Chat mit %s",
@@ -84,7 +147,14 @@
       "omitted_media": "<Medien ausgeschlossen>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Sprachnachricht zum einmaligen Anhören vom Export ausgeschlossen>",
-      "omitted_view_once_text": "<Text zur einmaligen Ansicht vom Export ausgeschlossen>"
+      "omitted_view_once_text": "<Text zur einmaligen Ansicht vom Export ausgeschlossen>",
+      "edited_message": "<Diese Nachricht wurde bearbeitet.>",
+      "deleted_other": "Diese Nachricht wurde gelöscht.",
+      "deleted_me": "Du hast diese Nachricht gelöscht.",
+      "deleted_admin": "Diese Nachricht wurde von einem*einer Admin gelöscht.",
+      "poll_header": "ABSTIMMUNG:",
+      "poll_option": "OPTION:",
+      "location_prefix": "Standort"
     },
     "el": {
       "chat_with": "Συνομιλία WhatsApp με %s",
@@ -92,7 +162,14 @@
       "omitted_media": "<Αρχείο παραλήφθηκε>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Το μήνυμα προβολής μίας φοράς διαγράφηκε>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Αυτό το μήνυμα διαγράφηκε",
+      "deleted_me": "Διαγράψατε αυτό το μήνυμα",
+      "deleted_admin": "Αυτό το μήνυμα διαγράφηκε από έναν διαχειριστή",
+      "poll_header": "ΔΗΜΟΣΚΟΠΗΣΗ:",
+      "poll_option": "ΕΠΙΛΟΓΗ:",
+      "location_prefix": "Τοποθεσία"
     },
     "en": {
       "chat_with": "WhatsApp Chat with %s",
@@ -100,7 +177,14 @@
       "omitted_media": "<Media omitted>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "This message was deleted.",
+      "deleted_me": "You deleted this message.",
+      "deleted_admin": "This message was deleted by an admin.",
+      "poll_header": "POLL:",
+      "poll_option": "OPTION:",
+      "location_prefix": "Location"
     },
     "es": {
       "chat_with": "Chat de WhatsApp con %s",
@@ -108,7 +192,14 @@
       "omitted_media": "<Multimedia omitido>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Se omitió el mensaje de voz de reproducción única.>",
-      "omitted_view_once_text": "<Se omitieron los mensajes de visualización única.>"
+      "omitted_view_once_text": "<Se omitieron los mensajes de visualización única.>",
+      "edited_message": "<Se editó este mensaje.>",
+      "deleted_other": "Se eliminó este mensaje.",
+      "deleted_me": "Eliminaste este mensaje.",
+      "deleted_admin": "Un admin. eliminó este mensaje.",
+      "poll_header": "ENCUESTA:",
+      "poll_option": "OPCIÓN:",
+      "location_prefix": "Ubicación"
     },
     "et": {
       "chat_with": "WhatsAppi vestlus kontaktiga %s",
@@ -116,7 +207,14 @@
       "omitted_media": "<Meedia välja jäetud>",
       "omitted_video_note": "<Video märge on välja jäetud>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "See sõnum kustutati",
+      "deleted_me": "Kustutasid selle sõnumi",
+      "deleted_admin": "Administraator kustutas selle sõnumi",
+      "poll_header": "KÜSITLUS:",
+      "poll_option": "VALIK:",
+      "location_prefix": "Asukoht"
     },
     "fa": {
       "chat_with": "گفتگوی واتساپ با %s",
@@ -124,7 +222,14 @@
       "omitted_media": "<رسانه حذف شد>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<پیام صوتی یکبار قابل‌مشاهده حذف شد>",
-      "omitted_view_once_text": "<متن یکبار قابل‌مشاهده حذف شد>"
+      "omitted_view_once_text": "<متن یکبار قابل‌مشاهده حذف شد>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "این پیام حذف شده است",
+      "deleted_me": "این پیام را حذف کردید",
+      "deleted_admin": "یکی از مدیران این پیام را حذف کرد",
+      "poll_header": "نظرسنجی:",
+      "poll_option": "گزینه:",
+      "location_prefix": "مکان"
     },
     "fi": {
       "chat_with": "WhatsApp-keskustelu henkilön %s kanssa",
@@ -132,7 +237,14 @@
       "omitted_media": "<Media jätettiin pois>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Vain kerran katsottava ääniviesti jätetty pois>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<Tätä viestiä muokattiin>",
+      "deleted_other": "Tämä viesti poistettiin",
+      "deleted_me": "Poistit tämän viestin",
+      "deleted_admin": "Ylläpitäjä poisti tämän viestin",
+      "poll_header": "KYSELY:",
+      "poll_option": "VAIHTOEHTO:",
+      "location_prefix": "Sijainti"
     },
     "fr": {
       "chat_with": "Discussion WhatsApp avec %s",
@@ -140,7 +252,14 @@
       "omitted_media": "<Médias omis>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Message vocal à écoute unique omis>",
-      "omitted_view_once_text": "<Message à vue unique ignoré>"
+      "omitted_view_once_text": "<Message à vue unique ignoré>",
+      "edited_message": "<Ce message a été modifié>",
+      "deleted_other": "Ce message a été supprimé.",
+      "deleted_me": "Vous avez supprimé ce message",
+      "deleted_admin": "Ce message a été supprimé par un ou une admin",
+      "poll_header": "SONDAGE  :",
+      "poll_option": "OPTION  :",
+      "location_prefix": "Localisation"
     },
     "ga": {
       "chat_with": "Comhrá WhatsApp le %s",
@@ -148,7 +267,14 @@
       "omitted_media": "<Meáin fágtha ar lár>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "Téacs amhairc aonuaire fágtha ar lár"
+      "omitted_view_once_text": "Téacs amhairc aonuaire fágtha ar lár",
+      "edited_message": "<Cuireadh an teachtaireacht seo in eagar>",
+      "deleted_other": "Scriosadh an teachtaireacht seo",
+      "deleted_me": "Scrios tú an teachtaireacht seo",
+      "deleted_admin": "Scrios riarthóir an teachtaireacht seo",
+      "poll_header": "POBALBHREITH:",
+      "poll_option": "ROGHA:",
+      "location_prefix": "Suíomh"
     },
     "gu": {
       "chat_with": "%s સાથેની WhatsApp ચેટ",
@@ -156,7 +282,14 @@
       "omitted_media": "<મિડિયા છોડી મૂકાયું>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<એક વાર સાંભળી શકાય એવા વોઇસ મેસેજને સામેલ ન કર્યો>",
-      "omitted_view_once_text": "<એક વાર જોઈ શકાય એવો મેસેજ બાકાત રખાયો>"
+      "omitted_view_once_text": "<એક વાર જોઈ શકાય એવો મેસેજ બાકાત રખાયો>",
+      "edited_message": "<આ મેસેજમાં ફેરફાર કર્યો હતો>",
+      "deleted_other": "આ મેસેજ ડિલીટ કરાયો",
+      "deleted_me": "તમે આ મેસેજ ડિલીટ કર્યો",
+      "deleted_admin": "આ મેસેજ કોઈ એડમિને ડિલીટ કરી દીધો છે",
+      "poll_header": "મતદાન:",
+      "poll_option": "વિકલ્પ:",
+      "location_prefix": "લોકેશન"
     },
     "ha": {
       "chat_with": "Hirar WhatsApp da %s",
@@ -164,7 +297,14 @@
       "omitted_media": "<An baro midiya>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<An baro saƙon murya na gani sau ɗaya>",
-      "omitted_view_once_text": "<An baro rubutun gani sau ɗaya>"
+      "omitted_view_once_text": "<An baro rubutun gani sau ɗaya>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "An goge wannan saƙo",
+      "deleted_me": "Ka goge wannan saƙon",
+      "deleted_admin": "Wannan saƙon mai gudanarwa ne ya goge shi",
+      "poll_header": "ZAƁE:",
+      "poll_option": "ZAƁI:",
+      "location_prefix": "Wuri"
     },
     "hi": {
       "chat_with": "%s के साथ WhatsApp चैट",
@@ -172,7 +312,14 @@
       "omitted_media": "<मीडिया के बिना>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<एक बार सुना जा सकने वाला वॉइस मैसेज हटाया गया>",
-      "omitted_view_once_text": "<एक बार देखे जा सकने वाले टेक्स्ट को छोड़ दिया गया है>"
+      "omitted_view_once_text": "<एक बार देखे जा सकने वाले टेक्स्ट को छोड़ दिया गया है>",
+      "edited_message": "<यह मैसेज एडिट किया गया है>",
+      "deleted_other": "यह मैसेज डिलीट कर दिया गया है",
+      "deleted_me": "आपने यह मैसेज डिलीट किया",
+      "deleted_admin": "यह मैसेज किसी एडमिन ने डिलीट कर दिया है",
+      "poll_header": "पोल:",
+      "poll_option": "ऑप्शन:",
+      "location_prefix": "लोकेशन"
     },
     "hr": {
       "chat_with": "WhatsApp razgovor s %s",
@@ -180,7 +327,14 @@
       "omitted_media": "<Medijski zapis izostavljen>",
       "omitted_video_note": "<Videobilješka je propuštena>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<Izostavljena je poruka s jednokratnim prikazom>"
+      "omitted_view_once_text": "<Izostavljena je poruka s jednokratnim prikazom>",
+      "edited_message": "<Ova je poruka uređena>",
+      "deleted_other": "Ova poruka je izbrisana",
+      "deleted_me": "Izbrisali ste ovu poruku",
+      "deleted_admin": "Administrator je izbrisao ovu poruku",
+      "poll_header": "ANKETA:",
+      "poll_option": "OPCIJA:",
+      "location_prefix": "Lokacija"
     },
     "hu": {
       "chat_with": "WhatsApp-csevegés vele: %s",
@@ -188,7 +342,14 @@
       "omitted_media": "<Média elhagyva>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Egyszer meghallgatható hangüzenet kihagyva>",
-      "omitted_view_once_text": "<Egyszer megtekinthető üzenet kihagyva>"
+      "omitted_view_once_text": "<Egyszer megtekinthető üzenet kihagyva>",
+      "edited_message": "<Az üzenet szerkesztve lett>",
+      "deleted_other": "Ez az üzenet törlésre került",
+      "deleted_me": "Törölted ezt az üzenetet",
+      "deleted_admin": "Ezt az üzenetet az egyik admin törölte",
+      "poll_header": "SZAVAZÁS:",
+      "poll_option": "OPCIÓ:",
+      "location_prefix": "Helyzet"
     },
     "in": {
       "chat_with": "Chat WhatsApp dengan %s",
@@ -196,7 +357,14 @@
       "omitted_media": "<Media tidak disertakan>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Pesan suara sekali putar tidak disertakan>",
-      "omitted_view_once_text": "<Teks sekali lihat tidak disertakan>"
+      "omitted_view_once_text": "<Teks sekali lihat tidak disertakan>",
+      "edited_message": "<Pesan ini diedit>",
+      "deleted_other": "Pesan ini dihapus",
+      "deleted_me": "Anda menghapus pesan ini",
+      "deleted_admin": "Pesan ini dihapus oleh admin",
+      "poll_header": "POLLING:",
+      "poll_option": "OPSI:",
+      "location_prefix": "Lokasi"
     },
     "it": {
       "chat_with": "Chat WhatsApp con %s",
@@ -204,7 +372,14 @@
       "omitted_media": "<Media omessi>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Il messaggio vocale visualizzabile una volta è stato omesso>",
-      "omitted_view_once_text": "Omesso dall'esportazione messaggio di testo visualizzabile una volta."
+      "omitted_view_once_text": "Omesso dall'esportazione messaggio di testo visualizzabile una volta.",
+      "edited_message": "<Questo messaggio è stato modificato>",
+      "deleted_other": "Questo messaggio è stato eliminato.",
+      "deleted_me": "Hai eliminato questo messaggio.",
+      "deleted_admin": "Questo messaggio è stato eliminato da un amministratore.",
+      "poll_header": "SONDAGGIO:",
+      "poll_option": "OPZIONE:",
+      "location_prefix": "Posizione"
     },
     "iw": {
       "chat_with": "צ'אט WhatsApp עם %s",
@@ -212,7 +387,14 @@
       "omitted_media": "<המדיה לא נכללה>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<הודעה קולית להאזנה חד פעמית הושמטה>",
-      "omitted_view_once_text": "<טקסט לצפייה חד פעמית הושמט>"
+      "omitted_view_once_text": "<טקסט לצפייה חד פעמית הושמט>",
+      "edited_message": "<ההודעה נערכה>",
+      "deleted_other": "ההודעה הזו נמחקה",
+      "deleted_me": "מחקת את ההודעה הזו",
+      "deleted_admin": "ההודעה נמחקה על ידי מנהל/ת",
+      "poll_header": "סקר:",
+      "poll_option": "אפשרות:",
+      "location_prefix": "מיקום"
     },
     "ja": {
       "chat_with": "%sとのWhatsAppチャット",
@@ -220,7 +402,14 @@
       "omitted_media": "<メディアなし>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<1回表示のボイスメッセージは含まれていません>",
-      "omitted_view_once_text": "<1回表示のテキストは含まれていません>"
+      "omitted_view_once_text": "<1回表示のテキストは含まれていません>",
+      "edited_message": "<このメッセージは編集されました>",
+      "deleted_other": "このメッセージは削除されました",
+      "deleted_me": "このメッセージを削除しました",
+      "deleted_admin": "このメッセージは管理者により削除されました",
+      "poll_header": "アンケート:",
+      "poll_option": "選択肢:",
+      "location_prefix": "位置情報"
     },
     "kk": {
       "chat_with": "%s: WhatsApp чаты",
@@ -228,7 +417,14 @@
       "omitted_media": "<Файлдар қосылмаған>",
       "omitted_video_note": "<Видео ескертпе қосылмады>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<Бұл хат өңделді>",
+      "deleted_other": "Бұл хат жойылды",
+      "deleted_me": "Бұл хатты сіз жойдыңыз",
+      "deleted_admin": "Бұл хатты администратор жойды",
+      "poll_header": "САУАЛНАМА:",
+      "poll_option": "ОПЦИЯ:",
+      "location_prefix": "Орны"
     },
     "kn": {
       "chat_with": "%s ಅವರೊಂದಿಗೆ WhatsApp ಚಾಟ್",
@@ -236,7 +432,14 @@
       "omitted_media": "<ಮಾಧ್ಯಮ ಕೈಬಿಡಲಾಗಿದೆ>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<ಏಕ ವೀಕ್ಷಣೆ ವಾಯ್ಸ್ ಮೆಸೇಜ್ ಅನ್ನು ಬಿಡಲಾಗಿದೆ>",
-      "omitted_view_once_text": "<'ಏಕ ವೀಕ್ಷಣೆ' ಪಠ್ಯ ಬಿಡಲಾಗಿದೆ>"
+      "omitted_view_once_text": "<'ಏಕ ವೀಕ್ಷಣೆ' ಪಠ್ಯ ಬಿಡಲಾಗಿದೆ>",
+      "edited_message": "<ಈ ಮೆಸೇಜ್ ಅನ್ನು ಎಡಿಟ್ ಮಾಡಲಾಗಿದೆ>",
+      "deleted_other": "ಈ ಮೆಸೇಜ್ ಅಳಿಸಲಾಗಿದೆ",
+      "deleted_me": "ನೀವು ಈ ಮೆಸೇಜ್ ಅಳಿಸಿದ್ದೀರಿ",
+      "deleted_admin": "ಈ ಮೆಸೇಜ್‌ ಅನ್ನು ಅಡ್ಮಿನ್ ಅಳಿಸಿದ್ದಾರೆ",
+      "poll_header": "ಸಮೀಕ್ಷೆ:",
+      "poll_option": "ಆಯ್ಕೆ:",
+      "location_prefix": "ಲೊಕೇಶನ್‌"
     },
     "ko": {
       "chat_with": "%s님과의 WhatsApp 대화",
@@ -244,7 +447,14 @@
       "omitted_media": "<미디어 파일 제외됨>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<한 번 보기 음성 메시지가 누락되었습니다>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "이 메시지는 삭제되었습니다",
+      "deleted_me": "이 메시지를 삭제했습니다",
+      "deleted_admin": "이 메시지는 관리자에 의해 삭제되었습니다",
+      "poll_header": "설문 조사:",
+      "poll_option": "선택 항목:",
+      "location_prefix": "위치"
     },
     "lo": {
       "chat_with": "ສົນທະນາ WhatsApp ກັບ %s",
@@ -252,7 +462,14 @@
       "omitted_media": "<ບໍ່ລວມມີເດຍ>",
       "omitted_video_note": "<ບັນທຶກວິດີໂອຖືກລະເວັ້ນໄວ້>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "ຂໍ້ຄວາມນີ້ຖືກລຶບແລ້ວ",
+      "deleted_me": "ທ່ານໄດ້ລຶບຂໍ້ຄວາມນີ້ແລ້ວ",
+      "deleted_admin": "ຂໍ້ຄວາມນີ້ໄດ້ຖືກລຶບໂດຍແອັດມິນ",
+      "poll_header": "ແບບສຳຫຼວດ:",
+      "poll_option": "ຕົວເລືອກ:",
+      "location_prefix": "ສະຖານທີ່"
     },
     "lt": {
       "chat_with": "„WhatsApp“ pokalbis su %s",
@@ -260,7 +477,14 @@
       "omitted_media": "<Medija praleista>",
       "omitted_video_note": "<Vaizdo pastaba praleista>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Ši žinutė buvo ištrinta",
+      "deleted_me": "Jūs ištrynėte šią žinutę",
+      "deleted_admin": "Šią žinutę ištrynė administratorius",
+      "poll_header": "APKLAUSA:",
+      "poll_option": "PARINKTIS:",
+      "location_prefix": "Vieta"
     },
     "lv": {
       "chat_with": "WhatsApp sarakste ar lietotāju %s",
@@ -268,7 +492,14 @@
       "omitted_media": "<Nav iekļauta multivide>",
       "omitted_video_note": "<Video piezīme izlaista>",
       "omitted_view_once_voice": "<Vienreiz skatāma balss ziņa, izlaista>",
-      "omitted_view_once_text": "<Vienreiz skatāma ziņa, teksts nav iekļauts>"
+      "omitted_view_once_text": "<Vienreiz skatāma ziņa, teksts nav iekļauts>",
+      "edited_message": "<Šī ziņa tika rediģēta>",
+      "deleted_other": "Šī ziņa tika izdzēsta",
+      "deleted_me": "Jūs izdzēsāt šo ziņu",
+      "deleted_admin": "Šo ziņu izdzēsa administrators",
+      "poll_header": "APTAUJA:",
+      "poll_option": "ATBILŽU VARIANTS:",
+      "location_prefix": "Vieta"
     },
     "mk": {
       "chat_with": "WhatsApp разговор со %s",
@@ -276,7 +507,14 @@
       "omitted_media": "<Без фајлови>",
       "omitted_video_note": "<Видеобелешката е испуштена>",
       "omitted_view_once_voice": "<Испуштена гласовна порака која може да се види само еднаш>",
-      "omitted_view_once_text": "<Испуштен текст за еднократно прегледување>"
+      "omitted_view_once_text": "<Испуштен текст за еднократно прегледување>",
+      "edited_message": "<Оваа порака беше изменета>",
+      "deleted_other": "Оваа порака беше избришана",
+      "deleted_me": "Ја избриша оваа порака",
+      "deleted_admin": "Оваа порака беше избришана од администраторот",
+      "poll_header": "АНКЕТА:",
+      "poll_option": "ОПЦИЈА:",
+      "location_prefix": "Локација"
     },
     "ml": {
       "chat_with": "%s എന്ന വ്യക്തിയുമായുള്ള WhatsApp ചാറ്റ്",
@@ -284,7 +522,14 @@
       "omitted_media": "<മീഡിയ ഒഴിവാക്കി>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<ഒറ്റത്തവണ മാത്രം കാണാവുന്ന വോയ്‌സ് മെസേജ് ഒഴിവാക്കി>",
-      "omitted_view_once_text": "<ഒറ്റത്തവണ മാത്രം കാണാവുന്ന ടെക്സ്റ്റ് ഒഴിവാക്കി>"
+      "omitted_view_once_text": "<ഒറ്റത്തവണ മാത്രം കാണാവുന്ന ടെക്സ്റ്റ് ഒഴിവാക്കി>",
+      "edited_message": "<ഈ മെസേജ് എഡിറ്റ് ചെയ്യപ്പെട്ടു>",
+      "deleted_other": "ഈ മെസേജ് ഇല്ലാതാക്കപ്പെട്ടു",
+      "deleted_me": "നിങ്ങൾ ഈ മെസേജ് ഇല്ലാതാക്കി",
+      "deleted_admin": "ഒരു അഡ്‌മിൻ മുഖേന ഈ മെസേജ് ഇല്ലാതാക്കപ്പെട്ടു",
+      "poll_header": "ഹിതപരിശോധന:",
+      "poll_option": "ഓപ്ഷൻ:",
+      "location_prefix": "ലൊക്കേഷൻ"
     },
     "mr": {
       "chat_with": "%s यांच्यासोबतचे WhatsApp चॅट",
@@ -292,7 +537,14 @@
       "omitted_media": "<मीडिया वगळण्यात आला>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<एकदाच पाहता येणारा व्हॉइस मेसेज वगळला>",
-      "omitted_view_once_text": "<एकदाच पाहता येणारा मजकूर वगळला>"
+      "omitted_view_once_text": "<एकदाच पाहता येणारा मजकूर वगळला>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "हा मेसेज हटवण्यात आला होता",
+      "deleted_me": "तुम्ही हा मेसेज हटवला",
+      "deleted_admin": "हा मेसेज ॲडमिनने हटवला",
+      "poll_header": "मतचाचणी:",
+      "poll_option": "पर्याय:",
+      "location_prefix": "लोकेशन"
     },
     "ms": {
       "chat_with": "Sembang WhatsApp dengan %s",
@@ -300,7 +552,14 @@
       "omitted_media": "<Media dikecualikan>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Mesej suara sekali dengar tidak disertakan>",
-      "omitted_view_once_text": "<Teks sekali paparan tidak disertakan>"
+      "omitted_view_once_text": "<Teks sekali paparan tidak disertakan>",
+      "edited_message": "<Mesej ini telah diedit>",
+      "deleted_other": "Mesej ini telah dipadamkan.",
+      "deleted_me": "Anda telah memadamkan mesej ini",
+      "deleted_admin": "Mesej ini telah dipadamkan oleh pentadbir",
+      "poll_header": "UNDIAN:",
+      "poll_option": "PILIHAN:",
+      "location_prefix": "Lokasi"
     },
     "nb": {
       "chat_with": "WhatsApp-chat med %s",
@@ -308,7 +567,14 @@
       "omitted_media": "<Media utelatt>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<Tekst med én visning utelatt>"
+      "omitted_view_once_text": "<Tekst med én visning utelatt>",
+      "edited_message": "<Denne meldingen ble endret>",
+      "deleted_other": "Denne meldingen ble slettet",
+      "deleted_me": "Du slettet denne meldingen",
+      "deleted_admin": "Denne meldingen ble slettet av en administrator",
+      "poll_header": "MENINGSMÅLING:",
+      "poll_option": "ALTERNATIV:",
+      "location_prefix": "Posisjon"
     },
     "nl": {
       "chat_with": "WhatsApp-chat met %s",
@@ -316,7 +582,14 @@
       "omitted_media": "<Media weggelaten>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Spraakbericht voor eenmalige weergave weggelaten>",
-      "omitted_view_once_text": "<Tekstbericht voor eenmalige weergave weggelaten>"
+      "omitted_view_once_text": "<Tekstbericht voor eenmalige weergave weggelaten>",
+      "edited_message": "<Dit bericht is bewerkt>",
+      "deleted_other": "Dit bericht is verwijderd",
+      "deleted_me": "Je hebt dit bericht verwijderd",
+      "deleted_admin": "Dit bericht is verwijderd door een beheerder",
+      "poll_header": "PEILING:",
+      "poll_option": "OPTIE:",
+      "location_prefix": "Locatie"
     },
     "om": {
       "chat_with": "Haasaa WhatsApp %s waliin",
@@ -324,7 +597,14 @@
       "omitted_media": "<Media omitted>",
       "omitted_video_note": "<Yaadannoon suursagalee hambifame>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<Barreeffamni altokko ilaali haqameera>"
+      "omitted_view_once_text": "<Barreeffamni altokko ilaali haqameera>",
+      "edited_message": "<Ergaan kun gulaalameera>",
+      "deleted_other": "Ergaan kun balleeffameera",
+      "deleted_me": "Ergaa kana ati balleesite",
+      "deleted_admin": "Ergaan kun hoogganaadhaan balleeffameera",
+      "poll_header": "YAAD-GAAFFII:",
+      "poll_option": "FILANNOO:",
+      "location_prefix": "Argama"
     },
     "pa": {
       "chat_with": "%s ਨਾਲ WhatsApp ਚੈਟ",
@@ -332,7 +612,14 @@
       "omitted_media": "<ਮੀਡੀਆ ਛੱਡਿਆ>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<ਇੱਕ ਵਾਰ ਸੁਣਿਆ ਜਾ ਸਕਣ ਵਾਲਾ ਵੌਇਸ ਮੈਸੇਜ ਛੱਡਿਆ ਗਿਆ>",
-      "omitted_view_once_text": "<ਇੱਕ ਵਾਰ ਦੇਖੀ ਜਾ ਸਕਣ ਵਾਲੀ ਲਿਖਤ ਨੂੰ ਛੱਡਿਆ ਗਿਆ>"
+      "omitted_view_once_text": "<ਇੱਕ ਵਾਰ ਦੇਖੀ ਜਾ ਸਕਣ ਵਾਲੀ ਲਿਖਤ ਨੂੰ ਛੱਡਿਆ ਗਿਆ>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "ਇਸ ਸੁਨੇਹੇ ਨੂੰ ਹਟਾਇਆ ਗਿਆ",
+      "deleted_me": "ਤੁਸੀਂ ਇਹ ਸੁਨੇਹਾ ਹਟਾਇਆ",
+      "deleted_admin": "ਐਡਮਿਨ ਨੇ ਇਸ ਸੁਨੇਹੇ ਨੂੰ ਮਿਟਾ ਦਿੱਤਾ ਸੀ",
+      "poll_header": "ਪੋਲ:",
+      "poll_option": "ਵਿਕਲਪ:",
+      "location_prefix": "ਲੋਕੇਸ਼ਨ"
     },
     "pl": {
       "chat_with": "Czat WhatsApp z: %s",
@@ -340,7 +627,14 @@
       "omitted_media": "<Pominięto multimedia>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Pominięto wiadomość głosową do jednorazowego wyświetlenia>",
-      "omitted_view_once_text": "<Pominięto tekst do jednorazowego wyświetlenia>"
+      "omitted_view_once_text": "<Pominięto tekst do jednorazowego wyświetlenia>",
+      "edited_message": "<Ta wiadomość była edytowana>",
+      "deleted_other": "Ta wiadomość została usunięta",
+      "deleted_me": "Usunąłeś(-ęłaś) tę wiadomość",
+      "deleted_admin": "Tę wiadomość usunął administrator",
+      "poll_header": "ANKIETA:",
+      "poll_option": "OPCJA:",
+      "location_prefix": "Lokalizacja"
     },
     "pt": {
       "chat_with": "Conversa no WhatsApp com %s",
@@ -348,7 +642,14 @@
       "omitted_media": "<Ficheiro não revelado>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Mensagem de voz de reprodução única omitida>",
-      "omitted_view_once_text": "<Mensagem de visualização única omitida>"
+      "omitted_view_once_text": "<Mensagem de visualização única omitida>",
+      "edited_message": "<Esta mensagem foi editada>",
+      "deleted_other": "Esta mensagem foi eliminada",
+      "deleted_me": "Eliminou esta mensagem",
+      "deleted_admin": "Esta mensagem foi eliminada por um/a administrador/a",
+      "poll_header": "SONDAGEM:",
+      "poll_option": "OPÇÃO:",
+      "location_prefix": "Localização"
     },
     "pt-BR": {
       "chat_with": "Conversa do WhatsApp com %s",
@@ -356,7 +657,14 @@
       "omitted_media": "<Mídia oculta>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Mensagem de voz de reprodução única omitida>",
-      "omitted_view_once_text": "<Mensagem de texto de visualização única omitida>"
+      "omitted_view_once_text": "<Mensagem de texto de visualização única omitida>",
+      "edited_message": "<Mensagem editada>",
+      "deleted_other": "Mensagem apagada",
+      "deleted_me": "Mensagem apagada",
+      "deleted_admin": "Mensagem apagada por um admin",
+      "poll_header": "ENQUETE:",
+      "poll_option": "OPÇÃO:",
+      "location_prefix": "Localização"
     },
     "ro": {
       "chat_with": "Conversație WhatsApp cu %s",
@@ -364,7 +672,14 @@
       "omitted_media": "<Media omitted>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<S-a omis un mesaj vocal cu redare unică>",
-      "omitted_view_once_text": "<S-au omis mesajele text cu afișare unică>"
+      "omitted_view_once_text": "<S-au omis mesajele text cu afișare unică>",
+      "edited_message": "<Acest mesaj a fost editat>",
+      "deleted_other": "Acest mesaj a fost șters",
+      "deleted_me": "Ai șters acest mesaj",
+      "deleted_admin": "Acest mesaj a fost șters de un admin",
+      "poll_header": "SONDAJ:",
+      "poll_option": "OPȚIUNE:",
+      "location_prefix": "Locație"
     },
     "ru": {
       "chat_with": "Чат WhatsApp с контактом %s",
@@ -372,7 +687,14 @@
       "omitted_media": "<Без медиафайлов>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Голосовое сообщение однократного воспроизведения отсутствует>",
-      "omitted_view_once_text": "<Текст однократного просмотра отсутствует>"
+      "omitted_view_once_text": "<Текст однократного просмотра отсутствует>",
+      "edited_message": "<Сообщение изменено>",
+      "deleted_other": "Данное сообщение удалено",
+      "deleted_me": "Вы удалили данное сообщение",
+      "deleted_admin": "Данное сообщение удалено админом",
+      "poll_header": "ОПРОС:",
+      "poll_option": "ВАРИАНТ:",
+      "location_prefix": "Местоположение"
     },
     "sk": {
       "chat_with": "WhatsApp chat s používateľom %s",
@@ -380,7 +702,14 @@
       "omitted_media": "<Médiá vynechané>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Hlasová správa na jedno vypočutie bola vynechaná.>",
-      "omitted_view_once_text": "<Textová správa na jedno pozretie bola vynechaná.>"
+      "omitted_view_once_text": "<Textová správa na jedno pozretie bola vynechaná.>",
+      "edited_message": "<Táto správa bola upravená>",
+      "deleted_other": "Táto správa bola odstránená",
+      "deleted_me": "Túto správu ste odstránili",
+      "deleted_admin": "Túto správu odstránil správca.",
+      "poll_header": "ANKETA:",
+      "poll_option": "ODPOVEĎ:",
+      "location_prefix": "Poloha"
     },
     "sl": {
       "chat_with": "Klepet v WhatsAppu s stikom %s",
@@ -388,7 +717,14 @@
       "omitted_media": "<Datoteke izpuščene>",
       "omitted_video_note": "<Videonapis opuščen>",
       "omitted_view_once_voice": "<Glasovno sporočilo za enkratni ogled je izpuščeno>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "To sporočilo je bilo izbrisano",
+      "deleted_me": "To sporočilo ste izbrisali",
+      "deleted_admin": "To sporočilo je izbrisal skrbnik",
+      "poll_header": "ANKETA:",
+      "poll_option": "MOŽNOST:",
+      "location_prefix": "Lokacija"
     },
     "sq": {
       "chat_with": "Biseda me %s në WhatsApp",
@@ -396,7 +732,14 @@
       "omitted_media": "<Media u hoq>",
       "omitted_video_note": "<Shënimi me video është hequr>",
       "omitted_view_once_voice": "<Mesazhi zanor që shikohet një herë u hoq>",
-      "omitted_view_once_text": "<Mesazhi për t'u shikuar një herë u hoq>"
+      "omitted_view_once_text": "<Mesazhi për t'u shikuar një herë u hoq>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Ky mesazh është fshirë",
+      "deleted_me": "E fshive këtë mesazh",
+      "deleted_admin": "Ky mesazh u fshi nga një administrator",
+      "poll_header": "ANKETA:",
+      "poll_option": "OPSIONI:",
+      "location_prefix": "Vendndodhja"
     },
     "sr": {
       "chat_with": "WhatsApp ћаскање са контактом %s",
@@ -404,7 +747,14 @@
       "omitted_media": "<Медији су изостављени>",
       "omitted_video_note": "<Видео белешка је изузета>",
       "omitted_view_once_voice": "<Гласовна порука са једнократним приказом је изостављена>",
-      "omitted_view_once_text": "<Текстуалне поруке са једнократним приказом су изостављене>"
+      "omitted_view_once_text": "<Текстуалне поруке са једнократним приказом су изостављене>",
+      "edited_message": "<Ова порука је уређена>",
+      "deleted_other": "Ова порука је избрисана",
+      "deleted_me": "Избрисали сте ову поруку",
+      "deleted_admin": "Ову поруку је избрисао администратор",
+      "poll_header": "АНКЕТА:",
+      "poll_option": "ОПЦИЈА:",
+      "location_prefix": "Локација"
     },
     "sv": {
       "chat_with": "WhatsApp-chatt med %s",
@@ -412,7 +762,14 @@
       "omitted_media": "<Media utelämnat>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<Text som visas en gång utesluten>"
+      "omitted_view_once_text": "<Text som visas en gång utesluten>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Detta meddelandet raderades",
+      "deleted_me": "Du raderade detta meddelande",
+      "deleted_admin": "Det här meddelandet togs bort av en administratör",
+      "poll_header": "OMRÖSTNING:",
+      "poll_option": "ALTERNATIV:",
+      "location_prefix": "Plats"
     },
     "sw": {
       "chat_with": "Piga gumzo kupitia WhatsApp na %s",
@@ -420,7 +777,14 @@
       "omitted_media": "<Media hazijajumuishwa>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Ujumbe wa sauti wa kusikiliza mara moja umeondolewa>",
-      "omitted_view_once_text": "<Ujumbe wa kuangalia mara moja umeondolewa>"
+      "omitted_view_once_text": "<Ujumbe wa kuangalia mara moja umeondolewa>",
+      "edited_message": "<Ujumbe huu ulihaririwa>",
+      "deleted_other": "Ujumbe huu ulifutwa",
+      "deleted_me": "Umefuta ujumbe huu",
+      "deleted_admin": "Ujumbe huu umefutwa na msimamizi",
+      "poll_header": "KURA:",
+      "poll_option": "CHAGUO:",
+      "location_prefix": "Mahali"
     },
     "ta": {
       "chat_with": "%s உடன் WhatsApp உரையாடல்",
@@ -428,7 +792,14 @@
       "omitted_media": "<மீடியா இணைக்கப்படவில்லை>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<இந்த மெசேஜ் திருத்தப்பட்டது>",
+      "deleted_other": "இந்த மெசேஜ் நீக்கப்பட்டது",
+      "deleted_me": "இந்த மெசேஜை நீக்கினீர்கள்",
+      "deleted_admin": "இந்த மெசேஜை ஒரு நிர்வாகி நீக்கியுள்ளார்",
+      "poll_header": "வாக்கெடுப்பு:",
+      "poll_option": "விருப்பத்தேர்வு:",
+      "location_prefix": "இடம்"
     },
     "te": {
       "chat_with": "%sతో WhatsApp చాట్",
@@ -436,7 +807,14 @@
       "omitted_media": "<మీడియా విస్మరించబడింది>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<ఒకసారి వినగల వాయిస్ మెసేజ్ విస్మరించబడింది>",
-      "omitted_view_once_text": "<ఒకసారి చూసే టెక్స్ట్ తీసివేయబడింది>"
+      "omitted_view_once_text": "<ఒకసారి చూసే టెక్స్ట్ తీసివేయబడింది>",
+      "edited_message": "<ఈ మెసేజ్ ఎడిట్ చేయబడింది>",
+      "deleted_other": "ఈ మెసేజ్ తొలగించబడింది",
+      "deleted_me": "మీరు ఈ మెసేజ్‌ను తొలగించారు",
+      "deleted_admin": "ఈ మెసేజ్‌ను ఒక అడ్మిన్ తొలగించారు",
+      "poll_header": "పోల్:",
+      "poll_option": "ఆప్షన్:",
+      "location_prefix": "లొకేషన్"
     },
     "th": {
       "chat_with": "แชท WhatsApp กับ %s",
@@ -444,7 +822,14 @@
       "omitted_media": "<ไม่รวมสื่อ>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<ไม่รวมข้อความเสียงที่ดูได้ครั้งเดียว>",
-      "omitted_view_once_text": "<ไม่รวมข้อความที่ดูได้ครั้งเดียว>"
+      "omitted_view_once_text": "<ไม่รวมข้อความที่ดูได้ครั้งเดียว>",
+      "edited_message": "<ข้อความนี้ถูกแก้ไข>",
+      "deleted_other": "ข้อความนี้ได้ถูกลบ",
+      "deleted_me": "คุณได้ลบข้อความนี้",
+      "deleted_admin": "ข้อความนี้ถูกลบโดยผู้ดูแล",
+      "poll_header": "โพลล์:",
+      "poll_option": "ตัวเลือก:",
+      "location_prefix": "ตำแหน่ง"
     },
     "tl": {
       "chat_with": "WhatsApp Chat kay %s",
@@ -452,7 +837,14 @@
       "omitted_media": "<Inalis ang media>",
       "omitted_video_note": "<Inalis ang video note>",
       "omitted_view_once_voice": "<Inalis ang voice message na isang beses lang mapapakinggan>",
-      "omitted_view_once_text": "<Inalis ang text na isang beses lang matitingnan>"
+      "omitted_view_once_text": "<Inalis ang text na isang beses lang matitingnan>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Na-delete na ang mensaheng ito",
+      "deleted_me": "Na-delete mo ang mensaheng ito",
+      "deleted_admin": "Nabura ang isang admin ang mensaheng ito",
+      "poll_header": "POLL:",
+      "poll_option": "OPSYON:",
+      "location_prefix": "Lokasyon"
     },
     "tr": {
       "chat_with": "%s ile WhatsApp Sohbeti",
@@ -460,7 +852,14 @@
       "omitted_media": "<Medya dahil edilmedi>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<Bir kez oynatıldıktan sonra kaybolacak sesli mesaj dahil edilmedi>",
-      "omitted_view_once_text": "<Bir kez görüntülendikten sonra kaybolacak metin dahil edilmedi>"
+      "omitted_view_once_text": "<Bir kez görüntülendikten sonra kaybolacak metin dahil edilmedi>",
+      "edited_message": "<Bu mesaj düzenlendi>",
+      "deleted_other": "Bu mesaj silindi",
+      "deleted_me": "Bu mesajı sildiniz",
+      "deleted_admin": "Bu mesaj bir yönetici tarafından silindi",
+      "poll_header": "ANKET:",
+      "poll_option": "SEÇENEK:",
+      "location_prefix": "Konum"
     },
     "uk": {
       "chat_with": "Бесіда WhatsApp із користувачем %s",
@@ -468,7 +867,14 @@
       "omitted_media": "<Медіа пропущено>",
       "omitted_video_note": "<Відеонотатка відсутня>",
       "omitted_view_once_voice": "<Одноразове голосове повідомлення не додано>",
-      "omitted_view_once_text": "<Одноразове текстове повідомлення не додано>"
+      "omitted_view_once_text": "<Одноразове текстове повідомлення не додано>",
+      "edited_message": "<Це повідомлення було відредаговано>",
+      "deleted_other": "Це повідомлення було видалено",
+      "deleted_me": "Ви видалили це повідомлення",
+      "deleted_admin": "Адміністратор видалив це повідомлення",
+      "poll_header": "ОПИТУВАННЯ:",
+      "poll_option": "ВАРІАНТ:",
+      "location_prefix": "Розташування"
     },
     "ur": {
       "chat_with": "%s کے ساتھ WhatsApp چیٹ",
@@ -476,7 +882,14 @@
       "omitted_media": "<میڈیا چھوڑ دیا گیا>",
       "omitted_video_note": "<ویڈیو نوٹ ہٹا دیا گيا>",
       "omitted_view_once_voice": "<ایک بار سنا جانے والا وائس میسج ہٹا دیا گیا ہے>",
-      "omitted_view_once_text": "<ایک بار دیکھا جانے والا ٹیکسٹ حذف کر دیا گيا>"
+      "omitted_view_once_text": "<ایک بار دیکھا جانے والا ٹیکسٹ حذف کر دیا گيا>",
+      "edited_message": "‏اس میسج میں ترمیم کی گئی ہے",
+      "deleted_other": "یہ میسج حذف ہوگیا ہے",
+      "deleted_me": "آپ نے یہ میسج حذف کر دیا ہے",
+      "deleted_admin": "یہ میسج ایک ایڈمن نے حذف کر دیا ہے",
+      "poll_header": "پول:",
+      "poll_option": "آپشن:",
+      "location_prefix": "مقام"
     },
     "uz": {
       "chat_with": "%s bilan WhatsApp chati",
@@ -484,7 +897,14 @@
       "omitted_media": "<Fayl o‘tkazib yuborildi>",
       "omitted_video_note": "<Video qayd tashlab ketildi>",
       "omitted_view_once_voice": "<View once voice message omitted>",
-      "omitted_view_once_text": "<View once text omitted>"
+      "omitted_view_once_text": "<View once text omitted>",
+      "edited_message": "<Bu xabar tahrirlangan>",
+      "deleted_other": "Bu xabar oʻchirib tashlandi",
+      "deleted_me": "Bu xabarni oʻchirib tashladingiz",
+      "deleted_admin": "Bu xabar admin tomonidan oʻchirib tashlandi",
+      "poll_header": "SOʻROVNOMA:",
+      "poll_option": "VARIANT:",
+      "location_prefix": "Joylashuv"
     },
     "vi": {
       "chat_with": "Chat qua WhatsApp với %s",
@@ -492,7 +912,14 @@
       "omitted_media": "<Bỏ qua file phương tiện>",
       "omitted_video_note": "<Đã bỏ tin nhắn video>",
       "omitted_view_once_voice": "<Đã bỏ tin nhắn thoại xem một lần>",
-      "omitted_view_once_text": "<Đã bỏ văn bản xem một lần>"
+      "omitted_view_once_text": "<Đã bỏ văn bản xem một lần>",
+      "edited_message": "<This message was edited>",
+      "deleted_other": "Tin nhắn này đã bị xóa",
+      "deleted_me": "Bạn đã xóa tin nhắn này",
+      "deleted_admin": "Quản trị viên đã xóa tin nhắn này",
+      "poll_header": "CUỘC THĂM DÒ Ý KIẾN:",
+      "poll_option": "LỰA CHỌN:",
+      "location_prefix": "Vị trí"
     },
     "zh-CN": {
       "chat_with": "与%s的 WhatsApp 聊天",
@@ -500,7 +927,14 @@
       "omitted_media": "<省略影音内容>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<已忽略仅可查看一次的语音消息>",
-      "omitted_view_once_text": "<已忽略仅可查看一次的文字>"
+      "omitted_view_once_text": "<已忽略仅可查看一次的文字>",
+      "edited_message": "<这条消息已经过编辑>",
+      "deleted_other": "这条消息已删除",
+      "deleted_me": "你已删除这条消息",
+      "deleted_admin": "管理员已删除这条消息",
+      "poll_header": "投票：",
+      "poll_option": "选项：",
+      "location_prefix": "位置"
     },
     "zh-HK": {
       "chat_with": "與%s的 WhatsApp 對話",
@@ -508,7 +942,14 @@
       "omitted_media": "<媒體已略去>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<播後即刪語音訊息已略去>",
-      "omitted_view_once_text": "<閱後即刪文字已略去>"
+      "omitted_view_once_text": "<閱後即刪文字已略去>",
+      "edited_message": "<此訊息已編輯>",
+      "deleted_other": "此訊息已刪除",
+      "deleted_me": "你已刪除此訊息",
+      "deleted_admin": "管理員已刪除此訊息",
+      "poll_header": "意見調查：",
+      "poll_option": "投票選擇：",
+      "location_prefix": "位置"
     },
     "zh-TW": {
       "chat_with": "WhatsApp 與%s的對話",
@@ -516,7 +957,14 @@
       "omitted_media": "<省略多媒體>",
       "omitted_video_note": "<Video note omitted>",
       "omitted_view_once_voice": "<已省略單次檢視語音訊息>",
-      "omitted_view_once_text": "<單次檢視文字已略過>"
+      "omitted_view_once_text": "<單次檢視文字已略過>",
+      "edited_message": "<此訊息已被編輯過>",
+      "deleted_other": "此訊息已刪除。",
+      "deleted_me": "你已刪除此訊息",
+      "deleted_admin": "管理員已刪除此訊息",
+      "poll_header": "投票：",
+      "poll_option": "選項：",
+      "location_prefix": "位置"
     }
   },
   "ios": {
@@ -533,7 +981,15 @@
       "omitted_sticker_pack": "لم يتم إدراج حزمة الملصقات",
       "omitted_video_note": "تم حذف ملاحظة الفيديو",
       "omitted_video": "لم يتم إدراج الفيديوهات",
-      "omitted_view_once": "تم حذف الرسالة التي تُعرض لمرة واحدة"
+      "omitted_view_once": "تم حذف الرسالة التي تُعرض لمرة واحدة",
+      "edited_message": "<تم تعديل هذه الرسالة>",
+      "deleted_me": "لقد حذَفت هذه الرسالة.",
+      "deleted_admin": "حذف أحد المشرفين هذه الرسالة.",
+      "e2e_notice": "الرسائل والمكالمات مشفرة تمامًا بين الطرفين. ولا يستطيع أحد ليس طرفًا في هذه الدردشة، قراءة الرسائل أو الاستماع إليها أو مشاركتها.",
+      "deleted_other": "تم حذف هذه الرسالة.",
+      "poll_header": "اسنطلاع الرأي:",
+      "poll_option": "الخيار:",
+      "location_prefix": "موقع"
     },
     "bn": {
       "attached": "<attached: %@>",
@@ -548,7 +1004,15 @@
       "omitted_sticker_pack": "স্টিকার প্যাক বাদ দেওয়া হয়েছে",
       "omitted_video_note": "ভিডিও নোট বাদ দেওয়া হয়েছে",
       "omitted_video": "ভিডিও বাদ দেওয়া হয়েছে",
-      "omitted_view_once": "এককালীন মেসেজ বাদ দেওয়া হয়েছে"
+      "omitted_view_once": "এককালীন মেসেজ বাদ দেওয়া হয়েছে",
+      "edited_message": "<এই মেসেজটি এডিট করা হয়েছে>",
+      "deleted_me": "আপনি এই মেসেজটি বাদ দিয়েছেন।",
+      "deleted_admin": "অ্যাডমিন এই মেসেজটি বাদ দিয়েছেন।",
+      "e2e_notice": "মেসেজ এবং কল এন্ড-টু-এন্ড এনক্রিপ্টেড থাকে। শুধুমাত্র এই চ্যাটে থাকা লোকজন সেগুলো পড়তে, শুনতে বা শেয়ার করতে পারেন।",
+      "deleted_other": "এই মেসেজটি বাদ দেওয়া হয়েছে।",
+      "poll_header": "জনমত:",
+      "poll_option": "বিকল্প:",
+      "location_prefix": "লোকেশন"
     },
     "ca": {
       "attached": "<adjunt: %@>",
@@ -563,7 +1027,15 @@
       "omitted_sticker_pack": "S'ha omès el paquet d'adhesius",
       "omitted_video_note": "nota de vídeo omesa",
       "omitted_video": "vídeo omès",
-      "omitted_view_once": "S'ha omès el missatge Visualització única"
+      "omitted_view_once": "S'ha omès el missatge Visualització única",
+      "edited_message": "<Aquest missatge s'ha editat>",
+      "deleted_me": "Has suprimit aquest missatge.",
+      "deleted_admin": "Aquest missatge l'ha suprimit un administrador.",
+      "e2e_notice": "Els missatges i les trucades estan xifrats d'extrem a extrem. Només les persones d'aquest xat els poden llegir, escoltar o compartir.",
+      "deleted_other": "Aquest missatge s'ha suprimit.",
+      "poll_header": "ENQUESTA:",
+      "poll_option": "OPCIÓ:",
+      "location_prefix": "Ubicació"
     },
     "cs": {
       "attached": "<příloha: %@>",
@@ -578,7 +1050,15 @@
       "omitted_sticker_pack": "Balíček samolepek byl vynechán.",
       "omitted_video_note": "videopoznámka byla vynechána",
       "omitted_video": "video vynecháno",
-      "omitted_view_once": "Zpráva omezená na jediné zobrazení byla vynechána"
+      "omitted_view_once": "Zpráva omezená na jediné zobrazení byla vynechána",
+      "edited_message": "<Tato zpráva byla upravena>",
+      "deleted_me": "Tuto zprávu jste smazal/a.",
+      "deleted_admin": "Zprávu smazal jeden ze správců skupiny.",
+      "e2e_notice": "Zprávy a hovory jsou opatřené koncovým šifrováním. Číst, poslouchat a sdílet je můžou jen lidé v tomto chatu.",
+      "deleted_other": "Zpráva byla smazána.",
+      "poll_header": "ANKETA:",
+      "poll_option": "ODPOVĚĎ:",
+      "location_prefix": "Poloha"
     },
     "da": {
       "attached": "<vedhæftet: %@>",
@@ -593,7 +1073,15 @@
       "omitted_sticker_pack": "Klistermærkepakke udeladt",
       "omitted_video_note": "videobesked udeladt",
       "omitted_video": "video udeladt",
-      "omitted_view_once": "Besked med engangsvisning er udeladt"
+      "omitted_view_once": "Besked med engangsvisning er udeladt",
+      "edited_message": "<Denne besked er blevet redigeret>",
+      "deleted_me": "Du har slettet denne besked.",
+      "deleted_admin": "Denne besked er blevet slettet af en administrator.",
+      "e2e_notice": "Beskeder og opkald er end-to-end-krypterede. Det er kun personer i denne chat, der kan læse, dele eller lytte til dem.",
+      "deleted_other": "Denne besked er blevet slettet.",
+      "poll_header": "MENINGSMÅLING:",
+      "poll_option": "VALGMULIGHED:",
+      "location_prefix": "Lokation"
     },
     "de": {
       "attached": "<Anhang: %@>",
@@ -608,7 +1096,15 @@
       "omitted_sticker_pack": "Sticker-Set wird nicht exportiert.",
       "omitted_video_note": "Videonotiz weggelassen",
       "omitted_video": "Video weggelassen",
-      "omitted_view_once": "Nachricht zur einmaligen Ansicht ausgeschlossen"
+      "omitted_view_once": "Nachricht zur einmaligen Ansicht ausgeschlossen",
+      "edited_message": "<Diese Nachricht wurde bearbeitet.>",
+      "deleted_me": "Du hast diese Nachricht gelöscht.",
+      "deleted_admin": "Diese Nachricht wurde von einem*einer Admin gelöscht.",
+      "e2e_notice": "Nachrichten und Anrufe sind Ende-zu-Ende-verschlüsselt. Nur Personen in diesem Chat können sie lesen, anhören oder teilen.",
+      "deleted_other": "Diese Nachricht wurde gelöscht.",
+      "poll_header": "ABSTIMMUNG:",
+      "poll_option": "OPTION:",
+      "location_prefix": "Standort"
     },
     "el": {
       "attached": "<επισυνάφθηκε: %@>",
@@ -623,7 +1119,15 @@
       "omitted_sticker_pack": "Το πακέτο αυτοκόλλητων διαγράφηκε",
       "omitted_video_note": "η σημείωση βίντεο διαγράφηκε",
       "omitted_video": "βίντεο παραλείφθηκε",
-      "omitted_view_once": "Το μήνυμα προβολής μίας φοράς παραλείφθηκε"
+      "omitted_view_once": "Το μήνυμα προβολής μίας φοράς παραλείφθηκε",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "Διαγράψατε το μήνυμα.",
+      "deleted_admin": "Αυτό το μήνυμα διαγράφηκε από έναν διαχειριστή.",
+      "e2e_notice": "Τα μηνύματα και οι κλήσεις είναι πλήρως κρυπτογραφημένα. Μόνο τα άτομα σε αυτή τη συνομιλία μπορούν να τα διαβάσουν, να τα ακούσουν ή να τα κοινοποιήσουν.",
+      "deleted_other": "Αυτό το μήνυμα διαγράφηκε.",
+      "poll_header": "ΔΗΜΟΣΚΟΠΗΣΗ:",
+      "poll_option": "ΕΠΙΛΟΓΗ:",
+      "location_prefix": "Τοποθεσία"
     },
     "en": {
       "attached": "<attached: %@>",
@@ -638,7 +1142,15 @@
       "omitted_sticker_pack": "Sticker pack omitted",
       "omitted_video_note": "video note omitted",
       "omitted_video": "video omitted",
-      "omitted_view_once": "View once message omitted"
+      "omitted_view_once": "View once message omitted",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "You deleted this message.",
+      "deleted_admin": "This message was deleted by an admin.",
+      "e2e_notice": "Messages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.",
+      "deleted_other": "This message was deleted.",
+      "poll_header": "POLL:",
+      "poll_option": "OPTION:",
+      "location_prefix": "Location"
     },
     "es": {
       "attached": "<adjunto: %@>",
@@ -653,7 +1165,15 @@
       "omitted_sticker_pack": "Paquete de stickers omitido",
       "omitted_video_note": "se omitió la nota de video",
       "omitted_video": "Video omitido",
-      "omitted_view_once": "Se omitieron los mensajes de visualización única."
+      "omitted_view_once": "Se omitieron los mensajes de visualización única.",
+      "edited_message": "<Se editó este mensaje.>",
+      "deleted_me": "Eliminaste este mensaje.",
+      "deleted_admin": "Un admin. eliminó este mensaje.",
+      "e2e_notice": "Los mensajes y las llamadas están cifrados de extremo a extremo. Solo las personas en este chat pueden leerlos, escucharlos o compartirlos.",
+      "deleted_other": "Se eliminó este mensaje.",
+      "poll_header": "ENCUESTA:",
+      "poll_option": "OPCIÓN:",
+      "location_prefix": "Ubicación"
     },
     "fa": {
       "attached": "<پیوست: %@>",
@@ -668,7 +1188,15 @@
       "omitted_sticker_pack": "بسته برچسب حذف‌ شد",
       "omitted_video_note": "یادداشت ویدیویی حذف شد",
       "omitted_video": "ویدیو حذف شد",
-      "omitted_view_once": "پیام یک‌بار مشاهده حذف شد"
+      "omitted_view_once": "پیام یک‌بار مشاهده حذف شد",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "شما این پیام را حذف کردید.",
+      "deleted_admin": "یکی از مدیران این پیام را حذف کرد.",
+      "e2e_notice": "پیام‌ها و تماس‌ها سرتاسر رمزگذاری‌شده است. فقط افراد حاضر در این گفتگو می‌توانند آن‌ها را بخوانند، بشنوند، یا به‌اشتراک بگذارند.",
+      "deleted_other": "این پیام حذف شده است.",
+      "poll_header": "نظرسنجی:",
+      "poll_option": "گزینه:",
+      "location_prefix": "مکان"
     },
     "fi": {
       "attached": "<liite: %@>",
@@ -683,7 +1211,15 @@
       "omitted_sticker_pack": "Tarrapaketti jätettiin pois",
       "omitted_video_note": "videoviestiä ei sisällytetty",
       "omitted_video": "videota ei sisällytetä",
-      "omitted_view_once": "Vain kerran katsottava viesti jätetty pois"
+      "omitted_view_once": "Vain kerran katsottava viesti jätetty pois",
+      "edited_message": "<Tätä viestiä muokattiin>",
+      "deleted_me": "Poistit tämän viestin.",
+      "deleted_admin": "Ylläpitäjä poisti tämän viestin.",
+      "e2e_notice": "Viestit ja puhelut ovat täysin salattuja. Vain tämän keskustelun jäsenet voivat lukea, kuunnella tai jakaa niitä.",
+      "deleted_other": "Tämä viesti poistettiin.",
+      "poll_header": "KYSELY:",
+      "poll_option": "VALINTA:",
+      "location_prefix": "Sijainti"
     },
     "fr": {
       "attached": "< pièce jointe : %@ >",
@@ -698,7 +1234,15 @@
       "omitted_sticker_pack": "Pack de stickers exclu",
       "omitted_video_note": "note vidéo omise",
       "omitted_video": "vidéo absente",
-      "omitted_view_once": "Message à vue unique ignoré"
+      "omitted_view_once": "Message à vue unique ignoré",
+      "edited_message": "<Ce message a été modifié>",
+      "deleted_me": "Vous avez supprimé ce message.",
+      "deleted_admin": "Ce message a été supprimé par un ou une admin.",
+      "e2e_notice": "Les messages et les appels sont chiffrés de bout en bout. Seules les personnes prenant part à cette discussion peuvent les lire, les écouter ou les partager.",
+      "deleted_other": "Ce message a été supprimé.",
+      "poll_header": "SONDAGE  :",
+      "poll_option": "OPTION  :",
+      "location_prefix": "Localisation"
     },
     "ga": {
       "attached": "<ceangailte: %@>",
@@ -713,7 +1257,15 @@
       "omitted_sticker_pack": "Beart greamán fágtha ar lár",
       "omitted_video_note": "físnóta fágtha ar lár",
       "omitted_video": "físeán ligthe ar lár",
-      "omitted_view_once": "Fágadh teachtaireacht amhairc aonuaire ar lár"
+      "omitted_view_once": "Fágadh teachtaireacht amhairc aonuaire ar lár",
+      "edited_message": "<Cuireadh an teachtaireacht seo in eagar>",
+      "deleted_me": "Scrios tú an teachtaireacht seo.",
+      "deleted_admin": "Scrios riarthóir an teachtaireacht seo.",
+      "e2e_notice": "Tá teachtaireachtaí agus glaonna criptithe ó cheann go ceann. Ní féidir ach le daoine sa chomhrá seo iad a léamh, éisteacht leo nó iad a chomhroinnt.",
+      "deleted_other": "Scriosadh an teachtaireacht seo.",
+      "poll_header": "POBALBHREITH:",
+      "poll_option": "ROGHA:",
+      "location_prefix": "Suíomh"
     },
     "gu": {
       "attached": "<જોડાયેલ: %@>",
@@ -728,7 +1280,15 @@
       "omitted_sticker_pack": "સ્ટિકર પેક છોડી દીધું",
       "omitted_video_note": "વીડિયો નોંધ છોડી દીધી",
       "omitted_video": "વિડિયો પડતી મુકાઈ",
-      "omitted_view_once": "એક વાર જોઈ શકાય એવો મેસેજ બાકાત રખાયો"
+      "omitted_view_once": "એક વાર જોઈ શકાય એવો મેસેજ બાકાત રખાયો",
+      "edited_message": "<આ મેસેજમાં ફેરફાર કરાયો હતો>",
+      "deleted_me": "તમે આ મેસેજ ડિલીટ કર્યો.",
+      "deleted_admin": "આ મેસેજ એડમિને ડિલીટ કર્યો હતો.",
+      "e2e_notice": "મેસેજ અને કૉલ એન્ડ-ટૂ-એન્ડ એન્ક્રિપ્શનથી સુરક્ષિત છે. ફક્ત આ ચેટમાં રહેલા લોકો જ, તેમને વાંચી, સાંભળી કે શેર કરી શકે છે.",
+      "deleted_other": "આ મેસેજ ડિલીટ કરાયો.",
+      "poll_header": "મતદાન:",
+      "poll_option": "વિકલ્પ:",
+      "location_prefix": "લોકેશન"
     },
     "he": {
       "attached": "<מצורף: %@>",
@@ -743,7 +1303,15 @@
       "omitted_sticker_pack": "ערכת המדבקות לא כלולה",
       "omitted_video_note": "הערת הווידאו לא נכללה בשיתוף",
       "omitted_video": "סרטון הווידאו הושמט",
-      "omitted_view_once": "הודעה לצפייה חד פעמית הושמטה"
+      "omitted_view_once": "הודעה לצפייה חד פעמית הושמטה",
+      "edited_message": "<ההודעה נערכה>",
+      "deleted_me": "מחקת את ההודעה הזו.",
+      "deleted_admin": "ההודעה נמחקה על ידי מנהל/ת.",
+      "e2e_notice": "ההודעות והשיחות מוצפנות מקצה לקצה, ורק האנשים בצ'אט הזה יכולים לקרוא אותן, להאזין להן ולשתף אותן.",
+      "deleted_other": "ההודעה הזו נמחקה.",
+      "poll_header": "סקר:",
+      "poll_option": "אפשרות:",
+      "location_prefix": "מיקום"
     },
     "hi": {
       "attached": "<अटैच किया गया: %@>",
@@ -758,7 +1326,15 @@
       "omitted_sticker_pack": "स्टिकर पैक हटाया गया",
       "omitted_video_note": "वीडियो नोट छोड़ा गया",
       "omitted_video": "वीडियो छोड़ा गया",
-      "omitted_view_once": "एक बार देखे जा सकने वाले मैसेज को छोड़ दिया गया है"
+      "omitted_view_once": "एक बार देखे जा सकने वाले मैसेज को छोड़ दिया गया है",
+      "edited_message": "<यह मैसेज एडिट किया गया है>",
+      "deleted_me": "आपने यह मैसेज डिलीट किया.",
+      "deleted_admin": "यह मैसेज किसी एडमिन ने डिलीट कर दिया है.",
+      "e2e_notice": "मैसेजेस और कॉल्स एंड-टू-एंड एन्क्रिप्टेड हैं. सिर्फ़ इस चैट में शामिल लोग ही इन्हें पढ़ या सुन सकते हैं और शेयर कर सकते हैं.",
+      "deleted_other": "यह मैसेज डिलीट कर दिया गया है.",
+      "poll_header": "पोल:",
+      "poll_option": "ऑप्शन:",
+      "location_prefix": "लोकेशन"
     },
     "hr": {
       "attached": "<priloženo: %@>",
@@ -773,7 +1349,15 @@
       "omitted_sticker_pack": "Paket naljepnica izuzet",
       "omitted_video_note": "propuštena je videobilješka",
       "omitted_video": "video izostavljen",
-      "omitted_view_once": "Izostavljena je poruka s jednokratnim prikazom"
+      "omitted_view_once": "Izostavljena je poruka s jednokratnim prikazom",
+      "edited_message": "<Ova je poruka uređena>",
+      "deleted_me": "Izbrisali ste ovu poruku.",
+      "deleted_admin": "Ovu je poruku izbrisao administrator.",
+      "e2e_notice": "Poruke i pozivi zaštićeni su sveobuhvatnim šifriranjem. Samo ih osobe u ovom razgovoru mogu pročitati, poslušati ili podijeliti.",
+      "deleted_other": "Ova je poruka izbrisana.",
+      "poll_header": "ANKETA:",
+      "poll_option": "OPCIJA:",
+      "location_prefix": "Lokacija"
     },
     "hu": {
       "attached": "<csatolva: %@>",
@@ -788,7 +1372,15 @@
       "omitted_sticker_pack": "Matricacsomag kihagyva",
       "omitted_video_note": "videojegyzet kihagyva",
       "omitted_video": "Videó kihagyva.",
-      "omitted_view_once": "Egyszer megtekinthető üzenet kihagyva"
+      "omitted_view_once": "Egyszer megtekinthető üzenet kihagyva",
+      "edited_message": "<Az üzenet szerkesztve lett>",
+      "deleted_me": "Törölted ezt az üzenetet.",
+      "deleted_admin": "Ezt az üzenetet az egyik admin eltávolította.",
+      "e2e_notice": "Az üzenetek és hívások a végpontok között titkosítottak. Csak a csevegésben részt vevő személyek olvashatják, hallgathatják vagy oszthatják meg őket.",
+      "deleted_other": "Ez az üzenet törlésre került.",
+      "poll_header": "SZAVAZÁS:",
+      "poll_option": "VÁLASZLEHETŐSÉG:",
+      "location_prefix": "Helyzet"
     },
     "id": {
       "attached": "<terlampir: %@>",
@@ -803,7 +1395,15 @@
       "omitted_sticker_pack": "Paket stiker tidak disertakan",
       "omitted_video_note": "catatan video tidak disertakan",
       "omitted_video": "video tidak disertakan",
-      "omitted_view_once": "Pesan sekali lihat tidak disertakan"
+      "omitted_view_once": "Pesan sekali lihat tidak disertakan",
+      "edited_message": "<Pesan ini diedit>",
+      "deleted_me": "Anda menghapus pesan ini.",
+      "deleted_admin": "Pesan ini dihapus oleh admin.",
+      "e2e_notice": "Pesan dan telepon terenkripsi secara end-to-end. Hanya orang di obrolan ini yang bisa membaca, mendengarkan, atau membagikannya.",
+      "deleted_other": "Pesan ini dihapus.",
+      "poll_header": "POLLING:",
+      "location_prefix": "Lokasi",
+      "poll_option": "PILIHAN:"
     },
     "it": {
       "attached": "<allegato: %@>",
@@ -818,7 +1418,15 @@
       "omitted_sticker_pack": "Pacchetto di sticker omesso",
       "omitted_video_note": "nota video omessa",
       "omitted_video": "video omesso",
-      "omitted_view_once": "Messaggio visualizzabile una volta omesso"
+      "omitted_view_once": "Messaggio visualizzabile una volta omesso",
+      "edited_message": "<Questo messaggio è stato modificato>",
+      "deleted_me": "Hai eliminato questo messaggio.",
+      "deleted_admin": "Questo messaggio è stato eliminato da un amministratore.",
+      "e2e_notice": "I messaggi e le chiamate sono crittografati end-to-end. Solo le persone in questa chat possono leggerne, ascoltarne o condividerne il contenuto.",
+      "deleted_other": "Questo messaggio è stato eliminato.",
+      "poll_header": "SONDAGGIO:",
+      "poll_option": "OPZIONE:",
+      "location_prefix": "Posizione"
     },
     "ja": {
       "attached": "<添付ファイル: %@>",
@@ -833,7 +1441,15 @@
       "omitted_sticker_pack": "スタンプパックは含まれていません",
       "omitted_video_note": "動画メモが省略されました",
       "omitted_video": "ビデオは含まれていません",
-      "omitted_view_once": "1回表示のメッセージは含まれていません"
+      "omitted_view_once": "1回表示のメッセージは含まれていません",
+      "edited_message": "<このメッセージは編集されました>",
+      "deleted_me": "このメッセージを削除しました。",
+      "deleted_admin": "このメッセージは管理者により削除されました。",
+      "e2e_notice": "メッセージと通話はエンドツーエンド暗号化されています。内容を読んだり聴いたりシェアしたりできるのはこのチャットの参加者のみです。",
+      "deleted_other": "このメッセージは削除されました。",
+      "poll_header": "アンケート:",
+      "location_prefix": "位置情報",
+      "poll_option": "選択肢:"
     },
     "ko": {
       "attached": "< 첨부됨: %@>",
@@ -848,7 +1464,15 @@
       "omitted_sticker_pack": "스티커 팩 제외됨",
       "omitted_video_note": "동영상 노트 제외됨",
       "omitted_video": "비디오 생략됨",
-      "omitted_view_once": "한 번만 표시되는 메시지가 제외됩니다"
+      "omitted_view_once": "한 번만 표시되는 메시지가 제외됩니다",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "이 메시지를 삭제했습니다.",
+      "deleted_admin": "이 메시지는 관리자에 의해 삭제되었습니다.",
+      "e2e_notice": "메시지와 통화는 종단간 암호화되어 안전하게 보호됩니다. 이 대화에 참여한 사람만 이러한 메시지와 통화를 읽거나 듣거나 공유할 수 있습니다.",
+      "deleted_other": "이 메시지는 삭제되었습니다.",
+      "poll_header": "설문 조사:",
+      "location_prefix": "위치",
+      "poll_option": "옵션:"
     },
     "mr": {
       "attached": "<संलग्न केले: %@>",
@@ -863,7 +1487,15 @@
       "omitted_sticker_pack": "स्टिकर पॅक वगळले",
       "omitted_video_note": "व्हिडिओ टीप वगळली",
       "omitted_video": "व्हिडीओ वगळला",
-      "omitted_view_once": "एकदाच पाहता येणारा मेसेज वगळला"
+      "omitted_view_once": "एकदाच पाहता येणारा मेसेज वगळला",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "तुम्ही हा मेसेज हटवला.",
+      "deleted_admin": "हा मेसेज ॲडमिनने हटवला.",
+      "e2e_notice": "मेसेज आणि कॉल एन्ड-टू-एन्ड एन्क्रिप्शनने सुरक्षित केलेले असतात. केवळ या चॅटमध्ये सहभागी असलेल्या व्यक्ती ते वाचू, ऐकू किंवा शेअर करू शकतात.",
+      "deleted_other": "हा मेसेज हटवण्यात आला.",
+      "poll_header": "मतचाचणी:",
+      "poll_option": "पर्याय:",
+      "location_prefix": "लोकेशन"
     },
     "ms": {
       "attached": "<dilampir: %@>",
@@ -878,7 +1510,15 @@
       "omitted_sticker_pack": "Pek pelekat dikeluarkan",
       "omitted_video_note": "nota video tidak disertakan",
       "omitted_video": "video tidak dimasukkan",
-      "omitted_view_once": "Mesej lihat sekali tidak disertakan"
+      "omitted_view_once": "Mesej lihat sekali tidak disertakan",
+      "edited_message": "<Mesej ini telah diedit>",
+      "deleted_me": "Anda telah memadamkan mesej ini.",
+      "deleted_admin": "Mesej ini telah dipadamkan oleh pentadbir.",
+      "e2e_notice": "Mesej dan panggilan disulitkan hujung ke hujung. Hanya orang dalam sembang ini boleh membaca, mendengar, atau berkongsi perbualan anda.",
+      "deleted_other": "Mesej ini telah dipadam.",
+      "poll_header": "TINJAUAN:",
+      "location_prefix": "Lokasi",
+      "poll_option": "PILIHAN:"
     },
     "nb": {
       "attached": "<vedlagt: %@>",
@@ -893,7 +1533,15 @@
       "omitted_sticker_pack": "Etikettpakke er utelatt",
       "omitted_video_note": "videonotat utelatt",
       "omitted_video": "video utelatt",
-      "omitted_view_once": "Melding med én visning ble utelatt"
+      "omitted_view_once": "Melding med én visning ble utelatt",
+      "edited_message": "<Denne meldingen ble endret>",
+      "deleted_me": "Du slettet denne meldingen.",
+      "deleted_admin": "Denne meldingen ble slettet av en administrator.",
+      "e2e_notice": "Meldinger og samtaler er ende-til-ende-kryptert. Det er bare personer i denne samtalen som kan lese, høre på eller dele dem.",
+      "deleted_other": "Denne meldingen ble slettet.",
+      "poll_header": "MENINGSMÅLING:",
+      "poll_option": "ALTERNATIV:",
+      "location_prefix": "Posisjon"
     },
     "nl": {
       "attached": "<bijgevoegd: %@>",
@@ -908,7 +1556,15 @@
       "omitted_sticker_pack": "Stickerpakket weggelaten",
       "omitted_video_note": "videonotitie weggelaten",
       "omitted_video": "video weggelaten",
-      "omitted_view_once": "Chatbericht voor eenmalige weergave weggelaten"
+      "omitted_view_once": "Chatbericht voor eenmalige weergave weggelaten",
+      "edited_message": "<Dit bericht is bewerkt>",
+      "deleted_me": "Je hebt dit bericht verwijderd.",
+      "deleted_admin": "Dit bericht is verwijderd door een beheerder.",
+      "e2e_notice": "Berichten en oproepen worden end-to-end versleuteld. Alleen mensen in deze chat kunnen ze lezen, beluisteren of delen.",
+      "deleted_other": "Dit bericht is verwijderd.",
+      "poll_header": "PEILING:",
+      "poll_option": "OPTIE:",
+      "location_prefix": "Locatie"
     },
     "pl": {
       "attached": "<załączono: %@>",
@@ -923,7 +1579,15 @@
       "omitted_sticker_pack": "Pominięto pakiet naklejek",
       "omitted_video_note": "pominięto notatkę wideo",
       "omitted_video": "film pominięty",
-      "omitted_view_once": "Pominięto wiadomość do jednorazowego wyświetlenia"
+      "omitted_view_once": "Pominięto wiadomość do jednorazowego wyświetlenia",
+      "edited_message": "<Ta wiadomość była edytowana>",
+      "deleted_me": "Usunąłeś(-ęłaś) tę wiadomość.",
+      "deleted_admin": "Tę wiadomość usunął administrator.",
+      "e2e_notice": "Wiadomości i połączenia są w pełni zaszyfrowane. Tylko osoby w tym czacie mogą je odczytywać, odsłuchiwać i udostępniać.",
+      "deleted_other": "Ta wiadomość została usunięta.",
+      "poll_header": "ANKIETA:",
+      "poll_option": "OPCJA:",
+      "location_prefix": "Lokalizacja"
     },
     "pt": {
       "attached": "<anexado: %@>",
@@ -938,7 +1602,15 @@
       "omitted_sticker_pack": "Pacote de figurinhas omitido",
       "omitted_video_note": "recado de vídeo omitido",
       "omitted_video": "vídeo omitido",
-      "omitted_view_once": "Mensagem de visualização única omitida"
+      "omitted_view_once": "Mensagem de visualização única omitida",
+      "edited_message": "<Mensagem editada>",
+      "deleted_me": "Mensagem apagada",
+      "deleted_admin": "Mensagem apagada por um admin",
+      "e2e_notice": "As mensagens e ligações são protegidas com a criptografia de ponta a ponta. Somente as pessoas que fazem parte da conversa podem ler, ouvir e compartilhar esse conteúdo.",
+      "deleted_other": "Mensagem apagada",
+      "poll_header": "ENQUETE:",
+      "poll_option": "OPÇÃO:",
+      "location_prefix": "Localização"
     },
     "pt-PT": {
       "attached": "<anexo: %@>",
@@ -953,7 +1625,15 @@
       "omitted_sticker_pack": "Pacote de stickers omitido",
       "omitted_video_note": "nota de vídeo omitida",
       "omitted_video": "vídeo não revelado",
-      "omitted_view_once": "Mensagem de visualização única omitida"
+      "omitted_view_once": "Mensagem de visualização única omitida",
+      "edited_message": "<Esta mensagem foi editada>",
+      "deleted_me": "Eliminou esta mensagem.",
+      "deleted_admin": "Esta mensagem foi eliminada por um/a administrador/a.",
+      "e2e_notice": "As mensagens e chamadas são encriptadas ponto a ponto. Só as pessoas nesta conversa as podem ler, ouvir ou partilhar.",
+      "deleted_other": "Esta mensagem foi eliminada.",
+      "poll_header": "SONDAGEM:",
+      "poll_option": "OPÇÃO:",
+      "location_prefix": "Localização"
     },
     "ro": {
       "attached": "<atașare: %@>",
@@ -968,7 +1648,15 @@
       "omitted_sticker_pack": "Pachet de stickere omis",
       "omitted_video_note": "notiță video omisă",
       "omitted_video": "clip video omis",
-      "omitted_view_once": "Mesaj cu afișare unică omis"
+      "omitted_view_once": "Mesaj cu afișare unică omis",
+      "edited_message": "<Acest mesaj a fost editat>",
+      "deleted_me": "Ai șters acest mesaj.",
+      "deleted_admin": "Acest mesaj a fost șters de un admin.",
+      "e2e_notice": "Mesajele și apelurile sunt criptate integral. Doar persoanele din această conversație le pot citi, asculta sau distribui.",
+      "deleted_other": "Acest mesaj a fost șters.",
+      "poll_header": "SONDAJ:",
+      "poll_option": "OPȚIUNE:",
+      "location_prefix": "Locație"
     },
     "ru": {
       "attached": "<прикреплено: %@>",
@@ -983,7 +1671,15 @@
       "omitted_sticker_pack": "Набор стикеров не включен в экспорт",
       "omitted_video_note": "видеозаметка опущена",
       "omitted_video": "видео отсутствует",
-      "omitted_view_once": "Сообщение однократного просмотра отсутствует"
+      "omitted_view_once": "Сообщение однократного просмотра отсутствует",
+      "edited_message": "<Сообщение изменено>",
+      "deleted_me": "Вы удалили данное сообщение.",
+      "deleted_admin": "Данное сообщение удалено админом.",
+      "e2e_notice": "Сообщения и звонки защищены сквозным шифрованием. Только участники этого чата могут читать и прослушивать их или делиться ими.",
+      "deleted_other": "Данное сообщение удалено.",
+      "poll_header": "ОПРОС:",
+      "poll_option": "ВАРИАНТ:",
+      "location_prefix": "Местоположение"
     },
     "sk": {
       "attached": "<príloha: %@>",
@@ -998,7 +1694,15 @@
       "omitted_sticker_pack": "Balík nálepiek je vynechaný.",
       "omitted_video_note": "videopoznámka bola vynechaná",
       "omitted_video": "video vynechané",
-      "omitted_view_once": "Správa na jedno pozretie bola vynechaná."
+      "omitted_view_once": "Správa na jedno pozretie bola vynechaná.",
+      "edited_message": "<Táto správa bola upravená>",
+      "deleted_me": "Túto správu ste odstránili.",
+      "deleted_admin": "Túto správu odstránil správca.",
+      "e2e_notice": "Správy a hovory sú šifrované počas celého spojenia. Prečítať, vypočuť alebo zdieľať ich môžu iba ľudia v tomto chate.",
+      "deleted_other": "Táto správa bola odstránená.",
+      "poll_header": "ANKETA:",
+      "poll_option": "ODPOVEĎ:",
+      "location_prefix": "Poloha"
     },
     "sv": {
       "attached": "<bifogat: %@>",
@@ -1013,7 +1717,15 @@
       "omitted_sticker_pack": "Dekalpaket uteslutet",
       "omitted_video_note": "videoanteckning utesluten",
       "omitted_video": "video utesluten",
-      "omitted_view_once": "Meddelande som visas en gång uteslutet"
+      "omitted_view_once": "Meddelande som visas en gång uteslutet",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "Du raderade det här meddelandet.",
+      "deleted_admin": "Det här meddelandet togs bort av en administratör.",
+      "e2e_notice": "Meddelanden och samtal är end-to-end-krypterade. Det är bara personer i chatten som kan läsa, lyssna på och dela dem.",
+      "deleted_other": "Det här meddelandet raderades.",
+      "poll_header": "OMRÖSTNING:",
+      "poll_option": "ALTERNATIV:",
+      "location_prefix": "Plats"
     },
     "th": {
       "attached": "<แนบ: %@>",
@@ -1028,7 +1740,15 @@
       "omitted_sticker_pack": "ไม่รวมชุดสติกเกอร์",
       "omitted_video_note": "ไม่รวมโน้ตวิดีโอ",
       "omitted_video": "ไม่รวมวิดีโอ",
-      "omitted_view_once": "ไม่รวมข้อความที่ดูได้ครั้งเดียว"
+      "omitted_view_once": "ไม่รวมข้อความที่ดูได้ครั้งเดียว",
+      "edited_message": "<ข้อความนี้ถูกแก้ไข>",
+      "deleted_me": "คุณได้ลบข้อความนี้",
+      "deleted_admin": "ข้อความนี้ถูกลบโดยผู้ดูแล",
+      "e2e_notice": "ข้อความและการโทรได้รับการเข้ารหัสจากต้นทางถึงปลายทาง ผู้ที่อยู่ในแชทนี้เท่านั้นที่สามารถอ่าน ฟัง หรือแชร์ได้",
+      "deleted_other": "ข้อความนี้ได้ถูกลบ",
+      "poll_header": "โพลล์:",
+      "location_prefix": "ตำแหน่ง",
+      "poll_option": "ตัวเลือก:"
     },
     "tr": {
       "attached": "<%@ eklendi>",
@@ -1043,7 +1763,15 @@
       "omitted_sticker_pack": "Çıkartma paketi dahil edilmedi",
       "omitted_video_note": "görüntülü not çıkarıldı",
       "omitted_video": "video dahil edilmedi",
-      "omitted_view_once": "Bir kez görüntülendikten sonra kaybolacak mesaj dahil edilmedi"
+      "omitted_view_once": "Bir kez görüntülendikten sonra kaybolacak mesaj dahil edilmedi",
+      "edited_message": "<Bu mesaj düzenlendi>",
+      "deleted_me": "Bu mesajı sildiniz.",
+      "deleted_admin": "Bu mesaj bir yönetici tarafından silindi.",
+      "e2e_notice": "Mesajlar ve aramalar uçtan uca şifrelidir. Yalnızca bu sohbetteki kişiler bu içerikleri okuyabilir, dinleyebilir veya paylaşabilir.",
+      "deleted_other": "Bu mesaj silindi.",
+      "poll_header": "ANKET:",
+      "poll_option": "SEÇENEK:",
+      "location_prefix": "Konum"
     },
     "uk": {
       "attached": "<додано: %@>",
@@ -1058,7 +1786,15 @@
       "omitted_sticker_pack": "Набір наклейок не включено",
       "omitted_video_note": "відеонотатку пропущено",
       "omitted_video": "відео відсутнє",
-      "omitted_view_once": "Одноразове повідомлення не додано"
+      "omitted_view_once": "Одноразове повідомлення не додано",
+      "edited_message": "<Це повідомлення було відредаговано>",
+      "deleted_me": "Ви видалили це повідомлення.",
+      "deleted_admin": "Адміністратор видалив це повідомлення.",
+      "e2e_notice": "Повідомлення та дзвінки захищено наскрізним шифруванням. Лише учасники цієї бесіди можуть їх прочитати, прослухати чи поширити.",
+      "deleted_other": "Це повідомлення було видалено.",
+      "poll_header": "ОПИТУВАННЯ:",
+      "poll_option": "ВАРІАНТ:",
+      "location_prefix": "Розташування"
     },
     "ur": {
       "attached": "<پیوستہ: %@>",
@@ -1073,7 +1809,15 @@
       "omitted_sticker_pack": "اسٹیکر پیک خارج کر دیا گیا",
       "omitted_video_note": "ویڈیو نوٹ حذف کر دیا گیا ہے",
       "omitted_video": "ویڈیو نظرانداز",
-      "omitted_view_once": "صرف ایک بار دیکھنے والا میسج ہٹا دیا گیا ہے"
+      "omitted_view_once": "صرف ایک بار دیکھنے والا میسج ہٹا دیا گیا ہے",
+      "edited_message": "<اس میسج میں ترمیم کی گئی ہے>",
+      "deleted_me": "آپ نے یہ میسج حذف کر دیا ہے۔",
+      "deleted_admin": "یہ میسج ایک ایڈمن نے حذف کر دیا ہے۔",
+      "e2e_notice": "میسجز اور کالز اینڈ ٹو اینڈ اینکرپٹڈ ہوتے ہیں۔ صرف اس چیٹ میں موجود لوگ ہی انہیں پڑھ، سن یا شیئر کر سکتے ہیں۔",
+      "deleted_other": "یہ میسج حذف کر دیا گیا ہے۔",
+      "poll_header": "پول:",
+      "poll_option": "آپشن:",
+      "location_prefix": "مقام"
     },
     "vi": {
       "attached": "<đính kèm: %@>",
@@ -1088,7 +1832,15 @@
       "omitted_sticker_pack": "Đã bỏ gói nhãn dán",
       "omitted_video_note": "đã bỏ tin nhắn video",
       "omitted_video": "đã bỏ video",
-      "omitted_view_once": "Đã loại bỏ tin nhắn xem một lần"
+      "omitted_view_once": "Đã loại bỏ tin nhắn xem một lần",
+      "edited_message": "<This message was edited>",
+      "deleted_me": "Bạn đã xoá tin nhắn này.",
+      "deleted_admin": "Quản trị viên đã xóa tin nhắn này.",
+      "e2e_notice": "Tin nhắn và cuộc gọi được mã hóa đầu cuối. Chỉ những người tham gia đoạn chat này mới có thể đọc, nghe hoặc chia sẻ.",
+      "deleted_other": "Tin nhắn này đã bị xóa.",
+      "poll_header": "CUỘC THĂM DÒ Ý KIẾN:",
+      "location_prefix": "Vị trí",
+      "poll_option": "LỰA CHỌN:"
     },
     "zh-HK": {
       "attached": "<附件：%@>",
@@ -1103,7 +1855,15 @@
       "omitted_sticker_pack": "貼圖集已略去",
       "omitted_video_note": "影片訊息已略去",
       "omitted_video": "影片已略去",
-      "omitted_view_once": "閱後即刪訊息已略去"
+      "omitted_view_once": "閱後即刪訊息已略去",
+      "edited_message": "<此訊息已編輯>",
+      "deleted_me": "你已刪除此訊息。",
+      "deleted_admin": "管理員已刪除此訊息。",
+      "e2e_notice": "訊息和通話經端對端加密。只有此對話中的用戶可查看、聆聽或分享那些內容。",
+      "deleted_other": "此訊息已刪除。",
+      "poll_header": "意見調查：",
+      "location_prefix": "位置",
+      "poll_option": "投票選擇："
     },
     "zh-Hans": {
       "attached": "<附件：%@>",
@@ -1118,7 +1878,15 @@
       "omitted_sticker_pack": "已忽略贴图包",
       "omitted_video_note": "已忽略视频留言",
       "omitted_video": "视频已忽略",
-      "omitted_view_once": "阅后即删消息已忽略"
+      "omitted_view_once": "阅后即删消息已忽略",
+      "edited_message": "<这条消息已经过编辑>",
+      "deleted_me": "你已删除这条消息。",
+      "deleted_admin": "管理员已删除这条消息。",
+      "e2e_notice": "消息和通话已进行端到端加密。只有此聊天中的成员可以查看、收听或分享。",
+      "deleted_other": "这条消息已被删除。",
+      "poll_header": "投票：",
+      "location_prefix": "位置",
+      "poll_option": "选项："
     },
     "zh-Hant": {
       "attached": "<附件：%@>",
@@ -1133,7 +1901,15 @@
       "omitted_sticker_pack": "未包含貼圖集",
       "omitted_video_note": "未包含影片便利貼",
       "omitted_video": "影片已省略",
-      "omitted_view_once": "已略過單次檢視訊息"
+      "omitted_view_once": "已略過單次檢視訊息",
+      "edited_message": "<此訊息已被編輯過>",
+      "deleted_me": "你已刪除此訊息。",
+      "deleted_admin": "管理員已刪除此訊息。",
+      "e2e_notice": "訊息與通話已受端對端加密保護。只有此對話中的使用者可以讀取、聆聽或分享內容。",
+      "deleted_other": "此訊息已刪除。",
+      "poll_header": "投票：",
+      "location_prefix": "位置",
+      "poll_option": "選項："
     }
   }
 }

@@ -705,8 +705,8 @@ def bg_index_all(ctx: ViewerContext) -> None:
                     "INSERT INTO message_index_fts(message_index_fts) VALUES('optimize')"
                 )
                 cache_bulk.execute("PRAGMA optimize")
-                cache_bulk.execute("PRAGMA wal_checkpoint(PASSIVE)")
                 cache_bulk.commit()
+                cache_bulk.execute("PRAGMA wal_checkpoint(PASSIVE)")
                 needs_row = cache_bulk.execute(
                     "SELECT value FROM sync_meta WHERE key = 'fts_needs_rebuild'"
                 ).fetchone()

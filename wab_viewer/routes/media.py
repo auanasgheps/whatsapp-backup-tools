@@ -18,6 +18,7 @@ from flask import (
     request,
     send_from_directory,
 )
+from shared.media_mime import sniff_mime_type
 
 from ..chat_viewer.template import HTML_TEMPLATE
 from ..context import (
@@ -47,7 +48,7 @@ from ..queries.sql_builder import (
 
 bp = Blueprint("media", __name__)
 _CHAT_VIEWER_DIR = Path(__file__).resolve().parents[1] / "chat_viewer"
-_NON_GALLERY_TYPES = ("text", "service", "deleted", "poll", "location", "live_location")
+_NON_GALLERY_TYPES = ("text", "service", "deleted", "poll", "location", "live_location", "omitted")
 
 
 def _parse_optional_int(raw: str | None) -> int | None:
@@ -527,26 +528,55 @@ def api_media_documents():
     ctx = get_viewer_context()
     chat_id = request.args.get("chat_id", "")
     chat_type = request.args.get("chat_type", "")
+    rows: list[dict] = []
     conn = ctx.get_wa()
-    if conn is None or ctx.source_type is None:
-        return jsonify([])
-    select = ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
-    if ctx.source_type == "android":
-        chat_pred, chat_params = _resolve_android_chat_filter(
-            conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+    if conn is not None and ctx.source_type is not None:
+        select = (
+            ctx.queries.android_select if ctx.source_type == "android" else ctx.queries.ios_select
         )
-        is_doc = f"({ctx.queries.android_is_document_undownloaded} OR (m.message_type IN (8, 9)))"
-        ts_col = ctx.queries.android_ts
-    else:
-        chat_pred, chat_params = _ios_chat_filter(chat_id)
-        is_doc = f"({ctx.queries.ios_is_document_undownloaded} OR (m.ZMESSAGETYPE = 8))"
-        ts_col = ctx.queries.ios_ts
-    sql = f"{select} WHERE {chat_pred} AND {is_doc} ORDER BY {ts_col} DESC"
-    rows = [dict(r) for r in conn.execute(sql, chat_params).fetchall()]
-    _hydrate_quoted_rows(rows, ctx.source_type, conn)
-    if ctx.source_type is not None:
+        if ctx.source_type == "android":
+            chat_pred, chat_params = _resolve_android_chat_filter(
+                conn, chat_id, chat_type, ctx.android_chat_row_ids_cache
+            )
+            is_doc = (
+                f"({ctx.queries.android_is_document_undownloaded} OR (m.message_type IN (8, 9)))"
+            )
+            ts_col = ctx.queries.android_ts
+        else:
+            chat_pred, chat_params = _ios_chat_filter(chat_id)
+            is_doc = f"({ctx.queries.ios_is_document_undownloaded} OR (m.ZMESSAGETYPE = 8))"
+            ts_col = ctx.queries.ios_ts
+        sql = f"{select} WHERE {chat_pred} AND {is_doc} ORDER BY {ts_col} DESC"
+        rows = [dict(r) for r in conn.execute(sql, chat_params).fetchall()]
+        _hydrate_quoted_rows(rows, ctx.source_type, conn)
         _hydrate_link_preview_rows(rows, ctx.source_type)
-    _hydrate_live_photos(rows, ctx.source_type, conn)
+        _hydrate_live_photos(rows, ctx.source_type, conn)
+
+    pres = ctx.get_preserved()
+    if pres is not None:
+        try:
+            pres_rows = _query_preserved_media(
+                pres,
+                chat_id=chat_id,
+                chat_type=chat_type,
+                media_types={"document"},
+                include_voice=False,
+                include_audio=False,
+                archived_only=False,
+                before_ts=None,
+                before_id=None,
+                limit=500,
+            )
+            if pres_rows:
+                rows = _merge_messages(
+                    rows,
+                    pres_rows,
+                    descending=True,
+                    limit=len(rows) + len(pres_rows),
+                )
+        except Exception:
+            pass
+
     for r in rows:
         r.pop("audio_waveform", None)
         r.pop("waveform", None)
@@ -802,6 +832,19 @@ def api_media_count():
                         archived += cnt
                     elif effective_pt not in ("link", "text", "vcard"):
                         by_type[effective_pt]["missing"] += cnt
+            sql_pres_links = f"""
+                SELECT COUNT(*)
+                FROM preserved_messages
+                WHERE chat_id = ?{type_clause}
+                  AND media_type != 'service'
+                  AND media_type != 'link'
+                  AND (LOWER(COALESCE(text_body, '')) LIKE '%http://%'
+                       OR LOWER(COALESCE(text_body, '')) LIKE '%https://%')
+            """
+            pres_link_cnt = pres.execute(sql_pres_links, [chat_id] + type_params).fetchone()[0]
+            if pres_link_cnt > 0:
+                by_type.setdefault("link", {"count": 0, "missing": 0})
+                by_type["link"]["count"] += pres_link_cnt
         except Exception:
             pass
 
@@ -825,6 +868,9 @@ def serve_media(p):
     range_hdr = request.headers.get("Range")
     file_size = safe.stat().st_size
     content_type, _ = mimetypes.guess_type(str(safe))
+    if content_type is None and file_size > 0:
+        with open(safe, "rb") as f:
+            content_type = sniff_mime_type(f.read(32), safe.name)
 
     if range_hdr:
         if file_size <= 0:

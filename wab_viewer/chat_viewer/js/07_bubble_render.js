@@ -508,6 +508,7 @@ function renderBubble(unit) {
                  msg.media_type === 'sticker' ? '🩹' :
                  msg.media_type === 'gif' ? '🎞️' :
                  msg.media_type === 'vcard' ? '📇' :
+                 msg.media_type === 'omitted' ? '📎' :
                  msg.media_type === 'document' ? '📄' : '🖼️';
     badge.textContent = icon;
     overlay.appendChild(badge);
@@ -523,6 +524,7 @@ function renderBubble(unit) {
                         msg.media_type === 'gif' ? t('media.gif') :
                         msg.media_type === 'audio' ? t('media.audio') :
                         msg.media_type === 'document' ? t('media.document') :
+                        msg.media_type === 'omitted' ? t('media.omitted') :
                         msg.media_type === 'sticker' ? t('media.sticker') : t('media.photo');
     info.appendChild(label);
 

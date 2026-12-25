@@ -193,6 +193,7 @@
     "gif": "GIF",
     "sticker": "Sticker",
     "document": "Documento",
+    "omitted": "Multimedia omitido",
     "link": "Enlace",
     "location": "Ubicación",
     "live_location": "Ubicación en tiempo real",

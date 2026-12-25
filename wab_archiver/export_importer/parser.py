@@ -92,6 +92,18 @@ def _detect_platform(lines: list[str]) -> str:
     return "ios" if ios_hits >= android_hits else "android"
 
 
+def _extract_raw_rest(raw_line: str, norm_rest_start: int) -> str:
+    """Slice raw_line at the position corresponding to norm_rest_start in normalized text."""
+    norm_pos = 0
+    raw_idx = 0
+    while raw_idx < len(raw_line) and norm_pos < norm_rest_start:
+        ch = raw_line[raw_idx]
+        raw_idx += 1
+        norm_ch = normalize_export_text(ch)
+        norm_pos += len(norm_ch)
+    return raw_line[raw_idx:]
+
+
 def parse_transcript(text: str) -> ParsedTranscript:
     """Parse an exported WhatsApp .txt transcript into structured messages."""
     normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -145,7 +157,8 @@ def parse_transcript(text: str) -> ParsedTranscript:
                 ampm=ampm,
                 raw=raw_stamp,
             )
-            cur_sender, first_body, cur_is_service = _split_sender_and_body(m.group("rest"))
+            raw_rest = _extract_raw_rest(raw_line, m.start("rest"))
+            cur_sender, first_body, cur_is_service = _split_sender_and_body(raw_rest)
             cur_body_lines = [first_body]
         elif cur_date is not None:
             cur_body_lines.append(raw_line)

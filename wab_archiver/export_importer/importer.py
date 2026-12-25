@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import mimetypes
 import os
 import re
 import sqlite3
@@ -18,15 +17,21 @@ from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 from shared import db, hashing, metadata_writer
+from shared.media_mime import sniff_mime_type
 from wab_archiver import preservation
 from wab_archiver.progress import ProgressReporter
 
 from .attachments import (
     classify_attachment_line,
+    classify_deleted_message,
+    classify_location,
+    classify_poll,
     compile_extra_attached_patterns,
+    is_e2e_notice,
     normalize_export_text,
     normalize_extra_markers,
     strip_chat_title_prefix,
+    strip_edited_marker,
 )
 from .dates import (
     VALID_DATE_ORDERS,
@@ -106,7 +111,12 @@ class _PreparedMessage:
     zip_member: zipfile.ZipInfo | None
     is_omitted: bool
     is_view_once: int
+    is_edited: int
     service_metadata: dict[str, Any]
+    latitude: float | None = None
+    longitude: float | None = None
+    location_url: str | None = None
+    poll_data: str | None = None
 
 
 def _make_slug(text: str) -> str:
@@ -130,6 +140,21 @@ def _extract_phone_if_phone_only(label: str | None) -> str | None:
     return digits if len(digits) >= 7 else None
 
 
+def _is_ios_service_line(msg: ParsedMessage, platform: str, chat_title: str | None) -> bool:
+    """Return True for iOS sender-prefixed E2E banners and group-title system events."""
+    if is_e2e_notice(msg.body):
+        return True
+    if (
+        platform == "ios"
+        and chat_title
+        and msg.sender
+        and msg.body.lstrip().startswith("\u200e")
+        and normalize_name(msg.sender) == normalize_name(chat_title)
+    ):
+        return True
+    return False
+
+
 def _derive_chat_title_and_type(
     bundle: ZipChatBundle,
     platform: str,
@@ -139,14 +164,12 @@ def _derive_chat_title_and_type(
     force_group: bool,
 ) -> tuple[str, str, str | None]:
     """Derive (chat_title, chat_type, other_phone) for an exported chat."""
+    # Pre-filter E2E banners before counting speakers so group banners don't skew classification
+    real_msgs = [m for m in messages if not m.is_service and m.sender and not is_e2e_notice(m.body)]
     non_me_speakers = sorted(
-        {
-            m.sender
-            for m in messages
-            if not m.is_service and m.sender and not me_matcher.is_me(m.sender)
-        }
+        {m.sender for m in real_msgs if m.sender and not me_matcher.is_me(m.sender)}
     )
-    all_speakers = sorted({m.sender for m in messages if not m.is_service and m.sender})
+    all_speakers = sorted({m.sender for m in real_msgs if m.sender})
     other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
 
     if override_title and override_title.strip():
@@ -168,6 +191,15 @@ def _derive_chat_title_and_type(
 
     if not title:
         title = "Imported Chat"
+
+    # Re-filter group-title-prefixed iOS system notices before final group/contact check
+    if platform == "ios":
+        filtered = [m for m in real_msgs if not _is_ios_service_line(m, platform, title)]
+        all_speakers = sorted({m.sender for m in filtered if m.sender})
+        non_me_speakers = sorted(
+            {m.sender for m in filtered if m.sender and not me_matcher.is_me(m.sender)}
+        )
+        other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
 
     is_group = bool(
         force_group
@@ -245,6 +277,8 @@ def _write_media_with_collision_check(
 def _prepare_messages(
     bundle: ZipChatBundle,
     chat_id: str,
+    chat_title: str,
+    platform: str,
     parsed_messages: list[ParsedMessage],
     date_order: str,
     tz: tzinfo | None,
@@ -263,36 +297,56 @@ def _prepare_messages(
         ts_ms = parse_timestamp_ms(msg.raw_date, date_order, tz)
         minute_epoch = ts_ms // 60_000
 
-        if msg.is_service:
+        latitude: float | None = None
+        longitude: float | None = None
+        location_url: str | None = None
+        poll_data: str | None = None
+
+        if msg.is_service or is_e2e_notice(msg.body):
             sender = "System"
             sender_norm = "__system__"
             from_me = 0
             sender_phone = None
             kind_token = "service"
-            text_body = msg.body
-            content_key = normalize_export_text(text_body).strip()
+            text_body = normalize_export_text(msg.body).strip()
+            content_key = text_body
             media_type = "service"
             media_name = None
             zip_member = None
             is_omitted = False
             is_view_once = 0
+            is_edited = 0
             meta: dict[str, Any] = {"source_zip": zip_basename}
         else:
             sender = msg.sender or "Unknown"
             sender_norm = normalize_name(sender)
             from_me = 1 if me_matcher.is_me(sender) else 0
             sender_phone = _extract_phone_if_phone_only(sender)
+            body_clean, is_edited = strip_edited_marker(msg.body)
 
             att = classify_attachment_line(
-                msg.body,
+                body_clean,
                 zip_member_names,
                 extra_attached,
                 extra_omitted,
             )
+            deleted_role = None if att is not None else classify_deleted_message(body_clean)
+            loc_match = (
+                None
+                if (att is not None or deleted_role is not None)
+                else classify_location(body_clean)
+            )
+            poll_match = (
+                None
+                if (att is not None or deleted_role is not None or loc_match is not None)
+                else classify_poll(body_clean)
+            )
             if att is not None:
                 kind_token = "attachment"
                 text_body = att.caption
-                content_key = normalize_export_text(att.caption).strip()
+                # Android without-media exports strip captions from media rows,
+                # so keep attachment content_key empty for cross-export matching.
+                content_key = ""
                 media_type = att.media_type
                 is_view_once = att.is_view_once
                 meta = {"source_zip": zip_basename}
@@ -316,9 +370,68 @@ def _prepare_messages(
                         missing_media += 1
                     else:
                         is_omitted = False
+            elif deleted_role is not None:
+                kind_token = "deleted"
+                text_body = (
+                    "This message was deleted by an admin" if deleted_role == "admin" else ""
+                )
+                content_key = deleted_role
+                media_type = "deleted"
+                media_name = None
+                zip_member = None
+                is_omitted = False
+                is_view_once = 0
+                meta = {"source_zip": zip_basename}
+            elif loc_match is not None:
+                kind_token = "location"
+                text_body = ""
+                content_key = f"{loc_match.latitude:.6f},{loc_match.longitude:.6f}"
+                media_type = "location"
+                media_name = None
+                zip_member = None
+                is_omitted = False
+                is_view_once = 0
+                latitude = loc_match.latitude
+                longitude = loc_match.longitude
+                location_url = loc_match.location_url
+                meta = {"source_zip": zip_basename}
+            elif poll_match is not None:
+                kind_token = "poll"
+                text_body = poll_match.question
+                content_key = normalize_export_text(poll_match.question).strip()
+                media_type = "poll"
+                media_name = None
+                zip_member = None
+                is_omitted = False
+                is_view_once = 0
+                poll_data = json.dumps(
+                    {
+                        "question": poll_match.question,
+                        "multiple_answers": False,
+                        "total_votes": poll_match.total_votes,
+                        "total_voters": poll_match.total_votes,
+                        "options": poll_match.options,
+                    },
+                    ensure_ascii=False,
+                )
+                meta = {"source_zip": zip_basename}
+            elif _is_ios_service_line(msg, platform, chat_title):
+                sender = "System"
+                sender_norm = "__system__"
+                from_me = 0
+                sender_phone = None
+                kind_token = "service"
+                text_body = normalize_export_text(body_clean).strip()
+                content_key = text_body
+                media_type = "service"
+                media_name = None
+                zip_member = None
+                is_omitted = False
+                is_view_once = 0
+                meta = {"source_zip": zip_basename}
             else:
                 kind_token = "text"
-                text_body = msg.body
+                text_body = body_clean
                 content_key = normalize_export_text(text_body).strip()
                 media_type = "text"
                 media_name = None
@@ -351,7 +464,12 @@ def _prepare_messages(
                 zip_member=zip_member,
                 is_omitted=is_omitted,
                 is_view_once=is_view_once,
+                is_edited=is_edited,
                 service_metadata=meta,
+                latitude=latitude,
+                longitude=longitude,
+                location_url=location_url,
+                poll_data=poll_data,
             )
         )
 
@@ -449,6 +567,8 @@ def import_single_zip(
         prepared, missing_media = _prepare_messages(
             bundle=bundle,
             chat_id=chat_id,
+            chat_title=chat_title,
+            platform=parsed.platform,
             parsed_messages=parsed.messages,
             date_order=date_order,
             tz=tz,
@@ -470,17 +590,22 @@ def import_single_zip(
         if config.dry_run:
             # Count prospective inserts cleanly without touching disk or DB
             db_path = preservation.get_preserved_db_path(config.output_root)
-            existing_map: dict[str, str | None] = {}
+            existing_map: dict[str, tuple[str | None, str, int]] = {}
             if os.path.isfile(db_path):
                 with sqlite3.connect(f"file:{db_path}?mode=ro", uri=True) as ro_conn:
                     for row in ro_conn.execute(
-                        "SELECT stanza_id, archive_path FROM preserved_messages WHERE chat_id = ?",
+                        "SELECT stanza_id, archive_path, COALESCE(text_body, ''), COALESCE(is_edited, 0) "
+                        "FROM preserved_messages WHERE chat_id = ?",
                         (chat_id,),
                     ):
-                        existing_map[row[0]] = row[1]
+                        existing_map[row[0]] = (row[1], row[2], int(row[3]))
             for pm in prepared:
                 if pm.stanza_id in existing_map:
-                    if not existing_map[pm.stanza_id] and pm.zip_member is not None:
+                    ex_arc, ex_text, ex_ed = existing_map[pm.stanza_id]
+                    needs_media = not ex_arc and pm.zip_member is not None
+                    needs_caption = not ex_text and bool(pm.text_body)
+                    needs_edited = not ex_ed and bool(pm.is_edited)
+                    if needs_media or needs_caption or needs_edited:
                         result.messages_upgraded += 1
                     else:
                         result.messages_skipped += 1
@@ -497,10 +622,22 @@ def import_single_zip(
         preserved_at = datetime.now(UTC).isoformat()
 
         try:
-            existing_rows: dict[str, str | None] = {
-                r["stanza_id"]: r["archive_path"]
+            existing_rows: dict[
+                str, tuple[str | None, str, str, str | None, int | None, int, str | None]
+            ] = {
+                r["stanza_id"]: (
+                    r["archive_path"],
+                    r["text_body"] or "",
+                    r["media_type"] or "text",
+                    r["media_name"],
+                    r["media_size"],
+                    int(r["is_edited"] or 0),
+                    r["service_metadata"],
+                )
                 for r in conn.execute(
-                    "SELECT stanza_id, archive_path FROM preserved_messages WHERE chat_id = ?",
+                    "SELECT stanza_id, archive_path, text_body, media_type, media_name, "
+                    "media_size, is_edited, service_metadata "
+                    "FROM preserved_messages WHERE chat_id = ?",
                     (chat_id,),
                 )
             }
@@ -519,33 +656,50 @@ def import_single_zip(
             conn.execute("BEGIN")
 
             for idx, pm in enumerate(prepared, 1):
-                progress.update(
-                    idx,
-                    {
-                        "new": result.messages_inserted,
-                        "upgraded": result.messages_upgraded,
-                        "skipped": result.messages_skipped,
-                    },
-                )
-                existing_archive_path = existing_rows.get(pm.stanza_id)
-                already_exists = pm.stanza_id in existing_rows
+                existing = existing_rows.get(pm.stanza_id)
+                already_exists = existing is not None
+                needs_media = False
+                needs_caption = False
+                needs_edited = False
 
-                # Pre-extraction idempotency guard: never re-extract/duplicate already archived media
-                if already_exists:
-                    if existing_archive_path or pm.zip_member is None:
+                if already_exists and existing is not None:
+                    ex_arc, ex_text, ex_mtype, ex_mname, ex_msize, ex_ed, ex_meta = existing
+                    needs_media = not ex_arc and pm.zip_member is not None
+                    needs_caption = not ex_text and bool(pm.text_body)
+                    needs_edited = not ex_ed and bool(pm.is_edited)
+                    if not (needs_media or needs_caption or needs_edited):
                         result.messages_skipped += 1
+                        progress.update(
+                            idx,
+                            {
+                                "new": result.messages_inserted,
+                                "upgraded": result.messages_upgraded,
+                                "skipped": result.messages_skipped,
+                            },
+                        )
                         continue
+                else:
+                    ex_arc, ex_text, ex_mtype, ex_mname, ex_msize, ex_ed, ex_meta = (
+                        None,
+                        "",
+                        pm.media_type,
+                        None,
+                        None,
+                        0,
+                        None,
+                    )
 
-                # Extract & copy media if this row brings a ZIP member
-                rel_archive_path: str | None = None
-                media_size: int | None = None
+                # Extract & copy media only when inserting or upgrading an unarchived row
+                rel_archive_path: str | None = ex_arc
+                media_size: int | None = ex_msize
                 meta = dict(pm.service_metadata)
-                safe_name = pm.media_name
-                if pm.zip_member is not None:
-                    data = read_member_bytes(zf, pm.zip_member)
+                safe_name = ex_mname if already_exists and not needs_media else pm.media_name
+                extract_member = pm.zip_member if (not already_exists or needs_media) else None
+                if extract_member is not None:
+                    data = read_member_bytes(zf, extract_member)
                     media_size = len(data)
-                    safe_name = safe_member_basename(pm.zip_member.filename)
-                    mime_type, _ = mimetypes.guess_type(safe_name)
+                    safe_name = safe_member_basename(extract_member.filename)
+                    mime_type = sniff_mime_type(data[:32], safe_name)
                     if mime_type:
                         meta["media_mime"] = mime_type
                     year_str = datetime.fromtimestamp(pm.timestamp_ms / 1000.0, tz=tz).strftime(
@@ -576,44 +730,68 @@ def import_single_zip(
                         "\\", "/"
                     )
 
-                meta_json = json.dumps(meta, ensure_ascii=False)
-
                 if already_exists:
-                    # Targeted upgrade: omitted/missing row -> resolved archive_path
+                    # Targeted non-destructive upgrade: never overwrite existing media/caption
+                    merged_text = pm.text_body if needs_caption else ex_text
+                    merged_mtype = (
+                        pm.media_type
+                        if (needs_media or (ex_mtype == "omitted" and pm.media_type != "omitted"))
+                        else ex_mtype
+                    )
+                    merged_edited = max(ex_ed, pm.is_edited)
+                    merged_meta_json = (
+                        json.dumps(meta, ensure_ascii=False)
+                        if needs_media or ex_meta is None
+                        else ex_meta
+                    )
                     conn.execute(
                         """
                         UPDATE preserved_messages
-                        SET media_type = ?,
+                        SET text_body = ?,
+                            media_type = ?,
                             media_name = ?,
                             archive_path = ?,
                             media_size = ?,
+                            is_edited = ?,
                             service_metadata = ?,
                             preserved_at = ?
                         WHERE chat_id = ? AND stanza_id = ?
                         """,
                         (
-                            pm.media_type,
+                            merged_text,
+                            merged_mtype,
                             safe_name,
                             rel_archive_path,
                             media_size,
-                            meta_json,
+                            merged_edited,
+                            merged_meta_json,
                             preserved_at,
                             chat_id,
                             pm.stanza_id,
                         ),
                     )
-                    existing_rows[pm.stanza_id] = rel_archive_path
+                    existing_rows[pm.stanza_id] = (
+                        rel_archive_path,
+                        merged_text,
+                        merged_mtype,
+                        safe_name,
+                        media_size,
+                        merged_edited,
+                        merged_meta_json,
+                    )
                     result.messages_upgraded += 1
                 else:
+                    meta_json = json.dumps(meta, ensure_ascii=False)
                     conn.execute(
                         """
                         INSERT INTO preserved_messages (
                             chat_id, chat_jid, chat_type, stanza_id, msg_id,
                             timestamp_ms, sender, sender_jid, sender_phone, from_me,
                             text_body, media_type, media_name, archive_path, original_path,
-                            media_size, is_view_once, service_metadata,
+                            media_size, is_view_once, is_edited, latitude, longitude,
+                            location_url, poll_data, service_metadata,
                             preserved_at, preservation_reason, source_platform
-                        ) VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             chat_id,
@@ -630,6 +808,11 @@ def import_single_zip(
                             rel_archive_path,
                             media_size,
                             pm.is_view_once,
+                            pm.is_edited,
+                            pm.latitude,
+                            pm.longitude,
+                            pm.location_url,
+                            pm.poll_data,
                             meta_json,
                             preserved_at,
                             PRESERVATION_REASON_IMPORT,
@@ -637,8 +820,25 @@ def import_single_zip(
                         ),
                     )
                     next_msg_id += 1
-                    existing_rows[pm.stanza_id] = rel_archive_path
+                    existing_rows[pm.stanza_id] = (
+                        rel_archive_path,
+                        pm.text_body,
+                        pm.media_type,
+                        safe_name,
+                        media_size,
+                        pm.is_edited,
+                        meta_json,
+                    )
                     result.messages_inserted += 1
+
+                progress.update(
+                    idx,
+                    {
+                        "new": result.messages_inserted,
+                        "upgraded": result.messages_upgraded,
+                        "skipped": result.messages_skipped,
+                    },
+                )
 
             progress.finish(
                 {

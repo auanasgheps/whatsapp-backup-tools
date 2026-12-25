@@ -23,9 +23,14 @@ from wab_archiver.export_importer import (
 )
 from wab_archiver.export_importer.attachments import (
     classify_attachment_line,
+    classify_deleted_message,
+    classify_location,
+    classify_poll,
     compile_extra_attached_patterns,
+    is_e2e_notice,
     normalize_extra_markers,
     strip_chat_title_prefix,
+    strip_edited_marker,
 )
 from wab_archiver.export_importer.dates import (
     RawDateParts,
@@ -396,3 +401,218 @@ def test_cli_import_zip_requires_me_and_rejects_conflicts(tmp_path: Path) -> Non
         with pytest.raises(SystemExit) as exc:
             archiver_main.parse_args()
         assert exc.value.code == 2
+
+
+def test_caption_stripped_without_media_upgrade_omitted_type_and_edited_marker(
+    tmp_path: Path,
+) -> None:
+    logger = logging.getLogger("test_export_importer")
+    out_dir = tmp_path / "archive"
+    cfg = _make_config(out_dir, me=["Alice"], tz_name="UTC")
+
+    # Edited markers stripped cleanly across multiple languages
+    cleaned_en, ed_en = strip_edited_marker("Updated text <This message was edited>")
+    assert cleaned_en == "Updated text" and ed_en == 1
+    cleaned_it, ed_it = strip_edited_marker("Ciao mondo <Questo messaggio è stato modificato>")
+    assert cleaned_it == "Ciao mondo" and ed_it == 1
+    cleaned_de, ed_de = strip_edited_marker("Hallo <Diese Nachricht wurde bearbeitet.>")
+    assert cleaned_de == "Hallo" and ed_de == 1
+    cleaned_ar, ed_ar = strip_edited_marker("مرحبا <تم تعديل هذه الرسالة>")
+    assert cleaned_ar == "مرحبا" and ed_ar == 1
+    untouched, ed_no = strip_edited_marker("Plain message with <brackets> inside")
+    assert untouched == "Plain message with <brackets> inside" and ed_no == 0
+
+    # Generic omitted marker uses dedicated 'omitted' category (never 'document')
+    om = classify_attachment_line("<Media omitted>", set(), [], set())
+    assert om is not None and om.media_type == "omitted" and om.is_omitted
+
+    # Android without-media strips captions on BOTH attached and still-omitted media
+    txt_without = (
+        "14/03/2025, 09:05 - Alice: Original line <This message was edited>\n"
+        "14/03/2025, 09:06 - Bob: <Media omitted>\n"
+        "14/03/2025, 09:07 - Alice: <Media omitted>\n"
+    )
+    txt_with = (
+        "14/03/2025, 09:05 - Alice: Original line <This message was edited>\n"
+        "14/03/2025, 09:06 - Bob: \u200eIMG-20250314-WA0001.jpg (file attached)\n"
+        "Restored photo caption\n"
+        "14/03/2025, 09:07 - Alice: <Media omitted>\n"
+        "Restored omitted caption\n"
+        "14/03/2025, 09:08 - Alice: \u200eDOC-20250314-WA0001. (file attached)\n"
+    )
+    z_wo = _make_zip(tmp_path / "wo.zip", {"WhatsApp Chat with Bob.txt": txt_without})
+    z_wi = _make_zip(
+        tmp_path / "wi.zip",
+        {
+            "WhatsApp Chat with Bob.txt": txt_with,
+            "IMG-20250314-WA0001.jpg": _make_minimal_jpeg(),
+            "DOC-20250314-WA0001.": b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n",
+        },
+    )
+
+    r1 = import_single_zip(str(z_wo), cfg, logger)
+    assert r1.messages_inserted == 3
+    rows1 = _read_preserved_rows(out_dir)
+    assert rows1[0]["text_body"] == "Original line" and rows1[0]["is_edited"] == 1
+    assert rows1[1]["media_type"] == "omitted" and rows1[1]["text_body"] == ""
+    assert rows1[2]["media_type"] == "omitted" and rows1[2]["text_body"] == ""
+
+    # Upgrade from with-media: 0 duplicates, both captions restored, PDF MIME sniffed
+    r2 = import_single_zip(str(z_wi), cfg, logger)
+    assert r2.messages_inserted == 1  # only the new 09:08 PDF
+    assert r2.messages_upgraded == 2  # both 09:06 photo+caption and 09:07 omitted+caption
+    assert r2.messages_skipped == 1
+    rows2 = _read_preserved_rows(out_dir)
+    assert len(rows2) == 4
+    assert rows2[1]["media_type"] == "image"
+    assert rows2[1]["text_body"] == "Restored photo caption"
+    assert rows2[1]["archive_path"] is not None
+    assert rows2[2]["media_type"] == "omitted"
+    assert rows2[2]["text_body"] == "Restored omitted caption"
+    assert rows2[2]["archive_path"] is None
+    assert rows2[3]["media_type"] == "document"
+    assert '"application/pdf"' in (rows2[3]["service_metadata"] or "")
+
+    # Re-importing without-media over with-media must NOT wipe captions or archive_path
+    r3 = import_single_zip(str(z_wo), cfg, logger)
+    assert r3.messages_inserted == 0
+    assert r3.messages_upgraded == 0
+    assert r3.messages_skipped == 3
+    rows3 = _read_preserved_rows(out_dir)
+    assert rows3[1]["text_body"] == "Restored photo caption"
+    assert rows3[1]["archive_path"] is not None
+    assert rows3[2]["text_body"] == "Restored omitted caption"
+
+
+def test_ios_inline_trailing_markers_deleted_and_service_events(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+    out_dir = tmp_path / "archive"
+    cfg = _make_config(out_dir, me=["Alice"], tz_name="UTC")
+
+    # Deleted-message classification across platforms & languages
+    assert classify_deleted_message("This message was deleted.") == "other"
+    assert classify_deleted_message("\u200eQuesto messaggio è stato eliminato.") == "other"
+    assert classify_deleted_message("Du hast diese Nachricht gelöscht.") == "me"
+    assert classify_deleted_message("Vous avez supprimé ce message") == "me"
+    assert classify_deleted_message("This message was deleted by an admin.") == "admin"
+    assert classify_deleted_message("Regular message about deletion") is None
+
+    # E2E notice detection
+    assert is_e2e_notice(
+        "\u200eMessages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them."
+    )
+    assert not is_e2e_notice("Hello Bob")
+
+    # Inline trailing iOS markers (with and without LRM, multiline caption, doc filename)
+    m_att = classify_attachment_line(
+        "Line 1\nLine 2 \u200e<attached: 0001-PHOTO.jpg>", set(), [], set()
+    )
+    assert m_att and m_att.filename == "0001-PHOTO.jpg" and m_att.caption == "Line 1\nLine 2"
+    m_att_no_lrm = classify_attachment_line("Caption <attached: 0002-PHOTO.jpg>", set(), [], set())
+    assert m_att_no_lrm and m_att_no_lrm.filename == "0002-PHOTO.jpg"
+    assert m_att_no_lrm.caption == "Caption"
+    m_doc = classify_attachment_line("report.pdf \u200edocument omitted", set(), [], set())
+    assert m_doc and m_doc.is_omitted and m_doc.media_type == "document"
+    assert m_doc.caption == "report.pdf"
+    # Guard: plain text ending with unbracketed omitted text without LRM must NOT match
+    assert classify_attachment_line("I saw an image omitted", set(), [], set()) is None
+
+    # End-to-end iOS group export with E2E banner, group-title system event, deleted & inline media
+    txt_wo = (
+        "[14/03/2025, 09:00:00] Crew Chat: \u200eMessages and calls are end-to-end encrypted. Only people in this chat can read, listen to, or share them.\n"
+        "[14/03/2025, 09:00:01] Crew Chat: \u200eBob added Charlie.\n"
+        "\u200e[14/03/2025, 09:01:00] Bob: Look here \u200eimage omitted\n"
+        "\u200e[14/03/2025, 09:02:00] Alice: \u200eLine A\nLine B \u200eimage omitted\n"
+        "\u200e[14/03/2025, 09:03:00] Charlie: specs.zip \u200edocument omitted\n"
+        "[14/03/2025, 09:04:00] Bob: \u200eThis message was deleted.\n"
+        "[14/03/2025, 09:05:00] Alice: \u200eYou deleted this message.\n"
+    )
+    txt_wi = txt_wo.replace(
+        "Look here \u200eimage omitted", "Look here \u200e<attached: 0001-PHOTO.jpg>"
+    ).replace("Line B \u200eimage omitted", "Line B \u200e<attached: 0002-PHOTO.jpg>")
+
+    z_wo = _make_zip(tmp_path / "WhatsApp Chat - Crew Chat.zip", {"_chat.txt": txt_wo})
+    z_wi = _make_zip(
+        tmp_path / "WhatsApp Chat - Crew Chat (media).zip",
+        {
+            "_chat.txt": txt_wi,
+            "0001-PHOTO.jpg": _make_minimal_jpeg(),
+            "0002-PHOTO.jpg": _make_minimal_jpeg() + b"\x01",
+        },
+    )
+
+    r1 = import_single_zip(str(z_wo), cfg, logger)
+    assert r1.chat_type == "group" and r1.chat_title == "Crew Chat"
+    assert r1.messages_inserted == 7
+
+    # Upgrade with-media: 2 inline images upgraded in place, 0 duplicates
+    r2 = import_single_zip(
+        str(z_wi), _make_config(out_dir, me=["Alice"], chat_title="Crew Chat"), logger
+    )
+    assert r2.messages_inserted == 0
+    assert r2.messages_upgraded == 2
+    assert r2.media_copied == 2
+
+    rows = _read_preserved_rows(out_dir)
+    assert len(rows) == 7
+    assert rows[0]["media_type"] == "service" and rows[0]["sender"] == "System"
+    assert rows[1]["media_type"] == "service" and rows[1]["sender"] == "System"
+    assert rows[2]["media_type"] == "image" and rows[2]["text_body"] == "Look here"
+    assert rows[2]["archive_path"] is not None
+    assert rows[3]["media_type"] == "image" and rows[3]["text_body"] == "Line A\nLine B"
+    assert rows[3]["archive_path"] is not None
+    assert rows[4]["media_type"] == "document" and rows[4]["text_body"] == "specs.zip"
+    assert rows[5]["media_type"] == "deleted" and rows[5]["from_me"] == 0
+    assert rows[6]["media_type"] == "deleted" and rows[6]["from_me"] == 1
+
+    # Confirm group title itself is NOT listed in preserved_chats.members_json
+    db_path = preservation.get_preserved_db_path(str(out_dir))
+    with sqlite3.connect(db_path) as conn:
+        members_json = conn.execute("SELECT members_json FROM preserved_chats").fetchone()[0]
+    assert "Crew Chat" not in members_json
+
+
+def test_polls_and_shared_locations_parsed_and_persisted(tmp_path: Path) -> None:
+    import json as _json
+
+    # Locations (EN, IT, standalone URL, and false-positive prose guard)
+    loc_en = classify_location("Location: https://maps.google.com/?q=45.4642,9.1900")
+    assert (
+        loc_en
+        and loc_en.latitude == pytest.approx(45.4642)
+        and loc_en.longitude == pytest.approx(9.19)
+    )
+    loc_it = classify_location("\u200ePosizione: https://maps.google.com/?q=-33.8688,151.2093")
+    assert loc_it and loc_it.latitude == pytest.approx(-33.8688)
+    assert classify_location("Meet me here: https://maps.google.com/?q=45.4642,9.1900") is None
+    assert classify_location("Location: https://maps.google.com/?q=999.0,0.0") is None
+
+    # Polls (EN, IT with bidi before count, FR with NBSP before colon, and guard)
+    poll_en = classify_poll("POLL:\nLunch spot?\nOPTION: Pizza (3 votes)\nOPTION: Sushi (1 vote)\n")
+    assert poll_en and poll_en.question == "Lunch spot?" and poll_en.total_votes == 4
+    assert [o["vote_count"] for o in poll_en.options] == [3, 1]
+    poll_fr = classify_poll(
+        "SONDAGE\u00a0\u00a0:\nOù aller ?\nOPTION\u00a0\u00a0: Paris (2 votes)\n"
+    )
+    assert poll_fr and poll_fr.question == "Où aller ?" and poll_fr.total_votes == 2
+    assert classify_poll("POLL:\nNot a poll\nJust plain text") is None
+
+    # End-to-end persistence into preserved_messages.db
+    out_dir = tmp_path / "archive"
+    txt = (
+        "14/03/2025, 10:00 - Alice: Location: https://maps.google.com/?q=45.4642,9.1900\n"
+        "14/03/2025, 10:01 - Bob: POLL:\nDinner?\nOPTION: Pasta (\u200e2 votes)\nOPTION: Salad (\u200e1 vote)\n"
+    )
+    z = _make_zip(tmp_path / "chat.zip", {"WhatsApp Chat with Bob.txt": txt})
+    import_single_zip(str(z), _make_config(out_dir, me=["Alice"]), logging.getLogger("test"))
+    rows = _read_preserved_rows(out_dir)
+    assert len(rows) == 2
+    assert rows[0]["media_type"] == "location"
+    assert rows[0]["latitude"] == pytest.approx(45.4642)
+    assert rows[0]["longitude"] == pytest.approx(9.19)
+    assert rows[0]["location_url"] == "https://maps.google.com/?q=45.4642,9.1900"
+    assert rows[1]["media_type"] == "poll"
+    assert rows[1]["text_body"] == "Dinner?"
+    pdata = _json.loads(rows[1]["poll_data"])
+    assert pdata["total_votes"] == 3
+    assert [o["name"] for o in pdata["options"]] == ["Pasta", "Salad"]
