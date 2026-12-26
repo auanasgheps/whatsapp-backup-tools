@@ -101,7 +101,7 @@ def safe_member_basename(member_name: str) -> str:
     if _is_unsafe_member_path(member_name):
         raise ValueError(f"Unsafe ZIP member path rejected: {member_name!r}")
     raw_base = posixpath.basename(member_name.replace("\\", "/"))
-    safe = sanitize_filename(raw_base)
+    safe = sanitize_filename(raw_base).rstrip(". ")
     if not safe or safe in (".", ".."):
         raise ValueError(f"ZIP member has invalid filename after sanitization: {member_name!r}")
     return safe

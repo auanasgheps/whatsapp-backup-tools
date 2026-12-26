@@ -950,3 +950,13 @@ def test_parser_spaced_ampm_and_casefold_suffix_expansion() -> None:
     raw = "Hallo Welt <groß>"
     cut = _find_normalized_suffix_start(raw, "<gross>")
     assert cut == raw.index("<groß>")
+
+
+def test_safe_member_basename_strips_trailing_dots_and_spaces() -> None:
+    from wab_archiver.export_importer.zipio import safe_member_basename
+
+    assert safe_member_basename("DOC-20250314-WA0001.") == "DOC-20250314-WA0001"
+    assert safe_member_basename("report.pdf . ") == "report.pdf"
+    assert safe_member_basename(".hidden") == ".hidden"
+    with pytest.raises(ValueError):
+        safe_member_basename("...")
