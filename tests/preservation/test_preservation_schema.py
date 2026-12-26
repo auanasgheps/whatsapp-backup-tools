@@ -326,3 +326,81 @@ def test_v1_migration_adds_missing_participant_name(tmp_path: Path) -> None:
         assert reopened.execute("PRAGMA user_version").fetchone()[0] == 4
     finally:
         reopened.close()
+
+
+@pytest.mark.parametrize("starting_version", [3, 4])
+def test_migration_repairs_missing_waveform_column(tmp_path: Path, starting_version: int) -> None:
+    """Archives that reached v3/v4 before waveform was folded into v3 still get waveform added."""
+    db_path = preservation.get_preserved_db_path(str(tmp_path))
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            f"""
+            CREATE TABLE preserved_messages (
+                chat_id TEXT NOT NULL, chat_jid TEXT, chat_type TEXT NOT NULL,
+                stanza_id TEXT NOT NULL, msg_id INTEGER NOT NULL, timestamp_ms INTEGER NOT NULL,
+                sender TEXT NOT NULL, sender_jid TEXT, sender_phone TEXT, from_me INTEGER NOT NULL,
+                text_body TEXT NOT NULL DEFAULT '', original_text_body TEXT,
+                media_type TEXT NOT NULL DEFAULT 'text', media_name TEXT, archive_path TEXT,
+                original_path TEXT, vcard_data TEXT, media_width INTEGER, media_height INTEGER,
+                media_duration INTEGER, media_size INTEGER, is_view_once INTEGER NOT NULL DEFAULT 0,
+                latitude REAL, longitude REAL, location_name TEXT, location_address TEXT,
+                location_url TEXT, live_location_share_duration INTEGER, poll_data TEXT,
+                quoted_text TEXT, quoted_sender TEXT, quoted_ts INTEGER, quoted_stanza_id TEXT,
+                quoted_parent_type TEXT, reactions TEXT, is_edited INTEGER NOT NULL DEFAULT 0,
+                edited_ts INTEGER, is_starred INTEGER NOT NULL DEFAULT 0,
+                is_pinned INTEGER NOT NULL DEFAULT 0, pin_expiry_ts INTEGER, action_type INTEGER,
+                participant_name TEXT, service_metadata TEXT, mentions TEXT,
+                is_forwarded INTEGER NOT NULL DEFAULT 0,
+                is_frequently_forwarded INTEGER NOT NULL DEFAULT 0,
+                is_broadcast INTEGER NOT NULL DEFAULT 0, album_id TEXT,
+                quoted_thumbnail BLOB, view_once_state INTEGER NOT NULL DEFAULT 0,
+                preserved_at TEXT NOT NULL, preservation_reason TEXT NOT NULL,
+                source_platform TEXT NOT NULL,
+                PRIMARY KEY (chat_id, stanza_id)
+            );
+            CREATE TABLE preserved_chats (
+                chat_id TEXT NOT NULL, chat_type TEXT NOT NULL, chat_jid TEXT, subject TEXT,
+                description TEXT, created_ts INTEGER, creator_jid TEXT, oldest_ts INTEGER,
+                newest_ts INTEGER NOT NULL, msg_count INTEGER NOT NULL, members_json TEXT,
+                ephemeral_duration INTEGER NOT NULL DEFAULT 0,
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (chat_id, chat_type)
+            );
+            CREATE TABLE preservation_runs (
+                run_id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT NOT NULL,
+                source_platform TEXT NOT NULL, messages_preserved INTEGER NOT NULL,
+                chats_affected INTEGER NOT NULL, calls_preserved INTEGER NOT NULL DEFAULT 0,
+                notes TEXT
+            );
+            PRAGMA user_version = {starting_version};
+            """
+        )
+
+    reopened = preservation.open_preservation_db(str(tmp_path))
+    try:
+        cols = {r[1] for r in reopened.execute("PRAGMA table_info(preserved_messages)").fetchall()}
+        assert "waveform" in cols
+        assert reopened.execute("PRAGMA user_version").fetchone()[0] == 4
+        res = preservation.record_preserved_messages(
+            reopened,
+            [
+                {
+                    "chat_id": "chat_1",
+                    "chat_type": "contact",
+                    "stanza_id": "s_voice_1",
+                    "msg_id": 1,
+                    "timestamp_ms": 1000,
+                    "sender": "Alice",
+                    "from_me": 0,
+                    "media_type": "audio",
+                    "waveform": b"\x01\x02\x03",
+                    "preservation_reason": "deleted_on_phone",
+                }
+            ],
+            "ios",
+            _TEST_LOGGER,
+        )
+        assert res.messages == 1
+    finally:
+        reopened.close()

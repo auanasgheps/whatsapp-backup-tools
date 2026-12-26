@@ -338,6 +338,17 @@ def open_preservation_db(output_root: str) -> sqlite3.Connection:
         conn.execute("PRAGMA user_version = 4")
         conn.commit()
 
+    # Repair archives that reached v3/v4 before waveform was folded into NEW_V3_MESSAGE_COLUMNS
+    existing_msg_cols = {r[1] for r in conn.execute("PRAGMA table_info(preserved_messages)")}
+    repaired_v3 = False
+    for col_name, col_def in NEW_V3_MESSAGE_COLUMNS:
+        if col_name not in existing_msg_cols:
+            conn.execute(f"ALTER TABLE preserved_messages ADD COLUMN {col_name} {col_def}")
+            existing_msg_cols.add(col_name)
+            repaired_v3 = True
+    if repaired_v3:
+        conn.commit()
+
     conn.executescript(PRESERVED_SCHEMA_INDEXES)
     conn.commit()
     check_preserved_db_health(conn, logging.getLogger("wab_archiver.preservation"))
