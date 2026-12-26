@@ -37,6 +37,7 @@ try:
 except ImportError:
     waitress = None
 
+from .auth import PeerAddrMiddleware, register_auth_guard, validate_auth_config
 from .context import ViewerContext, get_version
 from .db_cache import (
     _detect_source_db,
@@ -112,6 +113,25 @@ def parse_args():
         "(default: $WAB_TRUST_PROXY, or 0 = disabled)",
     )
     p.add_argument(
+        "--auth-header",
+        default=os.environ.get("WAB_AUTH_HEADER", ""),
+        help="Reverse-proxy identity header required on requests, e.g. Remote-User "
+        "(default: $WAB_AUTH_HEADER; defaults to Remote-User when --auth-login-url is set)",
+    )
+    p.add_argument(
+        "--auth-login-url",
+        default=os.environ.get("WAB_AUTH_LOGIN_URL", ""),
+        help="Redirect URL for unauthenticated browser requests (IdP login URL or public proxy "
+        "URL; optional {url} placeholder expands to the encoded request URL; default: $WAB_AUTH_LOGIN_URL)",
+    )
+    p.add_argument(
+        "--auth-trusted-proxies",
+        default=os.environ.get("WAB_AUTH_TRUSTED_PROXIES", ""),
+        help="Comma-separated proxy IP addresses or CIDRs allowed to supply --auth-header, e.g. "
+        "127.0.0.1,172.18.0.0/16 (checked against raw TCP peer IP before ProxyFix; "
+        "default: $WAB_AUTH_TRUSTED_PROXIES)",
+    )
+    p.add_argument(
         "-v",
         "--verbose",
         action="store_true",
@@ -125,6 +145,10 @@ def parse_args():
         p.error("output_root is required")
     if args.trust_proxy < 0:
         p.error(f"--trust-proxy must be a non-negative integer, got: {args.trust_proxy}")
+    try:
+        validate_auth_config(args.auth_header, args.auth_login_url, args.auth_trusted_proxies)
+    except ValueError as exc:
+        p.error(str(exc))
     return args
 
 
@@ -181,11 +205,20 @@ class BasePathMiddleware:
         return self.wsgi_app(environ, start_response)
 
 
-def create_app(output_root: Path, rescan: bool = False, base_path: str = "", trust_proxy: int = 0):
+def create_app(
+    output_root: Path,
+    rescan: bool = False,
+    base_path: str = "",
+    trust_proxy: int = 0,
+    auth_header: str = "",
+    auth_login_url: str = "",
+    auth_trusted_proxies: str = "",
+):
     if Flask is None or Request is None or ProxyFix is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
     if trust_proxy < 0:
         raise ValueError(f"trust_proxy must be a non-negative integer, got: {trust_proxy}")
+    auth_config = validate_auth_config(auth_header, auth_login_url, auth_trusted_proxies)
 
     from .export_import_jobs import resolve_max_import_zip_bytes
 
@@ -213,6 +246,9 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = "", tru
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
     app.config["TRUST_PROXY"] = trust_proxy
+    app.config["AUTH_CONFIG"] = auth_config
+    if auth_config is not None:
+        register_auth_guard(app, auth_config)
     if base_path:
         app.wsgi_app = BasePathMiddleware(app.wsgi_app, base_path)
     if trust_proxy > 0:
@@ -224,6 +260,9 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = "", tru
             x_port=trust_proxy,
             x_prefix=0,
         )
+    if auth_config is not None and auth_config.trusted_proxies:
+        # Wrap outermost so raw TCP REMOTE_ADDR is captured before ProxyFix rewrites it.
+        app.wsgi_app = PeerAddrMiddleware(app.wsgi_app)
 
     archive_db_path = get_archive_db_path(output_root)
     source_type, wa_db_path = _detect_source_db(output_root)
@@ -421,14 +460,39 @@ def main():
     print(f"[wab_viewer] Opening archive: {output_root}")
 
     base_path = normalize_base_path(getattr(args, "base_path", ""))
+    auth_header = getattr(args, "auth_header", "")
+    auth_login_url = getattr(args, "auth_login_url", "")
+    auth_trusted_proxies = getattr(args, "auth_trusted_proxies", "")
     app = create_app(
         output_root,
         rescan=args.rescan,
         base_path=base_path,
         trust_proxy=args.trust_proxy,
+        auth_header=auth_header,
+        auth_login_url=auth_login_url,
+        auth_trusted_proxies=auth_trusted_proxies,
     )
+    auth_config = app.config.get("AUTH_CONFIG")
 
-    if not is_loopback_host(args.host) and args.trust_proxy == 0:
+    if auth_config is not None:
+        redirect_desc = auth_config.login_url or "none (401)"
+        trusted_desc = (
+            ", ".join(str(net) for net in auth_config.trusted_proxies)
+            if auth_config.trusted_proxies
+            else "any (unrestricted)"
+        )
+        print(
+            f"[wab_viewer] External auth guard enabled "
+            f"(header: {auth_config.header}, login redirect: {redirect_desc}, "
+            f"trusted proxies: {trusted_desc})"
+        )
+        if "{url}" in auth_config.login_url and args.trust_proxy == 0:
+            print(
+                "[wab_viewer] Note: --auth-login-url contains {url} while --trust-proxy is 0. "
+                "Set --trust-proxy 1 (WAB_TRUST_PROXY=1) behind a reverse proxy so {url} uses "
+                "the public https:// host."
+            )
+    elif not is_loopback_host(args.host) and args.trust_proxy == 0:
         print(
             f"[wab_viewer] Note: Listening on {args.host} with no built-in authentication. "
             "Place it behind a reverse proxy (with forward auth and --trust-proxy 1) "

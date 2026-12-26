@@ -29,6 +29,9 @@ defaults to `viewer`):
 | `WAB_ARCHIVE_DIR` | `/archive` | Archive directory passed to `wab-viewer`. |
 | `WAB_BASE_PATH` | `""` | URL prefix when served behind a reverse proxy (e.g. `/whatsapp`). |
 | `WAB_TRUST_PROXY` | `0` | Number of trusted reverse proxies in front of `wab-viewer` for `X-Forwarded-*` headers (e.g. `1` behind Traefik/Caddy/Nginx, `2` behind Cloudflare + local proxy). Keep `0` when accessed directly. |
+| `WAB_AUTH_HEADER` | `""` | Reverse-proxy identity header required on requests (e.g. `Remote-User`, `X-Forwarded-User`, `Cf-Access-Authenticated-User-Email`). Automatically defaults to `Remote-User` if `WAB_AUTH_LOGIN_URL` is set. Leave both unset to disable. |
+| `WAB_AUTH_LOGIN_URL` | `""` | URL to redirect unauthenticated browser requests to (your IdP login URL or public reverse-proxy URL). Supports an optional `{url}` placeholder for the URL-encoded target address. |
+| `WAB_AUTH_TRUSTED_PROXIES` | `""` | Comma-separated proxy IP addresses or CIDRs (e.g. `127.0.0.1,172.18.0.0/16`) allowed to supply `WAB_AUTH_HEADER`. Checked against the raw TCP peer address before `ProxyFix`, preventing header spoofing on an exposed port. |
 | `WAB_EXPORT_TMP_DIR` | *(unset; uses system `/tmp`)* | Optional directory for staging per-chat static HTML/ZIP exports. Set to a disk-backed path (e.g. `/archive/.export_tmp` or a dedicated volume) when exporting multi-GB chats with media on hosts where `/tmp` is small or RAM-backed. |
 | `WAB_MAX_IMPORT_ZIP_MB` | *(unset; unlimited)* | Optional max upload size in MiB (positive integer) for importing WhatsApp "Export chat" `.zip` files through `wab-viewer`'s browser UI. Handy on disk-constrained NAS or shared servers. |
 | `PUID` | `1000` | User ID the container drops privileges to at startup. |
@@ -107,6 +110,40 @@ Cloudflare Access, or Tailscale) so unauthenticated requests never reach the vie
   entirely, it does not maintain its own CSRF tokens on state-changing routes.
 - **`GET /api/health`** returns `{"status": "ok"}` with no database queries or archive data,
   so Docker healthchecks and proxy probes can bypass authentication cleanly.
+
+### Enforcing Auth & Redirecting to Your IdP (When Port `5000` Is Exposed Locally)
+
+If you keep port `5000` published on your host (for example on a LAN NAS or home server)
+while also serving `wab-viewer` through a reverse proxy with an Identity Provider, enable
+the viewer's forward-auth guard so unauthenticated browser visits redirect to your IdP
+instead of opening the archive:
+
+- **`WAB_AUTH_LOGIN_URL`** (CLI: `--auth-login-url`): Where unauthenticated browser visits
+  are redirected (`302`).
+  - Point it at your public reverse-proxy URL (e.g. `https://whatsapp.example.com/`) so
+    opening `http://<nas-ip>:5000` sends the browser straight through your proxy and IdP.
+  - Or point it directly at your IdP login endpoint, with either a fixed return URL
+    (`https://auth.example.com/?rd=https://whatsapp.example.com/`) or the `{url}`
+    placeholder (`https://auth.example.com/?rd={url}`, which expands to the URL-encoded
+    request URL — pair with `WAB_TRUST_PROXY=1`).
+- **`WAB_AUTH_HEADER`** (CLI: `--auth-header`): The identity header injected by your proxy
+  (defaults to `Remote-User` whenever `WAB_AUTH_LOGIN_URL` is set; customize for
+  `X-Forwarded-User`, `Cf-Access-Authenticated-User-Email`, `Tailscale-User-Login`, etc.).
+  If you set `WAB_AUTH_HEADER` without `WAB_AUTH_LOGIN_URL`, unauthenticated requests
+  receive `401 Unauthorized`.
+- **`WAB_AUTH_TRUSTED_PROXIES`** (CLI: `--auth-trusted-proxies`): Comma-separated IP
+  addresses or CIDRs of your reverse proxy (e.g. `127.0.0.1,172.18.0.0/16`). When set,
+  `wab-viewer` only honors `WAB_AUTH_HEADER` from connections whose raw TCP peer address
+  matches this list—rejecting forged identity headers sent directly to port `5000`, even if
+  `X-Forwarded-For` is also spoofed.
+- **API & expired sessions**: Unauthenticated `/api/*` and `/media/*` requests receive
+  `401 Unauthorized` JSON with `login_url`, and the web UI automatically redirects the tab
+  to sign in again when a session expires. `GET /api/health` remains exempt.
+
+> **Security Note:** Whenever port `5000` remains published on the host, always pair
+> `WAB_AUTH_LOGIN_URL` with `WAB_AUTH_TRUSTED_PROXIES` set to your reverse proxy's IP or
+> Docker network subnet so direct callers cannot spoof the identity header. Keeping port
+> `5000` unexposed (internal Docker network or `127.0.0.1:5000:5000`) remains recommended.
 
 ### Traefik + Authelia (Docker Labels)
 

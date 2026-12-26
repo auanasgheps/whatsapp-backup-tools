@@ -4,6 +4,42 @@ const outputRoot = window.OUTPUT_ROOT;
   const BASE_PATH = window.BASE_PATH || '';
   const API = BASE_PATH + '/api';
   const MEDIA = BASE_PATH + '/media/';
+  // Redirect to external IdP login URL if a same-origin API call receives 401 (e.g. expired session).
+  let _authRedirecting = false;
+  function _handleAuthRedirect(loginUrl) {
+    if (_authRedirecting || typeof loginUrl !== 'string') return false;
+    const url = loginUrl.trim();
+    const isHttp = /^https?:\/\//i.test(url);
+    const isRootRelative = url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
+    if (url && (isHttp || isRootRelative)) {
+      _authRedirecting = true;
+      window.location.assign(url);
+      return true;
+    }
+    return false;
+  }
+  const _nativeFetch = window.fetch.bind(window);
+  window.fetch = async function (...args) {
+    const res = await _nativeFetch(...args);
+    if (res.status === 401 && !_authRedirecting) {
+      let isSameOrigin = false;
+      try {
+        const rawInput = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+        isSameOrigin = new URL(rawInput, window.location.href).origin === window.location.origin;
+      } catch (_e) {
+        isSameOrigin = false;
+      }
+      if (isSameOrigin) {
+        try {
+          const data = await res.clone().json();
+          if (data && data.login_url) _handleAuthRedirect(data.login_url);
+        } catch (_e) {
+          // Non-JSON 401 response; let caller handle normally.
+        }
+      }
+    }
+    return res;
+  };
   // Below this width the list and the open chat are two levels (phone layout). Same breakpoint as the
   // max-width: 600px blocks in css/, including 18_phone_layout.css.
   const PHONE_LAYOUT_QUERY = '(max-width: 600px)';

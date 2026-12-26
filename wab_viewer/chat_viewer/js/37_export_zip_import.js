@@ -472,6 +472,9 @@
       el('ez-upload-progress').style.display = 'none';
       let data = {};
       try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+      if (xhr.status === 401 && data.login_url && typeof _handleAuthRedirect === 'function') {
+        if (_handleAuthRedirect(data.login_url)) return;
+      }
       if (xhr.status >= 200 && xhr.status < 300 && data.upload_id) {
         state.uploadId = data.upload_id;
         state.selectedMe = new Set();

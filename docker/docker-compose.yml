@@ -11,6 +11,10 @@ services:
       WAB_BASE_PATH: ${WAB_BASE_PATH:-}
       # Optional: trusted reverse-proxy hop count for X-Forwarded-* headers (default: 0)
       # WAB_TRUST_PROXY: ${WAB_TRUST_PROXY:-0}
+      # Optional: forward-auth identity header, IdP/proxy redirect URL & trusted proxy CIDRs
+      # WAB_AUTH_HEADER: ${WAB_AUTH_HEADER:-Remote-User}
+      # WAB_AUTH_LOGIN_URL: ${WAB_AUTH_LOGIN_URL:-}
+      # WAB_AUTH_TRUSTED_PROXIES: ${WAB_AUTH_TRUSTED_PROXIES:-}
       # Optional: disk-backed staging directory for multi-GB static ZIP exports
       # WAB_EXPORT_TMP_DIR: /archive/.export_tmp
     ports:

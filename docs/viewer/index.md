@@ -46,6 +46,9 @@ wab-viewer ./output --base-path /whatsapp
 # Trust X-Forwarded-* headers from 1 reverse proxy (also via WAB_TRUST_PROXY)
 wab-viewer ./output --trust-proxy 1
 
+# Require a reverse-proxy auth header, restrict it to trusted proxy IPs, and redirect unauthenticated browsers
+wab-viewer ./output --trust-proxy 1 --auth-header Remote-User --auth-login-url https://whatsapp.example.com/ --auth-trusted-proxies 127.0.0.1,172.18.0.0/16
+
 # Enable verbose HTTP request logging (default is error only)
 wab-viewer ./output --verbose
 
@@ -192,7 +195,7 @@ handle_path /whatsapp/* {
 }
 ```
 
-> ⚠️ **Security Notice**: `wab-viewer` intentionally does not include built-in user authentication. When exposing the viewer over your local network or via a reverse proxy, delegate access control to an external proxy/IdP (Authelia, Authentik, `oauth2-proxy`, Cloudflare Access, or Tailscale), pass `--trust-proxy 1` (`WAB_TRUST_PROXY=1`), and keep port `5000` private behind the proxy. See [Reverse Proxy & External Authentication](../docker.md#reverse-proxy--external-authentication) for copy-paste Traefik, Caddy, Nginx, and Tailscale examples, and use `GET /api/health` for liveness probes.
+> ⚠️ **Security Notice**: `wab-viewer` intentionally does not include built-in user authentication. When exposing the viewer over your local network or via a reverse proxy, delegate access control to an external proxy/IdP (Authelia, Authentik, `oauth2-proxy`, Cloudflare Access, or Tailscale), pass `--trust-proxy 1` (`WAB_TRUST_PROXY=1`), and keep port `5000` private behind the proxy. If port `5000` remains published locally, enable `--auth-header`, `--auth-login-url`, and `--auth-trusted-proxies` (`WAB_AUTH_HEADER`, `WAB_AUTH_LOGIN_URL`, `WAB_AUTH_TRUSTED_PROXIES`) so unauthenticated visits redirect to your IdP/proxy and forged headers from non-proxy IPs are rejected. See [Reverse Proxy & External Authentication](../docker.md#reverse-proxy--external-authentication) for copy-paste Traefik, Caddy, Nginx, and Tailscale examples, and use `GET /api/health` for liveness probes.
 
 ## Troubleshooting
 
