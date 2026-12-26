@@ -33,6 +33,7 @@ def verify_message_deletion_candidates(
     logger: logging.Logger,
     schema_cache: dict[str, set[str]] | None,
     intra_mapped_ids: set[int] | None,
+    deleted_chat_ids: set[int] | None = None,
 ) -> tuple[list[int], list[DeletionAuditRecord]]:
     """Verify deletion candidate IDs against message timestamps, sequence ceilings, and stanza keys.
 
@@ -163,9 +164,10 @@ def verify_message_deletion_candidates(
                 )
                 continue
 
-            # Gate 4: Active Chat Context check
+            # Gate 4: Active Chat Context check (allow chats deleted in the current increment)
             if has_chat_table and has_chat_row_id and chat_row_id is not None:
-                if chat_row_id not in existing_chat_ids:
+                in_deleted_chat = deleted_chat_ids is not None and chat_row_id in deleted_chat_ids
+                if chat_row_id not in existing_chat_ids and not in_deleted_chat:
                     logger.debug(
                         "Rejected deletion of message %d (key_id=%s): references non-existent chat_row_id %d (Gate 4 Orphaned Chat Context)",
                         msg_id,
@@ -217,6 +219,8 @@ def apply_message_deletions(
     inc_base_seq: int | None,
     messages_bin_path: str | None,
     output_root: str | None,
+    deleted_chat_ids: set[int] | None = None,
+    deleted_chat_meta: dict[int, dict] | None = None,
 ) -> int:
     """Delete messages and auxiliary records in deletedMessages_*.json, resolving intra-increment sequence drift and protecting active entities."""
     with open(deleted_json_path, encoding="utf-8") as f:
@@ -325,7 +329,7 @@ def apply_message_deletions(
     if not final_candidate_ids:
         return 0
 
-    verified_ids, _ = verify_message_deletion_candidates(
+    verified_ids, audit_records = verify_message_deletion_candidates(
         conn,
         final_candidate_ids,
         backup_timestamp,
@@ -333,6 +337,7 @@ def apply_message_deletions(
         logger,
         schema_cache,
         intra_mapped_ids,
+        deleted_chat_ids,
     )
     if not verified_ids:
         return 0
@@ -340,7 +345,29 @@ def apply_message_deletions(
     if output_root is not None and verified_ids:
         from .. import preservation
 
-        preservation.preserve_incremental_deletions(conn, verified_ids, output_root, logger)
+        if deleted_chat_ids:
+            chat_del_ids = [
+                rec.msg_id
+                for rec in audit_records
+                if rec.verified and rec.chat_row_id in deleted_chat_ids
+            ]
+            phone_del_ids = [
+                rec.msg_id
+                for rec in audit_records
+                if rec.verified and rec.chat_row_id not in deleted_chat_ids
+            ]
+            if chat_del_ids:
+                preservation.preserve_incremental_deletions(
+                    conn, chat_del_ids, output_root, logger, "chat_deleted", deleted_chat_meta
+                )
+            if phone_del_ids:
+                preservation.preserve_incremental_deletions(
+                    conn, phone_del_ids, output_root, logger, "deleted_on_phone"
+                )
+        else:
+            preservation.preserve_incremental_deletions(
+                conn, verified_ids, output_root, logger, "deleted_on_phone"
+            )
 
     cur = conn.cursor()
     total_deleted = 0

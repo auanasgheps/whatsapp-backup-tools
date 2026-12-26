@@ -124,6 +124,7 @@ def run_deferred_pass_and_finalize(ctx: ReplayContext, inserted: int) -> int:
                     logger,
                     pending.chat_row_id,
                     jid_cache,
+                    ctx.output_root,
                 )
                 if not applied and pending.add_on_type == "edit":
                     fb_key_id = pending.key_id or pending.msg.get("key_id", "")

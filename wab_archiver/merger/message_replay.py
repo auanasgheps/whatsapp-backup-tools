@@ -39,6 +39,7 @@ def apply_messages_bin(
     jid_cache: dict[str, int] | None,
     chat_cache: dict[int, int] | None,
     schema_cache: dict[str, set[str]] | None,
+    output_root: str | None = None,
 ) -> int:
     """Parse messages.bin and replay records into SQLite message, message_media, message_quoted, and add-ons."""
     messages = read_delimited_messages_bin(messages_bin_path)
@@ -195,6 +196,12 @@ def apply_messages_bin(
     )
 
     # Pre-compute static media insert statement if media table exists
+    sql_insert_msg_with_id = (
+        f"INSERT INTO message (_id, {', '.join(target_msg_cols)}) "
+        f"VALUES (?, {', '.join('?' for _ in target_msg_cols)})"
+        if "_id" in msg_cols
+        else None
+    )
     sql_insert_media = None
     target_media_cols: list[str] = []
     if media_cols:
@@ -249,6 +256,7 @@ def apply_messages_bin(
         pending_quotes=pending_quotes,
         chats_to_unhide=chats_to_unhide,
         max_ts_per_chat=max_ts_per_chat,
+        output_root=output_root,
     )
     for msg in messages:
         remote_jid = msg["remote_jid"]
@@ -455,6 +463,7 @@ def apply_messages_bin(
                 logger,
                 chat_row_id,
                 jid_cache,
+                output_root,
             )
             if not applied:
                 target_k = msg["edit_info"].get("target_key_id", "")
@@ -476,7 +485,7 @@ def apply_messages_bin(
             continue
 
         # Standalone protocol revoke message: apply revoke directly without inserting phantom message row
-        if msg.get("revoke_info") and not is_revoked:
+        if msg.get("revoke_info") and msg["revoke_info"].get("target_key_id"):
             applied = apply_protocol_record(
                 conn,
                 msg,
@@ -488,6 +497,7 @@ def apply_messages_bin(
                 logger,
                 chat_row_id,
                 jid_cache,
+                output_root,
             )
             if not applied:
                 target_k = msg["revoke_info"].get("target_key_id", "")
@@ -513,6 +523,15 @@ def apply_messages_bin(
         if msg_key and msg_key in existing_messages:
             msg_row_id, old_st, old_star = existing_messages[msg_key]
             inserted += 1
+            if is_revoked and output_root is not None:
+                from .. import preservation
+
+                revoke_reason = (
+                    "revoked_by_admin" if msg["message_type"] == 64 else "revoked_by_sender"
+                )
+                preservation.preserve_incremental_deletions(
+                    conn, [msg_row_id], output_root, logger, revoke_reason
+                )
             new_st = max(old_st, msg.get("status", 0))
             new_star = max(old_star, msg.get("starred", 0))
             update_clauses = ["status = ?", "starred = ?"]
@@ -706,7 +725,20 @@ def apply_messages_bin(
                 "starred": msg["starred"],
                 "status": msg["status"],
             }
-            cur.execute(sql_insert_msg, [row_map[c] for c in target_msg_cols])
+            order_id = msg.get("order_id")
+            if (
+                sql_insert_msg_with_id is not None
+                and isinstance(order_id, int)
+                and order_id > 0
+                and cur.execute("SELECT 1 FROM message WHERE _id = ?", (order_id,)).fetchone()
+                is None
+            ):
+                cur.execute(
+                    sql_insert_msg_with_id,
+                    [order_id] + [row_map[c] for c in target_msg_cols],
+                )
+            else:
+                cur.execute(sql_insert_msg, [row_map[c] for c in target_msg_cols])
             assert cur.lastrowid is not None
             msg_row_id = cur.lastrowid
             inserted += 1

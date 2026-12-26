@@ -22,6 +22,8 @@ def preserve_incremental_deletions(
     verified_ids: list[int],
     output_root: str,
     logger: logging.Logger,
+    preservation_reason: str = "deleted_on_phone",
+    deleted_chat_meta: dict[int, dict] | None = None,
 ) -> int:
     """
     Extract and preserve messages being deleted during incremental merge
@@ -328,6 +330,7 @@ def preserve_incremental_deletions(
         sql_extract = f"""
             SELECT
                 m._id AS msg_id,
+                m.chat_row_id AS _chat_row_id,
                 COALESCE(NULLIF(m.key_id, ''), 'msg_' || m._id) AS stanza_id,
                 CASE
                     WHEN {is_group_expr} THEN CAST(m.chat_row_id AS TEXT)
@@ -426,6 +429,15 @@ def preserve_incremental_deletions(
         cols = [d[0] for d in cur.description]
         for r in cur.fetchall():
             row_dict = dict(zip(cols, r))
+            raw_chat_row_id = row_dict.pop("_chat_row_id", None)
+            if (
+                deleted_chat_meta
+                and raw_chat_row_id is not None
+                and int(raw_chat_row_id) in deleted_chat_meta
+                and row_dict.get("chat_jid") is None
+            ):
+                row_dict.update(deleted_chat_meta[int(raw_chat_row_id)])
+            row_dict["preservation_reason"] = preservation_reason
             row_dict["preserved_at"] = now_iso
             row_dict["source_platform"] = "android"
             row_dict["reactions"] = None

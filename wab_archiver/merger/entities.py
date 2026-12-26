@@ -40,6 +40,65 @@ def _entity_file_sort_key(filename: str) -> tuple[int, str]:
     return (_ENTITY_TABLE_PRIORITY.get(table, 100), filename)
 
 
+def _entity_delete_sort_key(filename: str) -> tuple[int, str]:
+    """Sort entity deletion files in reverse FK dependency order (children before parents)."""
+    table = filename.split("_modified_")[0].split("_deleted_")[0]
+    return (-_ENTITY_TABLE_PRIORITY.get(table, 100), filename)
+
+
+def prescan_jid_id_map(
+    conn: sqlite3.Connection,
+    modified_json_path: str,
+    jid_id_map: dict[int, int],
+) -> None:
+    """Populate jid_id_map from jid_modified_*.json against existing DB rows before deletions run."""
+    with open(modified_json_path, encoding="utf-8") as f:
+        data = json.load(f)
+
+    if isinstance(data, dict):
+        if "jid" in data and isinstance(data["jid"], list):
+            rows = data["jid"]
+        elif "rows" in data and isinstance(data["rows"], list):
+            rows = data["rows"]
+        else:
+            rows = [data]
+    elif isinstance(data, list):
+        rows = data
+    else:
+        return
+
+    cur = conn.cursor()
+    table_cols = {r[1] for r in cur.execute("PRAGMA table_info(jid)").fetchall()}
+    if not table_cols or "user" not in table_cols or "server" not in table_cols:
+        return
+    has_device = "device" in table_cols
+
+    for row_dict in rows:
+        if not isinstance(row_dict, dict):
+            continue
+        phone_id = row_dict.get("_id")
+        raw_u = row_dict.get("user")
+        s = row_dict.get("server")
+        if phone_id is None or not isinstance(raw_u, str) or not isinstance(s, str):
+            continue
+        u = raw_u.split(":", 1)[0] if ":" in raw_u else raw_u
+        if s in ("s.whatsapp.net", "lid") and "." in u:
+            u = u.split(".", 1)[0]
+        if has_device:
+            existing = cur.execute(
+                "SELECT _id FROM jid WHERE user = ? AND server = ? "
+                "ORDER BY CASE WHEN device IS NULL OR device = 0 THEN 0 ELSE 1 END, _id ASC LIMIT 1",
+                (u, s),
+            ).fetchone()
+        else:
+            existing = cur.execute(
+                "SELECT _id FROM jid WHERE user = ? AND server = ? ORDER BY _id ASC LIMIT 1",
+                (u, s),
+            ).fetchone()
+        if existing is not None:
+            jid_id_map[int(phone_id)] = int(existing[0])
+
+
 def apply_entity_modifications(
     conn: sqlite3.Connection,
     table_name: str,
@@ -561,17 +620,127 @@ def apply_entity_modifications(
     return count
 
 
+def _snapshot_deleted_chats(
+    cur: sqlite3.Cursor,
+    chat_ids: list[int],
+    chat_cols: set[str],
+    deleted_chat_meta: dict[int, dict],
+) -> None:
+    """Capture resolved chat identity and metadata before deleting chat rows."""
+    if not chat_ids:
+        return
+    tables = {
+        r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    has_jid = "jid" in tables
+    has_jid_map = "jid_map" in tables
+    jid_cols = (
+        {r[1] for r in cur.execute("PRAGMA table_info(jid)").fetchall()} if has_jid else set()
+    )
+    has_server = "server" in jid_cols
+    has_raw = "raw_string" in jid_cols
+
+    if has_jid and has_raw and has_server:
+        chat_jid_sql = (
+            "COALESCE(j_phone.raw_string, j_chat.raw_string, "
+            "CASE WHEN j_phone.server IS NOT NULL THEN j_phone.user || '@' || j_phone.server "
+            "WHEN j_chat.server IS NOT NULL THEN j_chat.user || '@' || j_chat.server "
+            "ELSE j_chat.user END)"
+        )
+    elif has_jid and has_raw:
+        chat_jid_sql = "COALESCE(j_phone.raw_string, j_chat.raw_string, j_chat.user)"
+    elif has_jid and has_server:
+        chat_jid_sql = (
+            "COALESCE(CASE WHEN j_phone.server IS NOT NULL THEN j_phone.user || '@' || j_phone.server END, "
+            "CASE WHEN j_chat.server IS NOT NULL THEN j_chat.user || '@' || j_chat.server ELSE j_chat.user END)"
+        )
+    elif has_jid:
+        chat_jid_sql = "COALESCE(j_phone.user, j_chat.user)"
+    else:
+        chat_jid_sql = "NULL"
+
+    subj_expr = "c.subject" if "subject" in chat_cols else "NULL"
+    group_parts = [f"{subj_expr} IS NOT NULL"]
+    if has_jid and has_server:
+        group_parts.append("COALESCE(j_chat.server, '') = 'g.us'")
+    if has_jid and has_raw:
+        group_parts.append("COALESCE(j_chat.raw_string, '') LIKE '%@g.us'")
+    is_group_expr = f"({' OR '.join(group_parts)})"
+
+    desc_expr = "c.description" if "description" in chat_cols else "NULL"
+    created_expr = "c.created_timestamp" if "created_timestamp" in chat_cols else "NULL"
+    gjid_expr = "c.jid_row_id" if "jid_row_id" in chat_cols else "NULL"
+    eph_expr = "COALESCE(c.ephemeral_expiration, 0)" if "ephemeral_expiration" in chat_cols else "0"
+    arch_expr = "COALESCE(c.archived, 0)" if "archived" in chat_cols else "0"
+    creator_expr = (
+        "(SELECT j_cr.raw_string FROM jid j_cr WHERE j_cr._id = c.creator_jid_row_id)"
+        if ("creator_jid_row_id" in chat_cols and has_jid)
+        else "NULL"
+    )
+    contact_id_expr = (
+        "COALESCE(j_phone.user, j_chat.user, CAST(c._id AS TEXT))"
+        if has_jid
+        else "CAST(c._id AS TEXT)"
+    )
+    jid_join = "LEFT JOIN jid j_chat ON j_chat._id = c.jid_row_id" if has_jid else ""
+    jm_join = (
+        "LEFT JOIN jid_map jm_chat ON jm_chat.lid_row_id = c.jid_row_id "
+        "LEFT JOIN jid j_phone ON j_phone._id = jm_chat.jid_row_id"
+        if (has_jid and has_jid_map)
+        else "LEFT JOIN (SELECT NULL AS user, NULL AS server, NULL AS raw_string) j_phone ON 0"
+    )
+
+    ph = ", ".join("?" for _ in chat_ids)
+    rows = cur.execute(
+        f"""
+        SELECT
+            c._id,
+            CASE WHEN {is_group_expr} THEN CAST(c._id AS TEXT) ELSE {contact_id_expr} END,
+            CASE WHEN {is_group_expr} THEN 'group' ELSE 'contact' END,
+            {chat_jid_sql},
+            {subj_expr},
+            {desc_expr},
+            {created_expr},
+            {creator_expr},
+            {gjid_expr},
+            {eph_expr},
+            {arch_expr}
+        FROM chat c
+        {jid_join}
+        {jm_join}
+        WHERE c._id IN ({ph})
+        """,
+        chat_ids,
+    ).fetchall()
+    for r in rows:
+        deleted_chat_meta[int(r[0])] = {
+            "chat_id": r[1],
+            "chat_type": r[2],
+            "chat_jid": r[3],
+            "_chat_subject": r[4],
+            "_chat_description": r[5],
+            "_chat_created_ts": r[6],
+            "_chat_creator_jid": r[7],
+            "_chat_group_jid_id": r[8],
+            "_chat_ephemeral_duration": r[9],
+            "_chat_is_archived": r[10],
+        }
+
+
 def apply_entity_deletions(
     conn: sqlite3.Connection,
     table_name: str,
     deleted_json_path: str,
     logger: logging.Logger,
     jid_id_map: dict[int, int],
+    deleted_chat_ids: set[int] | None = None,
+    deleted_chat_meta: dict[int, dict] | None = None,
 ) -> int:
     """Delete entity records listed in an entity deleted JSON file.
 
     For 'chat', deletes by mapped natural JID (jid_row_id or account_jid_row_id) translated
     via jid_id_map to prevent surrogate ID drift from destroying unrelated chats.
+    When deleted_chat_ids is provided for 'chat', records deleted chat._id values before removal.
     """
     if table_name not in _SUPPORTED_ENTITY_TABLES:
         logger.debug(
@@ -624,7 +793,19 @@ def apply_entity_deletions(
                 clauses.append("account_jid_row_id = ?")
                 params.append(mapped_a)
             if clauses:
-                cur.execute(f"DELETE FROM chat WHERE {' OR '.join(clauses)}", params)
+                where_sql = " OR ".join(clauses)
+                if deleted_chat_ids is not None or deleted_chat_meta is not None:
+                    matched_cids = [
+                        int(cid)
+                        for (cid,) in cur.execute(
+                            f"SELECT _id FROM chat WHERE {where_sql}", params
+                        ).fetchall()
+                    ]
+                    if deleted_chat_ids is not None:
+                        deleted_chat_ids.update(matched_cids)
+                    if deleted_chat_meta is not None:
+                        _snapshot_deleted_chats(cur, matched_cids, col_names, deleted_chat_meta)
+                cur.execute(f"DELETE FROM chat WHERE {where_sql}", params)
                 deleted_count += cur.rowcount
             continue
 
@@ -640,6 +821,17 @@ def apply_entity_deletions(
     for i in range(0, len(scalar_ids), chunk_size):
         chunk = scalar_ids[i : i + chunk_size]
         placeholders = ", ".join("?" for _ in chunk)
+        if table_name == "chat" and (deleted_chat_ids is not None or deleted_chat_meta is not None):
+            matched_cids = [
+                int(cid)
+                for (cid,) in cur.execute(
+                    f"SELECT _id FROM chat WHERE {pk_col} IN ({placeholders})", chunk
+                ).fetchall()
+            ]
+            if deleted_chat_ids is not None:
+                deleted_chat_ids.update(matched_cids)
+            if deleted_chat_meta is not None:
+                _snapshot_deleted_chats(cur, matched_cids, col_names, deleted_chat_meta)
         cur.execute(f"DELETE FROM {table_name} WHERE {pk_col} IN ({placeholders})", chunk)
         deleted_count += cur.rowcount
 
@@ -648,9 +840,19 @@ def apply_entity_deletions(
         if not valid_cols:
             continue
         where_clause = " AND ".join(f"{c} = ?" for c in valid_cols)
-        cur.execute(
-            f"DELETE FROM {table_name} WHERE {where_clause}", [d_item[c] for c in valid_cols]
-        )
+        d_params = [d_item[c] for c in valid_cols]
+        if table_name == "chat" and (deleted_chat_ids is not None or deleted_chat_meta is not None):
+            matched_cids = [
+                int(cid)
+                for (cid,) in cur.execute(
+                    f"SELECT _id FROM chat WHERE {where_clause}", d_params
+                ).fetchall()
+            ]
+            if deleted_chat_ids is not None:
+                deleted_chat_ids.update(matched_cids)
+            if deleted_chat_meta is not None:
+                _snapshot_deleted_chats(cur, matched_cids, col_names, deleted_chat_meta)
+        cur.execute(f"DELETE FROM {table_name} WHERE {where_clause}", d_params)
         deleted_count += cur.rowcount
 
     return deleted_count

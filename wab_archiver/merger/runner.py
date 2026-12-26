@@ -12,15 +12,18 @@ import zipfile
 from shared import db
 
 from .archive_io import (
+    _collect_declared_header_files,
     resolve_e2e_key,
     unpack_increment_archive,
     validate_increment_sequence,
 )
 from .deletions import apply_message_deletions
 from .entities import (
+    _entity_delete_sort_key,
     _entity_file_sort_key,
     apply_entity_deletions,
     apply_entity_modifications,
+    prescan_jid_id_map,
 )
 from .jid_chat import get_table_columns
 from .lid_migration import migrate_restored_backup_to_lid
@@ -58,6 +61,59 @@ def apply_sequences(
     return updated
 
 
+def _validate_header_telemetry(
+    inc_dir: str,
+    header: dict,
+    stats: dict,
+    logger: logging.Logger,
+) -> None:
+    """Validate extracted files and applied counts against header.json, logging any drift."""
+    if not isinstance(header, dict) or not header:
+        return
+
+    declared = _collect_declared_header_files(header)
+    missing = [fn for fn in declared if not os.path.isfile(os.path.join(inc_dir, fn))]
+    if missing:
+        stats["missing_declared_files"] = missing
+        logger.warning(
+            "Increment '%s' is missing %d file(s) declared in header.json: %s",
+            os.path.basename(inc_dir),
+            len(missing),
+            missing,
+        )
+
+    raw_hdr = header.get("header")
+    hdr_obj = raw_hdr if isinstance(raw_hdr, dict) else {}
+
+    expected_updated = header.get("messages_updated")
+    if expected_updated is None:
+        expected_updated = hdr_obj.get("messages_updated")
+    if isinstance(expected_updated, int) and expected_updated >= 0:
+        stats["header_expected_updated"] = expected_updated
+        actual_inserted = stats.get("messages_inserted", 0)
+        if actual_inserted < expected_updated:
+            logger.warning(
+                "Increment '%s' header.json declared %d updated message(s), applied %d.",
+                os.path.basename(inc_dir),
+                expected_updated,
+                actual_inserted,
+            )
+
+    expected_deleted = header.get("messages_deleted")
+    if expected_deleted is None:
+        expected_deleted = hdr_obj.get("messages_deleted")
+    if isinstance(expected_deleted, int) and expected_deleted >= 0:
+        stats["header_expected_deleted"] = expected_deleted
+        actual_deleted = stats.get("messages_deleted", 0)
+        if actual_deleted < expected_deleted:
+            logger.warning(
+                "Increment '%s' header.json declared %d deleted message(s), applied %d.",
+                os.path.basename(inc_dir),
+                expected_deleted,
+                actual_deleted,
+            )
+
+
 def apply_increment_folder(
     conn: sqlite3.Connection,
     inc_dir: str,
@@ -72,12 +128,12 @@ def apply_increment_folder(
     """Apply an unpacked increment directory onto the active SQLite database.
 
     Enforces the strict 6-step DAG execution pipeline:
-    - Step 1: Auxiliary Entity Updates (topological order) with foreign pointer quarantine
-    - Step 2: Auxiliary Entity Deletions with mapped JID translation for chats
-    - Step 3: Protobuf Message Delta Ingestion (messages.bin with Two-Pass Add-On Staging)
-    - Step 4: Defensive Message Deletions (4-gate verification, intra-increment sequence drift mapping, entity protection, incremental preservation)
+    - Step 1: Auxiliary Entity Deletions (reverse FK dependency order) with pre-scanned JID mapping
+    - Step 2: Auxiliary Entity Updates (forward FK dependency order) with foreign pointer quarantine
+    - Step 3: Protobuf Message Delta Ingestion (messages.bin with Two-Pass Add-On Staging & revoke preservation)
+    - Step 4: Defensive Message Deletions (4-gate verification with deleted-chat awareness, intra-increment sequence drift mapping, entity protection, incremental preservation)
     - Step 5: Autoincrement Sequence Roll-Forward (align sequence ceilings after message replay & deletions)
-    - Step 6: Chat Message Pointer Sanitization & Step 6b Correlated Phantom Pruning
+    - Step 6: Chat Message Pointer Sanitization & header.json telemetry validation
     """
     header_path = os.path.join(inc_dir, "header.json")
     header = {}
@@ -142,22 +198,35 @@ def apply_increment_folder(
         except sqlite3.OperationalError:
             pass
 
-        # Step 1: Auxiliary entity modifications sorted by foreign key dependency (DAG)
+        # Step 1: Pre-scan jid_modified_*.json so jid_id_map is ready, then apply entity deletions
+        # in reverse FK dependency order (matching vendor LX/OKw; delete-before-modify).
         mod_files = [
             fn for fn in os.listdir(inc_dir) if "_modified_" in fn and fn.endswith(".json")
         ]
         for mf in sorted(mod_files, key=_entity_file_sort_key):
+            if mf.split("_modified_")[0] == "jid":
+                prescan_jid_id_map(conn, os.path.join(inc_dir, mf), jid_id_map)
+
+        deleted_chat_ids: set[int] = set()
+        deleted_chat_meta: dict[int, dict] = {}
+        del_files = [fn for fn in os.listdir(inc_dir) if "_deleted_" in fn and fn.endswith(".json")]
+        for df in sorted(del_files, key=_entity_delete_sort_key):
+            table_name = df.split("_deleted_")[0]
+            stats["entity_deleted"] += apply_entity_deletions(
+                conn,
+                table_name,
+                os.path.join(inc_dir, df),
+                logger,
+                jid_id_map,
+                deleted_chat_ids if table_name == "chat" else None,
+                deleted_chat_meta if table_name == "chat" else None,
+            )
+
+        # Step 2: Auxiliary entity modifications sorted by forward foreign key dependency (DAG)
+        for mf in sorted(mod_files, key=_entity_file_sort_key):
             table_name = mf.split("_modified_")[0]
             stats["entity_modified"] += apply_entity_modifications(
                 conn, table_name, os.path.join(inc_dir, mf), logger, jid_id_map
-            )
-
-        # Step 2: Auxiliary entity deletions sorted by foreign key dependency
-        del_files = [fn for fn in os.listdir(inc_dir) if "_deleted_" in fn and fn.endswith(".json")]
-        for df in sorted(del_files, key=_entity_file_sort_key):
-            table_name = df.split("_deleted_")[0]
-            stats["entity_deleted"] += apply_entity_deletions(
-                conn, table_name, os.path.join(inc_dir, df), logger, jid_id_map
             )
 
         # Capture baseline sequence before message replay to map intra-increment deletions
@@ -178,7 +247,13 @@ def apply_increment_folder(
         messages_bin_path = os.path.join(inc_dir, "messages.bin")
         if os.path.isfile(messages_bin_path):
             stats["messages_inserted"] += apply_messages_bin(
-                conn, messages_bin_path, logger, jid_cache, chat_cache, schema_cache
+                conn,
+                messages_bin_path,
+                logger,
+                jid_cache,
+                chat_cache,
+                schema_cache,
+                output_root,
             )
 
         # Step 4: Defensive message deletions (resolve intra-increment sequence drift, entity protection, incremental preservation)
@@ -207,6 +282,8 @@ def apply_increment_folder(
                     inc_base_seq,
                     messages_bin_path,
                     output_root,
+                    deleted_chat_ids,
+                    deleted_chat_meta,
                 )
 
         # Step 5: Sequence roll-forward (align sequence ceilings after message replay & deletions)
@@ -256,6 +333,7 @@ def apply_increment_folder(
                 """
             )
 
+    _validate_header_telemetry(inc_dir, header, stats, logger)
     return stats
 
 

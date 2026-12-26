@@ -336,6 +336,7 @@ def apply_protocol_record(
     logger: logging.Logger,
     chat_row_id: int | None,
     jid_cache: dict[str, int] | None,
+    output_root: str | None = None,
 ) -> bool:
     """Apply protocol revoke or edit updates to an existing message, recording edit add-ons. Returns True if applied, False otherwise."""
     cur = conn.cursor()
@@ -346,6 +347,15 @@ def apply_protocol_record(
         if target_key:
             target_id = find_message_row_id(conn, target_key, key_cache)
             if target_id is not None:
+                if output_root is not None:
+                    from .. import preservation
+
+                    revoke_reason = (
+                        "revoked_by_admin" if msg.get("message_type") == 64 else "revoked_by_sender"
+                    )
+                    preservation.preserve_incremental_deletions(
+                        conn, [target_id], output_root, logger, revoke_reason
+                    )
                 cur.execute(
                     "UPDATE message SET message_type = 15, text_data = NULL WHERE _id = ?",
                     (target_id,),
@@ -363,6 +373,10 @@ def apply_protocol_record(
                     cur.execute("DELETE FROM message_media WHERE message_row_id = ?", (target_id,))
                 if get_table_columns(conn, "audio_data", schema_cache):
                     cur.execute("DELETE FROM audio_data WHERE message_row_id = ?", (target_id,))
+                if get_table_columns(conn, "sticker_audio_media", schema_cache):
+                    cur.execute(
+                        "DELETE FROM sticker_audio_media WHERE message_row_id = ?", (target_id,)
+                    )
                 if get_table_columns(conn, "message_text", schema_cache):
                     cur.execute("DELETE FROM message_text WHERE message_row_id = ?", (target_id,))
                 if get_table_columns(conn, "message_thumbnail", schema_cache):

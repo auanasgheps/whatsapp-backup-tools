@@ -42,6 +42,7 @@ class ReplayContext:
     pending_quotes: list[tuple[int, str]] = field(default_factory=list)
     chats_to_unhide: set[int] = field(default_factory=set)
     max_ts_per_chat: dict[int, int] = field(default_factory=dict)
+    output_root: str | None = None
 
 
 def _upsert_user_receipts(

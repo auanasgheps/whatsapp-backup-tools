@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import re
+import shutil
 import zipfile
 import zlib
 
@@ -82,6 +84,135 @@ def decrypt_increment_archive(
     return dest_zip_path
 
 
+def _collect_declared_header_files(header: dict) -> list[str]:
+    """Collect all relative filenames declared in an increment header.json."""
+    declared: list[str] = []
+    seq = header.get("sequences")
+    if isinstance(seq, str) and seq:
+        declared.append(seq)
+    msgs = header.get("messages")
+    if isinstance(msgs, str) and msgs:
+        declared.append(msgs)
+    elif isinstance(msgs, list):
+        declared.extend(m for m in msgs if isinstance(m, str) and m)
+    elif isinstance(msgs, dict):
+        for key in ("file", "messages_file"):
+            val = msgs.get(key)
+            if isinstance(val, str) and val:
+                declared.append(val)
+        for key in ("files", "message_files"):
+            val = msgs.get(key)
+            if isinstance(val, list):
+                declared.extend(m for m in val if isinstance(m, str) and m)
+
+    raw_dmf = header.get("deleted_message_ids_files")
+    if not raw_dmf and isinstance(header.get("deleted_messages"), dict):
+        raw_dmf = header["deleted_messages"].get("deleted_message_ids_files")
+    if isinstance(raw_dmf, list):
+        declared.extend(f for f in raw_dmf if isinstance(f, str) and f)
+
+    entities = header.get("entities")
+    if isinstance(entities, dict):
+        for ent_val in entities.values():
+            if isinstance(ent_val, dict):
+                for list_key in ("modified_files", "deleted_files", "files"):
+                    flist = ent_val.get(list_key)
+                    if isinstance(flist, list):
+                        declared.extend(f for f in flist if isinstance(f, str) and f)
+            elif isinstance(ent_val, list):
+                declared.extend(f for f in ent_val if isinstance(f, str) and f)
+    elif isinstance(entities, list):
+        for ent_val in entities:
+            if isinstance(ent_val, str) and ent_val:
+                declared.append(ent_val)
+            elif isinstance(ent_val, dict):
+                for list_key in ("modified_files", "deleted_files", "files"):
+                    flist = ent_val.get(list_key)
+                    if isinstance(flist, list):
+                        declared.extend(f for f in flist if isinstance(f, str) and f)
+
+    return list(dict.fromkeys(declared))
+
+
+def _safe_extract_zip(zip_path: str, dest_dir: str, logger: logging.Logger) -> None:
+    """Extract an increment ZIP with zip-slip protection and vendor-aligned trailing-entry tolerance."""
+    dest_real = os.path.realpath(dest_dir)
+    failed_members: list[tuple[str, str]] = []
+
+    with zipfile.ZipFile(zip_path, "r") as z:
+        for info in z.infolist():
+            member_name = info.filename
+            target_path = os.path.realpath(os.path.join(dest_real, member_name))
+            try:
+                common = os.path.commonpath([dest_real, target_path])
+            except ValueError as exc:
+                raise ValueError(
+                    f"Unsafe ZIP entry path '{member_name}' escapes destination '{dest_dir}'."
+                ) from exc
+            if common != dest_real:
+                raise ValueError(
+                    f"Unsafe ZIP entry path '{member_name}' escapes destination '{dest_dir}'."
+                )
+
+            if info.is_dir():
+                os.makedirs(target_path, exist_ok=True)
+                continue
+
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            try:
+                with z.open(info, "r") as src, open(target_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
+                with contextlib.suppress(OSError):
+                    if os.path.exists(target_path):
+                        os.remove(target_path)
+                failed_members.append((member_name, str(exc)))
+                logger.warning(
+                    "Corrupt ZIP entry '%s' in '%s': %s",
+                    member_name,
+                    os.path.basename(zip_path),
+                    exc,
+                )
+
+    if not failed_members:
+        return
+
+    header_path = os.path.join(dest_real, "header.json")
+    if not os.path.isfile(header_path):
+        raise ValueError(
+            f"Increment ZIP '{zip_path}' had corrupt entry/entries ({[m for m, _ in failed_members]}) "
+            "and header.json could not be extracted."
+        )
+    try:
+        with open(header_path, encoding="utf-8") as hf:
+            header = json.load(hf)
+    except Exception as exc:
+        raise ValueError(
+            f"Increment ZIP '{zip_path}' had corrupt entry/entries and header.json is unreadable: {exc}"
+        ) from exc
+
+    if not isinstance(header, dict):
+        raise ValueError(f"Increment ZIP '{zip_path}' has invalid header.json structure.")
+
+    declared_files = _collect_declared_header_files(header)
+    missing_declared = [
+        fn for fn in declared_files if not os.path.isfile(os.path.join(dest_real, fn))
+    ]
+    if missing_declared:
+        raise ValueError(
+            f"Increment ZIP '{zip_path}' had corrupt entry/entries ({[m for m, _ in failed_members]}) "
+            f"and is missing header.json-declared file(s): {missing_declared}"
+        )
+
+    logger.warning(
+        "Tolerated %d invalid ZIP entry/entries in '%s' (%s): header.json and all %d declared file(s) extracted cleanly.",
+        len(failed_members),
+        os.path.basename(zip_path),
+        [m for m, _ in failed_members],
+        len(declared_files),
+    )
+
+
 def unpack_increment_archive(
     encrypted_path: str, e2e_key: object, dest_dir: str, logger: logging.Logger
 ) -> str:
@@ -90,15 +221,13 @@ def unpack_increment_archive(
 
     # Check if the file is already a ZIP archive (e.g. unencrypted mock or test fixture)
     if zipfile.is_zipfile(encrypted_path):
-        with zipfile.ZipFile(encrypted_path, "r") as z:
-            z.extractall(dest_dir)
+        _safe_extract_zip(encrypted_path, dest_dir, logger)
         return dest_dir
 
     temp_zip = os.path.join(dest_dir, "_temp_increment.zip")
     try:
         decrypt_increment_archive(encrypted_path, e2e_key, temp_zip, logger)
-        with zipfile.ZipFile(temp_zip, "r") as z:
-            z.extractall(dest_dir)
+        _safe_extract_zip(temp_zip, dest_dir, logger)
     finally:
         if os.path.exists(temp_zip):
             with contextlib.suppress(OSError):
