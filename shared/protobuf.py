@@ -162,3 +162,41 @@ def iter_wire_fields(data: bytes) -> list[tuple[int, int, bytes | int]]:
         else:
             break
     return fields
+
+
+def extract_ios_sticker_audio(metadata_bytes: bytes | None) -> dict[str, object] | None:
+    """Extract sound-sticker audio metadata from iOS ZWAMEDIAITEM.ZMETADATA (Tag 32 -> Tag 14).
+
+    Never returns CDN URLs, direct paths, or media keys so callers can safely
+    serialize the resulting dict into API JSON or preserved service metadata.
+    """
+    if not metadata_bytes or not isinstance(metadata_bytes, (bytes, bytearray)):
+        return None
+    for field_num, wire_type, val in iter_wire_fields(bytes(metadata_bytes)):
+        if field_num != 32 or wire_type != 2 or not isinstance(val, bytes):
+            continue
+        for sub_num, sub_wire, sub_val in iter_wire_fields(val):
+            if sub_num != 14 or sub_wire != 2 or not isinstance(sub_val, bytes):
+                continue
+            mime = "audio/ogg; codecs=opus"
+            duration = 0
+            file_size = 0
+            sha256: bytes | None = None
+            for a_num, a_wire, a_val in iter_wire_fields(sub_val):
+                if a_wire == 2 and isinstance(a_val, bytes):
+                    if a_num == 2 and a_val:
+                        mime = a_val.decode("utf-8", errors="replace").strip() or mime
+                    elif a_num == 3 and len(a_val) == 32:
+                        sha256 = a_val
+                elif a_wire == 0 and isinstance(a_val, int):
+                    if a_num == 4 and a_val > 0:
+                        file_size = a_val
+                    elif a_num == 5 and a_val > 0:
+                        duration = a_val
+            return {
+                "mime": mime,
+                "duration": duration,
+                "file_size": file_size,
+                "sha256": sha256,
+            }
+    return None

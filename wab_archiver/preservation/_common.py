@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import sqlite3
@@ -472,3 +473,18 @@ def _is_masked_lid_display(name: str | None) -> bool:
         return True
     s = name.strip()
     return not s or "\u2219" in s or "∙" in s or "•" in s
+
+
+def _merge_service_metadata(row: dict, patch: dict) -> None:
+    """Merge key/value entries into a row's JSON-serialized service_metadata dict."""
+    existing: dict = {}
+    raw = row.get("service_metadata")
+    if raw:
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(parsed, dict):
+                existing = parsed
+        except (ValueError, TypeError):
+            existing = {}
+    existing.update(patch)
+    row["service_metadata"] = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))

@@ -152,6 +152,7 @@
     "live_photo_toggle": "Toggle Live Photo playback",
     "sticker_audio_play": "Play sticker sound",
     "sticker_audio_pause": "Pause sticker sound",
+    "sticker_audio_unavailable": "Sticker sound not included in backup",
     "live_location_ended": "Live location ended",
     "open_in_maps": "Open in Maps",
     "click_open_maps": "Click to open in maps",

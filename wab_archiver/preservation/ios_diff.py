@@ -10,8 +10,10 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from shared.protobuf import extract_ios_sticker_audio
+
 from ..progress import ProgressReporter
-from ._common import _has_preserved_content, _load_archive_contacts_map
+from ._common import _has_preserved_content, _load_archive_contacts_map, _merge_service_metadata
 from .hydration import (
     hydrate_ios_link_previews,
     hydrate_ios_mentions_for_preservation,
@@ -666,6 +668,16 @@ def diff_and_extract_ios(
                     q_thumb = _extract_ios_quoted_thumb(raw_zmeta)
                     if q_thumb:
                         row_dict["quoted_thumbnail"] = q_thumb
+                if raw_zmeta and row_dict.get("media_type") == "sticker":
+                    sa_info = extract_ios_sticker_audio(raw_zmeta)
+                    if sa_info is not None:
+                        sa_payload: dict[str, object] = {
+                            "mime": str(sa_info.get("mime") or "audio/ogg; codecs=opus"),
+                        }
+                        sa_dur = sa_info.get("duration")
+                        if isinstance(sa_dur, int) and sa_dur > 0:
+                            sa_payload["duration"] = sa_dur
+                        _merge_service_metadata(row_dict, {"sticker_audio": sa_payload})
 
             # 3. Hydrate reactions and polls from ZWAMESSAGEINFO.ZRECEIPTINFO if available
             if has_message_info and extracted_rows:
@@ -744,12 +756,8 @@ def diff_and_extract_ios(
 
             # 5. Hydrate system action service metadata
             for r in extracted_rows:
-                if r.get("action_type") is not None and not r.get("service_metadata"):
-                    r["service_metadata"] = json.dumps(
-                        {"action_type": r["action_type"]},
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    )
+                if r.get("action_type") is not None:
+                    _merge_service_metadata(r, {"action_type": r["action_type"]})
 
             # Hydrate iOS link preview metadata and thumbnail bytes
             hydrate_ios_link_previews(

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from shared.protobuf import extract_ios_sticker_audio
+
 from ..protobuf import _extract_ios_link_description
 
 
@@ -284,21 +286,12 @@ def _hydrate_live_photos(
             pass
 
 
-def _hydrate_sticker_audio(
+def _hydrate_sticker_audio_android(
     rows: list[dict],
-    source_type: str,
-    wa_conn: sqlite3.Connection | None,
+    sticker_mids: list[int],
+    wa_conn: sqlite3.Connection,
 ) -> None:
     """Hydrate Android audio sticker companion tracks from sticker_audio_media."""
-    if not rows or wa_conn is None or source_type != "android":
-        return
-
-    sticker_mids = [
-        r["msg_id"] for r in rows if r.get("msg_id") and r.get("media_type") == "sticker"
-    ]
-    if not sticker_mids:
-        return
-
     ph = ",".join("?" * len(sticker_mids))
     try:
         try:
@@ -329,17 +322,146 @@ def _hydrate_sticker_audio(
             if path:
                 audio_map[sr[0]] = (path, int(sr[3] or 0), sr[4] or "audio/ogg; codecs=opus")
 
-        if audio_map:
-            for r in rows:
-                mid = r.get("msg_id")
-                if mid in audio_map:
-                    path, duration, mime = audio_map[mid]
-                    r["sticker_audio_path"] = path
-                    if duration > 0:
-                        r["sticker_audio_duration"] = duration
-                    r["sticker_audio_mime"] = mime
+        for r in rows:
+            mid = r.get("msg_id")
+            if mid in audio_map:
+                path, duration, mime = audio_map[mid]
+                r["has_sticker_audio"] = 1
+                r["sticker_audio_path"] = path
+                if duration > 0:
+                    r["sticker_audio_duration"] = duration
+                r["sticker_audio_mime"] = mime
     except sqlite3.OperationalError:
         pass
+
+
+def _lookup_ios_sticker_sound_paths(
+    sha256_list: list[bytes],
+    wa_conn: sqlite3.Connection,
+) -> dict[bytes, tuple[str, int, str]]:
+    """Look up on-disk sound sticker assets in attached sticker_db.ZWACDSTICKERSOUNDASSET."""
+    if not sha256_list:
+        return {}
+    unique_hashes = list(dict.fromkeys(sha256_list))
+    ph = ",".join("?" * len(unique_hashes))
+    try:
+        try:
+            asset_rows = wa_conn.execute(
+                f"""
+                SELECT sa.ZFILEHASH, sa.ZRELATIVEPATH, ac.archive_path,
+                       sa.ZDURATION, sa.ZMIMETYPE
+                FROM sticker_db.ZWACDSTICKERSOUNDASSET sa
+                LEFT JOIN arch.archive_copies ac ON ac.original_path = sa.ZRELATIVEPATH
+                WHERE sa.ZFILEHASH IN ({ph})
+                  AND sa.ZRELATIVEPATH IS NOT NULL
+                  AND sa.ZRELATIVEPATH != ''
+                """,
+                unique_hashes,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            asset_rows = wa_conn.execute(
+                f"""
+                SELECT sa.ZFILEHASH, sa.ZRELATIVEPATH, NULL AS archive_path,
+                       sa.ZDURATION, sa.ZMIMETYPE
+                FROM sticker_db.ZWACDSTICKERSOUNDASSET sa
+                WHERE sa.ZFILEHASH IN ({ph})
+                  AND sa.ZRELATIVEPATH IS NOT NULL
+                  AND sa.ZRELATIVEPATH != ''
+                """,
+                unique_hashes,
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return {}
+
+    out: dict[bytes, tuple[str, int, str]] = {}
+    for file_hash, rel_path, arch_path, dur, mime in asset_rows:
+        path = arch_path or rel_path
+        if isinstance(file_hash, (bytes, bytearray)) and path:
+            out[bytes(file_hash)] = (
+                str(path),
+                int(dur or 0),
+                str(mime or "audio/ogg; codecs=opus"),
+            )
+    return out
+
+
+def _hydrate_sticker_audio_ios(
+    rows: list[dict],
+    sticker_mids: list[int],
+    wa_conn: sqlite3.Connection,
+) -> None:
+    """Hydrate iOS sound sticker metadata from ZMETADATA Tag 32.14 and optional Sticker.sqlite."""
+    ph = ",".join("?" * len(sticker_mids))
+    try:
+        meta_rows = wa_conn.execute(
+            f"""
+            SELECT m.Z_PK, mi.ZMETADATA
+            FROM ZWAMESSAGE m
+            JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+            WHERE m.Z_PK IN ({ph})
+              AND mi.ZMETADATA IS NOT NULL
+            """,
+            sticker_mids,
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return
+
+    parsed_by_mid: dict[int, dict[str, object]] = {}
+    sha_list: list[bytes] = []
+    for mid, raw_meta in meta_rows:
+        info = extract_ios_sticker_audio(raw_meta)
+        if info is None:
+            continue
+        parsed_by_mid[int(mid)] = info
+        sha = info.get("sha256")
+        if isinstance(sha, bytes):
+            sha_list.append(sha)
+
+    if not parsed_by_mid:
+        return
+
+    asset_by_sha = _lookup_ios_sticker_sound_paths(sha_list, wa_conn)
+    for r in rows:
+        mid = r.get("msg_id")
+        if mid not in parsed_by_mid:
+            continue
+        info = parsed_by_mid[mid]
+        r["has_sticker_audio"] = 1
+        dur = info.get("duration")
+        if isinstance(dur, int) and dur > 0:
+            r["sticker_audio_duration"] = dur
+        r["sticker_audio_mime"] = str(info.get("mime") or "audio/ogg; codecs=opus")
+        sha = info.get("sha256")
+        if isinstance(sha, bytes) and sha in asset_by_sha:
+            path, asset_dur, asset_mime = asset_by_sha[sha]
+            r["sticker_audio_path"] = path
+            if "sticker_audio_duration" not in r and asset_dur > 0:
+                r["sticker_audio_duration"] = asset_dur
+            if not r.get("sticker_audio_mime") and asset_mime:
+                r["sticker_audio_mime"] = asset_mime
+
+
+def _hydrate_sticker_audio(
+    rows: list[dict],
+    source_type: str,
+    wa_conn: sqlite3.Connection | None,
+) -> None:
+    """Hydrate audio sticker companion tracks/metadata for Android and iOS rows."""
+    if not rows or wa_conn is None or source_type not in ("android", "ios"):
+        return
+
+    sticker_mids = [
+        r["msg_id"]
+        for r in rows
+        if isinstance(r.get("msg_id"), int) and r["msg_id"] > 0 and r.get("media_type") == "sticker"
+    ]
+    if not sticker_mids:
+        return
+
+    if source_type == "android":
+        _hydrate_sticker_audio_android(rows, sticker_mids, wa_conn)
+    else:
+        _hydrate_sticker_audio_ios(rows, sticker_mids, wa_conn)
 
 
 def _backfill_recent_messages(

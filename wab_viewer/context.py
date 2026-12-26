@@ -951,6 +951,14 @@ class ViewerContext:
                 self._enrich_ios_contacts_from_ext(conn)
             except sqlite3.OperationalError:
                 pass
+        sticker_db = _find_ios_db(self.wa_db_path, "Sticker.sqlite", self.output_root)
+        if not sticker_db:
+            sticker_db = _find_ios_db(self.wa_db_path, "Stickers/Sticker.sqlite", self.output_root)
+        if sticker_db:
+            try:
+                conn.execute("ATTACH DATABASE ? AS sticker_db", (str(sticker_db),))
+            except sqlite3.OperationalError:
+                pass
 
     def _enrich_ios_contacts_from_ext(self, conn: sqlite3.Connection) -> None:
         """Merge LID/PN/push-name mappings from ExtChatDatabase.sqlite contact_metadata."""

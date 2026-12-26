@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._common import _load_archive_contacts_map
+from ._common import _load_archive_contacts_map, _merge_service_metadata
 from .hydration import (
     hydrate_android_link_previews,
     hydrate_android_mentions_for_preservation,
@@ -116,21 +116,6 @@ def _hydrate_android_polls(
                     "total_votes": total_votes,
                 }
                 r["poll_data"] = json.dumps(poll_payload, ensure_ascii=False, separators=(",", ":"))
-
-
-def _merge_service_metadata(row: dict, patch: dict) -> None:
-    """Merge key/value entries into a row's JSON-serialized service_metadata dict."""
-    existing: dict = {}
-    raw = row.get("service_metadata")
-    if raw:
-        try:
-            parsed = json.loads(raw) if isinstance(raw, str) else raw
-            if isinstance(parsed, dict):
-                existing = parsed
-        except (ValueError, TypeError):
-            existing = {}
-    existing.update(patch)
-    row["service_metadata"] = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
 
 
 def _hydrate_android_sticker_audio(

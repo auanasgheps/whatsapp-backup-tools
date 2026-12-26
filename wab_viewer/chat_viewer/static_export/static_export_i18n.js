@@ -79,6 +79,7 @@
     'msg.live_photo_toggle': 'Toggle Live Photo playback',
     'msg.sticker_audio_play': 'Play sticker sound',
     'msg.sticker_audio_pause': 'Pause sticker sound',
+    'msg.sticker_audio_unavailable': 'Sticker sound not included in backup',
     'msg.link_preview_aria': 'Open link: {title}',
     'msg.mention_all': 'all',
     'media.photo': 'Photo',

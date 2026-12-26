@@ -152,6 +152,7 @@
     "live_photo_toggle": "Live-Photo-Wiedergabe umschalten",
     "sticker_audio_play": "Sticker-Ton abspielen",
     "sticker_audio_pause": "Sticker-Ton pausieren",
+    "sticker_audio_unavailable": "Sticker-Ton nicht im Backup enthalten",
     "live_location_ended": "Live-Standort beendet",
     "open_in_maps": "In Karten öffnen",
     "click_open_maps": "Klicken, um in Karten zu öffnen",

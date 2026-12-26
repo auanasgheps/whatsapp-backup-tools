@@ -44,6 +44,7 @@ _IOS_AUXILIARY_DATABASES: list[tuple[list[str], str]] = [
         "CallHistory.sqlite",
     ),
     (["Labels.sqlite"], "Labels.sqlite"),
+    (["Sticker.sqlite", "Stickers/Sticker.sqlite"], "Sticker.sqlite"),
 ]
 
 

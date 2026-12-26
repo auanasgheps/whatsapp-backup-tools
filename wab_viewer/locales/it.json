@@ -152,6 +152,7 @@
     "live_photo_toggle": "Attiva/disattiva riproduzione Live Photo",
     "sticker_audio_play": "Riproduci audio dello sticker",
     "sticker_audio_pause": "Metti in pausa audio dello sticker",
+    "sticker_audio_unavailable": "Audio dello sticker non incluso nel backup",
     "live_location_ended": "Posizione attuale terminata",
     "open_in_maps": "Apri in Mappe",
     "click_open_maps": "Clicca per aprire in Mappe",

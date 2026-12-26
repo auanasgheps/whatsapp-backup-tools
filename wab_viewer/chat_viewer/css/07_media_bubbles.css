@@ -266,6 +266,13 @@
       color: var(--accent-fg);
       border-color: transparent;
     }
+    .msg-sticker-audio-btn.is-unavailable {
+      cursor: default;
+      opacity: 0.72;
+    }
+    .msg-sticker-audio-btn.is-unavailable:hover {
+      transform: none;
+    }
     @media (prefers-reduced-motion: reduce) {
       .msg-sticker-audio-btn {
         transition: none;

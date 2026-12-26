@@ -180,6 +180,19 @@ function renderMedia(msg) {
             }
           });
         });
+      } else if (mt === 'sticker' && msg.has_sticker_audio) {
+        wrap.classList.add('msg-sticker-audio');
+        const audioBadge = document.createElement('span');
+        audioBadge.className = 'msg-sticker-audio-btn is-unavailable';
+        const unavailableLabel = t('msg.sticker_audio_unavailable');
+        audioBadge.setAttribute('role', 'img');
+        audioBadge.setAttribute('aria-label', unavailableLabel);
+        audioBadge.title = unavailableLabel;
+        const durText = msg.sticker_audio_duration > 0
+          ? `<span class="sticker-audio-dur">${esc(fmtDuration(msg.sticker_audio_duration))}</span>`
+          : '';
+        audioBadge.innerHTML = `<span class="sticker-audio-icon" aria-hidden="true">🔇</span>${durText}`;
+        wrap.appendChild(audioBadge);
       }
     } else if (mt === 'video') {
       _applyMediaOrientationBox(wrap, ratio);
