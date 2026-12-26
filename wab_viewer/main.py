@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ipaddress
 import logging
 import os
 import sqlite3
@@ -25,9 +26,11 @@ from shared.schema_validator import validate_viewer_schema
 
 try:
     from flask import Flask, Request
+    from werkzeug.middleware.proxy_fix import ProxyFix
 except ImportError:
     Flask = None
     Request = None
+    ProxyFix = None
 
 try:
     import waitress
@@ -91,6 +94,23 @@ def parse_args():
         help="URL prefix when served behind a reverse proxy under a sub-path, e.g. /whatsapp "
         "(default: $WAB_BASE_PATH, or the root)",
     )
+    raw_trust_proxy = os.environ.get("WAB_TRUST_PROXY", "").strip()
+    if raw_trust_proxy:
+        try:
+            default_trust_proxy = int(raw_trust_proxy)
+        except ValueError:
+            p.error(f"WAB_TRUST_PROXY must be a non-negative integer, got: {raw_trust_proxy!r}")
+        if default_trust_proxy < 0:
+            p.error(f"WAB_TRUST_PROXY must be a non-negative integer, got: {raw_trust_proxy!r}")
+    else:
+        default_trust_proxy = 0
+    p.add_argument(
+        "--trust-proxy",
+        type=int,
+        default=default_trust_proxy,
+        help="Number of trusted reverse proxies in front of the viewer for X-Forwarded-* headers "
+        "(default: $WAB_TRUST_PROXY, or 0 = disabled)",
+    )
     p.add_argument(
         "-v",
         "--verbose",
@@ -103,7 +123,20 @@ def parse_args():
     args = p.parse_args()
     if not args.output_root:
         p.error("output_root is required")
+    if args.trust_proxy < 0:
+        p.error(f"--trust-proxy must be a non-negative integer, got: {args.trust_proxy}")
     return args
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True if host refers to a loopback address (localhost, 127.0.0.1, ::1, etc.)."""
+    normalized = host.strip().lower()
+    if normalized == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
 
 
 def resolve_browser_url(host: str, port: int) -> str:
@@ -148,9 +181,11 @@ class BasePathMiddleware:
         return self.wsgi_app(environ, start_response)
 
 
-def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
-    if Flask is None or Request is None:
+def create_app(output_root: Path, rescan: bool = False, base_path: str = "", trust_proxy: int = 0):
+    if Flask is None or Request is None or ProxyFix is None:
         raise ImportError("Flask is not installed. Run: pip install flask")
+    if trust_proxy < 0:
+        raise ValueError(f"trust_proxy must be a non-negative integer, got: {trust_proxy}")
 
     from .export_import_jobs import resolve_max_import_zip_bytes
 
@@ -177,8 +212,18 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MiB upload cap
     base_path = normalize_base_path(base_path)
     app.config["BASE_PATH"] = base_path
+    app.config["TRUST_PROXY"] = trust_proxy
     if base_path:
         app.wsgi_app = BasePathMiddleware(app.wsgi_app, base_path)
+    if trust_proxy > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=trust_proxy,
+            x_proto=trust_proxy,
+            x_host=trust_proxy,
+            x_port=trust_proxy,
+            x_prefix=0,
+        )
 
     archive_db_path = get_archive_db_path(output_root)
     source_type, wa_db_path = _detect_source_db(output_root)
@@ -288,6 +333,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     from .routes import contacts as contacts_routes
     from .routes import export as export_routes
     from .routes import export_import as export_import_routes
+    from .routes import health as health_routes
     from .routes import indexing as indexing_routes
     from .routes import media as media_routes
     from .routes import messages as messages_routes
@@ -300,6 +346,7 @@ def create_app(output_root: Path, rescan: bool = False, base_path: str = ""):
     app.register_blueprint(contacts_routes.bp)
     app.register_blueprint(export_routes.bp)
     app.register_blueprint(export_import_routes.bp)
+    app.register_blueprint(health_routes.bp)
     app.register_blueprint(indexing_routes.bp)
     app.register_blueprint(media_routes.bp)
     app.register_blueprint(messages_routes.bp)
@@ -374,7 +421,19 @@ def main():
     print(f"[wab_viewer] Opening archive: {output_root}")
 
     base_path = normalize_base_path(getattr(args, "base_path", ""))
-    app = create_app(output_root, rescan=args.rescan, base_path=base_path)
+    app = create_app(
+        output_root,
+        rescan=args.rescan,
+        base_path=base_path,
+        trust_proxy=args.trust_proxy,
+    )
+
+    if not is_loopback_host(args.host) and args.trust_proxy == 0:
+        print(
+            f"[wab_viewer] Note: Listening on {args.host} with no built-in authentication. "
+            "Place it behind a reverse proxy (with forward auth and --trust-proxy 1) "
+            "or a VPN when exposed beyond localhost."
+        )
 
     url = f"http://{args.host}:{args.port}{base_path}"
     print(f"[wab_viewer] Starting server at {url}")

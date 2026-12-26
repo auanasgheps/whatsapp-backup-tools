@@ -43,6 +43,9 @@ wab-viewer ./output --rescan
 # Serve under a sub-path behind a reverse proxy (also via WAB_BASE_PATH)
 wab-viewer ./output --base-path /whatsapp
 
+# Trust X-Forwarded-* headers from 1 reverse proxy (also via WAB_TRUST_PROXY)
+wab-viewer ./output --trust-proxy 1
+
 # Enable verbose HTTP request logging (default is error only)
 wab-viewer ./output --verbose
 
@@ -189,7 +192,7 @@ handle_path /whatsapp/* {
 }
 ```
 
-> ⚠️ **Security Notice**: `wab-viewer` does not include built-in user authentication. When exposing the viewer over your local network or via a reverse proxy, ensure access is restricted (e.g. using HTTP Basic Auth, Authelia, Authentik, Cloudflare Access, or a VPN).
+> ⚠️ **Security Notice**: `wab-viewer` intentionally does not include built-in user authentication. When exposing the viewer over your local network or via a reverse proxy, delegate access control to an external proxy/IdP (Authelia, Authentik, `oauth2-proxy`, Cloudflare Access, or Tailscale), pass `--trust-proxy 1` (`WAB_TRUST_PROXY=1`), and keep port `5000` private behind the proxy. See [Reverse Proxy & External Authentication](../docker.md#reverse-proxy--external-authentication) for copy-paste Traefik, Caddy, Nginx, and Tailscale examples, and use `GET /api/health` for liveness probes.
 
 ## Troubleshooting
 

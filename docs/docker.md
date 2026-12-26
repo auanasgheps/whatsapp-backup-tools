@@ -28,6 +28,7 @@ defaults to `viewer`):
 | `WAB_PORT` | `5000` | Port `wab-viewer` listens on (useful with `network_mode: host`). |
 | `WAB_ARCHIVE_DIR` | `/archive` | Archive directory passed to `wab-viewer`. |
 | `WAB_BASE_PATH` | `""` | URL prefix when served behind a reverse proxy (e.g. `/whatsapp`). |
+| `WAB_TRUST_PROXY` | `0` | Number of trusted reverse proxies in front of `wab-viewer` for `X-Forwarded-*` headers (e.g. `1` behind Traefik/Caddy/Nginx, `2` behind Cloudflare + local proxy). Keep `0` when accessed directly. |
 | `WAB_EXPORT_TMP_DIR` | *(unset; uses system `/tmp`)* | Optional directory for staging per-chat static HTML/ZIP exports. Set to a disk-backed path (e.g. `/archive/.export_tmp` or a dedicated volume) when exporting multi-GB chats with media on hosts where `/tmp` is small or RAM-backed. |
 | `WAB_MAX_IMPORT_ZIP_MB` | *(unset; unlimited)* | Optional max upload size in MiB (positive integer) for importing WhatsApp "Export chat" `.zip` files through `wab-viewer`'s browser UI. Handy on disk-constrained NAS or shared servers. |
 | `PUID` | `1000` | User ID the container drops privileges to at startup. |
@@ -86,6 +87,98 @@ docker run -d --name wab-viewer \
 
 Then open `http://<server>:5000`. To serve it behind a reverse proxy under a sub-path,
 add `-e WAB_BASE_PATH=/whatsapp` (see the [Viewer Guide](viewer/index.md)).
+
+## Reverse Proxy & External Authentication
+
+`wab-viewer` intentionally does not include built-in user authentication. Instead, delegate
+login to a reverse proxy or identity provider (Authelia, Authentik, `oauth2-proxy`,
+Cloudflare Access, or Tailscale) so unauthenticated requests never reach the viewer.
+
+> **Important:** When placing `wab-viewer` behind a reverse proxy, do **not** publish port
+> `5000` publicly on the host (`ports: ["5000:5000"]`). Attach it only to an internal Docker
+> network (or bind to `127.0.0.1:5000:5000`) so clients cannot bypass the proxy.
+
+- Set `WAB_TRUST_PROXY=1` (or `2` if there are two proxies, such as Cloudflare + Traefik) so
+  the viewer honors `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, and
+  `X-Forwarded-For`. Leave it at `0` when connecting directly.
+- Keep `WAB_BASE_PATH` explicit if serving under a sub-path (`X-Forwarded-Prefix` is ignored).
+- Configure your identity provider / proxy to issue session cookies with `SameSite=Lax` or
+  `SameSite=Strict` (avoid `SameSite=None`). Because `wab-viewer` delegates authentication
+  entirely, it does not maintain its own CSRF tokens on state-changing routes.
+- **`GET /api/health`** returns `{"status": "ok"}` with no database queries or archive data,
+  so Docker healthchecks and proxy probes can bypass authentication cleanly.
+
+### Traefik + Authelia (Docker Labels)
+
+```yaml
+services:
+  wab-viewer:
+    image: ghcr.io/auanasgheps/whatsapp-backup-tools:latest
+    container_name: wab-viewer
+    environment:
+      WAB_MODE: viewer
+      WAB_TRUST_PROXY: "1"
+    # No public ports: reachable only from Traefik on the shared network
+    networks:
+      - proxy
+    volumes:
+      - /path/to/my-archive:/archive
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.wab.rule: "Host(`whatsapp.example.com`)"
+      traefik.http.routers.wab.entrypoints: "websecure"
+      traefik.http.routers.wab.tls.certresolver: "letsencrypt"
+      # Replace with the name of your Authelia/Authentik forward-auth middleware
+      traefik.http.routers.wab.middlewares: "authelia@docker"
+      traefik.http.services.wab.loadbalancer.server.port: "5000"
+    restart: unless-stopped
+
+networks:
+  proxy:
+    external: true
+```
+
+### Caddy + Authelia / Authentik (`forward_auth`)
+
+```caddy
+whatsapp.example.com {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+    }
+    reverse_proxy wab-viewer:5000
+}
+```
+
+### Nginx + Authelia / `oauth2-proxy` (`auth_request`)
+
+```nginx
+location / {
+    auth_request /oauth2/auth;
+    error_page 401 =302 /oauth2/sign_in;
+    proxy_pass http://127.0.0.1:5000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Port $server_port;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+# If using WAB_BASE_PATH=/whatsapp, match /whatsapp/api/health instead
+location = /api/health {
+    auth_request off;
+    proxy_pass http://127.0.0.1:5000/api/health;
+}
+```
+
+### Tailscale Serve (Zero-Config Private Access)
+
+If you run `wab-viewer` on a host with Tailscale, leave it bound to `127.0.0.1:5000` and
+expose it strictly to your tailnet over HTTPS:
+
+```bash
+tailscale serve https / http://127.0.0.1:5000
+```
 
 ## Docker Compose
 

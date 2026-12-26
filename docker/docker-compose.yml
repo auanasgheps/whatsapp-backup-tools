@@ -9,6 +9,8 @@ services:
       WAB_PORT: ${WAB_PORT:-5000}
       WAB_ARCHIVE_DIR: ${WAB_ARCHIVE_DIR:-/archive}
       WAB_BASE_PATH: ${WAB_BASE_PATH:-}
+      # Optional: trusted reverse-proxy hop count for X-Forwarded-* headers (default: 0)
+      # WAB_TRUST_PROXY: ${WAB_TRUST_PROXY:-0}
       # Optional: disk-backed staging directory for multi-GB static ZIP exports
       # WAB_EXPORT_TMP_DIR: /archive/.export_tmp
     ports:
