@@ -10,6 +10,7 @@ from typing import Any
 
 from .attachments import (
     classify_attachment_line,
+    classify_call_message,
     compile_extra_attached_patterns,
     is_e2e_notice,
     normalize_export_text,
@@ -149,14 +150,15 @@ def _derive_preview_title_and_type(
     if not title:
         title = "Imported Chat"
 
-    if platform == "ios":
-        filtered = [m for m in real_msgs if not _is_ios_service_line(m, platform, title)]
-        counts: dict[str, int] = {}
-        for m in filtered:
-            assert m.sender is not None
-            counts[m.sender] = counts.get(m.sender, 0) + 1
-    else:
-        counts = raw_counts
+    filtered = [
+        m
+        for m in real_msgs
+        if not _is_ios_service_line(m, platform, title) and classify_call_message(m.body) is None
+    ]
+    counts: dict[str, int] = {}
+    for m in filtered:
+        assert m.sender is not None
+        counts[m.sender] = counts.get(m.sender, 0) + 1
 
     speakers = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].casefold()))
     if chat_type_override == "group":
@@ -336,7 +338,9 @@ def inspect_export_zip(
                 service_count += 1
                 continue
             body_clean, _ = strip_edited_marker(msg.body)
-            if _is_ios_service_line(msg, parsed.platform, chat_title):
+            if classify_call_message(body_clean) is not None or _is_ios_service_line(
+                msg, parsed.platform, chat_title
+            ):
                 service_count += 1
                 continue
             att = classify_attachment_line(

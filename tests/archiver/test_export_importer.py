@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
@@ -960,3 +961,215 @@ def test_safe_member_basename_strips_trailing_dots_and_spaces() -> None:
     assert safe_member_basename(".hidden") == ".hidden"
     with pytest.raises(ValueError):
         safe_member_basename("...")
+
+
+def test_call_and_system_event_classifiers() -> None:
+    from wab_archiver.export_importer.attachments import (
+        classify_call_message,
+        is_system_event_message,
+    )
+
+    # Android bare call labels (EN + IT)
+    c1 = classify_call_message("Missed voice call")
+    assert c1 is not None and not c1.is_video and not c1.is_group and c1.outcome == "missed"
+    assert c1.detail == ""
+
+    c2 = classify_call_message("Videochiamata persa")
+    assert c2 is not None and c2.is_video and not c2.is_group and c2.outcome == "missed"
+
+    # iOS LRM-prefixed call with duration and participant count
+    c3 = classify_call_message(
+        "\u200eChiamata persa. \u200e\u200e36 secondi • \u200ePartecipanti: 2"
+    )
+    assert c3 is not None and not c3.is_video and c3.outcome == "missed"
+    assert c3.label == "Chiamata persa"
+    assert c3.detail == "36 secondi • Partecipanti: 2"
+
+    c4 = classify_call_message(
+        "\u200eMissed video call. \u200e\u200e4 minutes • \u200eParticipants: 2"
+    )
+    assert c4 is not None and c4.is_video and c4.outcome == "missed"
+    assert c4.detail == "4 minutes • Participants: 2"
+
+    # Regular chat text (including lowercase phrases matching call words) must NOT match
+    assert classify_call_message("I missed a call yesterday") is None
+    assert classify_call_message("Chiamata") is None
+    assert classify_call_message("nessuna risposta") is None
+    assert classify_call_message("no answer") is None
+    assert classify_call_message("Call me later\nMissed voice call") is None
+
+    # Duplicate upstream ios.fa canceled-video string must resolve to is_video=True
+    c_fa = classify_call_message("تماس تصویری لغو شده")
+    assert c_fa is not None and c_fa.is_video is True and c_fa.outcome == "canceled"
+
+    # System event templates (iOS participant-prefixed notices, period inside or outside quotes)
+    assert is_system_event_message("\u200eAlice created the group “Weekend.”")
+    assert is_system_event_message("\u200eAlice created the group “Weekend”.")
+    assert is_system_event_message("\u200eAlice changed this group's icon.")
+    assert is_system_event_message("\u200eYou added Bob.")
+    assert is_system_event_message('\u200eAlice ha creato il gruppo "Weekend".')
+    assert is_system_event_message("\u200eAlice ha cambiato l'immagine del gruppo.")
+    assert is_system_event_message("\u200eHai aggiunto Bob.")
+
+    # Android E2E notices (with trailing *Learn more*) and security/business notices
+    assert is_e2e_notice(
+        "Messages and calls are end-to-end encrypted. "
+        "Only people in this chat can read, listen to, or share them. *Learn more*"
+    )
+    assert is_e2e_notice(
+        "I messaggi e le chiamate sono crittografati end-to-end. "
+        "Solo le persone in questa chat possono leggerne, ascoltarne o condividerne il contenuto. "
+        "*Scopri di più*"
+    )
+    assert is_system_event_message("Your security code with Bob changed. Tap to learn more.")
+    assert is_system_event_message(
+        "This business account is now registered as a standard account. Tap to learn more."
+    )
+    assert not is_system_event_message("Hey Alice, let's meet tonight")
+
+
+def test_inspect_excludes_calls_from_speakers_and_counts_service(tmp_path: Path) -> None:
+    from wab_archiver.export_importer.inspect import ExportInspectionOptions, inspect_export_zip
+
+    # Android 1:1 where Charlie only appears as a missed-call caller
+    android_zip = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: Missed video call\n"
+                "14/03/2025, 09:01 - Bob: Hello\n"
+                "14/03/2025, 09:02 - Alice: nessuna risposta\n"
+            )
+        },
+    )
+    out_dir = tmp_path / "out_inspect"
+    info = inspect_export_zip(
+        str(android_zip),
+        ExportInspectionOptions(
+            output_root=str(out_dir),
+            display_filename=android_zip.name,
+            date_order="dmy",
+            chat_title=None,
+            force_group=False,
+            timezone_name="UTC",
+            extra_markers=[],
+            extra_attached=[],
+        ),
+    )
+    assert info["service_count"] == 1
+    assert {s["name"]: s["count"] for s in info["speakers"]} == {"Bob": 1, "Alice": 1}
+
+    # iOS export: call and participant-prefixed system event excluded from speakers
+    ios_zip = _make_zip(
+        tmp_path / "WhatsApp Chat - Weekend.zip",
+        {
+            "_chat.txt": (
+                "[14/03/2025, 09:00:00] Bob: \u200eBob created the group “Weekend.”\n"
+                "[14/03/2025, 09:01:00] Charlie: \u200eMissed voice call. "
+                "\u200e\u200e10 seconds • \u200eParticipants: 2\n"
+                "[14/03/2025, 09:02:00] Alice: Hi!\n"
+            )
+        },
+    )
+    ios_info = inspect_export_zip(
+        str(ios_zip),
+        ExportInspectionOptions(
+            output_root=str(out_dir),
+            display_filename=ios_zip.name,
+            date_order="dmy",
+            chat_title=None,
+            force_group=True,
+            timezone_name="UTC",
+            extra_markers=[],
+            extra_attached=[],
+        ),
+    )
+    assert ios_info["service_count"] == 2
+    assert {s["name"]: s["count"] for s in ios_info["speakers"]} == {"Alice": 1}
+
+
+def test_import_ios_calls_and_participant_system_events(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+    zp = _make_zip(
+        tmp_path / "WhatsApp Chat - Weekend.zip",
+        {
+            "_chat.txt": (
+                "[14/03/2025, 09:00:00] Weekend: \u200eMessages and calls are end-to-end encrypted. "
+                "Only people in this chat can read, listen to, or share them.\n"
+                "[14/03/2025, 09:00:01] Bob: \u200eBob created the group “Weekend.”\n"
+                "[14/03/2025, 09:00:02] Weekend: \u200eBob added you.\n"
+                "[14/03/2025, 09:01:00] Bob: \u200eBob changed this group's icon.\n"
+                "[14/03/2025, 09:02:00] Alice: \u200eYou added Charlie.\n"
+                "[14/03/2025, 09:05:00] Charlie: \u200eMissed video call. "
+                "\u200e\u200e4 minutes • \u200eParticipants: 2\n"
+                "[14/03/2025, 09:10:00] Alice: Hello everyone!\n"
+            )
+        },
+    )
+    out_dir = tmp_path / "out_ios_sys"
+    res = import_single_zip(str(zp), _make_config(out_dir, me=["Alice"], force_group=True), logger)
+    assert res.messages_inserted == 7
+    assert res.chat_type == "group"
+
+    conn = sqlite3.connect(out_dir / "Whatsapp Databases" / "preserved_messages.db")
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT sender, media_type, text_body, service_metadata "
+        "FROM preserved_messages ORDER BY timestamp_ms, msg_id"
+    ).fetchall()
+    conn.close()
+
+    assert [r["media_type"] for r in rows] == [
+        "service",
+        "service",
+        "service",
+        "service",
+        "service",
+        "service",
+        "text",
+    ]
+    assert all(r["sender"] == "System" for r in rows[:6])
+    call_meta = json.loads(rows[5]["service_metadata"])
+    assert call_meta["event_type"] == "call"
+    assert call_meta["call_is_video"] is True
+    assert call_meta["call_outcome"] == "missed"
+    assert call_meta["call_caller"] == "Charlie"
+    assert call_meta["call_detail"] == "4 minutes • Participants: 2"
+
+
+def test_import_android_calls_as_service_with_metadata(tmp_path: Path) -> None:
+    logger = logging.getLogger("test_export_importer")
+    zp = _make_zip(
+        tmp_path / "WhatsApp Chat with Bob.zip",
+        {
+            "WhatsApp Chat with Bob.txt": (
+                "14/03/2025, 09:00 - Bob: Missed video call\n"
+                "14/03/2025, 09:01 - Bob: Missed voice call\n"
+                "14/03/2025, 09:02 - Alice: Sorry, calling back!\n"
+            )
+        },
+    )
+    out_dir = tmp_path / "out_android_calls"
+    res = import_single_zip(str(zp), _make_config(out_dir, me=["Alice"]), logger)
+    assert res.messages_inserted == 3
+
+    conn = sqlite3.connect(out_dir / "Whatsapp Databases" / "preserved_messages.db")
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT sender, media_type, text_body, service_metadata "
+        "FROM preserved_messages ORDER BY timestamp_ms, msg_id"
+    ).fetchall()
+    conn.close()
+
+    assert [r["media_type"] for r in rows] == ["service", "service", "text"]
+    assert rows[0]["sender"] == "System"
+    m0 = json.loads(rows[0]["service_metadata"])
+    assert m0["event_type"] == "call"
+    assert m0["call_is_video"] is True
+    assert m0["call_outcome"] == "missed"
+    assert m0["call_caller"] == "Bob"
+
+    m1 = json.loads(rows[1]["service_metadata"])
+    assert m1["event_type"] == "call"
+    assert m1["call_is_video"] is False
+    assert m1["call_outcome"] == "missed"

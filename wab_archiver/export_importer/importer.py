@@ -25,11 +25,13 @@ from wab_archiver.progress import ProgressReporter
 
 from .attachments import (
     classify_attachment_line,
+    classify_call_message,
     classify_deleted_message,
     classify_location,
     classify_poll,
     compile_extra_attached_patterns,
     is_e2e_notice,
+    is_system_event_message,
     normalize_export_text,
     normalize_extra_markers,
     strip_chat_title_prefix,
@@ -153,17 +155,14 @@ def _extract_phone_if_phone_only(label: str | None) -> str | None:
 
 
 def _is_ios_service_line(msg: ParsedMessage, platform: str, chat_title: str | None) -> bool:
-    """Return True for iOS sender-prefixed E2E banners and group-title system events."""
+    """Return True for iOS sender-prefixed E2E banners and system events."""
     if is_e2e_notice(msg.body):
         return True
-    if (
-        platform == "ios"
-        and chat_title
-        and msg.sender
-        and msg.body.lstrip().startswith("\u200e")
-        and normalize_name(msg.sender) == normalize_name(chat_title)
-    ):
-        return True
+    if platform == "ios" and msg.body.lstrip().startswith("\u200e"):
+        if chat_title and msg.sender and normalize_name(msg.sender) == normalize_name(chat_title):
+            return True
+        if is_system_event_message(msg.body):
+            return True
     return False
 
 
@@ -216,14 +215,17 @@ def _derive_chat_title_and_type(
     if not title:
         title = "Imported Chat"
 
-    # Re-filter group-title-prefixed iOS system notices before final group/contact check
-    if platform == "ios":
-        filtered = [m for m in real_msgs if not _is_ios_service_line(m, platform, title)]
-        all_speakers = sorted({m.sender for m in filtered if m.sender})
-        non_me_speakers = sorted(
-            {m.sender for m in filtered if m.sender and not me_matcher.is_me(m.sender)}
-        )
-        other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
+    # Re-filter system notices and calls before final group/contact check
+    filtered = [
+        m
+        for m in real_msgs
+        if not _is_ios_service_line(m, platform, title) and classify_call_message(m.body) is None
+    ]
+    all_speakers = sorted({m.sender for m in filtered if m.sender})
+    non_me_speakers = sorted(
+        {m.sender for m in filtered if m.sender and not me_matcher.is_me(m.sender)}
+    )
+    other_speaker = non_me_speakers[0] if len(non_me_speakers) == 1 else None
 
     if chat_type_override == "group":
         is_group = True
@@ -459,6 +461,16 @@ def _prepare_messages(
                 if (att is not None or deleted_role is not None or loc_match is not None)
                 else classify_poll(body_clean)
             )
+            call_match = (
+                None
+                if (
+                    att is not None
+                    or deleted_role is not None
+                    or loc_match is not None
+                    or poll_match is not None
+                )
+                else classify_call_message(body_clean)
+            )
             if att is not None:
                 kind_token = "attachment"
                 text_body = att.caption
@@ -533,6 +545,33 @@ def _prepare_messages(
                     ensure_ascii=False,
                 )
                 meta = {"source_zip": zip_basename}
+            elif call_match is not None:
+                caller_label = msg.sender or ""
+                sender = "System"
+                sender_norm = "__system__"
+                from_me = 0
+                sender_phone = None
+                kind_token = "call"
+                text_body = normalize_export_text(body_clean).strip()
+                content_key = (
+                    f"{int(call_match.is_video)}:{int(call_match.is_group)}:"
+                    f"{call_match.outcome}:{normalize_name(caller_label)}"
+                )
+                media_type = "service"
+                media_name = None
+                zip_member = None
+                is_omitted = False
+                is_view_once = 0
+                meta = {
+                    "source_zip": zip_basename,
+                    "event_type": "call",
+                    "call_is_video": call_match.is_video,
+                    "call_is_group": call_match.is_group,
+                    "call_outcome": call_match.outcome,
+                    "call_caller": caller_label,
+                }
+                if call_match.detail:
+                    meta["call_detail"] = call_match.detail
             elif _is_ios_service_line(msg, platform, chat_title):
                 sender = "System"
                 sender_norm = "__system__"

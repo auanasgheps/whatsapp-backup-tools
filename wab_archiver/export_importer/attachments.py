@@ -66,6 +66,52 @@ _DELETED_KEYS: dict[str, str] = {
     "deleted_admin": "admin",
 }
 
+# Maps official locale key -> (is_video, is_group, outcome).
+# Register video keys before voice keys so duplicate upstream strings prefer video.
+_CALL_KEYS: dict[str, tuple[bool, bool, str]] = {
+    "call_missed_group_video": (True, True, "missed"),
+    "call_missed_group_voice": (False, True, "missed"),
+    "call_missed_video": (True, False, "missed"),
+    "call_missed_voice": (False, False, "missed"),
+    "call_canceled_group_video": (True, True, "canceled"),
+    "call_canceled_group_voice": (False, True, "canceled"),
+    "call_canceled_video": (True, False, "canceled"),
+    "call_canceled_voice": (False, False, "canceled"),
+    "call_canceled": (False, False, "canceled"),
+    "call_silenced_video": (True, False, "silenced"),
+    "call_silenced_voice": (False, False, "silenced"),
+    "call_silenced_group": (False, True, "silenced"),
+    "call_blocked_video": (True, False, "blocked"),
+    "call_blocked_voice": (False, False, "blocked"),
+    "call_declined": (False, False, "declined"),
+    "call_no_answer": (False, False, "no_answer"),
+}
+
+_SYSTEM_EVENT_KEYS: tuple[str, ...] = (
+    "sys_group_created_other",
+    "sys_group_created_me",
+    "sys_group_icon_changed_other",
+    "sys_group_icon_changed_me",
+    "sys_group_icon_removed_other",
+    "sys_group_icon_removed_me",
+    "sys_group_added_other_to_you",
+    "sys_group_added_you",
+    "sys_group_added_other",
+    "sys_group_removed_you",
+    "sys_group_removed_other",
+    "sys_group_you_removed",
+    "sys_group_you_left",
+    "sys_group_desc_changed_other",
+    "sys_disappearing_on_other",
+    "sys_disappearing_off_other",
+    "sys_disappearing_off_me",
+    "sys_business_chat",
+    "sys_business_to_standard",
+    "sys_security_code_changed",
+)
+
+_MULTI_PLACEHOLDER_RE = re.compile(r"%(?:\d+\$)?[s@]")
+
 
 @dataclass(frozen=True)
 class AttachmentMatch:
@@ -97,6 +143,17 @@ class PollMatch:
 
 
 @dataclass(frozen=True)
+class CallMatch:
+    """Parsed call outcome and metadata from an exported WhatsApp call notice."""
+
+    is_video: bool
+    is_group: bool
+    outcome: str
+    label: str
+    detail: str
+
+
+@dataclass(frozen=True)
 class _LocaleTables:
     android_attached: tuple[re.Pattern[str], ...]
     ios_attached: tuple[re.Pattern[str], ...]
@@ -105,6 +162,9 @@ class _LocaleTables:
     edited_markers: frozenset[str]
     edited_markers_sorted: tuple[str, ...]
     deleted_lookup: dict[str, str]
+    call_lookup: dict[str, tuple[bool, bool, str]]
+    call_lookup_exact: dict[str, tuple[bool, bool, str]]
+    system_event_patterns: tuple[re.Pattern[str], ...]
     e2e_notices: frozenset[str]
     poll_headers: frozenset[str]
     poll_options: frozenset[str]
@@ -141,6 +201,79 @@ def _compile_placeholder_pattern(template: str, capture_name: str) -> re.Pattern
     return re.compile(rf"^{before}(?P<{capture_name}>.+?){after}$")
 
 
+def _compile_system_event_pattern(template: str) -> re.Pattern[str] | None:
+    """Compile a localized system-event template (0+ placeholders) into an anchored regex."""
+    norm = normalize_export_text(template).strip()
+    if not norm:
+        return None
+    parts: list[str] = []
+    last = 0
+    for match in _MULTI_PLACEHOLDER_RE.finditer(norm):
+        lit = re.escape(norm[last : match.start()])
+        lit = re.sub(r"\\ ", r"\\s+", lit)
+        parts.append(lit)
+        parts.append(r".+?")
+        last = match.end()
+    tail = re.escape(norm[last:])
+    tail = re.sub(r"\\ ", r"\\s+", tail)
+    # Accept periods either inside or outside closing curly quotes (US vs other locales)
+    tail = tail.replace(r"\.”", r"(?:\.”|”\.)")
+    parts.append(tail)
+    return re.compile(rf"^{''.join(parts)}$", re.IGNORECASE)
+
+
+def _register_shared_locale_entries(
+    entries: dict[str, Any],
+    deleted_lookup: dict[str, str],
+    call_lookup: dict[str, tuple[bool, bool, str]],
+    call_lookup_exact: dict[str, tuple[bool, bool, str]],
+    system_event_patterns: list[re.Pattern[str]],
+    seen_sys_templates: set[str],
+    e2e_notices: set[str],
+    poll_headers: set[str],
+    poll_options: set[str],
+    location_prefixes: set[str],
+) -> None:
+    """Populate cross-platform lookup tables shared between Android and iOS locales."""
+    for dkey, dk_role in _DELETED_KEYS.items():
+        dval = entries.get(dkey)
+        if dval:
+            norm_d = normalize_export_text(dval).strip().casefold().rstrip(".")
+            if norm_d:
+                deleted_lookup.setdefault(norm_d, dk_role)
+
+    for ckey, cspec in _CALL_KEYS.items():
+        cval = entries.get(ckey)
+        if cval:
+            norm_c = normalize_export_text(cval).strip().rstrip(".")
+            if norm_c:
+                call_lookup_exact.setdefault(norm_c, cspec)
+                call_lookup.setdefault(norm_c.casefold(), cspec)
+
+    for skey in _SYSTEM_EVENT_KEYS:
+        sval = entries.get(skey)
+        if sval:
+            norm_s = normalize_export_text(sval).strip()
+            if norm_s and norm_s not in seen_sys_templates:
+                seen_sys_templates.add(norm_s)
+                spat = _compile_system_event_pattern(norm_s)
+                if spat is not None:
+                    system_event_patterns.append(spat)
+
+    e2e = entries.get("e2e_notice")
+    if e2e:
+        norm_e2e = normalize_export_text(e2e).strip().casefold()
+        if norm_e2e:
+            e2e_notices.add(norm_e2e)
+
+    if entries.get("poll_header"):
+        poll_headers.add(_normalize_label_prefix(entries["poll_header"]))
+    if entries.get("poll_option"):
+        poll_options.add(_normalize_label_prefix(entries["poll_option"]))
+    if entries.get("location_prefix"):
+        location_prefixes.add(_normalize_label_prefix(entries["location_prefix"]))
+
+
 @functools.lru_cache(maxsize=1)
 def _load_locale_tables() -> _LocaleTables:
     with open(_LOCALES_PATH, encoding="utf-8") as f:
@@ -153,6 +286,10 @@ def _load_locale_tables() -> _LocaleTables:
     omitted_lookup: dict[str, tuple[str, int]] = {}
     edited_markers: set[str] = set()
     deleted_lookup: dict[str, str] = {}
+    call_lookup: dict[str, tuple[bool, bool, str]] = {}
+    call_lookup_exact: dict[str, tuple[bool, bool, str]] = {}
+    system_event_patterns: list[re.Pattern[str]] = []
+    seen_sys_templates: set[str] = set()
     e2e_notices: set[str] = set()
     poll_headers: set[str] = set()
     poll_options: set[str] = set()
@@ -183,19 +320,18 @@ def _load_locale_tables() -> _LocaleTables:
             if norm_ed:
                 edited_markers.add(norm_ed)
 
-        for dkey, dk_role in _DELETED_KEYS.items():
-            dval = entries.get(dkey)
-            if dval:
-                norm_d = normalize_export_text(dval).strip().casefold().rstrip(".")
-                if norm_d:
-                    deleted_lookup.setdefault(norm_d, dk_role)
-
-        if entries.get("poll_header"):
-            poll_headers.add(_normalize_label_prefix(entries["poll_header"]))
-        if entries.get("poll_option"):
-            poll_options.add(_normalize_label_prefix(entries["poll_option"]))
-        if entries.get("location_prefix"):
-            location_prefixes.add(_normalize_label_prefix(entries["location_prefix"]))
+        _register_shared_locale_entries(
+            entries,
+            deleted_lookup,
+            call_lookup,
+            call_lookup_exact,
+            system_event_patterns,
+            seen_sys_templates,
+            e2e_notices,
+            poll_headers,
+            poll_options,
+            location_prefixes,
+        )
 
         for key, spec in _ANDROID_OMITTED_MAP.items():
             val = entries.get(key)
@@ -220,25 +356,18 @@ def _load_locale_tables() -> _LocaleTables:
             if norm_ed:
                 edited_markers.add(norm_ed)
 
-        for dkey, dk_role in _DELETED_KEYS.items():
-            dval = entries.get(dkey)
-            if dval:
-                norm_d = normalize_export_text(dval).strip().casefold().rstrip(".")
-                if norm_d:
-                    deleted_lookup.setdefault(norm_d, dk_role)
-
-        e2e = entries.get("e2e_notice")
-        if e2e:
-            norm_e2e = normalize_export_text(e2e).strip().casefold()
-            if norm_e2e:
-                e2e_notices.add(norm_e2e)
-
-        if entries.get("poll_header"):
-            poll_headers.add(_normalize_label_prefix(entries["poll_header"]))
-        if entries.get("poll_option"):
-            poll_options.add(_normalize_label_prefix(entries["poll_option"]))
-        if entries.get("location_prefix"):
-            location_prefixes.add(_normalize_label_prefix(entries["location_prefix"]))
+        _register_shared_locale_entries(
+            entries,
+            deleted_lookup,
+            call_lookup,
+            call_lookup_exact,
+            system_event_patterns,
+            seen_sys_templates,
+            e2e_notices,
+            poll_headers,
+            poll_options,
+            location_prefixes,
+        )
 
         for key, spec in _IOS_OMITTED_MAP.items():
             val = entries.get(key)
@@ -257,6 +386,9 @@ def _load_locale_tables() -> _LocaleTables:
         edited_markers=frozenset(edited_markers),
         edited_markers_sorted=edited_sorted,
         deleted_lookup=deleted_lookup,
+        call_lookup=call_lookup,
+        call_lookup_exact=call_lookup_exact,
+        system_event_patterns=tuple(system_event_patterns),
         e2e_notices=frozenset(e2e_notices),
         poll_headers=frozenset(poll_headers),
         poll_options=frozenset(poll_options),
@@ -397,6 +529,70 @@ def is_e2e_notice(body: str) -> bool:
         return False
     norm = normalize_export_text(body).strip().casefold()
     return norm in _load_locale_tables().e2e_notices
+
+
+def classify_call_message(body: str) -> CallMatch | None:
+    """Return a CallMatch if body represents an exported voice/video call notice."""
+    if not body:
+        return None
+    norm = normalize_export_text(body).strip()
+    if not norm or "\n" in norm:
+        return None
+
+    tables = _load_locale_tables()
+    has_lrm = body.lstrip().startswith("\u200e")
+
+    # Bare labels match case-sensitively so lowercase user text (e.g. 'nessuna risposta')
+    # is never misclassified as a call notice.
+    exact_key = norm.rstrip(".")
+    spec = tables.call_lookup_exact.get(exact_key)
+    if spec is None and has_lrm:
+        spec = tables.call_lookup.get(exact_key.casefold())
+    if spec is not None:
+        is_video, is_group, outcome = spec
+        return CallMatch(
+            is_video=is_video,
+            is_group=is_group,
+            outcome=outcome,
+            label=norm,
+            detail="",
+        )
+
+    # iOS call format appends duration / participant metadata after '. ' or ' • '
+    if has_lrm or " • " in norm:
+        for sep in (". ", " • "):
+            sep_idx = norm.find(sep)
+            if sep_idx <= 0:
+                continue
+            head = norm[:sep_idx].strip()
+            detail = norm[sep_idx + len(sep) :].strip()
+            spec = tables.call_lookup.get(head.casefold().rstrip("."))
+            if spec is not None:
+                is_video, is_group, outcome = spec
+                return CallMatch(
+                    is_video=is_video,
+                    is_group=is_group,
+                    outcome=outcome,
+                    label=head,
+                    detail=detail,
+                )
+
+    return None
+
+
+def is_system_event_message(body: str) -> bool:
+    """Return True if body matches an official localized WhatsApp system event template."""
+    if not body:
+        return False
+    if is_e2e_notice(body):
+        return True
+    norm = normalize_export_text(body).strip()
+    if not norm or "\n" in norm:
+        return False
+    for pat in _load_locale_tables().system_event_patterns:
+        if pat.match(norm):
+            return True
+    return False
 
 
 def classify_location(body: str) -> LocationMatch | None:
