@@ -15,6 +15,7 @@ from ...hydration import (
     _hydrate_mentions,
     _hydrate_poll_rows,
     _hydrate_quoted_rows,
+    _hydrate_sticker_audio,
     _hydrate_transcriptions,
     _ios_reactions,
     _normalize_message_rows,
@@ -257,6 +258,7 @@ def get_messages_window(
                     _hydrate_quoted_rows(rows, ctx.source_type, wa_conn)
                     _hydrate_link_preview_rows(rows, ctx.source_type)
                     _hydrate_live_photos(rows, ctx.source_type, wa_conn)
+                    _hydrate_sticker_audio(rows, ctx.source_type, wa_conn)
                     pres = ctx.get_preserved()
                     if pres is not None:
                         pres_rows = _query_preserved_messages(
@@ -456,6 +458,7 @@ def get_messages_window(
     _hydrate_quoted_rows(rows, ctx.source_type, conn)
     _hydrate_link_preview_rows(rows, ctx.source_type)
     _hydrate_live_photos(rows, ctx.source_type, conn)
+    _hydrate_sticker_audio(rows, ctx.source_type, conn)
     if pres is not None:
         pres_rows = _query_preserved_messages(
             pres, chat_id, chat_type, b_val, a_val, inclusive, inclusive, limit

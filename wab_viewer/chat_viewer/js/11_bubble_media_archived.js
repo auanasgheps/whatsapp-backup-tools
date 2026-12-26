@@ -1,3 +1,21 @@
+let _activeStickerAudio = null;
+let _activeStickerAudioBtn = null;
+
+function _stopActiveStickerAudio() {
+  if (_activeStickerAudio) {
+    _activeStickerAudio.pause();
+    _activeStickerAudio.currentTime = 0;
+    _activeStickerAudio = null;
+  }
+  if (_activeStickerAudioBtn) {
+    _activeStickerAudioBtn.classList.remove('is-playing');
+    _activeStickerAudioBtn.setAttribute('aria-pressed', 'false');
+    _activeStickerAudioBtn.setAttribute('aria-label', t('msg.sticker_audio_play'));
+    _activeStickerAudioBtn.title = t('msg.sticker_audio_play');
+    _activeStickerAudioBtn = null;
+  }
+}
+
 function renderMedia(msg) {
     if (msg.media_type === 'gif') {
       return renderGif(msg);
@@ -110,6 +128,57 @@ function renderMedia(msg) {
           } else {
             startLivePlay();
           }
+        });
+      }
+
+      if (mt === 'sticker' && msg.sticker_audio_path) {
+        wrap.classList.add('msg-sticker-audio');
+        const audioBtn = document.createElement('button');
+        audioBtn.type = 'button';
+        audioBtn.className = 'msg-sticker-audio-btn';
+        audioBtn.setAttribute('aria-label', t('msg.sticker_audio_play'));
+        audioBtn.setAttribute('aria-pressed', 'false');
+        audioBtn.title = t('msg.sticker_audio_play');
+        const durText = msg.sticker_audio_duration > 0
+          ? `<span class="sticker-audio-dur">${esc(fmtDuration(msg.sticker_audio_duration))}</span>`
+          : '';
+        audioBtn.innerHTML = `<span class="sticker-audio-icon" aria-hidden="true">🔊</span>${durText}`;
+        wrap.appendChild(audioBtn);
+
+        let stickerAudio = null;
+        audioBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (_activeStickerAudioBtn === audioBtn && stickerAudio && !stickerAudio.paused) {
+            _stopActiveStickerAudio();
+            return;
+          }
+          _stopActiveStickerAudio();
+          if (!stickerAudio) {
+            stickerAudio = new Audio(MEDIA + msg.sticker_audio_path);
+            stickerAudio.addEventListener('ended', () => {
+              if (_activeStickerAudioBtn === audioBtn) {
+                _stopActiveStickerAudio();
+              }
+            });
+            stickerAudio.addEventListener('error', () => {
+              if (_activeStickerAudioBtn === audioBtn) {
+                _stopActiveStickerAudio();
+              }
+              audioBtn.remove();
+            }, { once: true });
+          }
+          _activeStickerAudio = stickerAudio;
+          _activeStickerAudioBtn = audioBtn;
+          audioBtn.classList.add('is-playing');
+          audioBtn.setAttribute('aria-pressed', 'true');
+          audioBtn.setAttribute('aria-label', t('msg.sticker_audio_pause'));
+          audioBtn.title = t('msg.sticker_audio_pause');
+          stickerAudio.currentTime = 0;
+          stickerAudio.play().catch(() => {
+            if (_activeStickerAudioBtn === audioBtn) {
+              _stopActiveStickerAudio();
+            }
+          });
         });
       }
     } else if (mt === 'video') {

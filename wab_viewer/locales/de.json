@@ -150,6 +150,8 @@
     "live": "LIVE",
     "live_photo_hint": "Live Photo: Zum Abspielen bewegen oder klicken",
     "live_photo_toggle": "Live-Photo-Wiedergabe umschalten",
+    "sticker_audio_play": "Sticker-Ton abspielen",
+    "sticker_audio_pause": "Sticker-Ton pausieren",
     "live_location_ended": "Live-Standort beendet",
     "open_in_maps": "In Karten öffnen",
     "click_open_maps": "Klicken, um in Karten zu öffnen",

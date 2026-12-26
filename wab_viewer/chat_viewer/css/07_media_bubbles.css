@@ -228,6 +228,52 @@
     .msg-media.is-live-playing .live-photo-video {
       opacity: 1;
     }
+
+    /* ---- audio sticker ---- */
+    .msg-media.msg-sticker-audio {
+      position: relative;
+    }
+    .msg-sticker-audio-btn {
+      position: absolute;
+      bottom: 6px;
+      right: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--media-badge-bg);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      border: 1px solid var(--media-badge-border);
+      color: var(--media-badge-text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 14px;
+      z-index: 2;
+      cursor: pointer;
+      user-select: none;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .msg-sticker-audio-btn:hover {
+      transform: scale(1.04);
+    }
+    .msg-sticker-audio-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .msg-sticker-audio-btn.is-playing {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: transparent;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .msg-sticker-audio-btn {
+        transition: none;
+      }
+      .msg-sticker-audio-btn:hover {
+        transform: none;
+      }
+    }
     .lb-live-btn {
       position: absolute;
       top: 14px;

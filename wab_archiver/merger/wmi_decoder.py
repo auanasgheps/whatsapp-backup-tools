@@ -153,6 +153,7 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
                 stub_params.append(sp[1].decode("utf-8", errors="replace"))
     text_data = None
     media_info = None
+    sticker_audio_info = None
     vcard = None
     reaction_info = None
     poll_info = None
@@ -244,6 +245,7 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             message_type=message_type,
             text_data=text_data,
             media_info=media_info,
+            sticker_audio_info=sticker_audio_info,
             vcard=vcard,
             reaction_info=reaction_info,
             poll_info=poll_info,
@@ -262,6 +264,7 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
         message_type = _state.message_type
         text_data = _state.text_data
         media_info = _state.media_info
+        sticker_audio_info = _state.sticker_audio_info
         vcard = _state.vcard
         reaction_info = _state.reaction_info
         poll_info = _state.poll_info
@@ -309,6 +312,7 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
         "message_type": message_type,
         "text_data": text_data,
         "media_info": media_info,
+        "sticker_audio_info": sticker_audio_info,
         "local_path": local_path,
         "vcard": vcard,
         "reaction_info": reaction_info,

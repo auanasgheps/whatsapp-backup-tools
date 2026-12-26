@@ -16,6 +16,7 @@ from ..hydration import (
     _hydrate_mentions,
     _hydrate_poll_rows,
     _hydrate_quoted_rows,
+    _hydrate_sticker_audio,
     _hydrate_transcriptions,
     _ios_reactions,
     _normalize_message_rows,
@@ -379,6 +380,7 @@ def _hydrate_live_batch(
     _hydrate_quoted_rows(rows, ctx.source_type, wa_conn)
     _hydrate_link_preview_rows(rows, ctx.source_type)
     _hydrate_live_photos(rows, ctx.source_type, wa_conn)
+    _hydrate_sticker_audio(rows, ctx.source_type, wa_conn)
 
 
 def iter_chat_messages_batched(

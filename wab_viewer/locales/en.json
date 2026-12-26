@@ -150,6 +150,8 @@
     "live": "LIVE",
     "live_photo_hint": "Live Photo: hover or click to play motion",
     "live_photo_toggle": "Toggle Live Photo playback",
+    "sticker_audio_play": "Play sticker sound",
+    "sticker_audio_pause": "Pause sticker sound",
     "live_location_ended": "Live location ended",
     "open_in_maps": "Open in Maps",
     "click_open_maps": "Click to open in maps",

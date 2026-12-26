@@ -284,6 +284,64 @@ def _hydrate_live_photos(
             pass
 
 
+def _hydrate_sticker_audio(
+    rows: list[dict],
+    source_type: str,
+    wa_conn: sqlite3.Connection | None,
+) -> None:
+    """Hydrate Android audio sticker companion tracks from sticker_audio_media."""
+    if not rows or wa_conn is None or source_type != "android":
+        return
+
+    sticker_mids = [
+        r["msg_id"] for r in rows if r.get("msg_id") and r.get("media_type") == "sticker"
+    ]
+    if not sticker_mids:
+        return
+
+    ph = ",".join("?" * len(sticker_mids))
+    try:
+        try:
+            sa_rows = wa_conn.execute(
+                f"""
+                SELECT sam.message_row_id, sam.file_path, ac.archive_path,
+                       sam.duration_seconds, sam.mimetype
+                FROM sticker_audio_media sam
+                LEFT JOIN arch.archive_copies ac ON ac.original_path = sam.file_path
+                WHERE sam.message_row_id IN ({ph})
+                """,
+                sticker_mids,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            sa_rows = wa_conn.execute(
+                f"""
+                SELECT sam.message_row_id, sam.file_path, NULL AS archive_path,
+                       sam.duration_seconds, sam.mimetype
+                FROM sticker_audio_media sam
+                WHERE sam.message_row_id IN ({ph})
+                """,
+                sticker_mids,
+            ).fetchall()
+
+        audio_map: dict[int, tuple[str, int, str]] = {}
+        for sr in sa_rows:
+            path = sr[2] or sr[1]
+            if path:
+                audio_map[sr[0]] = (path, int(sr[3] or 0), sr[4] or "audio/ogg; codecs=opus")
+
+        if audio_map:
+            for r in rows:
+                mid = r.get("msg_id")
+                if mid in audio_map:
+                    path, duration, mime = audio_map[mid]
+                    r["sticker_audio_path"] = path
+                    if duration > 0:
+                        r["sticker_audio_duration"] = duration
+                    r["sticker_audio_mime"] = mime
+    except sqlite3.OperationalError:
+        pass
+
+
 def _backfill_recent_messages(
     archive_target: sqlite3.Connection | Path,
     rows: list,

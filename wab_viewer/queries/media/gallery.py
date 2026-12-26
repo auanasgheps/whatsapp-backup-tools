@@ -9,6 +9,7 @@ from ...hydration import (
     _hydrate_link_preview_rows,
     _hydrate_live_photos,
     _hydrate_quoted_rows,
+    _hydrate_sticker_audio,
     _hydrate_transcriptions,
 )
 from ...preserved import _merge_messages, _query_preserved_media
@@ -259,6 +260,7 @@ def get_chat_media(
                 _hydrate_quoted_rows(deduped_rows, ctx.source_type, conn)
                 _hydrate_link_preview_rows(deduped_rows, ctx.source_type)
                 _hydrate_live_photos(deduped_rows, ctx.source_type, conn)
+                _hydrate_sticker_audio(deduped_rows, ctx.source_type, conn)
                 for r in deduped_rows:
                     mid = r.get("msg_id")
                     if mid and mid in seen_ids:

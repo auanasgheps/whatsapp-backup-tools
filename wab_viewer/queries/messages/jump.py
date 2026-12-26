@@ -11,6 +11,7 @@ from ...hydration import (
     _hydrate_mentions,
     _hydrate_poll_rows,
     _hydrate_quoted_rows,
+    _hydrate_sticker_audio,
     _hydrate_transcriptions,
     _ios_reactions,
     _normalize_message_rows,
@@ -285,6 +286,7 @@ def get_messages_at(
     _hydrate_quoted_rows(combined, ctx.source_type, conn)
     _hydrate_link_preview_rows(combined, ctx.source_type)
     _hydrate_live_photos(combined, ctx.source_type, conn)
+    _hydrate_sticker_audio(combined, ctx.source_type, conn)
     live_before = [r for r in combined if r["timestamp_ms"] <= ts]
     live_after = [r for r in combined if r["timestamp_ms"] > ts]
     if pres is not None:

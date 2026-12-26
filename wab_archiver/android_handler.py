@@ -435,6 +435,12 @@ def get_media_file_paths(cursor: sqlite3.Cursor, since_ms: int | None, hd_dedup:
             f"SELECT DISTINCT file_path FROM ({ext_query}) WHERE file_path IS NOT NULL"
         ).fetchall()
         paths.update(row[0].replace("\\", "/") for row in ext_rows if row[0])
+    if has_sticker_audio_support(cursor):
+        sa_query = build_sticker_audio_query(None, since_ms, has_jid_server, has_jid_raw, False)
+        sa_rows = cursor.execute(
+            f"SELECT DISTINCT file_path FROM ({sa_query}) WHERE file_path IS NOT NULL"
+        ).fetchall()
+        paths.update(row[0].replace("\\", "/") for row in sa_rows if row[0])
     return paths
 
 
@@ -528,6 +534,95 @@ SELECT * FROM (
         {block_limit_clause}
     )
 )
+"""
+
+
+def has_sticker_audio_support(cursor: sqlite3.Cursor) -> bool:
+    """Return True if sticker_audio_media exists and contains at least one row with a file_path."""
+    tables = {row[0] for row in cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "sticker_audio_media" not in tables:
+        return False
+    row = cursor.execute(
+        "SELECT 1 FROM sticker_audio_media WHERE file_path IS NOT NULL AND file_path != '' LIMIT 1"
+    ).fetchone()
+    return row is not None
+
+
+def build_sticker_audio_query(
+    limit: int | None,
+    since_ms: int | None,
+    has_jid_server: bool,
+    has_jid_raw: bool,
+    has_account_jid: bool,
+) -> str:
+    """Build query to extract companion audio tracks from sticker_audio_media."""
+    is_grp_g = _group_pred(has_jid_server, has_jid_raw, "chat", "j_chat")
+    is_grp_c = _group_pred(has_jid_server, has_jid_raw, "chat", "jid")
+    one_to_one_sender, one_to_one_joins = _one_to_one_sender_sql(
+        has_account_jid, has_jid_server, has_jid_raw
+    )
+    block_limit_clause = f"LIMIT {max(1, limit // 2)}" if limit else ""
+    outer_limit_clause = f"LIMIT {limit}" if limit else ""
+    since_clause = f"AND message.timestamp >= {since_ms}" if since_ms else ""
+
+    return f"""
+SELECT * FROM (
+    SELECT * FROM (
+        -- Group chats
+        SELECT
+            message._id                         AS message_id,
+            message.timestamp                   AS timestamp,
+            sam.file_path                       AS file_path,
+            sam.mimetype                        AS mime_type,
+            message.chat_row_id                 AS chat_row_id,
+            COALESCE(chat.subject, '')          AS chat_subject,
+            ifnull(jid2.user, jid.user)         AS sender,
+            message.from_me                     AS key_from_me,
+            sam.url                             AS message_url,
+            NULL                                AS media_name
+        FROM sticker_audio_media sam
+        JOIN message ON sam.message_row_id = message._id
+        LEFT JOIN chat ON message.chat_row_id = chat._id
+        LEFT JOIN jid AS j_chat ON j_chat._id = chat.jid_row_id
+        LEFT JOIN jid ON jid._id = message.sender_jid_row_id
+{_jid_map_join("message.sender_jid_row_id", has_jid_server, has_jid_raw)}
+        WHERE sam.file_path IS NOT NULL
+          AND sam.file_path != ''
+          AND sam.file_path NOT LIKE 'Media/.Statuses/%'
+        AND {is_grp_g}
+        {since_clause}
+        {block_limit_clause}
+    )
+
+    UNION ALL
+
+    SELECT * FROM (
+        -- 1-to-1 chats
+        SELECT
+            message._id                         AS message_id,
+            message.timestamp                   AS timestamp,
+            sam.file_path                       AS file_path,
+            sam.mimetype                        AS mime_type,
+            message.chat_row_id                 AS chat_row_id,
+            NULL                                AS chat_subject,
+            {one_to_one_sender}                 AS sender,
+            message.from_me                     AS key_from_me,
+            sam.url                             AS message_url,
+            NULL                                AS media_name
+        FROM sticker_audio_media sam
+        JOIN message ON sam.message_row_id = message._id
+        LEFT JOIN chat ON message.chat_row_id = chat._id
+        LEFT JOIN jid ON jid._id = chat.jid_row_id
+{one_to_one_joins}
+        WHERE sam.file_path IS NOT NULL
+          AND sam.file_path != ''
+          AND sam.file_path NOT LIKE 'Media/.Statuses/%'
+        AND NOT {is_grp_c}
+        {since_clause}
+        {block_limit_clause}
+    )
+)
+{outer_limit_clause}
 """
 
 

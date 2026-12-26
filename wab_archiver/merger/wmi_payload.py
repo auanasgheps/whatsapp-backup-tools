@@ -33,6 +33,7 @@ class WmiPayloadState:
     message_type: int = 0
     text_data: str | None = None
     media_info: dict | None = None
+    sticker_audio_info: dict | None = None
     vcard: str | None = None
     reaction_info: dict | None = None
     poll_info: dict | None = None
@@ -48,6 +49,41 @@ class WmiPayloadState:
     embedded_poll_votes: list[dict] = field(default_factory=list)
 
 
+def _parse_sticker_payload(stk_fields: dict) -> tuple[dict, dict | None]:
+    """Parse a StickerMessage protobuf into (media_info, sticker_audio_info)."""
+    mimetype = _wire_str(stk_fields, 5, "image/webp")
+    url = _wire_str(stk_fields, 1)
+    file_sha256 = _wire_bytes(stk_fields, 2) or b""
+    file_length = _wire_int(stk_fields, 9)
+    media_info = {
+        "mime_type": mimetype,
+        "file_size": file_length,
+        "file_sha256": file_sha256,
+        "media_name": None,
+        "message_url": url,
+        "media_type": "sticker",
+    }
+
+    # StickerMessage Tag 26: oneof audio -> AudioMessage (WhatsApp Android 2.27+)
+    sticker_audio_info: dict | None = None
+    if (aud_bytes := _wire_bytes(stk_fields, 26)) is not None:
+        aud_f = parse_wire_fields(aud_bytes)
+        sticker_audio_info = {
+            "url": _wire_str(aud_f, 1) or None,
+            "mimetype": _wire_str(aud_f, 2, "audio/ogg; codecs=opus"),
+            "file_sha256": _wire_bytes(aud_f, 3) or None,
+            "file_length": _wire_int(aud_f, 4),
+            "duration_seconds": _wire_int(aud_f, 5),
+            "media_key": _wire_bytes(aud_f, 7) or None,
+            "file_enc_sha256": _wire_bytes(aud_f, 8) or None,
+            "direct_path": _wire_str(aud_f, 9) or None,
+            "media_key_timestamp": _wire_int(aud_f, 10),
+            "streaming_sidecar": _wire_bytes(aud_f, 18) or None,
+            "waveform": _wire_bytes(aud_f, 19) or None,
+        }
+    return media_info, sticker_audio_info
+
+
 def decode_wmi_message_payload(
     msg_payload: bytes,
     fields: dict[int, list[tuple[int, bytes | int]]],
@@ -59,6 +95,7 @@ def decode_wmi_message_payload(
     message_type = state.message_type
     text_data = state.text_data
     media_info = state.media_info
+    sticker_audio_info = state.sticker_audio_info
     vcard = state.vcard
     reaction_info = state.reaction_info
     poll_info = state.poll_info
@@ -421,22 +458,14 @@ def decode_wmi_message_payload(
                         "media_type": "video",
                     }
 
-                # 20: stickerMessage
-                elif (estk_bytes := _wire_bytes(unwrapped_edit, 20)) is not None:
+                # 20 or 26: stickerMessage
+                elif (
+                    estk_bytes := _wire_bytes(unwrapped_edit, 20) or _wire_bytes(unwrapped_edit, 26)
+                ) is not None:
                     message_type = 20
-                    stk_f = parse_wire_fields(estk_bytes)
-                    mimetype = _wire_str(stk_f, 5, "image/webp")
-                    url = _wire_str(stk_f, 1)
-                    file_sha256 = _wire_bytes(stk_f, 2) or b""
-                    file_length = _wire_int(stk_f, 9)
-                    media_info = {
-                        "mime_type": mimetype,
-                        "file_size": file_length,
-                        "file_sha256": file_sha256,
-                        "media_name": None,
-                        "message_url": url,
-                        "media_type": "sticker",
-                    }
+                    media_info, sticker_audio_info = _parse_sticker_payload(
+                        parse_wire_fields(estk_bytes)
+                    )
 
                 # 64, 65, 66, 49, 93, 111: pollCreationMessage
                 elif any(t in unwrapped_edit for t in (64, 65, 66, 49, 93, 111)):
@@ -529,19 +558,7 @@ def decode_wmi_message_payload(
     # 20 or 26: stickerMessage
     elif (stk_payload := _wire_bytes(msg_fields, 20) or _wire_bytes(msg_fields, 26)) is not None:
         message_type = 20
-        stk_fields = parse_wire_fields(stk_payload)
-        mimetype = _wire_str(stk_fields, 5, "image/webp")
-        url = _wire_str(stk_fields, 1)
-        file_sha256 = _wire_bytes(stk_fields, 2) or b""
-        file_length = _wire_int(stk_fields, 9)
-        media_info = {
-            "mime_type": mimetype,
-            "file_size": file_length,
-            "file_sha256": file_sha256,
-            "media_name": None,
-            "message_url": url,
-            "media_type": "sticker",
-        }
+        media_info, sticker_audio_info = _parse_sticker_payload(parse_wire_fields(stk_payload))
 
     # 42: buttonsMessage
     elif (btn_bytes := _wire_bytes(msg_fields, 42)) is not None:
@@ -776,6 +793,7 @@ def decode_wmi_message_payload(
     state.message_type = message_type
     state.text_data = text_data
     state.media_info = media_info
+    state.sticker_audio_info = sticker_audio_info
     state.vcard = vcard
     state.reaction_info = reaction_info
     state.poll_info = poll_info

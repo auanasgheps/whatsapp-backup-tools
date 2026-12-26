@@ -26,6 +26,7 @@ from .message_aux import (
     _upsert_message_media,
     _upsert_user_receipts,
     insert_link_preview_and_quoted_records,
+    upsert_sticker_audio_media,
 )
 from .polls import apply_poll_creation, apply_poll_vote
 from .wmi_decoder import read_delimited_messages_bin
@@ -551,6 +552,12 @@ def apply_messages_bin(
                     cur.execute("DELETE FROM audio_data WHERE message_row_id = ?", (msg_row_id,))
                 except sqlite3.OperationalError:
                     pass
+                try:
+                    cur.execute(
+                        "DELETE FROM sticker_audio_media WHERE message_row_id = ?", (msg_row_id,)
+                    )
+                except sqlite3.OperationalError:
+                    pass
 
             # Apply poll creation metadata
             if msg.get("poll_info"):
@@ -597,6 +604,11 @@ def apply_messages_bin(
                         )
                     except sqlite3.OperationalError:
                         pass
+
+            if msg.get("sticker_audio_info"):
+                upsert_sticker_audio_media(
+                    cur, conn, msg_row_id, msg["sticker_audio_info"], schema_cache
+                )
 
             # Update location record if present
             if msg.get("location_info"):
@@ -783,6 +795,11 @@ def apply_messages_bin(
                         )
                     except sqlite3.OperationalError:
                         pass
+
+            if msg.get("sticker_audio_info") and msg_row_id:
+                upsert_sticker_audio_media(
+                    cur, conn, msg_row_id, msg["sticker_audio_info"], schema_cache
+                )
 
             # Insert location record
             if msg.get("location_info") and msg_row_id:

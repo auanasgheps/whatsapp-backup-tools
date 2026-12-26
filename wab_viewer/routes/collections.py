@@ -14,6 +14,7 @@ from ..hydration import (
     _hydrate_link_preview_rows,
     _hydrate_live_photos,
     _hydrate_mentions,
+    _hydrate_sticker_audio,
     _hydrate_transcriptions,
 )
 from ..locales_loader import SUPPORTED_LANGUAGES, load_locale
@@ -416,6 +417,7 @@ def api_search():
         _hydrate_mentions(rows, ctx.source_type, wa, ctx.get_preserved())
         _hydrate_link_preview_rows(rows, ctx.source_type)
         _hydrate_live_photos(rows, ctx.source_type, wa)
+        _hydrate_sticker_audio(rows, ctx.source_type, wa)
         results.extend(rows)
     elif live_rowids and wa is None:
         results.extend([dict(r) for r in idx_rows if r["rowid"] > 0])

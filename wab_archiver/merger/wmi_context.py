@@ -132,6 +132,19 @@ def unwrap_message_container(msg_fields: dict, max_depth: int) -> tuple[dict, di
                 if 1 in inner and inner[1] and isinstance(inner[1][0][1], bytes):
                     current_fields = parse_wire_fields(inner[1][0][1])
                     continue
+        # 74: lottieStickerMessage, 134: audioStickerMessage, 142: audioStickerPackMessage (FutureProofMessage -> field 1: message)
+        unwrapped_fp = False
+        for fp_tag in (74, 134, 142):
+            if fp_tag in current_fields and current_fields[fp_tag]:
+                payload = current_fields[fp_tag][0][1]
+                if isinstance(payload, bytes):
+                    inner = parse_wire_fields(payload)
+                    if 1 in inner and inner[1] and isinstance(inner[1][0][1], bytes):
+                        current_fields = parse_wire_fields(inner[1][0][1])
+                        unwrapped_fp = True
+                        break
+        if unwrapped_fp:
+            continue
         break
     return current_fields, flags
 

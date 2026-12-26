@@ -360,6 +360,7 @@ def apply_message_deletions(
     has_edit = bool(get_table_columns(conn, "message_edit_info", schema_cache))
     has_media = bool(get_table_columns(conn, "message_media", schema_cache))
     has_audio_data = bool(get_table_columns(conn, "audio_data", schema_cache))
+    has_sticker_audio_media = bool(get_table_columns(conn, "sticker_audio_media", schema_cache))
     has_quoted = bool(get_table_columns(conn, "message_quoted", schema_cache))
     has_quoted_media = bool(get_table_columns(conn, "message_quoted_media", schema_cache))
     has_quoted_text = bool(get_table_columns(conn, "message_quoted_text", schema_cache))
@@ -449,6 +450,11 @@ def apply_message_deletions(
         if has_audio_data:
             cur.execute(
                 f"DELETE FROM audio_data WHERE message_row_id IN ({placeholders})",
+                chunk,
+            )
+        if has_sticker_audio_media:
+            cur.execute(
+                f"DELETE FROM sticker_audio_media WHERE message_row_id IN ({placeholders})",
                 chunk,
             )
         if has_quoted:

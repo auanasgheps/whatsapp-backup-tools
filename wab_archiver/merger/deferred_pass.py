@@ -14,7 +14,7 @@ from .add_ons import (
     apply_reaction_record,
 )
 from .jid_chat import find_message_row_id, get_table_columns, resolve_or_create_jid
-from .message_aux import ReplayContext, _upsert_user_receipts
+from .message_aux import ReplayContext, _upsert_user_receipts, upsert_sticker_audio_media
 from .polls import apply_embedded_poll_votes, apply_poll_creation, apply_poll_vote
 
 
@@ -189,6 +189,7 @@ def run_deferred_pass_and_finalize(ctx: ReplayContext, inserted: int) -> int:
                                     ("message_quoted_mentions", "message_row_id"),
                                     ("message_media", "message_row_id"),
                                     ("audio_data", "message_row_id"),
+                                    ("sticker_audio_media", "message_row_id"),
                                     ("receipt_user", "message_row_id"),
                                     ("message_view_once_media", "message_row_id"),
                                     ("message_secret", "message_row_id"),
@@ -315,6 +316,15 @@ def run_deferred_pass_and_finalize(ctx: ReplayContext, inserted: int) -> int:
                                 cur.execute(
                                     sql_insert_media,
                                     [media_row_map[c] for c in target_media_cols],
+                                )
+
+                            if msg_item.get("sticker_audio_info"):
+                                upsert_sticker_audio_media(
+                                    cur,
+                                    conn,
+                                    m_id,
+                                    msg_item["sticker_audio_info"],
+                                    schema_cache,
                                 )
 
                             if msg_item.get("location_info"):

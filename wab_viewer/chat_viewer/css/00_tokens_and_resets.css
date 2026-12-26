@@ -37,6 +37,9 @@
       --video-note-size: 216px;
       --video-note-size-enlarged: 360px;
       --media-stage-bg: rgba(0, 0, 0, 0.24);
+      --media-badge-bg: rgba(11, 20, 26, 0.72);
+      --media-badge-text: #ffffff;
+      --media-badge-border: rgba(255, 255, 255, 0.35);
       --thumb-shimmer-highlight: rgba(255, 255, 255, 0.08);
       /* Group participant name palette (WhatsApp Android high-contrast 10-color) */
       --sender-color-0: #ff8fb4;
@@ -114,6 +117,9 @@
       --call-out-bg: rgba(17, 27, 33, 0.08);
       --call-pres-bg: #fef3c7;
       --media-stage-bg: rgba(17, 27, 33, 0.06);
+      --media-badge-bg: rgba(17, 27, 33, 0.78);
+      --media-badge-text: #ffffff;
+      --media-badge-border: rgba(255, 255, 255, 0.3);
       --thumb-shimmer-highlight: rgba(255, 255, 255, 0.65);
       --sender-color-0: #bc285d;
       --sender-color-1: #0372a4;

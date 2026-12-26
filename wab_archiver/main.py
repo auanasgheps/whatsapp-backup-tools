@@ -468,6 +468,15 @@ def run_forward_mode(args: argparse.Namespace, logger: logging.Logger):
                         has_account_jid,
                     )
                     query = f"SELECT * FROM ({query}) UNION ALL SELECT * FROM ({ext_query})"
+                if android_handler.has_sticker_audio_support(cursor):
+                    sa_query = android_handler.build_sticker_audio_query(
+                        args.limit,
+                        since_ms,
+                        has_jid_server,
+                        has_jid_raw,
+                        has_account_jid,
+                    )
+                    query = f"SELECT * FROM ({query}) UNION ALL SELECT * FROM ({sa_query})"
                 group_subjects = dict(
                     cursor.execute(
                         android_handler.build_group_subjects_query(has_jid_server, has_jid_raw)

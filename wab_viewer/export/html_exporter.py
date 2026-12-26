@@ -196,6 +196,21 @@ def _prepare_row_for_export(
     if "live_photo_video_path" in out:
         out["live_photo_video_path"] = out.get("live_photo_path")
 
+    if out.get("sticker_audio_path"):
+        new_sa, _ = _register_media_file(
+            ctx,
+            out.get("sticker_audio_path"),
+            "audio",
+            options.include_media,
+            options.include_videos,
+            options.chat_type,
+            ts_ms,
+            from_me,
+            media_map,
+            used_arc_paths,
+        )
+        out["sticker_audio_path"] = new_sa
+
     if out.get("quoted_archive_path"):
         q_mtype = str(out.get("quoted_media_type") or "")
         new_qap, _ = _register_media_file(

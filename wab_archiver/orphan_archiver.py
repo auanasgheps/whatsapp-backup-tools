@@ -160,6 +160,12 @@ def collect_referenced_media_paths(cursor: sqlite3.Cursor) -> set[str]:
             "WHERE file_path IS NOT NULL AND file_path != ''"
         ):
             referenced.add(_normalize_rel_path(fp))
+    if "sticker_audio_media" in tables:
+        for (fp,) in cursor.execute(
+            "SELECT DISTINCT file_path FROM sticker_audio_media "
+            "WHERE file_path IS NOT NULL AND file_path != ''"
+        ):
+            referenced.add(_normalize_rel_path(fp))
     return referenced
 
 

@@ -727,6 +727,7 @@
   }
 
   async function selectChat(chat, el) {
+    if (typeof _stopActiveStickerAudio === 'function') _stopActiveStickerAudio();
     _indexPollGen++;
     _activeStarredMsgId = null;
     const gen = ++_loadGen;

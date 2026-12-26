@@ -139,6 +139,62 @@ def _upsert_message_media(
     cur.execute(sql_insert_media, [media_row_map[c] for c in target_media_cols])
 
 
+def upsert_sticker_audio_media(
+    cur: sqlite3.Cursor,
+    conn: sqlite3.Connection,
+    msg_row_id: int,
+    sticker_audio_info: dict,
+    schema_cache: dict[str, set[str]] | None,
+) -> None:
+    """Update an existing sticker_audio_media row or insert a new one without clobbering file_path."""
+    sam_cols = get_table_columns(conn, "sticker_audio_media", schema_cache)
+    if not sam_cols:
+        return
+    row_map: dict[str, object] = {
+        "message_row_id": msg_row_id,
+        "url": sticker_audio_info.get("url"),
+        "direct_path": sticker_audio_info.get("direct_path"),
+        "media_key": sticker_audio_info.get("media_key"),
+        "media_key_timestamp": sticker_audio_info.get("media_key_timestamp"),
+        "file_sha256": sticker_audio_info.get("file_sha256"),
+        "file_enc_sha256": sticker_audio_info.get("file_enc_sha256"),
+        "file_length": sticker_audio_info.get("file_length"),
+        "duration_seconds": sticker_audio_info.get("duration_seconds"),
+        "mimetype": sticker_audio_info.get("mimetype"),
+        "waveform": sticker_audio_info.get("waveform"),
+        "streaming_sidecar": sticker_audio_info.get("streaming_sidecar"),
+    }
+    valid_cols = [c for c in row_map if c in sam_cols]
+    update_cols = [c for c in valid_cols if c != "message_row_id"]
+    if update_cols:
+        set_clauses: list[str] = []
+        update_vals: list[object] = []
+        for col in update_cols:
+            val = row_map[col]
+            if col in ("url", "direct_path", "mimetype"):
+                set_clauses.append(f"{col} = COALESCE(NULLIF(?, ''), {col})")
+            elif col in ("file_length", "duration_seconds", "media_key_timestamp"):
+                set_clauses.append(f"{col} = COALESCE(NULLIF(?, 0), {col})")
+            else:
+                set_clauses.append(f"{col} = COALESCE(?, {col})")
+            update_vals.append(val)
+        update_vals.append(msg_row_id)
+        cur.execute(
+            f"UPDATE sticker_audio_media SET {', '.join(set_clauses)} WHERE message_row_id = ?",
+            update_vals,
+        )
+        if cur.rowcount > 0:
+            return
+    if "transferred" in sam_cols and "transferred" not in row_map:
+        row_map["transferred"] = 0
+        valid_cols.append("transferred")
+    cur.execute(
+        f"INSERT INTO sticker_audio_media ({', '.join(valid_cols)}) "
+        f"VALUES ({', '.join('?' for _ in valid_cols)})",
+        [row_map[c] for c in valid_cols],
+    )
+
+
 def insert_link_preview_and_quoted_records(
     ctx: ReplayContext,
     msg: dict,
