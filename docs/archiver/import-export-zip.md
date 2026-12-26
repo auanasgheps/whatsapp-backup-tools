@@ -11,6 +11,7 @@ Have you saved chats using WhatsApp's built-in **Export chat** feature? You can 
 ## Table of Contents
 
 - [When to Use This](#when-to-use-this)
+- [What's Covered & Known Limitations](#whats-covered--known-limitations)
 - [How to Export a Chat from WhatsApp](#how-to-export-a-chat-from-whatsapp)
 - [Option A — Import in the Browser (Easiest, Single Chat)](#option-a-import-in-the-browser-easiest-single-chat)
 - [Option B — Import from the Command Line (Single or Bulk Folders)](#option-b-import-from-the-command-line-single-or-bulk-folders)
@@ -41,6 +42,38 @@ Importing `.zip` chat exports works well in three situations:
 | **Best for** | Complete, ongoing backups | Quick starts, rescued chats, or older history |
 
 > 💡 **Tip:** You can start with `.zip` exports today and switch to (or add) a full Android/iOS backup in the same archive folder later.
+
+---
+
+## What's Covered & Known Limitations
+
+Even though a lot of effort has gone into recognizing WhatsApp's export wording across dozens of languages, plain `.txt` chat exports are a **very imperfect way of exporting your data**: **WhatsApp itself strips out a lot of information** when creating a `.zip` export (such as replies, reactions, read receipts, and full message details). **That limitation is a big reason this project exists**—full Android and iOS backups store the complete, structured history of your chats, whereas `.zip` exports only provide a simplified, incomplete text snapshot.
+
+Because WhatsApp changes its export format over time and words things differently across Android, iOS, and phone languages, **older or future `.zip` exports may contain events or message types that do not map cleanly** (for example, appearing as regular text instead of a system notice or missing-media label).
+
+### What Chat Exports (`.zip`) Cover
+
+| Message / Event Type | Status | Notes |
+| :--- | :--- | :--- |
+| **Text messages & emojis** | Covered | Including multiline messages and links |
+| **Photos, videos, GIFs, stickers & voice notes** | Covered | Included when exported **With media**; otherwise shown as a media placeholder |
+| **Documents & contact cards** | Covered | Preserved with original filenames when attached; extensionless files are auto-detected |
+| **Missing / omitted media notes** | Covered | Recognized across 64 Android and 41 iOS languages; custom wording can be added manually |
+| **View-once placeholders** | Covered | Shown as view-once notices when labeled in the export |
+| **Edited messages** | Partial | Shows an edited badge; original wording before the edit is not in the export |
+| **Deleted messages** | Partial | Shows that a message was deleted (by you, someone else, or an admin); original content is gone |
+| **Polls** | Partial | Question and options are imported (with vote counts on iOS), without who voted for what |
+| **Shared locations** | Partial | Coordinates and map link are imported; live location updates are not included |
+| **Call notices** | Partial | Recognized inside the chat timeline (missed, declined, no answer, etc.); not added to the **Calls** tab |
+| **System & group events** | Partial | Common notices (encryption banner, group created/icon/member/description changes, disappearing messages, business account, security code changes) are recognized; uncommon or older wording may appear as regular text |
+| **Replies / quoted messages** | Not available | WhatsApp leaves reply links out of `.zip` exports |
+| **Reactions** | Not available | Emoji reactions are not included in `.zip` exports |
+| **Read receipts & delivery times** | Not available | Not included in `.zip` exports |
+| **Forwarded flags & pinned messages** | Not available | Not included in `.zip` exports |
+| **Starred, archived & unread status** | Not available | Not included in `.zip` exports |
+| **Communities, broadcasts & channels** | Not available | Not included in `.zip` exports |
+| **Full group member lists, descriptions & avatars** | Not available | Not included in `.zip` exports |
+| **Disappearing message expiry** | Not available | Messages are imported as written, without expiry timers |
 
 ---
 
@@ -201,7 +234,7 @@ If your archive only contains imported `.zip` chats (no Android `msgstore.db` or
 
 ---
 
-## Technical Details *(Optional)*
+## Technical Details
 
 <details>
 <summary><b>How imported exports are stored under the hood</b></summary>
