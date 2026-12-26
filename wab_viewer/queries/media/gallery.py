@@ -262,6 +262,7 @@ def get_chat_media(
                 _hydrate_live_photos(deduped_rows, ctx.source_type, conn)
                 _hydrate_sticker_audio(deduped_rows, ctx.source_type, conn)
                 for r in deduped_rows:
+                    r.pop("_quoted_sender_jid", None)
                     mid = r.get("msg_id")
                     if mid and mid in seen_ids:
                         continue

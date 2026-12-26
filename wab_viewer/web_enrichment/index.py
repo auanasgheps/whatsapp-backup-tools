@@ -55,7 +55,12 @@ def is_fallback_display_name(current_name: str | None, phone: str | None) -> boo
     if not trimmed:
         return True
     low = trimmed.lower()
-    if low in ("unknown", "someone") or "(unknown)" in low or low.startswith("unknown ("):
+    if (
+        low in ("unknown", "someone")
+        or "(unknown)" in low
+        or low.startswith("unknown (")
+        or low.startswith("unknown contact (")
+    ):
         return True
     if "••••" in trimmed or low.endswith("@lid") or low.endswith("@s.whatsapp.net"):
         return True

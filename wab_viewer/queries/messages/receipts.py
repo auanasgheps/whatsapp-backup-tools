@@ -12,6 +12,7 @@ from ...hydration import (
     _parse_ios_receipt_blob,
     _parse_ios_receipt_device_rows,
 )
+from ...web_enrichment import _resolve_fallback_name, get_enrichment_index
 
 if TYPE_CHECKING:
     from ...context import ViewerContext
@@ -139,6 +140,14 @@ def get_message_receipts(ctx: ViewerContext, message_id: int) -> dict[str, Any]:
                 _merge_receipt_timestamps(entry, deliv, read, played)
 
         members = list(merged_members.values())
+        enrichment = get_enrichment_index(ctx)
+        if enrichment.has_data:
+            for member in members:
+                web_name = _resolve_fallback_name(
+                    enrichment, member.get("name"), member.get("jid") or None
+                )
+                if web_name:
+                    member["name"] = web_name
         result = {"available": True, "members": members}
         if len(members) == 1:
             result["delivered_ts"] = members[0]["delivered_ts"]
@@ -273,7 +282,12 @@ def get_message_receipts(ctx: ViewerContext, message_id: int) -> dict[str, Any]:
                     or f"{m.get('jid')}@s.whatsapp.net" in known_jids
                 ]
 
+        enrichment = get_enrichment_index(ctx)
         for m in members:
+            if enrichment.has_data:
+                web_name = _resolve_fallback_name(enrichment, m.get("name"), m.get("jid") or None)
+                if web_name:
+                    m["name"] = web_name
             if m.get("read_known") is None or not m["read_known"]:
                 m["read_known"] = bool(
                     m.get("read_ts") is not None

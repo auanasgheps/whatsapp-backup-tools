@@ -138,6 +138,8 @@ def get_chat_documents(
         _hydrate_quoted_rows(rows, ctx.source_type, conn)
         _hydrate_link_preview_rows(rows, ctx.source_type)
         _hydrate_live_photos(rows, ctx.source_type, conn)
+        for r in rows:
+            r.pop("_quoted_sender_jid", None)
 
     pres = ctx.get_preserved()
     if pres is not None:

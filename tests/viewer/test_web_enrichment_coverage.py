@@ -20,9 +20,20 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from tests.conftest import make_android_db, make_archive_db, make_ios_db, make_preserved_db
+from tests.conftest import (
+    add_android_reaction_tables,
+    make_android_db,
+    make_archive_db,
+    make_ios_db,
+    make_preserved_db,
+)
 from wab_viewer import main as viewer
 from wab_viewer.context import get_viewer_context
+from wab_viewer.queries.messages import (
+    get_message_receipts,
+    get_poll_details,
+    get_reaction_details,
+)
 from wab_viewer.web_enrichment import enrichers, importer, index, validation
 
 _JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF_SYNTHETIC"
@@ -94,6 +105,7 @@ def test_index_helpers_and_guards(tmp_path: Path) -> None:
     assert index.is_fallback_display_name("Unknown", None) is True
     assert index.is_fallback_display_name("Someone", None) is True
     assert index.is_fallback_display_name("Alice (Unknown)", None) is True
+    assert index.is_fallback_display_name("Unknown Contact (900000101)", None) is True
     assert index.is_fallback_display_name("••••1234", None) is True
     assert index.is_fallback_display_name("900000101@lid", None) is True
     assert index.is_fallback_display_name("+1 555-0101", "15550101") is True
@@ -712,6 +724,76 @@ def test_enrichers_empty_and_populated_paths(tmp_path: Path) -> None:
         enrichers.enrich_message_senders(ctx, rows)
         assert rows[0]["mentions"]["15550101"]["name"] == "Acme Bakery"
 
+        # enrich_message_senders: quoted_sender (phone, @lid hint, saved, You) & system_event
+        quoted_rows = [
+            {"from_me": 0, "chat_type": "group", "sender": "Saved", "quoted_sender": "+15550101"},
+            {
+                "from_me": 0,
+                "chat_type": "group",
+                "sender": "Saved",
+                "quoted_sender": "Unknown",
+                "_quoted_sender_jid": "15550101@s.whatsapp.net",
+            },
+            {"from_me": 0, "chat_type": "group", "sender": "Saved", "quoted_sender": "Saved Alice"},
+            {"from_me": 0, "chat_type": "group", "sender": "Saved", "quoted_sender": "You"},
+            {
+                "from_me": 0,
+                "chat_type": "group",
+                "media_type": "service",
+                "system_event": {
+                    "key": "system.added",
+                    "params": {"actor": "+15550101", "target": "__YOU__", "contact": "Saved Bob"},
+                },
+            },
+        ]
+        enrichers.enrich_message_senders(ctx, quoted_rows)
+        assert quoted_rows[0]["quoted_sender"] == "Acme Bakery"
+        assert quoted_rows[1]["quoted_sender"] == "Acme Bakery"
+        assert "_quoted_sender_jid" not in quoted_rows[1]
+        assert quoted_rows[2]["quoted_sender"] == "Saved Alice"
+        assert quoted_rows[3]["quoted_sender"] == "You"
+        assert quoted_rows[4]["system_event"]["params"]["actor"] == "Acme Bakery"
+        assert quoted_rows[4]["system_event"]["params"]["target"] == "__YOU__"
+        assert quoted_rows[4]["system_event"]["params"]["contact"] == "Saved Bob"
+
+        # enrich_chat_info: group creator_name fallback enrichment
+        ci_group_creator = enrichers.enrich_chat_info(
+            ctx,
+            "2",
+            "group",
+            {
+                "display_name": "Main Group",
+                "creator_number": "15550101",
+                "creator_name": "+15550101",
+            },
+        )
+        assert ci_group_creator["creator_name"] == "Acme Bakery"
+
+        # enrich_chat_list: last_msg_system_event enriched for both group and 1:1 chats
+        chats = [
+            {
+                "id": "2",
+                "type": "group",
+                "last_msg_system_event": {
+                    "key": "system.added",
+                    "params": {"actor": "+15550101", "target": "__YOU__"},
+                },
+            },
+            {
+                "id": "15550101",
+                "type": "contact",
+                "display_name": "15550101",
+                "last_msg_system_event": {
+                    "key": "system.disappearing_days",
+                    "params": {"actor": "+15550101"},
+                },
+            },
+        ]
+        enrichers.enrich_chat_list(ctx, chats)
+        assert chats[0]["last_msg_system_event"]["params"]["actor"] == "Acme Bakery"
+        assert chats[0]["last_msg_system_event"]["params"]["target"] == "__YOU__"
+        assert chats[1]["last_msg_system_event"]["params"]["actor"] == "Acme Bakery"
+
         # build_avatar_index_payload
         payload = enrichers.build_avatar_index_payload(ctx)
         assert payload["version"] == "1700000999000"
@@ -719,3 +801,170 @@ def test_enrichers_empty_and_populated_paths(tmp_path: Path) -> None:
         assert payload["entities"]["contact:15550101"] == "aaaa1111"
         assert payload["entities"]["group:2"] == "bbbb1111"
         assert payload["entities"]["group:120363000000000301@g.us"] == "bbbb1111"
+
+
+def test_android_poll_reaction_receipt_web_enrichment(tmp_path: Path) -> None:
+    wa = make_android_db(tmp_path / "msgstore.db")
+    add_android_reaction_tables(wa)
+    wa.executescript("""
+        CREATE TABLE IF NOT EXISTS message_poll (
+            message_row_id INTEGER PRIMARY KEY,
+            selectable_options_count INTEGER DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS message_poll_option (
+            _id INTEGER PRIMARY KEY,
+            message_row_id INTEGER NOT NULL,
+            option_name TEXT,
+            vote_total INTEGER DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS message_add_on_poll_vote_selected_option (
+            message_add_on_row_id INTEGER NOT NULL,
+            message_poll_option_id INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS receipt_user (
+            _id INTEGER PRIMARY KEY,
+            message_row_id INTEGER NOT NULL,
+            receipt_user_jid_row_id INTEGER NOT NULL,
+            receipt_timestamp INTEGER,
+            read_timestamp INTEGER,
+            played_timestamp INTEGER
+        );
+    """)
+    wa.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (1, '120363000000000401', '120363000000000401@g.us')"
+    )
+    wa.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (2, '15550101', '15550101@s.whatsapp.net')"
+    )
+    wa.execute("INSERT INTO jid (_id, user, raw_string) VALUES (3, '900000102', '900000102@lid')")
+    wa.execute(
+        "INSERT INTO jid (_id, user, raw_string) VALUES (4, '15550103', '15550103@s.whatsapp.net')"
+    )
+    wa.execute("INSERT INTO chat (_id, jid_row_id, subject, hidden) VALUES (1, 1, 'Test Group', 0)")
+    wa.execute(
+        "INSERT INTO message (_id, chat_row_id, from_me, key_id, timestamp, message_type, text_data) "
+        "VALUES (10, 1, 1, 'k_poll', 1700000000000, 66, 'Lunch?')"
+    )
+    wa.execute("INSERT INTO message_poll (message_row_id, selectable_options_count) VALUES (10, 1)")
+    wa.execute(
+        "INSERT INTO message_poll_option (_id, message_row_id, option_name, vote_total) "
+        "VALUES (100, 10, 'Pizza', 3)"
+    )
+    # Poll votes: phone, @lid, and saved contact
+    wa.execute(
+        "INSERT INTO message_add_on (_id, parent_message_row_id, chat_row_id, from_me, sender_jid_row_id, key_id, timestamp, message_add_on_type) "
+        "VALUES (201, 10, 1, 0, 2, 'kv1', 1700000001000, 67)"
+    )
+    wa.execute(
+        "INSERT INTO message_add_on (_id, parent_message_row_id, chat_row_id, from_me, sender_jid_row_id, key_id, timestamp, message_add_on_type) "
+        "VALUES (202, 10, 1, 0, 3, 'kv2', 1700000002000, 67)"
+    )
+    wa.execute(
+        "INSERT INTO message_add_on (_id, parent_message_row_id, chat_row_id, from_me, sender_jid_row_id, key_id, timestamp, message_add_on_type) "
+        "VALUES (203, 10, 1, 0, 4, 'kv3', 1700000003000, 67)"
+    )
+    wa.executemany(
+        "INSERT INTO message_add_on_poll_vote_selected_option (message_add_on_row_id, message_poll_option_id) VALUES (?, ?)",
+        [(201, 100), (202, 100), (203, 100)],
+    )
+    # Reactions: phone and @lid
+    wa.execute(
+        "INSERT INTO message_add_on (_id, parent_message_row_id, chat_row_id, from_me, sender_jid_row_id, key_id, timestamp, message_add_on_type) "
+        "VALUES (301, 10, 1, 0, 2, 'kr1', 1700000004000, 56)"
+    )
+    wa.execute(
+        "INSERT INTO message_add_on (_id, parent_message_row_id, chat_row_id, from_me, sender_jid_row_id, key_id, timestamp, message_add_on_type) "
+        "VALUES (302, 10, 1, 0, 3, 'kr2', 1700000005000, 56)"
+    )
+    wa.executemany(
+        "INSERT INTO message_add_on_reaction (_id, message_add_on_row_id, reaction, sender_timestamp) VALUES (?, ?, ?, ?)",
+        [(401, 301, "👍", 1700000004000), (402, 302, "❤️", 1700000005000)],
+    )
+    # Receipts: phone, @lid, and saved contact
+    wa.executemany(
+        "INSERT INTO receipt_user (_id, message_row_id, receipt_user_jid_row_id, receipt_timestamp, read_timestamp, played_timestamp) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (501, 10, 2, 1700000001000, 1700000002000, None),
+            (502, 10, 3, 1700000001000, None, None),
+            (503, 10, 4, 1700000001000, 1700000003000, None),
+        ],
+    )
+    wa.commit()
+    wa.close()
+
+    arch = make_archive_db(tmp_path / ".wa_media_archiver.db")
+    arch.execute(
+        "INSERT INTO contacts (number, display_name, folder) VALUES ('15550103', 'Saved Charlie', 'Saved Charlie')"
+    )
+    arch.commit()
+    arch.close()
+
+    app = viewer.create_app(tmp_path, rescan=False)
+    with app.app_context():
+        ctx = get_viewer_context()
+        _seed_enrichment(
+            ctx.get_cache(),
+            index.get_avatars_dir(tmp_path),
+            contacts=[
+                (
+                    "contact",
+                    "15550101",
+                    "AliceWeb",
+                    None,
+                    None,
+                    0,
+                    None,
+                    None,
+                    0,
+                    0,
+                    None,
+                    100,
+                    1700000999000,
+                ),
+                (
+                    "lid",
+                    "900000102@lid",
+                    "BobLid",
+                    None,
+                    None,
+                    0,
+                    None,
+                    None,
+                    0,
+                    0,
+                    None,
+                    100,
+                    1700000999000,
+                ),
+                (
+                    "contact",
+                    "15550103",
+                    "IgnoredCharliePush",
+                    None,
+                    None,
+                    0,
+                    None,
+                    None,
+                    0,
+                    0,
+                    None,
+                    100,
+                    1700000999000,
+                ),
+            ],
+        )
+
+        poll = get_poll_details(ctx, 10)
+        voter_names = [v["name"] for v in poll["options"][0]["voters"]]
+        assert voter_names == ["~AliceWeb", "~BobLid", "Saved Charlie"]
+
+        rx = get_reaction_details(ctx, 10)
+        reactor_names = {r["emoji"]: r["name"] for r in rx["reactors"]}
+        assert reactor_names == {"👍": "~AliceWeb", "❤️": "~BobLid"}
+
+        rcpt = get_message_receipts(ctx, 10)
+        member_names = {m["jid"]: m["name"] for m in rcpt["members"]}
+        assert member_names["15550101@s.whatsapp.net"] == "~AliceWeb"
+        assert member_names["900000102@lid"] == "~BobLid"
+        assert member_names["15550103@s.whatsapp.net"] == "Saved Charlie"

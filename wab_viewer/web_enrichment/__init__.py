@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .enrichers import (
+    _resolve_fallback_name,
     build_avatar_index_payload,
     enrich_calls_list,
     enrich_chat_info,
@@ -72,6 +73,7 @@ __all__ = [
     "_normalize_row_for_db",
     "_parse_and_validate_bundle",
     "_read_status_payload",
+    "_resolve_fallback_name",
     "_spool_uploaded_zip",
     "_stage_avatar_blobs",
     "_validate_zip_member_path",

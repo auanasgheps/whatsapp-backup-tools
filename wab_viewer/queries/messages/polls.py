@@ -7,6 +7,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from ...protobuf import _parse_ios_poll_blob
+from ...web_enrichment import _resolve_fallback_name, get_enrichment_index
 from ..sql_builder import _clean_user_sql
 
 if TYPE_CHECKING:
@@ -147,6 +148,7 @@ def get_poll_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                         mao._id AS add_on_id,
                         mao.from_me,
                         {ts_expr} AS timestamp_ms,
+                        COALESCE(j2.user, j.user) AS sender_user,
                         COALESCE(
                             NULLIF(con_s.display_name, ''),
                             CASE WHEN COALESCE(j2.user, j.user) = '0' THEN 'WhatsApp' END,
@@ -169,13 +171,21 @@ def get_poll_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                     (message_id,),
                 ).fetchall()
 
+                enrichment = get_enrichment_index(ctx)
                 for vr in vote_rows:
                     total_voters_set.add(vr["add_on_id"])
                     opt_id = vr["message_poll_option_id"]
                     if opt_id in voters_by_opt:
-                        voter_name = (
-                            "You" if vr["from_me"] == 1 else (vr["sender_name"] or "Unknown")
-                        )
+                        if vr["from_me"] == 1:
+                            voter_name = "You"
+                        else:
+                            voter_name = vr["sender_name"] or "Unknown"
+                            if enrichment.has_data:
+                                web_name = _resolve_fallback_name(
+                                    enrichment, voter_name, vr["sender_user"] or None
+                                )
+                                if web_name:
+                                    voter_name = web_name
                         voters_by_opt[opt_id].append(
                             {
                                 "name": voter_name,
@@ -284,6 +294,7 @@ def get_poll_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                 return r[0]
             return None
 
+        enrichment = get_enrichment_index(ctx)
         voters_by_opt = {idx: [] for idx in range(len(parsed["options"]))}
         for v in parsed["votes"]:
             v_jid = v["voter_jid"]
@@ -299,6 +310,11 @@ def get_poll_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                 v_name = _resolve_number(v_jid) or f"+{v_jid}"
             else:
                 v_name = v_jid
+
+            if v_name != "You" and enrichment.has_data:
+                web_name = _resolve_fallback_name(enrichment, v_name, v_jid)
+                if web_name:
+                    v_name = web_name
 
             for o_idx in v["option_indices"]:
                 if o_idx in voters_by_opt:

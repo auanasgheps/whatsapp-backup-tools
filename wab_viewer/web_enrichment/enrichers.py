@@ -22,6 +22,39 @@ if TYPE_CHECKING:
     from ..context import ViewerContext
 
 
+def _resolve_fallback_name(
+    index: Any,
+    current_name: str | None,
+    identifier: str | None,
+) -> str | None:
+    """Return a web-enrichment display name when current_name is an unsaved fallback."""
+    if current_name and str(current_name).strip().lower() == "you":
+        return None
+    if not is_fallback_display_name(current_name, identifier):
+        return None
+    entry = index.resolve_contact(identifier or current_name, None)
+    return format_web_display_name(entry)
+
+
+def _enrich_system_event(index: Any, sys_ev: Any) -> None:
+    """Replace fallback phone/LID identity params inside a system_event dict in-place."""
+    if not isinstance(sys_ev, dict):
+        return
+    params = sys_ev.get("params")
+    if not isinstance(params, dict):
+        return
+    for key in ("actor", "target", "contact"):
+        val = params.get(key)
+        if not isinstance(val, str):
+            continue
+        stripped = val.strip()
+        if not stripped or (stripped.startswith("__") and stripped.endswith("__")):
+            continue
+        fallback = _resolve_fallback_name(index, stripped, None)
+        if fallback:
+            params[key] = fallback
+
+
 def _apply_avatar_fields(
     target: dict[str, Any],
     entry: dict[str, Any] | None,
@@ -59,8 +92,10 @@ def enrich_chat_list(ctx: ViewerContext, chats: list[dict[str, Any]]) -> list[di
             gjid = normalize_group_jid(cid) or group_jids.get(cid)
             entry = index.resolve_group(gjid)
             _apply_avatar_fields(chat, entry, avatars_dir)
+            _enrich_system_event(index, chat.get("last_msg_system_event"))
             continue
 
+        _enrich_system_event(index, chat.get("last_msg_system_event"))
         pn_hint = str(chat.get("phone_number") or "").strip() or None
         mapped_pn, mapped_lid = contact_idents.get(cid, (None, None))
         entry = index.resolve_contact(mapped_lid or cid, pn_hint or mapped_pn)
@@ -120,6 +155,13 @@ def enrich_chat_info(
                     info["display_name"] = fallback
 
     _apply_avatar_fields(info, entry, avatars_dir)
+
+    if chat_type == "group":
+        cre_num = str(info.get("creator_number") or "").strip() or None
+        if cre_num:
+            cre_fallback = _resolve_fallback_name(index, info.get("creator_name"), cre_num)
+            if cre_fallback:
+                info["creator_name"] = cre_fallback
 
     members = info.get("members")
     if isinstance(members, list) and members:
@@ -301,14 +343,17 @@ def enrich_contacts_list(
 
 
 def enrich_message_senders(ctx: ViewerContext, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Replace fallback phone-string senders and fallback @mention names on message rows in-place."""
+    """Replace fallback sender, quoted_sender, system_event, and @mention names in-place."""
     if not rows:
         return rows
     index = get_enrichment_index(ctx)
     if not index.has_data:
+        for row in rows:
+            row.pop("_quoted_sender_jid", None)
         return rows
 
     for row in rows:
+        quoted_jid = row.pop("_quoted_sender_jid", None)
         if not row.get("from_me") and row.get("chat_type") == "group":
             sender = row.get("sender")
             if is_fallback_display_name(sender, None):
@@ -316,6 +361,14 @@ def enrich_message_senders(ctx: ViewerContext, rows: list[dict[str, Any]]) -> li
                 fallback = format_web_display_name(s_entry)
                 if fallback:
                     row["sender"] = fallback
+
+        qs = row.get("quoted_sender")
+        if qs or quoted_jid:
+            qs_fallback = _resolve_fallback_name(index, qs, quoted_jid)
+            if qs_fallback:
+                row["quoted_sender"] = qs_fallback
+
+        _enrich_system_event(index, row.get("system_event"))
 
         mentions = row.get("mentions")
         if isinstance(mentions, dict):

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...db_cache import _ensure_jid_map_resolved
 from ...protobuf import _extract_ios_reaction_reactors
+from ...web_enrichment import _resolve_fallback_name, get_enrichment_index
 from ..sql_builder import _clean_user_sql
 
 if TYPE_CHECKING:
@@ -95,6 +96,7 @@ def get_reaction_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
             f"""
             SELECT r.reaction AS emoji,
                    ao.from_me,
+                   COALESCE(j2.user, j.user) AS sender_user,
                    COALESCE(
                        NULLIF(con_s.display_name, ''),
                        CASE WHEN COALESCE(j2.user, j.user) = '0' THEN 'WhatsApp' END,
@@ -132,10 +134,16 @@ def get_reaction_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
         """,
             (message_id,),
         ).fetchall()
-        reactors = [
-            {"name": r["name"] or "", "emoji": r["emoji"] or "", "from_me": r["from_me"] or 0}
-            for r in rows
-        ]
+        enrichment = get_enrichment_index(ctx)
+        reactors = []
+        for r in rows:
+            name_val = r["name"] or ""
+            from_me = r["from_me"] or 0
+            if not from_me and enrichment.has_data:
+                web_name = _resolve_fallback_name(enrichment, name_val, r["sender_user"] or None)
+                if web_name:
+                    name_val = web_name
+            reactors.append({"name": name_val, "emoji": r["emoji"] or "", "from_me": from_me})
         return {"available": True, "total": len(reactors), "reactors": reactors}
 
     else:
@@ -225,6 +233,7 @@ def get_reaction_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                 return r[0]
             return None
 
+        enrichment = get_enrichment_index(ctx)
         reactors = []
         for rr in raw_reactors:
             emoji_char = rr["emoji"]
@@ -235,12 +244,20 @@ def get_reaction_details(ctx: ViewerContext, mid: int) -> dict[str, Any]:
                 reactors.append({"name": "", "emoji": emoji_char, "from_me": 1})
             elif phone:
                 name = _resolve_number(phone) or f"+{phone}"
+                if enrichment.has_data:
+                    web_name = _resolve_fallback_name(enrichment, name, phone)
+                    if web_name:
+                        name = web_name
                 reactors.append({"name": name, "emoji": emoji_char, "from_me": 0})
             else:
                 # @lid reactor (recent group reactions). Resolves via the same
                 # push-name chain as group message senders; "Unknown" only when
                 # the LID is absent from every name source in the export.
                 name = _resolve_lid(lid) or "Unknown"
+                if enrichment.has_data:
+                    web_name = _resolve_fallback_name(enrichment, name, lid)
+                    if web_name:
+                        name = web_name
                 reactors.append({"name": name, "emoji": emoji_char, "from_me": 0})
 
         return {"available": True, "total": len(reactors), "reactors": reactors}

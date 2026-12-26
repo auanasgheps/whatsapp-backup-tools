@@ -169,6 +169,7 @@ def _hydrate_quoted_rows(
             mid = row.get("msg_id")
             if mid in extracted_senders:
                 raw_s = extracted_senders[mid]
+                row["_quoted_sender_jid"] = raw_s
                 if raw_s in contact_map:
                     row["quoted_sender"] = contact_map[raw_s]
                 else:

@@ -159,6 +159,7 @@ def build_android_queries(caps: SchemaCapabilities) -> AndroidQueryBundle:
                  {ldn_quoted_sender_arm}
                  CASE WHEN NOT ({jq_is_lid}) AND jq.user IS NOT NULL THEN '+' || {_clean_user_sql("jq.user")} END,
                  '') END                                             AS quoted_sender,
+        COALESCE(jq2.user, jq.user)                                  AS _quoted_sender_jid,
         {quoted_ts_col}                                              AS quoted_ts,
         {quoted_msg_id_col}                                          AS quoted_msg_id,
         {quoted_stanza_id_col}                                       AS quoted_stanza_id,
