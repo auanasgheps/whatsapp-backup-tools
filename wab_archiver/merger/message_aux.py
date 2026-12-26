@@ -6,10 +6,14 @@ import base64
 import logging
 import sqlite3
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .add_ons import PendingAddOn
 from .jid_chat import get_table_columns, resolve_or_create_jid
 from .wmi_context import is_valid_jid_string
+
+if TYPE_CHECKING:
+    from ..preservation.incremental import IncrementalPreservationBatch
 
 
 @dataclass(slots=True)
@@ -43,6 +47,8 @@ class ReplayContext:
     chats_to_unhide: set[int] = field(default_factory=set)
     max_ts_per_chat: dict[int, int] = field(default_factory=dict)
     output_root: str | None = None
+    preservation_batch: IncrementalPreservationBatch | None = None
+    pre_edit_texts: dict[str, str] | None = None
 
 
 def _upsert_user_receipts(

@@ -8,6 +8,9 @@ import logging
 import os
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
+
+from ._common import _load_archive_contacts_map
 
 
 def diff_and_extract_android_calls(
@@ -221,6 +224,186 @@ def diff_and_extract_android_calls(
     logger.debug(
         f"Android call diff completed: {len(extracted_calls)} call candidate(s) for preservation."
     )
+    return extracted_calls
+
+
+def extract_incremental_android_calls(
+    conn: sqlite3.Connection,
+    call_row_ids: list[int],
+    output_root: str,
+    logger: logging.Logger,
+    pre_snapshotted_participants: dict[int, list[dict]],
+) -> list[dict]:
+    """Extract call_log rows being deleted during an incremental merge before removal."""
+    if not call_row_ids:
+        return []
+
+    tables = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "call_log" not in tables:
+        return []
+
+    cl_cols = {r[1] for r in conn.execute("PRAGMA table_info(call_log)").fetchall()}
+    if "call_id" not in cl_cols:
+        return []
+
+    has_jid = "jid" in tables
+    has_p2 = "call_log_participant_v2" in tables
+    has_group = "group_jid_row_id" in cl_cols
+    has_duration = "duration" in cl_cols
+    has_video = "video_call" in cl_cols
+    has_result = "call_result" in cl_cols
+    has_bytes = "bytes_transferred" in cl_cols
+    has_jid_row_id = "jid_row_id" in cl_cols
+    has_from_me = "from_me" in cl_cols
+    has_ts = "timestamp" in cl_cols
+
+    jid_cols = (
+        {r[1] for r in conn.execute("PRAGMA table_info(jid)").fetchall()} if has_jid else set()
+    )
+    has_jid_raw = "raw_string" in jid_cols
+    has_jid_server = "server" in jid_cols
+
+    if has_jid_raw and has_jid_server:
+        caller_jid_sql = "COALESCE(j_caller.raw_string, CASE WHEN j_caller.server IS NOT NULL THEN j_caller.user || '@' || j_caller.server ELSE j_caller.user END)"
+        grp_jid_sql = "COALESCE(j_grp.raw_string, CASE WHEN j_grp.server IS NOT NULL THEN j_grp.user || '@' || j_grp.server ELSE j_grp.user END)"
+    elif has_jid_raw:
+        caller_jid_sql = "COALESCE(j_caller.raw_string, j_caller.user)"
+        grp_jid_sql = "COALESCE(j_grp.raw_string, j_grp.user)"
+    elif has_jid_server:
+        caller_jid_sql = "CASE WHEN j_caller.server IS NOT NULL THEN j_caller.user || '@' || j_caller.server ELSE j_caller.user END"
+        grp_jid_sql = "CASE WHEN j_grp.server IS NOT NULL THEN j_grp.user || '@' || j_grp.server ELSE j_grp.user END"
+    else:
+        caller_jid_sql = "j_caller.user"
+        grp_jid_sql = "j_grp.user"
+
+    j_caller_join = (
+        "LEFT JOIN jid j_caller ON j_caller._id = cl.jid_row_id"
+        if (has_jid and has_jid_row_id)
+        else "LEFT JOIN (SELECT NULL AS user, NULL AS server, NULL AS raw_string) j_caller ON 0"
+    )
+    j_grp_join = (
+        "LEFT JOIN jid j_grp ON j_grp._id = cl.group_jid_row_id"
+        if (has_jid and has_group)
+        else "LEFT JOIN (SELECT NULL AS user, NULL AS server, NULL AS raw_string) j_grp ON 0"
+    )
+    is_grp_expr = (
+        "CASE WHEN cl.group_jid_row_id IS NOT NULL AND cl.group_jid_row_id > 0 THEN 1 ELSE 0 END"
+        if has_group
+        else "0"
+    )
+    chat_id_expr = (
+        f"CASE WHEN {is_grp_expr} = 1 THEN COALESCE(j_grp.user, CAST(cl.group_jid_row_id AS TEXT)) "
+        f"ELSE COALESCE(j_caller.user, CAST(cl.jid_row_id AS TEXT)) END"
+        if has_jid_row_id
+        else "'call'"
+    )
+    chat_jid_expr = (
+        f"CASE WHEN {is_grp_expr} = 1 THEN {grp_jid_sql} ELSE {caller_jid_sql} END"
+        if has_jid_row_id
+        else "NULL"
+    )
+    from_me_expr = "cl.from_me" if has_from_me else "0"
+    ts_expr = "COALESCE(cl.timestamp, 0)" if has_ts else "0"
+    dur_expr = "COALESCE(cl.duration, 0)" if has_duration else "0"
+    video_expr = "COALESCE(cl.video_call, 0)" if has_video else "0"
+    result_expr = "COALESCE(cl.call_result, 0)" if has_result else "0"
+    bytes_expr = "cl.bytes_transferred" if has_bytes else "NULL"
+
+    contacts_map = _load_archive_contacts_map(Path(output_root) / ".wa_media_archiver.db")
+    now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    extracted_calls: list[dict] = []
+    cur = conn.cursor()
+
+    for i in range(0, len(call_row_ids), 500):
+        chunk = call_row_ids[i : i + 500]
+        ph = ", ".join("?" for _ in chunk)
+        sql = f"""
+            SELECT
+                cl._id AS call_log_row_id,
+                cl.call_id AS call_id,
+                {chat_id_expr} AS chat_id,
+                {chat_jid_expr} AS chat_jid,
+                {caller_jid_sql} AS caller_jid,
+                j_caller.user AS _caller_user,
+                {from_me_expr} AS from_me,
+                {ts_expr} AS timestamp_ms,
+                {dur_expr} AS duration_seconds,
+                {video_expr} AS is_video,
+                {result_expr} AS call_result,
+                {is_grp_expr} AS is_group_call,
+                {bytes_expr} AS bytes_transferred
+            FROM call_log cl
+            {j_caller_join}
+            {j_grp_join}
+            WHERE cl._id IN ({ph})
+              AND cl.call_id IS NOT NULL AND cl.call_id != ''
+        """
+        try:
+            rows = cur.execute(sql, chunk).fetchall()
+        except sqlite3.OperationalError as e:
+            logger.warning(f"Incremental call extraction failed ({e}); skipping.")
+            return []
+        if not rows:
+            continue
+
+        cols = [d[0] for d in cur.description]
+        live_participants: dict[int, list[dict]] = {}
+        if has_p2:
+            p_sql = f"""
+                SELECT
+                    p.call_log_row_id,
+                    {caller_jid_sql.replace("j_caller", "j_part")} AS jid,
+                    j_part.user AS phone,
+                    p.call_result
+                FROM call_log_participant_v2 p
+                LEFT JOIN jid j_part ON j_part._id = p.jid_row_id
+                WHERE p.call_log_row_id IN ({ph})
+            """
+            with contextlib.suppress(sqlite3.OperationalError):
+                for cid, p_jid, p_user, p_res in cur.execute(p_sql, chunk).fetchall():
+                    resolved_jid = p_jid or (f"{p_user}@s.whatsapp.net" if p_user else "")
+                    resolved_phone = f"+{p_user}" if p_user else ""
+                    resolved_name = contacts_map.get(str(p_user), "") if p_user else ""
+                    live_participants.setdefault(int(cid), []).append(
+                        {
+                            "jid": resolved_jid,
+                            "phone": resolved_phone,
+                            "name": resolved_name,
+                            "call_result": int(p_res or 0),
+                        }
+                    )
+
+        for r in rows:
+            c_dict = dict(zip(cols, r))
+            call_row_id = int(c_dict.pop("call_log_row_id"))
+            caller_user = c_dict.pop("_caller_user", None)
+            caller_name = ""
+            if caller_user:
+                caller_name = contacts_map.get(str(caller_user)) or f"+{caller_user}"
+            c_dict["caller_name"] = caller_name
+            c_dict["preserved_at"] = now_iso
+            c_dict["source_platform"] = "android"
+
+            merged_parts: list[dict] = []
+            seen_keys: set[tuple[str, str]] = set()
+            for part in live_participants.get(call_row_id, []) + pre_snapshotted_participants.get(
+                call_row_id, []
+            ):
+                p_key = (str(part.get("jid") or ""), str(part.get("phone") or ""))
+                if p_key in seen_keys:
+                    continue
+                seen_keys.add(p_key)
+                merged_parts.append(part)
+
+            c_dict["participants"] = (
+                json.dumps(merged_parts, ensure_ascii=False, separators=(",", ":"))
+                if merged_parts
+                else None
+            )
+            extracted_calls.append(c_dict)
+
     return extracted_calls
 
 

@@ -5,32 +5,44 @@ from __future__ import annotations
 import contextlib
 import logging
 import sqlite3
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 from ._common import _load_archive_contacts_map, open_preservation_db
-from .android_enrichment import _hydrate_android_polls
+from .android_enrichment import (
+    _hydrate_android_polls,
+    _hydrate_android_sticker_audio,
+    _merge_service_metadata,
+)
 from .hydration import (
     hydrate_android_link_previews,
     hydrate_android_mentions_for_preservation,
 )
-from .storage import record_preserved_messages
+from .storage import record_preserved_calls, record_preserved_messages
 
 
-def preserve_incremental_deletions(
+@dataclass(slots=True)
+class IncrementalPreservationBatch:
+    """In-memory buffer accumulating pre-purge messages and calls within one increment."""
+
+    message_rows: list[dict] = field(default_factory=list)
+    call_rows: list[dict] = field(default_factory=list)
+
+
+def extract_incremental_messages(
     conn: sqlite3.Connection,
     verified_ids: list[int],
     output_root: str,
     logger: logging.Logger,
-    preservation_reason: str = "deleted_on_phone",
-    deleted_chat_meta: dict[int, dict] | None = None,
-) -> int:
-    """
-    Extract and preserve messages being deleted during incremental merge
-    directly into preserved_messages.db before they are deleted from msgstore.db.
-    """
+    preservation_reason: str,
+    deleted_chat_meta: dict[int, dict] | None,
+    revoke_meta: dict | None,
+    pre_edit_texts: dict[str, str] | None,
+) -> list[dict]:
+    """Extract and enrich messages being deleted or revoked during incremental merge without writing to disk."""
     if not verified_ids:
-        return 0
+        return []
 
     now_iso = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     extracted_rows: list[dict] = []
@@ -446,10 +458,60 @@ def preserve_incremental_deletions(
             extracted_rows.append(row_dict)
 
     if not extracted_rows:
-        return 0
+        return []
+
+    arch_db_path = Path(output_root) / ".wa_media_archiver.db"
+    contacts_map = _load_archive_contacts_map(arch_db_path)
+
+    # Resolve contact display names, pre-edit text, admin revoke metadata, and system action metadata
+    for row in extracted_rows:
+        if contacts_map:
+            s_phone = row.get("sender_phone")
+            if s_phone and str(s_phone) in contacts_map and row.get("sender") != "WhatsApp":
+                row["sender"] = contacts_map[str(s_phone)]
+            q_sender = row.get("quoted_sender") or ""
+            if q_sender.startswith("+") and q_sender[1:] in contacts_map:
+                row["quoted_sender"] = contacts_map[q_sender[1:]]
+            p_name = row.get("participant_name") or ""
+            if p_name.startswith("+") and p_name[1:] in contacts_map:
+                row["participant_name"] = contacts_map[p_name[1:]]
+
+        if pre_edit_texts:
+            stanza_id = row.get("stanza_id")
+            if stanza_id and stanza_id in pre_edit_texts and not row.get("original_text_body"):
+                orig_text = pre_edit_texts[stanza_id]
+                if orig_text and orig_text != row.get("text_body"):
+                    row["original_text_body"] = orig_text
+                    row["is_edited"] = 1
+
+        if preservation_reason == "revoked_by_admin" and revoke_meta:
+            admin_phone = revoke_meta.get("admin_phone") or ""
+            admin_name = (
+                contacts_map.get(str(admin_phone)) if (contacts_map and admin_phone) else None
+            )
+            if not admin_name and admin_phone:
+                admin_name = f"+{admin_phone}"
+            _merge_service_metadata(
+                row,
+                {
+                    "revoked_by": "admin",
+                    "admin_jid": revoke_meta.get("admin_jid"),
+                    "admin_name": admin_name or "",
+                    "revoke_timestamp": revoke_meta.get("revoke_timestamp"),
+                },
+            )
+
+        if row.get("media_type") == "service" or row.get("action_type") is not None:
+            if row.get("action_type") is not None:
+                _merge_service_metadata(
+                    row,
+                    {
+                        "action_type": row.get("action_type"),
+                        "participant_name": row.get("participant_name") or "",
+                    },
+                )
 
     # Resolve archive_path from .wa_media_archiver.db archive_copies when available
-    arch_db_path = Path(output_root) / ".wa_media_archiver.db"
     orig_paths = sorted({r["original_path"] for r in extracted_rows if r.get("original_path")})
     if orig_paths and arch_db_path.is_file():
         with contextlib.closing(
@@ -525,13 +587,64 @@ def preserve_incremental_deletions(
         has_message_text,
         has_message_thumbnail,
     )
+    _hydrate_android_sticker_audio(conn, extracted_rows, tables, "", arch_db_path)
     hydrate_android_mentions_for_preservation(
         conn,
         extracted_rows,
         "",
-        _load_archive_contacts_map(Path(output_root) / ".wa_media_archiver.db"),
+        contacts_map,
     )
 
+    return extracted_rows
+
+
+def flush_incremental_preservation(
+    output_root: str,
+    batch: IncrementalPreservationBatch,
+    logger: logging.Logger,
+) -> tuple[int, int]:
+    """Commit buffered incremental message and call deletions to preserved_messages.db in one session."""
+    if not batch.message_rows and not batch.call_rows:
+        return 0, 0
+
+    msg_count = 0
+    call_count = 0
     with contextlib.closing(open_preservation_db(output_root)) as pres_conn:
-        res = record_preserved_messages(pres_conn, extracted_rows, "android", logger)
-        return res.messages
+        if batch.message_rows:
+            res = record_preserved_messages(pres_conn, batch.message_rows, "android", logger)
+            msg_count = res.messages
+        if batch.call_rows:
+            call_count = record_preserved_calls(pres_conn, batch.call_rows, "android", logger)
+    return msg_count, call_count
+
+
+def preserve_incremental_deletions(
+    conn: sqlite3.Connection,
+    verified_ids: list[int],
+    output_root: str,
+    logger: logging.Logger,
+    preservation_reason: str = "deleted_on_phone",
+    deleted_chat_meta: dict[int, dict] | None = None,
+) -> int:
+    """
+    Extract and preserve messages being deleted during incremental merge
+    directly into preserved_messages.db before they are deleted from msgstore.db.
+    """
+    extracted = extract_incremental_messages(
+        conn,
+        verified_ids,
+        output_root,
+        logger,
+        preservation_reason,
+        deleted_chat_meta,
+        None,
+        None,
+    )
+    if not extracted:
+        return 0
+    msg_count, _ = flush_incremental_preservation(
+        output_root,
+        IncrementalPreservationBatch(message_rows=extracted),
+        logger,
+    )
+    return msg_count

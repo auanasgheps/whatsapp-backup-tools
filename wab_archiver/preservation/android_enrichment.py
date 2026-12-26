@@ -6,6 +6,7 @@ import contextlib
 import json
 import sqlite3
 from dataclasses import dataclass
+from pathlib import Path
 
 from ._common import _load_archive_contacts_map
 from .hydration import (
@@ -115,6 +116,88 @@ def _hydrate_android_polls(
                     "total_votes": total_votes,
                 }
                 r["poll_data"] = json.dumps(poll_payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _merge_service_metadata(row: dict, patch: dict) -> None:
+    """Merge key/value entries into a row's JSON-serialized service_metadata dict."""
+    existing: dict = {}
+    raw = row.get("service_metadata")
+    if raw:
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(parsed, dict):
+                existing = parsed
+        except (ValueError, TypeError):
+            existing = {}
+    existing.update(patch)
+    row["service_metadata"] = json.dumps(existing, ensure_ascii=False, separators=(",", ":"))
+
+
+def _hydrate_android_sticker_audio(
+    conn: sqlite3.Connection,
+    extracted_rows: list[dict],
+    tables: set[str],
+    db_prefix: str,
+    archive_db_path: str | Path,
+) -> None:
+    """Attach sticker_audio_media metadata into service_metadata['sticker_audio'] for sticker rows."""
+    if "sticker_audio_media" not in tables or not extracted_rows:
+        return
+    sticker_rows = [r for r in extracted_rows if r.get("media_type") == "sticker"]
+    if not sticker_rows:
+        return
+
+    sticker_mids = [r["msg_id"] for r in sticker_rows]
+    sa_by_mid: dict[int, tuple[str, int, str]] = {}
+    for i in range(0, len(sticker_mids), 900):
+        chunk = sticker_mids[i : i + 900]
+        ph = ",".join("?" * len(chunk))
+        sql = f"""
+            SELECT message_row_id, file_path, duration_seconds, mimetype
+            FROM {db_prefix}sticker_audio_media
+            WHERE message_row_id IN ({ph})
+        """
+        with contextlib.suppress(sqlite3.OperationalError):
+            for mid, fpath, dur, mime in conn.execute(sql, chunk).fetchall():
+                if fpath:
+                    sa_by_mid[int(mid)] = (
+                        str(fpath),
+                        int(dur or 0),
+                        str(mime or "audio/ogg; codecs=opus"),
+                    )
+
+    if not sa_by_mid:
+        return
+
+    path_to_archive: dict[str, str] = {}
+    arch_p = Path(archive_db_path)
+    orig_paths = sorted({v[0] for v in sa_by_mid.values() if v[0]})
+    if orig_paths and arch_p.is_file():
+        with contextlib.closing(sqlite3.connect(f"file:{arch_p}?mode=ro", uri=True)) as ac_conn:
+            for i in range(0, len(orig_paths), 900):
+                chunk = orig_paths[i : i + 900]
+                ph = ",".join("?" * len(chunk))
+                with contextlib.suppress(sqlite3.OperationalError):
+                    for op, ap in ac_conn.execute(
+                        f"SELECT original_path, archive_path FROM archive_copies WHERE original_path IN ({ph})",
+                        chunk,
+                    ).fetchall():
+                        path_to_archive.setdefault(op, ap)
+
+    for row in sticker_rows:
+        sa = sa_by_mid.get(row["msg_id"])
+        if sa is None:
+            continue
+        orig_path, duration, mime = sa
+        resolved_path = path_to_archive.get(orig_path) or orig_path
+        payload: dict[str, object] = {
+            "path": resolved_path,
+            "original_path": orig_path,
+            "mime": mime,
+        }
+        if duration > 0:
+            payload["duration"] = duration
+        _merge_service_metadata(row, {"sticker_audio": payload})
 
 
 def enrich_android_extracted_rows(
@@ -261,6 +344,7 @@ def enrich_android_extracted_rows(
         has_message_text,
         has_message_thumbnail,
     )
+    _hydrate_android_sticker_audio(conn, extracted_rows, old_tables, "old_db.", archive_db_path)
     hydrate_android_mentions_for_preservation(
         conn,
         extracted_rows,

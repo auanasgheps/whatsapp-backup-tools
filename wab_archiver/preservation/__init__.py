@@ -35,7 +35,11 @@ from .android_diff import (
     diff_and_extract_android,
 )
 from .android_enrichment import _hydrate_android_polls as _hydrate_android_polls
-from .calls_diff import diff_and_extract_android_calls, diff_and_extract_ios_calls
+from .calls_diff import (
+    diff_and_extract_android_calls,
+    diff_and_extract_ios_calls,
+    extract_incremental_android_calls,
+)
 from .hydration import (
     _extract_zmetadata_mentions as _extract_zmetadata_mentions,
 )
@@ -48,7 +52,12 @@ from .hydration import (
     hydrate_ios_link_previews,
     hydrate_ios_mentions_for_preservation,
 )
-from .incremental import preserve_incremental_deletions
+from .incremental import (
+    IncrementalPreservationBatch,
+    extract_incremental_messages,
+    flush_incremental_preservation,
+    preserve_incremental_deletions,
+)
 from .ios_diff import (
     _ensure_ios_diff_indexes as _ensure_ios_diff_indexes,
 )
@@ -77,6 +86,7 @@ from .storage import (
 )
 
 __all__ = [
+    "IncrementalPreservationBatch",
     "NEW_V2_CHAT_COLUMNS",
     "NEW_V2_MESSAGE_COLUMNS",
     "NEW_V2_RUN_COLUMNS",
@@ -93,6 +103,9 @@ __all__ = [
     "diff_and_extract_android_calls",
     "diff_and_extract_ios",
     "diff_and_extract_ios_calls",
+    "extract_incremental_android_calls",
+    "extract_incremental_messages",
+    "flush_incremental_preservation",
     "get_preserved_db_path",
     "hydrate_android_link_previews",
     "hydrate_android_mentions_for_preservation",

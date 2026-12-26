@@ -7,9 +7,13 @@ import logging
 import os
 import sqlite3
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .jid_chat import get_table_columns
 from .wmi_decoder import read_delimited_messages_bin
+
+if TYPE_CHECKING:
+    from ..preservation.incremental import IncrementalPreservationBatch
 
 
 @dataclass(slots=True)
@@ -221,6 +225,8 @@ def apply_message_deletions(
     output_root: str | None,
     deleted_chat_ids: set[int] | None = None,
     deleted_chat_meta: dict[int, dict] | None = None,
+    preservation_batch: IncrementalPreservationBatch | None = None,
+    pre_edit_texts: dict[str, str] | None = None,
 ) -> int:
     """Delete messages and auxiliary records in deletedMessages_*.json, resolving intra-increment sequence drift and protecting active entities."""
     with open(deleted_json_path, encoding="utf-8") as f:
@@ -345,6 +351,28 @@ def apply_message_deletions(
     if output_root is not None and verified_ids:
         from .. import preservation
 
+        def _collect_or_flush(
+            ids: list[int], reason: str, chat_meta: dict[int, dict] | None
+        ) -> None:
+            rows = preservation.extract_incremental_messages(
+                conn,
+                ids,
+                output_root,
+                logger,
+                reason,
+                chat_meta,
+                None,
+                pre_edit_texts,
+            )
+            if preservation_batch is not None:
+                preservation_batch.message_rows.extend(rows)
+            elif rows:
+                preservation.flush_incremental_preservation(
+                    output_root,
+                    preservation.IncrementalPreservationBatch(message_rows=rows),
+                    logger,
+                )
+
         if deleted_chat_ids:
             chat_del_ids = [
                 rec.msg_id
@@ -357,17 +385,11 @@ def apply_message_deletions(
                 if rec.verified and rec.chat_row_id not in deleted_chat_ids
             ]
             if chat_del_ids:
-                preservation.preserve_incremental_deletions(
-                    conn, chat_del_ids, output_root, logger, "chat_deleted", deleted_chat_meta
-                )
+                _collect_or_flush(chat_del_ids, "chat_deleted", deleted_chat_meta)
             if phone_del_ids:
-                preservation.preserve_incremental_deletions(
-                    conn, phone_del_ids, output_root, logger, "deleted_on_phone"
-                )
+                _collect_or_flush(phone_del_ids, "deleted_on_phone", None)
         else:
-            preservation.preserve_incremental_deletions(
-                conn, verified_ids, output_root, logger, "deleted_on_phone"
-            )
+            _collect_or_flush(verified_ids, "deleted_on_phone", None)
 
     cur = conn.cursor()
     total_deleted = 0

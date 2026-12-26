@@ -124,6 +124,7 @@ def apply_increment_folder(
     jid_id_map: dict[int, int],
     phone_base_seq: int | None,
     output_root: str | None,
+    pre_edit_texts: dict[str, str] | None = None,
 ) -> dict:
     """Apply an unpacked increment directory onto the active SQLite database.
 
@@ -183,7 +184,15 @@ def apply_increment_folder(
         "messages_deleted": 0,
         "messages_inserted": 0,
         "sequences_updated": 0,
+        "messages_preserved": 0,
+        "calls_preserved": 0,
     }
+
+    preservation_batch = None
+    if output_root is not None:
+        from ..preservation.incremental import IncrementalPreservationBatch
+
+        preservation_batch = IncrementalPreservationBatch()
 
     with conn:
         # Step 0: Ensure essential performance indices exist for delta processing and pointer sanitization
@@ -209,6 +218,8 @@ def apply_increment_folder(
 
         deleted_chat_ids: set[int] = set()
         deleted_chat_meta: dict[int, dict] = {}
+        deleted_call_participants: dict[int, list[dict]] = {}
+        deleted_group_members: dict[int, list[dict]] = {}
         del_files = [fn for fn in os.listdir(inc_dir) if "_deleted_" in fn and fn.endswith(".json")]
         for df in sorted(del_files, key=_entity_delete_sort_key):
             table_name = df.split("_deleted_")[0]
@@ -220,6 +231,10 @@ def apply_increment_folder(
                 jid_id_map,
                 deleted_chat_ids if table_name == "chat" else None,
                 deleted_chat_meta if table_name == "chat" else None,
+                output_root,
+                preservation_batch,
+                deleted_call_participants,
+                deleted_group_members,
             )
 
         # Step 2: Auxiliary entity modifications sorted by forward foreign key dependency (DAG)
@@ -254,6 +269,8 @@ def apply_increment_folder(
                 chat_cache,
                 schema_cache,
                 output_root,
+                preservation_batch,
+                pre_edit_texts,
             )
 
         # Step 4: Defensive message deletions (resolve intra-increment sequence drift, entity protection, incremental preservation)
@@ -284,6 +301,34 @@ def apply_increment_folder(
                     output_root,
                     deleted_chat_ids,
                     deleted_chat_meta,
+                    preservation_batch,
+                    pre_edit_texts,
+                )
+
+        # Step 4b: Preserve any remaining messages belonging to deleted chats that were not listed in deletedMessages_*.json
+        if output_root is not None and preservation_batch is not None and deleted_chat_ids:
+            from .. import preservation
+
+            dc_list = sorted(deleted_chat_ids)
+            dc_ph = ", ".join("?" for _ in dc_list)
+            orphan_ids = [
+                int(mid)
+                for (mid,) in conn.execute(
+                    f"SELECT _id FROM message WHERE chat_row_id IN ({dc_ph})", dc_list
+                ).fetchall()
+            ]
+            if orphan_ids:
+                preservation_batch.message_rows.extend(
+                    preservation.extract_incremental_messages(
+                        conn,
+                        orphan_ids,
+                        output_root,
+                        logger,
+                        "chat_deleted",
+                        deleted_chat_meta,
+                        None,
+                        pre_edit_texts,
+                    )
                 )
 
         # Step 5: Sequence roll-forward (align sequence ceilings after message replay & deletions)
@@ -333,6 +378,16 @@ def apply_increment_folder(
                 """
             )
 
+    # Flush buffered incremental preservation only after the increment's SQLite transaction commits
+    if output_root is not None and preservation_batch is not None:
+        from .. import preservation
+
+        msg_pres, call_pres = preservation.flush_incremental_preservation(
+            output_root, preservation_batch, logger
+        )
+        stats["messages_preserved"] = msg_pres
+        stats["calls_preserved"] = call_pres
+
     _validate_header_telemetry(inc_dir, header, stats, logger)
     return stats
 
@@ -364,6 +419,9 @@ def merge_increments(
 
     total_inserted = 0
     total_deleted = 0
+    total_preserved_msgs = 0
+    total_preserved_calls = 0
+    pre_edit_texts: dict[str, str] = {}
 
     has_encrypted = any(not zipfile.is_zipfile(p) for p in increment_paths)
     key_obj = resolve_e2e_key(e2e_key, logger) if has_encrypted else e2e_key
@@ -513,6 +571,7 @@ def merge_increments(
                 jid_id_map,
                 phone_msg_seq,
                 output_root,
+                pre_edit_texts,
             )
             inc_seq_path = os.path.join(work_dir, "sequences.json")
             if os.path.isfile(inc_seq_path):
@@ -534,11 +593,19 @@ def merge_increments(
                     pass
             total_inserted += stats["messages_inserted"]
             total_deleted += stats["messages_deleted"]
+            total_preserved_msgs += stats["messages_preserved"]
+            total_preserved_calls += stats["calls_preserved"]
+            pres_suffix = ""
+            if stats["messages_preserved"] or stats["calls_preserved"]:
+                pres_suffix = (
+                    f", preserved {stats['messages_preserved']} msg(s) / "
+                    f"{stats['calls_preserved']} call(s)"
+                )
             logger.info(
                 f"Increment {os.path.basename(inc_path)} applied: "
                 f"+{stats['messages_inserted']} inserted, "
                 f"-{stats['messages_deleted']} deleted, "
-                f"{stats['entity_modified']} entities modified."
+                f"{stats['entity_modified']} entities modified{pres_suffix}."
             )
 
         # Step 6: Post-restore LID migration, matching vendor RestoredBackupLidMigrationHelper
@@ -675,8 +742,13 @@ def merge_increments(
                 except Exception:
                     pass
 
+    pres_summary = ""
+    if total_preserved_msgs or total_preserved_calls:
+        pres_summary = (
+            f", preserved {total_preserved_msgs} msg(s) / {total_preserved_calls} call(s)"
+        )
     logger.info(
         f"Incremental merging complete: {len(increment_paths)} increment(s) folded into {output_db_path} "
-        f"(+{total_inserted} inserted, -{total_deleted} deleted)."
+        f"(+{total_inserted} inserted, -{total_deleted} deleted{pres_summary})."
     )
     return total_inserted

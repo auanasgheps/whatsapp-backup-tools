@@ -139,6 +139,10 @@ def decode_wmi(wmi_bytes: bytes) -> dict:
             # Protobuf StubType.REVOKE (1): message deleted by sender, maps to Android message_type = 15
             message_type = 15
             stub_type = None
+        elif raw_stub == 132:
+            # Protobuf StubType.ADMIN_REVOKE (132): message deleted by group admin, maps to Android message_type = 64
+            message_type = 64
+            stub_type = None
         else:
             stub_type = PROTO_STUB_TO_ANDROID_ACTION.get(raw_stub, raw_stub)
             message_type = 7

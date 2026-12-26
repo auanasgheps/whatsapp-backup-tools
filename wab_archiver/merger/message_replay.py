@@ -5,15 +5,20 @@ from __future__ import annotations
 import base64
 import logging
 import sqlite3
+from typing import TYPE_CHECKING
 
 from .add_ons import (
     PendingAddOn,
+    _build_admin_revoke_meta,
     apply_embedded_reactions,
     apply_location_record,
     apply_pin_in_chat,
     apply_protocol_record,
     apply_reaction_record,
 )
+
+if TYPE_CHECKING:
+    from ..preservation.incremental import IncrementalPreservationBatch
 from .deferred_pass import run_deferred_pass_and_finalize
 from .jid_chat import (
     find_message_row_id,
@@ -40,6 +45,8 @@ def apply_messages_bin(
     chat_cache: dict[int, int] | None,
     schema_cache: dict[str, set[str]] | None,
     output_root: str | None = None,
+    preservation_batch: IncrementalPreservationBatch | None = None,
+    pre_edit_texts: dict[str, str] | None = None,
 ) -> int:
     """Parse messages.bin and replay records into SQLite message, message_media, message_quoted, and add-ons."""
     messages = read_delimited_messages_bin(messages_bin_path)
@@ -257,6 +264,8 @@ def apply_messages_bin(
         chats_to_unhide=chats_to_unhide,
         max_ts_per_chat=max_ts_per_chat,
         output_root=output_root,
+        preservation_batch=preservation_batch,
+        pre_edit_texts=pre_edit_texts,
     )
     for msg in messages:
         remote_jid = msg["remote_jid"]
@@ -464,6 +473,8 @@ def apply_messages_bin(
                 chat_row_id,
                 jid_cache,
                 output_root,
+                preservation_batch,
+                pre_edit_texts,
             )
             if not applied:
                 target_k = msg["edit_info"].get("target_key_id", "")
@@ -498,6 +509,8 @@ def apply_messages_bin(
                 chat_row_id,
                 jid_cache,
                 output_root,
+                preservation_batch,
+                pre_edit_texts,
             )
             if not applied:
                 target_k = msg["revoke_info"].get("target_key_id", "")
@@ -526,12 +539,31 @@ def apply_messages_bin(
             if is_revoked and output_root is not None:
                 from .. import preservation
 
-                revoke_reason = (
-                    "revoked_by_admin" if msg["message_type"] == 64 else "revoked_by_sender"
+                is_admin_revoke = msg["message_type"] == 64
+                revoke_reason = "revoked_by_admin" if is_admin_revoke else "revoked_by_sender"
+                revoke_meta = (
+                    _build_admin_revoke_meta(conn, msg, sender_jid_row_id, msg["timestamp"])
+                    if is_admin_revoke
+                    else None
                 )
-                preservation.preserve_incremental_deletions(
-                    conn, [msg_row_id], output_root, logger, revoke_reason
+                rows = preservation.extract_incremental_messages(
+                    conn,
+                    [msg_row_id],
+                    output_root,
+                    logger,
+                    revoke_reason,
+                    None,
+                    revoke_meta,
+                    pre_edit_texts,
                 )
+                if preservation_batch is not None:
+                    preservation_batch.message_rows.extend(rows)
+                elif rows:
+                    preservation.flush_incremental_preservation(
+                        output_root,
+                        preservation.IncrementalPreservationBatch(message_rows=rows),
+                        logger,
+                    )
             new_st = max(old_st, msg.get("status", 0))
             new_star = max(old_star, msg.get("starred", 0))
             update_clauses = ["status = ?", "starred = ?"]
@@ -539,6 +571,17 @@ def apply_messages_bin(
 
             new_text = msg.get("text_data")
             if new_text is not None and new_text.strip():
+                if not is_revoked and pre_edit_texts is not None and msg_key not in pre_edit_texts:
+                    old_text_row = cur.execute(
+                        "SELECT text_data FROM message WHERE _id = ?", (msg_row_id,)
+                    ).fetchone()
+                    if (
+                        old_text_row
+                        and isinstance(old_text_row[0], str)
+                        and old_text_row[0].strip()
+                        and old_text_row[0] != new_text
+                    ):
+                        pre_edit_texts[msg_key] = old_text_row[0]
                 update_clauses.append("text_data = ?")
                 update_params.append(new_text)
 
@@ -554,12 +597,16 @@ def apply_messages_bin(
             )
 
             if is_revoked:
-                cur.execute("UPDATE message SET message_type = 15 WHERE _id = ?", (msg_row_id,))
+                revoked_mtype = 64 if msg["message_type"] == 64 else 15
+                admin_jid_id = sender_jid_row_id if revoked_mtype == 64 else 0
+                cur.execute(
+                    "UPDATE message SET message_type = ? WHERE _id = ?", (revoked_mtype, msg_row_id)
+                )
                 if has_message_revoked_table:
                     try:
                         cur.execute(
-                            "INSERT OR REPLACE INTO message_revoked (message_row_id, revoked_key_id, admin_jid_row_id, revoke_timestamp) VALUES (?, ?, 0, ?)",
-                            (msg_row_id, msg_key, msg["timestamp"]),
+                            "INSERT OR REPLACE INTO message_revoked (message_row_id, revoked_key_id, admin_jid_row_id, revoke_timestamp) VALUES (?, ?, ?, ?)",
+                            (msg_row_id, msg_key, admin_jid_id, msg["timestamp"]),
                         )
                     except sqlite3.OperationalError:
                         pass

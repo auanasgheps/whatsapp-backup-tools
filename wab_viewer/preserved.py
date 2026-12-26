@@ -222,6 +222,15 @@ def _hydrate_preserved_rows(rows: list[sqlite3.Row]) -> list[dict]:
                         d["link_preview_type"] = int(lp.get("preview_type", 0) or 0)
                         if lp.get("thumbnail_b64"):
                             d["has_thumbnail"] = 1
+                    if "sticker_audio" in sm and isinstance(sm["sticker_audio"], dict):
+                        sa = sm["sticker_audio"]
+                        sa_path = sa.get("path") or sa.get("original_path")
+                        if sa_path:
+                            d["sticker_audio_path"] = sa_path
+                            sa_dur = int(sa.get("duration") or 0)
+                            if sa_dur > 0:
+                                d["sticker_audio_duration"] = sa_dur
+                            d["sticker_audio_mime"] = sa.get("mime") or "audio/ogg; codecs=opus"
             except Exception:
                 pass
         if not d.get("link_url") and (

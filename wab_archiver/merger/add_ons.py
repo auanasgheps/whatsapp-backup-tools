@@ -6,11 +6,14 @@ import base64
 import logging
 import sqlite3
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .jid_chat import find_message_row_id, get_table_columns, resolve_or_create_jid
 from .polls import apply_embedded_poll_votes
 from .wmi_context import ReactionRecord as ReactionRecord
+
+if TYPE_CHECKING:
+    from ..preservation.incremental import IncrementalPreservationBatch
 
 
 @dataclass(slots=True)
@@ -325,6 +328,39 @@ def apply_location_record(
     )
 
 
+def _build_admin_revoke_meta(
+    conn: sqlite3.Connection,
+    msg: dict,
+    sender_jid_row_id: int | None,
+    timestamp: int,
+) -> dict:
+    """Resolve admin JID, phone, and timestamp metadata for an admin-revoked message."""
+    admin_jid = msg.get("participant") or ""
+    admin_phone = ""
+    if not admin_jid and sender_jid_row_id and sender_jid_row_id > 0:
+        try:
+            row = conn.execute(
+                "SELECT raw_string, user, server FROM jid WHERE _id = ?",
+                (sender_jid_row_id,),
+            ).fetchone()
+            if row:
+                raw_str, user, server = row[0], row[1], row[2]
+                admin_jid = raw_str or (f"{user}@{server}" if (user and server) else (user or ""))
+                admin_phone = str(user) if user else ""
+        except sqlite3.OperationalError:
+            pass
+    if not admin_phone and admin_jid:
+        user_part = admin_jid.split("@", 1)[0]
+        user_part = user_part.split(":", 1)[0]
+        if user_part.isdigit():
+            admin_phone = user_part
+    return {
+        "admin_jid": admin_jid or None,
+        "admin_phone": admin_phone or None,
+        "revoke_timestamp": timestamp,
+    }
+
+
 def apply_protocol_record(
     conn: sqlite3.Connection,
     msg: dict,
@@ -337,6 +373,8 @@ def apply_protocol_record(
     chat_row_id: int | None,
     jid_cache: dict[str, int] | None,
     output_root: str | None = None,
+    preservation_batch: IncrementalPreservationBatch | None = None,
+    pre_edit_texts: dict[str, str] | None = None,
 ) -> bool:
     """Apply protocol revoke or edit updates to an existing message, recording edit add-ons. Returns True if applied, False otherwise."""
     cur = conn.cursor()
@@ -347,25 +385,50 @@ def apply_protocol_record(
         if target_key:
             target_id = find_message_row_id(conn, target_key, key_cache)
             if target_id is not None:
+                is_admin_revoke = msg.get("message_type") == 64
                 if output_root is not None:
                     from .. import preservation
 
-                    revoke_reason = (
-                        "revoked_by_admin" if msg.get("message_type") == 64 else "revoked_by_sender"
+                    revoke_reason = "revoked_by_admin" if is_admin_revoke else "revoked_by_sender"
+                    revoke_meta = (
+                        _build_admin_revoke_meta(conn, msg, sender_jid_row_id, timestamp)
+                        if is_admin_revoke
+                        else None
                     )
-                    preservation.preserve_incremental_deletions(
-                        conn, [target_id], output_root, logger, revoke_reason
+                    rows = preservation.extract_incremental_messages(
+                        conn,
+                        [target_id],
+                        output_root,
+                        logger,
+                        revoke_reason,
+                        None,
+                        revoke_meta,
+                        pre_edit_texts,
                     )
+                    if preservation_batch is not None:
+                        preservation_batch.message_rows.extend(rows)
+                    elif rows:
+                        preservation.flush_incremental_preservation(
+                            output_root,
+                            preservation.IncrementalPreservationBatch(message_rows=rows),
+                            logger,
+                        )
+                revoked_mtype = 64 if is_admin_revoke else 15
+                admin_jid_id = (
+                    sender_jid_row_id
+                    if (is_admin_revoke and sender_jid_row_id and sender_jid_row_id > 0)
+                    else 0
+                )
                 cur.execute(
-                    "UPDATE message SET message_type = 15, text_data = NULL WHERE _id = ?",
-                    (target_id,),
+                    "UPDATE message SET message_type = ?, text_data = NULL WHERE _id = ?",
+                    (revoked_mtype, target_id),
                 )
                 revoked_cols = get_table_columns(conn, "message_revoked", schema_cache)
                 if revoked_cols:
                     try:
                         cur.execute(
                             "INSERT OR REPLACE INTO message_revoked (message_row_id, revoked_key_id, admin_jid_row_id, revoke_timestamp) VALUES (?, ?, ?, ?)",
-                            (target_id, target_key, 0, timestamp),
+                            (target_id, target_key, admin_jid_id, timestamp),
                         )
                     except sqlite3.OperationalError:
                         pass
@@ -403,6 +466,19 @@ def apply_protocol_record(
 
         if target_id is not None:
             if new_text is not None:
+                if pre_edit_texts is not None:
+                    eff_key = target_key or msg.get("key_id", "")
+                    if eff_key and eff_key not in pre_edit_texts:
+                        old_row = cur.execute(
+                            "SELECT text_data FROM message WHERE _id = ?", (target_id,)
+                        ).fetchone()
+                        if (
+                            old_row
+                            and isinstance(old_row[0], str)
+                            and old_row[0].strip()
+                            and old_row[0] != new_text
+                        ):
+                            pre_edit_texts[eff_key] = old_row[0]
                 cur.execute(
                     "UPDATE message SET text_data = ? WHERE _id = ?",
                     (new_text, target_id),
