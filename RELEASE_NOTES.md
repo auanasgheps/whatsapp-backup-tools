@@ -2,16 +2,13 @@
 
 Version 0.110 is a polish, stability, and maintainability release with a focused set of new capabilities.
 
-This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker support**—alongside a major under-the-hood refactor and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
+This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker support**; alongside a major under-the-hood refactor and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
 
 As usual, your feedback is highly appreciated!
 
 ---
 
 #### **Release highlights:**
-
-> 🏗️ **Major Under-the-Hood Refactor & Testing Expansion**:
-> Large core modules across the archiver, viewer, and UI test suite were broken into smaller, focused components with shared internal building blocks. For you, that means cleaner behavior, fewer regressions, and faster future updates—backed by a broad new suite of end-to-end tests covering multi-run backups, incremental updates, `.zip` imports, restores, and failure recovery.
 
 > 📦 **WhatsApp Chat Export (`.zip`) Import (Browser & CLI)**:
 > Turn standard WhatsApp `.zip` exports into browsable, searchable archives—even if you do not have a full phone backup. Import one or many exports from the command line, or drag and drop them into the new 3-step wizard in **WhatsApp Viewer**. Older exports can also be safely merged ahead of an existing phone backup for the same chat without creating duplicates. Inspired by PR #29 (`@iX315`). See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
@@ -22,11 +19,14 @@ As usual, your feedback is highly appreciated!
 > 🔐 **Reverse-Proxy Sign-In Protection & Health Check**:
 > Self-host **WhatsApp Viewer** behind Authelia, Authentik, Traefik, Caddy, Nginx, or Tailscale Serve with built-in sign-in header checks, trusted proxy protection, login redirects, and a lightweight `/api/health` endpoint for Docker and uptime monitors. See the [Docker Guide](docs/docker.md).
 
-> 🛠️ **Notable Fixes**:
+> 🏗️ **Major Under-the-Hood Refactor & Testing Expansion**:
+> Large core modules across the archiver, viewer, and UI test suite were broken into smaller, focused components with shared internal building blocks. For you, that means cleaner behavior, fewer regressions, and faster future updates—backed by a broad new suite of end-to-end tests covering multi-run backups, incremental updates, `.zip` imports, restores, and failure recovery.
+
+> 🛠️ **Notable Enhancements and Fixes**:
 > - **Android Incremental Backups & Deleted Data Preservation**: Incremental updates now handle recreated entities and deleted chats cleanly without losing messages, preserve pre-edit text across updates, keep deleted call logs and group member lists intact, and protect messages revoked between backups.
-> - **Newer Android Contacts & Legacy Folder Cleanup**: Newer Android contacts whose 1-to-1 chats use internal hidden IDs instead of phone numbers now resolve properly to their real phone number and saved name, and legacy placeholder contact folders are automatically merged or cleaned up on your next run.
+> - **Newer Android Contacts & Legacy Folder Cleanup**: Newer Android contacts now resolve properly to their real phone number and saved name, and legacy placeholder contact folders are automatically merged or cleaned up on your next run.
 > - **Broader WhatsApp Web Name Enrichment**: Cached push names from WhatsApp Web now also appear in quoted replies, polls, reactions, read receipts, group creator info, last-message previews, and system notices.
-> - **Upgraded Preservation Database Repair**: Fixed a crash affecting older upgraded preservation databases that were missing voice-note waveform data.
+> - **Upgraded Preservation Database Repair**: Fixed a crash affecting older iOS preservation databases that were missing voice-note waveform data.
 
 ---
 
