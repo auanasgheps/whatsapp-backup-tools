@@ -1362,7 +1362,9 @@ class TestMessageReceipts:
 
         app = viewer.create_app(tmp_path, rescan=False)
         with app.test_client() as client:
-            with patch("wab_viewer.routes.messages._parse_ios_receipt_blob") as mock_parse:
+            with patch(
+                "wab_viewer.queries.messages.receipts._parse_ios_receipt_blob"
+            ) as mock_parse:
                 mock_parse.return_value = [
                     {"jid": "member1", "delivered_ts": 1000, "read_ts": 2000},
                     {"jid": "stranger", "delivered_ts": 1000, "read_ts": 2000},
@@ -1453,7 +1455,9 @@ class TestMessageReceipts:
 
         app = viewer.create_app(tmp_path, rescan=False)
         with app.test_client() as client:
-            with patch("wab_viewer.routes.messages._parse_ios_receipt_blob") as mock_parse:
+            with patch(
+                "wab_viewer.queries.messages.receipts._parse_ios_receipt_blob"
+            ) as mock_parse:
                 mock_parse.return_value = [
                     {"jid": "member1", "delivered_ts": 1000, "read_ts": 2000},
                     {"jid": "silent_reader", "delivered_ts": 1100, "read_ts": 2100},
