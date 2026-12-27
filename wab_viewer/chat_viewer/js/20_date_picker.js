@@ -273,12 +273,18 @@
       const existing = near && Math.abs(near.timestamp_ms - ts) <= threshold && rowForMsgId(near.msg_id);
       if (existing) {
         const gen = ++_loadGen;
+        resetMessagePrefetch();
         isUserAtBottom = false;
         const loadingEl = document.getElementById('chat-loading');
         if (loadingEl) loadingEl.style.display = 'none';
         const btn = document.getElementById('scroll-to-bottom');
         if (btn) btn.classList.add('visible');
         await _pinToMsg(existing, gen);
+        if (gen === _loadGen) {
+          if (typeof resetScrollTracker === 'function') resetScrollTracker();
+          if (!noMoreOlder) schedulePrefetch('older', 300);
+          if (!noMoreNewer) schedulePrefetch('newer', 300);
+        }
         if (isExactTarget) flashHighlightRow(existing, highlightType);
         return existing;
       }
@@ -291,6 +297,7 @@
     const abortSignal = _jumpAbortController.signal;
 
     const gen = ++_loadGen;
+    resetMessagePrefetch();
     loading = true;
     isUserAtBottom = false;
     const scroll = document.getElementById('message-scroll');
@@ -342,7 +349,10 @@
         if (isExactTarget) flashHighlightRow(targetEl, highlightType);
       }
       if (gen !== _loadGen) return null;
+      if (typeof resetScrollTracker === 'function') resetScrollTracker();
       hideJumpHud();
+      if (!noMoreOlder) schedulePrefetch('older', 300);
+      if (!noMoreNewer) schedulePrefetch('newer', 300);
       return targetEl || null;
     } catch (err) {
       if (err.name === 'AbortError') {

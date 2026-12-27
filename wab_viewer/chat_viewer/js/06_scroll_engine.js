@@ -1,5 +1,93 @@
 // ---- scroll trigger -------------------------------------------------------
 
+  const SCROLL_VELOCITY_BOOST_PX_MS = 1.5;
+  const SCROLL_VELOCITY_MAX_DT_MS = 200;
+
+  let _lastScrollTop = 0;
+  let _lastScrollTime = 0;
+
+  /**
+   * Synchronize the velocity tracker with the current scroll position after
+   * programmatic jumps or anchor restores so they never fabricate velocity spikes.
+   */
+  function resetScrollTracker() {
+    const scroll = document.getElementById('message-scroll');
+    _lastScrollTop = scroll ? scroll.scrollTop : 0;
+    _lastScrollTime = performance.now();
+  }
+
+  function _computeLookahead(clientHeight, scrollHeight, speedPxPerMs) {
+    const base = Math.max(800, Math.round(clientHeight * 1.5));
+    const raw = (speedPxPerMs > SCROLL_VELOCITY_BOOST_PX_MS)
+      ? Math.max(base, Math.round(clientHeight * 2.5))
+      : base;
+    // Cap lookahead to <= 35% of scrollHeight so pruning 50 rows from the opposite
+    // end of the 150-row window can never discard the currently visible anchor row.
+    const maxSafe = Math.max(200, Math.floor(scrollHeight * 0.35));
+    return Math.min(raw, maxSafe);
+  }
+
+  function _evaluateScrollEdge(scroll, btn, allowVelocityBoost) {
+    // Batch all layout reads before any DOM writes to avoid forced synchronous reflows.
+    const scrollTop = scroll.scrollTop;
+    const scrollHeight = scroll.scrollHeight;
+    const clientHeight = scroll.clientHeight;
+    const offsetTop = scroll.offsetTop;
+    const distFromBottom = scrollHeight - scrollTop - clientHeight;
+
+    const now = performance.now();
+    const dt = now - _lastScrollTime;
+    const delta = scrollTop - _lastScrollTop;
+    _lastScrollTop = scrollTop;
+    _lastScrollTime = now;
+
+    const speedPxPerMs = (allowVelocityBoost && dt > 0 && dt < SCROLL_VELOCITY_MAX_DT_MS)
+      ? Math.abs(delta) / dt
+      : 0;
+    const lookahead = _computeLookahead(clientHeight, scrollHeight, speedPxPerMs);
+    const atBottom = distFromBottom < 100;
+
+    isUserAtBottom = atBottom;
+    btn.classList.toggle('visible', !atBottom);
+    syncPageHud({ scrollTop, distFromBottom, offsetTop });
+
+    let targetDir = null;
+    if (delta < 0) {
+      if (scrollTop < lookahead && !noMoreOlder) targetDir = 'older';
+    } else if (delta > 0) {
+      if (distFromBottom < lookahead && !noMoreNewer) targetDir = 'newer';
+    } else {
+      if (scrollTop < 100 && !noMoreOlder) targetDir = 'older';
+      else if (distFromBottom < 100 && !noMoreNewer) targetDir = 'newer';
+    }
+
+    if (!targetDir) return;
+    if (loading) {
+      _pendingScrollCheck = true;
+      return;
+    }
+    loadMessages(targetDir);
+  }
+
+  /**
+   * Re-evaluate edge proximity after a page finishes loading during a fast scroll.
+   */
+  function recheckScrollPosition() {
+    if (suppressScroll || loading) return;
+    const scroll = document.getElementById('message-scroll');
+    const btn = document.getElementById('scroll-to-bottom');
+    if (!scroll || !btn) return;
+    const scrollTop = scroll.scrollTop;
+    const scrollHeight = scroll.scrollHeight;
+    const distFromBottom = scrollHeight - scrollTop - scroll.clientHeight;
+    const lookahead = _computeLookahead(scroll.clientHeight, scrollHeight, 0);
+    if (scrollTop < lookahead && !noMoreOlder && scrollTop <= distFromBottom) {
+      loadMessages('older');
+    } else if (distFromBottom < lookahead && !noMoreNewer && distFromBottom < scrollTop) {
+      loadMessages('newer');
+    }
+  }
+
   function setupScrollTrigger() {
     const scroll = document.getElementById('message-scroll');
     const btn = document.getElementById('scroll-to-bottom');
@@ -11,28 +99,33 @@
         scrollRafPending = false;
         if (suppressScroll) return;
         hideMsgDetails();
-        const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100;
-        isUserAtBottom = atBottom;
-        btn.classList.toggle('visible', !atBottom);
-        if (scroll.scrollTop < 100) {
-          if (loading) return;
-          loadMessages('older');
-        } else if (atBottom) {
-          if (loading) return;
-          loadMessages('newer');
-        }
+        _evaluateScrollEdge(scroll, btn, true);
       });
     }, { passive: true });
     scroll.addEventListener('wheel', function (e) {
       if (e.deltaY < 0 && scroll.scrollTop < 100) {
-        if (loading || noMoreOlder) return;
+        if (noMoreOlder) return;
+        if (loading) {
+          _pendingScrollCheck = true;
+          syncPageHud(null);
+          return;
+        }
         loadMessages('older');
+      } else if (e.deltaY > 0 && (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight) < 100) {
+        if (noMoreNewer) return;
+        if (loading) {
+          _pendingScrollCheck = true;
+          syncPageHud(null);
+          return;
+        }
+        loadMessages('newer');
       }
     }, { passive: true });
     btn.addEventListener('click', async () => {
       isUserAtBottom = true;
       if (noMoreNewer) {
         await _pinToBottom(_loadGen);
+        resetScrollTracker();
         return;
       }
       if (_jumpAbortController) {
@@ -40,6 +133,7 @@
       }
       hideJumpHud();
       const gen = ++_loadGen;
+      resetMessagePrefetch();
       loading = false;
       msgList = [];
       noMoreOlder = false;
@@ -50,8 +144,13 @@
       suppressScroll = true;
       scroll.scrollTop = scroll.scrollHeight;
       suppressScroll = false;
+      resetScrollTracker();
       if (gen !== _loadGen) return;
       await _pinToBottom(gen);
+      resetScrollTracker();
+      if (gen === _loadGen && !noMoreOlder) {
+        schedulePrefetch('older', 300);
+      }
     });
   }
   setupScrollTrigger();

@@ -539,3 +539,512 @@ def test_deleted_messages_visual_rendering(browser: CDPSession, screenshot_dir: 
     assert outgoing_deleted.get("hasInfoBtn") is False
 
     browser.capture_screenshot(screenshot_dir / "deleted_messages_outgoing.png", 5.0)
+
+
+def test_infinite_scroll_prefetch_and_page_hud(tmp_path: Path) -> None:
+    """Verify background 1-page prefetch, seamless early scroll commit, edge-only floating HUD, and chat-switch abort."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+    wa_conn = make_android_db(wa_path)
+    arch_conn = make_archive_db(arch_path)
+
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    if "archived" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+
+    wa_conn.executescript("""
+        INSERT INTO jid (_id, user, server, raw_string)
+        VALUES (1, '15550101001', 's.whatsapp.net', '15550101001@s.whatsapp.net'),
+               (2, '15550101002', 's.whatsapp.net', '15550101002@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden, archived)
+        VALUES (10, 1, NULL, 1700000200000, 0, 0),
+               (20, 2, NULL, 1700000100000, 0, 0);
+    """)
+
+    base_ts = 1700000000000
+    for idx in range(1, 161):
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+            "VALUES (?, 10, ?, 1, ?, ?, 0, ?)",
+            (idx, idx % 2, base_ts + idx * 1000, f"Alice message #{idx}", f"ALICE_{idx}"),
+        )
+    for idx in range(1, 11):
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+            "VALUES (?, 20, ?, 2, ?, ?, 0, ?)",
+            (1000 + idx, idx % 2, base_ts + idx * 1000, f"Bob message #{idx}", f"BOB_{idx}"),
+        )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101001', 'Alice (15550101001)', 'Alice')"
+    )
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550101002', 'Bob (15550101002)', 'Bob')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_prefetch"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(60):
+            ready = session.evaluate(
+                "Boolean(document.querySelector('.chat-item[data-id=\"15550101001\"]'))",
+                5.0,
+            )
+            if ready:
+                break
+            time.sleep(0.15)
+
+        result = session.evaluate(
+            """
+            (async () => {
+                window.__scrollErrors = [];
+                window.addEventListener('error', e => window.__scrollErrors.push(String(e.message || e)));
+                window.addEventListener('unhandledrejection', e => window.__scrollErrors.push(String(e.reason || e)));
+
+                const msgFetches = [];
+                let delayNextOlderMs = 0;
+                const origFetch = window.fetch;
+                window.fetch = async function (input, init) {
+                    const url = typeof input === 'string' ? input : (input && input.url) || '';
+                    if (url.includes('/api/messages?')) {
+                        const entry = { url, aborted: false };
+                        msgFetches.push(entry);
+                        if (delayNextOlderMs > 0 && url.includes('before=')) {
+                            const ms = delayNextOlderMs;
+                            delayNextOlderMs = 0;
+                            await new Promise((resolve, reject) => {
+                                const timer = setTimeout(resolve, ms);
+                                if (init && init.signal) {
+                                    if (init.signal.aborted) {
+                                        clearTimeout(timer);
+                                        entry.aborted = true;
+                                        reject(new DOMException('Aborted', 'AbortError'));
+                                        return;
+                                    }
+                                    init.signal.addEventListener('abort', () => {
+                                        clearTimeout(timer);
+                                        entry.aborted = true;
+                                        reject(new DOMException('Aborted', 'AbortError'));
+                                    }, { once: true });
+                                }
+                            });
+                        }
+                    }
+                    return origFetch.apply(this, arguments);
+                };
+
+                // 1. Open Alice chat (160 messages) -> loads latest 50 and prefetches next 50 in background.
+                document.querySelector('.chat-item[data-id="15550101001"]').click();
+                for (let i = 0; i < 80; i++) {
+                    const loadingEl = document.getElementById('chat-loading');
+                    if (
+                        document.querySelector('.msg-row[data-msg-id="160"]') &&
+                        loadingEl && loadingEl.style.display === 'none'
+                    ) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+
+                // Wait for background prefetch of older page (before=...) to finish.
+                for (let i = 0; i < 60; i++) {
+                    if (msgFetches.length >= 2) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                await new Promise(r => setTimeout(r, 120));
+
+                const scroll = document.getElementById('message-scroll');
+                const hud = document.getElementById('chat-page-hud');
+                const afterOpenRows = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+                const afterOpenFetches = msgFetches.length;
+                const hudVisibleAfterOpen = hud.classList.contains('visible');
+
+                // 2. Scroll upward into lookahead (500px < 800px lookahead, well above 48px edge HUD)
+                // -> commits prefetched page seamlessly without showing edge HUD.
+                scroll.scrollTop = 500;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let i = 0; i < 60; i++) {
+                    if (scroll.querySelectorAll('.msg-row[data-msg-id]').length >= 100) break;
+                    await new Promise(r => setTimeout(r, 30));
+                }
+                const rowsAfterPrefetchCommit = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+                const hasLegacySpinner = Boolean(scroll.querySelector('.load-spinner'));
+                const hudVisibleMidScroll = hud.classList.contains('visible');
+
+                // Wait for the next background prefetch (page 3) to settle, then delay page 4.
+                for (let i = 0; i < 60; i++) {
+                    if (msgFetches.length >= 3) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                await new Promise(r => setTimeout(r, 120));
+
+                // Consume page 3 via scroll up, while delaying the subsequent page 4 fetch.
+                delayNextOlderMs = 450;
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('.msg-row[data-msg-id="11"]')) break;
+                    await new Promise(r => setTimeout(r, 30));
+                }
+
+                // Now fling to top edge again while page 4 (messages 1..10) is delayed -> edge HUD should appear.
+                scroll.scrollTop = 0;
+                scroll.dispatchEvent(new Event('scroll'));
+                let hudSeenAtEdge = false;
+                for (let i = 0; i < 40; i++) {
+                    if (hud.classList.contains('visible')) {
+                        hudSeenAtEdge = true;
+                        break;
+                    }
+                    await new Promise(r => setTimeout(r, 25));
+                }
+                // Wait for page 4 to finish and HUD to hide.
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('.msg-row[data-msg-id="1"]') && !hud.classList.contains('visible')) break;
+                    await new Promise(r => setTimeout(r, 40));
+                }
+                const hudHiddenAfterLoad = !hud.classList.contains('visible');
+                const reachedFirstMsg = Boolean(document.querySelector('.msg-row[data-msg-id="1"]'));
+
+                // 3. Re-open Alice with a delayed prefetch, then switch to Bob while prefetch is in-flight
+                // -> in-flight prefetch must abort cleanly with zero errors and zero leaked Alice rows.
+                document.querySelector('.chat-item[data-id="15550101002"]').click();
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('.msg-row[data-msg-id="1010"]')) break;
+                    await new Promise(r => setTimeout(r, 40));
+                }
+                const fetchesBeforeAbortTest = msgFetches.length;
+                delayNextOlderMs = 1500;
+                document.querySelector('.chat-item[data-id="15550101001"]').click();
+                // Wait until Alice's delayed background prefetch (before=...) starts in-flight.
+                let delayedPrefetchEntry = null;
+                for (let i = 0; i < 80; i++) {
+                    delayedPrefetchEntry = msgFetches
+                        .slice(fetchesBeforeAbortTest)
+                        .find(f => f.url.includes('chat_id=15550101001') && f.url.includes('before='));
+                    if (delayedPrefetchEntry) break;
+                    await new Promise(r => setTimeout(r, 30));
+                }
+                // Immediately switch back to Bob while Alice's prefetch is still pending.
+                document.querySelector('.chat-item[data-id="15550101002"]').click();
+                for (let i = 0; i < 60; i++) {
+                    if (document.querySelector('.msg-row[data-msg-id="1010"]')) break;
+                    await new Promise(r => setTimeout(r, 40));
+                }
+                await new Promise(r => setTimeout(r, 150));
+                const prefetchAbortedOnSwitch = Boolean(delayedPrefetchEntry && delayedPrefetchEntry.aborted);
+                const bobRows = scroll.querySelectorAll('.msg-row[data-msg-id]').length;
+                const leakedAliceRow = Boolean(document.querySelector('.msg-row[data-msg-id="160"]'));
+
+                return {
+                    errors: window.__scrollErrors,
+                    afterOpenRows,
+                    afterOpenFetches,
+                    hudVisibleAfterOpen,
+                    rowsAfterPrefetchCommit,
+                    hasLegacySpinner,
+                    hudVisibleMidScroll,
+                    hudSeenAtEdge,
+                    hudHiddenAfterLoad,
+                    reachedFirstMsg,
+                    prefetchAbortedOnSwitch,
+                    bobRows,
+                    leakedAliceRow,
+                };
+            })()
+            """,
+            25.0,
+        )
+
+        assert isinstance(result, dict)
+        assert result["errors"] == []
+        assert result["afterOpenRows"] == 50
+        assert result["afterOpenFetches"] >= 2
+        assert result["hudVisibleAfterOpen"] is False
+        assert result["rowsAfterPrefetchCommit"] == 100
+        assert result["hasLegacySpinner"] is False
+        assert result["hudVisibleMidScroll"] is False
+        assert result["hudSeenAtEdge"] is True
+        assert result["hudHiddenAfterLoad"] is True
+        assert result["reachedFirstMsg"] is True
+        assert result["prefetchAbortedOnSwitch"] is True
+        assert result["bobRows"] == 10
+        assert result["leakedAliceRow"] is False
+    finally:
+        session.close()
+
+
+def test_scroll_ordering_from_oldest_and_bidirectional_pruning(tmp_path: Path) -> None:
+    """Verify strict contiguous message ordering when scrolling from the very oldest message to newest and back across MAX_WINDOW pruning."""
+    import threading
+    import urllib.request
+
+    from tests.conftest import make_android_db, make_archive_db
+    from wab_viewer.main import create_app
+
+    from .cdp_driver import find_free_port, launch_browser_session
+
+    wa_path = tmp_path / "msgstore.db"
+    arch_path = tmp_path / ".wa_media_archiver.db"
+    wa_conn = make_android_db(wa_path)
+    arch_conn = make_archive_db(arch_path)
+
+    jid_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(jid)").fetchall()}
+    if "server" not in jid_cols:
+        wa_conn.execute("ALTER TABLE jid ADD COLUMN server TEXT")
+    chat_cols = {r[1] for r in wa_conn.execute("PRAGMA table_info(chat)").fetchall()}
+    if "hidden" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN hidden INTEGER DEFAULT 0")
+    if "archived" not in chat_cols:
+        wa_conn.execute("ALTER TABLE chat ADD COLUMN archived INTEGER DEFAULT 0")
+
+    wa_conn.executescript("""
+        INSERT INTO jid (_id, user, server, raw_string)
+        VALUES (1, '15550102001', 's.whatsapp.net', '15550102001@s.whatsapp.net');
+        INSERT INTO chat (_id, jid_row_id, subject, sort_timestamp, hidden, archived)
+        VALUES (10, 1, NULL, 1700500000000, 0, 0);
+    """)
+
+    # 260 messages spaced 12h apart (~130 days total), with an 8-message same-millisecond tie cluster at #100..#107.
+    # Start on 2023-01-01T12:00:00Z (1672574400000) so date-picker jump calls /api/messages/at and lands on message #1.
+    start_ts = 1672574400000
+    step_ms = 12 * 3600 * 1000
+    tie_ts = start_ts + 100 * step_ms
+    for idx in range(1, 261):
+        if 100 <= idx <= 107:
+            ts = tie_ts
+        elif idx > 107:
+            ts = start_ts + idx * step_ms
+        else:
+            ts = start_ts + (idx - 1) * step_ms
+        wa_conn.execute(
+            "INSERT INTO message (_id, chat_row_id, from_me, sender_jid_row_id, timestamp, text_data, message_type, key_id) "
+            "VALUES (?, 10, ?, 1, ?, ?, 0, ?)",
+            (idx, idx % 2, ts, f"Ordered msg #{idx}", f"ORD_{idx}"),
+        )
+    wa_conn.commit()
+    wa_conn.close()
+
+    arch_conn.execute(
+        "INSERT INTO contacts (number, folder, display_name) VALUES ('15550102001', 'OrderTest (15550102001)', 'OrderTest')"
+    )
+    arch_conn.commit()
+    arch_conn.close()
+
+    port = find_free_port()
+    app = create_app(tmp_path, rescan=False)
+    app.config["TESTING"] = True
+    server_thread = threading.Thread(
+        target=lambda: app.run(port=port, use_reloader=False),
+        daemon=True,
+    )
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/chats", timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.1)
+
+    cdp_port = find_free_port()
+    profile_dir = tmp_path / "browser_profile_ordering"
+    session = launch_browser_session(base_url, profile_dir, cdp_port, 30, 0.2)
+    try:
+        for _ in range(60):
+            ready = session.evaluate(
+                "Boolean(document.querySelector('.chat-item[data-id=\"15550102001\"]'))",
+                5.0,
+            )
+            if ready:
+                break
+            time.sleep(0.15)
+
+        result = session.evaluate(
+            """
+            (async () => {
+                window.__orderErrors = [];
+                window.addEventListener('error', e => window.__orderErrors.push(String(e.message || e)));
+                window.addEventListener('unhandledrejection', e => window.__orderErrors.push(String(e.reason || e)));
+
+                const scroll = document.getElementById('message-scroll');
+                const getIds = () => Array.from(scroll.querySelectorAll('.msg-row[data-msg-id]'))
+                    .map(el => Number(el.dataset.msgId));
+
+                const checkContiguous = (ids, label) => {
+                    if (!ids.length) return `${label}: empty window`;
+                    for (let i = 1; i < ids.length; i++) {
+                        if (ids[i] !== ids[i - 1] + 1) {
+                            return `${label}: non-contiguous jump ${ids[i - 1]} -> ${ids[i]} (window ${ids[0]}..${ids[ids.length - 1]}, len=${ids.length})`;
+                        }
+                    }
+                    return null;
+                };
+
+                // 1. Open chat (lands on latest 50: 211..260).
+                document.querySelector('.chat-item[data-id="15550102001"]').click();
+                for (let i = 0; i < 80; i++) {
+                    const loadingEl = document.getElementById('chat-loading');
+                    if (
+                        document.querySelector('.msg-row[data-msg-id="260"]') &&
+                        loadingEl && loadingEl.style.display === 'none'
+                    ) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+
+                // 2. Jump to the very oldest date (2023-01-01) via date picker -> lands on message #1.
+                document.getElementById('toolbar-toggle').click();
+                const dateInput = document.getElementById('date-picker-input');
+                dateInput.value = '2023-01-01';
+                dateInput.dispatchEvent(new Event('change'));
+                document.getElementById('date-go-btn').click();
+                for (let i = 0; i < 80; i++) {
+                    if (document.querySelector('.msg-row[data-msg-id="1"]')) break;
+                    await new Promise(r => setTimeout(r, 50));
+                }
+                await new Promise(r => setTimeout(r, 150));
+
+                const violations = [];
+                const forwardSeen = new Set();
+                let ids = getIds();
+                const initErr = checkContiguous(ids, 'initial-oldest');
+                if (initErr) violations.push(initErr);
+                ids.forEach(id => forwardSeen.add(id));
+
+                // 3. Scroll forward (newer) repeatedly from message #1 all the way to #260.
+                let forwardSteps = 0;
+                let maxWindowSeenForward = ids.length;
+                while (ids[ids.length - 1] < 260 && forwardSteps < 20) {
+                    forwardSteps++;
+                    const prevLast = ids[ids.length - 1];
+                    scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight;
+                    scroll.dispatchEvent(new Event('scroll'));
+                    for (let i = 0; i < 60; i++) {
+                        ids = getIds();
+                        if (ids[ids.length - 1] > prevLast) break;
+                        await new Promise(r => setTimeout(r, 30));
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                    ids = getIds();
+                    maxWindowSeenForward = Math.max(maxWindowSeenForward, ids.length);
+                    const err = checkContiguous(ids, `forward-step-${forwardSteps}`);
+                    if (err) violations.push(err);
+                    // Ensure we never skipped intermediate messages between previous tail and new head.
+                    if (ids[0] > prevLast + 1) {
+                        violations.push(`forward-step-${forwardSteps}: skipped gap ${prevLast} -> ${ids[0]}`);
+                    }
+                    ids.forEach(id => forwardSeen.add(id));
+                }
+
+                // 4. Now scroll backward (older) repeatedly from #260 all the way back to #1.
+                const backwardSeen = new Set();
+                ids.forEach(id => backwardSeen.add(id));
+                let backwardSteps = 0;
+                while (ids[0] > 1 && backwardSteps < 20) {
+                    backwardSteps++;
+                    const prevFirst = ids[0];
+                    scroll.scrollTop = 0;
+                    scroll.dispatchEvent(new Event('scroll'));
+                    for (let i = 0; i < 60; i++) {
+                        ids = getIds();
+                        if (ids[0] < prevFirst) break;
+                        await new Promise(r => setTimeout(r, 30));
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                    ids = getIds();
+                    const err = checkContiguous(ids, `backward-step-${backwardSteps}`);
+                    if (err) violations.push(err);
+                    if (ids[ids.length - 1] < prevFirst - 1) {
+                        violations.push(`backward-step-${backwardSteps}: skipped gap ${ids[ids.length - 1]} -> ${prevFirst}`);
+                    }
+                    ids.forEach(id => backwardSeen.add(id));
+                }
+
+                // 5. Reverse direction once more (forward 2 pages, then backward 1 page) to test reversal after pruning.
+                for (let step = 1; step <= 2; step++) {
+                    const prevLast = ids[ids.length - 1];
+                    scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight;
+                    scroll.dispatchEvent(new Event('scroll'));
+                    for (let i = 0; i < 60; i++) {
+                        ids = getIds();
+                        if (ids[ids.length - 1] > prevLast) break;
+                        await new Promise(r => setTimeout(r, 30));
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                    ids = getIds();
+                    const err = checkContiguous(ids, `reverse-fwd-${step}`);
+                    if (err) violations.push(err);
+                }
+                {
+                    const prevFirst = ids[0];
+                    scroll.scrollTop = 0;
+                    scroll.dispatchEvent(new Event('scroll'));
+                    for (let i = 0; i < 60; i++) {
+                        ids = getIds();
+                        if (ids[0] < prevFirst) break;
+                        await new Promise(r => setTimeout(r, 30));
+                    }
+                    await new Promise(r => setTimeout(r, 60));
+                    ids = getIds();
+                    const err = checkContiguous(ids, 'reverse-back-1');
+                    if (err) violations.push(err);
+                }
+
+                return {
+                    errors: window.__orderErrors,
+                    violations,
+                    forwardSeenCount: forwardSeen.size,
+                    backwardSeenCount: backwardSeen.size,
+                    maxWindowSeenForward,
+                    forwardSteps,
+                    backwardSteps,
+                };
+            })()
+            """,
+            30.0,
+        )
+
+        assert isinstance(result, dict)
+        assert result["errors"] == []
+        assert result["violations"] == []
+        assert result["forwardSeenCount"] == 260
+        assert result["backwardSeenCount"] == 260
+        assert result["maxWindowSeenForward"] == 150
+    finally:
+        session.close()

@@ -79,6 +79,35 @@
       text-overflow: ellipsis;
       max-width: 320px;
     }
+    .chat-page-hud {
+      position: absolute;
+      left: 50%;
+      top: 72px;
+      transform: translateX(-50%) translateY(-8px);
+      background: var(--surface2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 5px 12px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24);
+      z-index: 11;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease;
+    }
+    .chat-page-hud.is-bottom {
+      top: auto;
+      bottom: 16px;
+      transform: translateX(-50%) translateY(8px);
+    }
+    .chat-page-hud.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
     .index-spinner {
       display: inline-block;
       width: 10px; height: 10px;

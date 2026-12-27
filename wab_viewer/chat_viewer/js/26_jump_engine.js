@@ -153,6 +153,9 @@
       });
 
       hideJumpHud();
+      if (typeof resetScrollTracker === 'function') resetScrollTracker();
+      if (!noMoreOlder) schedulePrefetch('older', 300);
+      if (!noMoreNewer) schedulePrefetch('newer', 300);
       return targetEl || null;
     } catch (err) {
       if (err.name === 'AbortError') return null;
@@ -265,6 +268,9 @@
       });
 
       hideJumpHud();
+      if (typeof resetScrollTracker === 'function') resetScrollTracker();
+      if (!noMoreOlder) schedulePrefetch('older', 300);
+      if (!noMoreNewer) schedulePrefetch('newer', 300);
       return targetEl || null;
     } catch (err) {
       if (err.name === 'AbortError') return null;

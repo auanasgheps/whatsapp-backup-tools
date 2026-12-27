@@ -300,12 +300,18 @@
     const inWin = rowForMsgId(msg.msg_id);
     if (inWin) {
       const gen = ++_loadGen;
+      if (typeof resetMessagePrefetch === 'function') resetMessagePrefetch();
       isUserAtBottom = false;
       const loadingEl = document.getElementById('chat-loading');
       if (loadingEl) loadingEl.style.display = 'none';
       const btn = document.getElementById('scroll-to-bottom');
       if (btn) btn.classList.add('visible');
       await _pinToMsg(inWin, gen);
+      if (gen === _loadGen) {
+        if (typeof resetScrollTracker === 'function') resetScrollTracker();
+        if (!noMoreOlder && typeof schedulePrefetch === 'function') schedulePrefetch('older', 300);
+        if (!noMoreNewer && typeof schedulePrefetch === 'function') schedulePrefetch('newer', 300);
+      }
       flashHighlightRow(inWin, highlightType);
       return inWin;
     }

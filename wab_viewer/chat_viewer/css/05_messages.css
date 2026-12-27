@@ -6,6 +6,7 @@
       position: relative;
       z-index: 1;
       background: transparent;
+      overflow-anchor: none;
     }
     #message-scroll.is-navigating {
       opacity: 0.45;

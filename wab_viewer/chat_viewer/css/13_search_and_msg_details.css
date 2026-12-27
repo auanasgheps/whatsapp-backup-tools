@@ -109,8 +109,6 @@
       box-shadow: 0 1px 0.5px rgba(0,0,0,0.13);
     }
 
-    .load-spinner { display: flex; justify-content: center; padding: 10px; color: var(--text-muted); font-size: 20px; }
-
     .msg-quote {
       display: flex;
       align-items: center;

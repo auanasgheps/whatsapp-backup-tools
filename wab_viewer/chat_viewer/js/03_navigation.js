@@ -430,6 +430,7 @@
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
     if (typeof abortVtRequests === 'function') abortVtRequests();
+    if (typeof resetMessagePrefetch === 'function') resetMessagePrefetch();
     if (typeof activeVideoNotePause === 'function') activeVideoNotePause();
     if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
@@ -589,6 +590,7 @@
     closeChatStarred();
     if (typeof closeChatTranscriptionDrawer === 'function') closeChatTranscriptionDrawer();
     if (typeof abortVtRequests === 'function') abortVtRequests();
+    if (typeof resetMessagePrefetch === 'function') resetMessagePrefetch();
     if (typeof activeVideoNotePause === 'function') activeVideoNotePause();
     if (typeof closeChatExportDrawer === 'function') closeChatExportDrawer();
     closeChatMenu();
@@ -608,6 +610,7 @@
 
     const scroll = document.getElementById('message-scroll');
     scroll.innerHTML = '';
+    if (typeof resetScrollTracker === 'function') resetScrollTracker();
     scroll.style.display = 'flex';
     scroll.classList.toggle('is-navigating', isJumping);
     document.getElementById('scroll-to-bottom').classList.remove('visible');
@@ -760,6 +763,10 @@
     }
     if (gen === _loadGen) {
       await _pinToBottom(gen);
+      if (typeof resetScrollTracker === 'function') resetScrollTracker();
+      if (gen === _loadGen && !noMoreOlder && typeof schedulePrefetch === 'function') {
+        schedulePrefetch('older', 300);
+      }
     }
 
     _startIndexPoll(chat);

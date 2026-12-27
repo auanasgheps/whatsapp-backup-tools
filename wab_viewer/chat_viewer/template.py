@@ -264,6 +264,10 @@ HTML_TEMPLATE = (
         <span class="jump-hud-spinner"></span>
         <span id="chat-jump-hud-text" class="jump-hud-text" data-i18n="chat.jumping">Jumping to message…</span>
       </div>
+      <div id="chat-page-hud" class="chat-page-hud" role="status" aria-live="polite">
+        <span class="jump-hud-spinner" aria-hidden="true"></span>
+        <span id="chat-page-hud-text" class="jump-hud-text" data-i18n="chat.loading_older">Loading older messages…</span>
+      </div>
       <div id="empty-pane">
         <span id="empty-pane-text" data-i18n="sidebar.select_chat">Select a chat to browse messages</span>
         <button id="empty-pane-import-btn" type="button" class="contacts-btn empty-pane-import-btn">

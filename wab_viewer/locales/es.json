@@ -87,6 +87,8 @@
   },
   "chat": {
     "loading": "Cargando chat…",
+    "loading_older": "Cargando mensajes anteriores…",
+    "loading_newer": "Cargando mensajes más recientes…",
     "jumping": "Saltando al mensaje…",
     "jumping_date": "Saltando al mensaje · {date}",
     "jumping_context": "Saltando al mensaje en contexto…",
