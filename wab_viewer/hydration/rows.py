@@ -316,18 +316,18 @@ def _hydrate_sticker_audio_android(
                 sticker_mids,
             ).fetchall()
 
-        audio_map: dict[int, tuple[str, int, str]] = {}
+        audio_map: dict[int, tuple[str | None, int, str]] = {}
         for sr in sa_rows:
-            path = sr[2] or sr[1]
-            if path:
-                audio_map[sr[0]] = (path, int(sr[3] or 0), sr[4] or "audio/ogg; codecs=opus")
+            path = sr[2] or sr[1] or None
+            audio_map[sr[0]] = (path, int(sr[3] or 0), sr[4] or "audio/ogg; codecs=opus")
 
         for r in rows:
             mid = r.get("msg_id")
             if mid in audio_map:
                 path, duration, mime = audio_map[mid]
                 r["has_sticker_audio"] = 1
-                r["sticker_audio_path"] = path
+                if path:
+                    r["sticker_audio_path"] = path
                 if duration > 0:
                     r["sticker_audio_duration"] = duration
                 r["sticker_audio_mime"] = mime

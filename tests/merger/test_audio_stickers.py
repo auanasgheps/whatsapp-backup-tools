@@ -381,8 +381,28 @@ def test_viewer_hydrate_sticker_audio_without_archive_db(tmp_path: Path):
 
     rows = [{"msg_id": 55, "media_type": "sticker"}]
     _hydrate_sticker_audio(rows, "android", conn)
+    assert rows[0]["has_sticker_audio"] == 1
     assert rows[0]["sticker_audio_path"] == "Media/WhatsApp Stickers/STK-AUDIO-0055.opus"
     assert rows[0]["sticker_audio_duration"] == 2
+    assert rows[0]["sticker_audio_mime"] == "audio/ogg; codecs=opus"
+    conn.close()
+
+
+def test_viewer_hydrate_sticker_audio_without_file_path(tmp_path: Path):
+    """Android sticker_audio_media rows with NULL file_path still mark has_sticker_audio=1."""
+    db_path = tmp_path / "msgstore.db"
+    conn = _create_base_msgstore(db_path, True)
+    conn.execute(
+        "INSERT INTO sticker_audio_media (message_row_id, duration_seconds, mimetype, file_path, transferred) "
+        "VALUES (56, 10, 'audio/ogg; codecs=opus', NULL, 0)"
+    )
+    conn.commit()
+
+    rows = [{"msg_id": 56, "media_type": "sticker"}]
+    _hydrate_sticker_audio(rows, "android", conn)
+    assert rows[0]["has_sticker_audio"] == 1
+    assert "sticker_audio_path" not in rows[0]
+    assert rows[0]["sticker_audio_duration"] == 10
     assert rows[0]["sticker_audio_mime"] == "audio/ogg; codecs=opus"
     conn.close()
 
