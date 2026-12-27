@@ -7,13 +7,15 @@ import re
 import sys
 import time
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from wab_helper import format_bytes
 
-from .browsers import discover_profiles
+from .browsers import discover_profiles, probe_profile_lock
 from .exporter import export_profile_to_zip
-from .models import DiscoveredProfile, ExporterError, normalize_os_name
+from .firefox import probe_firefox_lock
+from .models import BrowserLockedError, DiscoveredProfile, ExporterError, normalize_os_name
 
 
 def _filter_profiles(
@@ -70,17 +72,70 @@ def _print_discovery_summary(profiles: list[DiscoveredProfile]) -> None:
         print(f"      IndexedDB: {prof.leveldb_dir}")
         print(f"      Status:    {status}")
 
+    locked_browsers = sorted({p.browser_name for p in profiles if p.is_locked})
+    if locked_browsers:
+        if len(locked_browsers) == 1:
+            browser = locked_browsers[0]
+            print(
+                f"\nNote: {browser} is currently running and using its profile. "
+                f"Please close {browser} completely (all windows and background processes) "
+                "before exporting."
+            )
+        else:
+            browsers = ", ".join(locked_browsers)
+            print(
+                f"\nNote: {browsers} are currently running and using their profiles. "
+                "Please close them completely (all windows and background processes) "
+                "before exporting."
+            )
+
+
+def _recheck_profile_lock(profile: DiscoveredProfile, os_name: str) -> DiscoveredProfile:
+    """Re-check whether a browser profile is still locked and return an updated copy."""
+    if profile.engine == "gecko":
+        locked, reason = probe_firefox_lock(profile.profile_dir, os_name)
+    else:
+        locked, reason = probe_profile_lock(profile.user_data_dir, profile.leveldb_dir, os_name)
+    return replace(profile, is_locked=locked, lock_reason=reason)
+
+
+def _prompt_recheck_locked(profile: DiscoveredProfile, os_name: str) -> DiscoveredProfile:
+    """Prompt the user to close the browser and re-check lock status until unlocked."""
+    current = profile
+    while current.is_locked:
+        answer = (
+            input(
+                f"\n{current.browser_name} is still open ({current.lock_reason}). "
+                "Close it completely, then check status again? [Y/n]: "
+            )
+            .strip()
+            .lower()
+        )
+        if answer not in ("", "y", "yes"):
+            raise ExporterError("Extraction cancelled by user.")
+        current = _recheck_profile_lock(current, os_name)
+    print(f"\n{current.browser_name} profile '{current.profile_folder}' is now ready.")
+    return current
+
 
 def _select_profile_interactive(
     profiles: list[DiscoveredProfile], auto_yes: bool
 ) -> DiscoveredProfile:
     """Confirm single discovery or prompt user selection when 2+ profiles exist."""
+    os_name = normalize_os_name(sys.platform)
     _print_discovery_summary(profiles)
 
     if len(profiles) == 1:
         chosen = profiles[0]
         if auto_yes:
+            if chosen.is_locked:
+                raise BrowserLockedError(
+                    f"{chosen.browser_name} profile '{chosen.profile_folder}' is currently locked "
+                    f"({chosen.lock_reason}). Please close {chosen.browser_name} completely and retry."
+                )
             return chosen
+        if chosen.is_locked:
+            chosen = _prompt_recheck_locked(chosen, os_name)
         answer = input("\nProceed with extraction from this profile? [Y/n]: ").strip().lower()
         if answer in ("", "y", "yes"):
             return chosen
@@ -100,7 +155,10 @@ def _select_profile_interactive(
         if choice.isascii() and choice.isdigit():
             idx = int(choice)
             if 1 <= idx <= len(profiles):
-                return profiles[idx - 1]
+                chosen = profiles[idx - 1]
+                if chosen.is_locked:
+                    return _prompt_recheck_locked(chosen, os_name)
+                return chosen
         print(f"Please enter a number between 1 and {len(profiles)}, or 'q' to quit.")
 
 

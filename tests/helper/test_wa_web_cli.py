@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from wab_helper.wa_web import cli as web_cli
-from wab_helper.wa_web.models import DiscoveredProfile, ExporterError
+from wab_helper.wa_web.models import BrowserLockedError, DiscoveredProfile, ExporterError
 
 pytestmark = pytest.mark.helper
 
@@ -85,6 +85,20 @@ def test_print_discovery_summary_variants(
     assert "Browser:   alice@example.com" in out
     assert "2.0 KB" in out
     assert "LOCKED (LOCK held)" in out
+    assert "Note: Brave is currently running and using its profile." in out
+    assert "Please close Brave completely" in out
+
+    p_other_locked = _make_profile(
+        "Chrome",
+        "Default",
+        "Personal",
+        tmp_path,
+        is_locked=True,
+        lock_reason="LOCK held",
+    )
+    web_cli._print_discovery_summary([p_other_locked, p_full])
+    out_multi = capsys.readouterr().out
+    assert "Note: Brave, Chrome are currently running and using their profiles." in out_multi
 
 
 def test_select_profile_interactive_single_paths(tmp_path: Path) -> None:
@@ -103,6 +117,75 @@ def test_select_profile_interactive_single_paths(tmp_path: Path) -> None:
         pytest.raises(ExporterError, match="cancelled"),
     ):
         web_cli._select_profile_interactive([prof], auto_yes=False)
+
+
+def test_select_profile_interactive_locked_single_and_multi(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    locked_prof = _make_profile(
+        "Chrome",
+        "Default",
+        "Alice",
+        tmp_path,
+        is_locked=True,
+        lock_reason="LOCK held",
+    )
+    unlocked_prof = _make_profile("Edge", "Profile 1", "Bob", tmp_path)
+
+    with pytest.raises(BrowserLockedError, match="close Chrome completely"):
+        web_cli._select_profile_interactive([locked_prof], auto_yes=True)
+
+    # Single locked profile: still locked on first retry, unlocked on second, then proceed.
+    with (
+        patch(
+            "wab_helper.wa_web.cli.probe_profile_lock",
+            side_effect=[(True, "LOCK held"), (False, "")],
+        ) as mock_probe,
+        patch("builtins.input", side_effect=["y", "", "y"]),
+    ):
+        chosen = web_cli._select_profile_interactive([locked_prof], auto_yes=False)
+    assert chosen.is_locked is False
+    assert mock_probe.call_count == 2
+    assert "Chrome profile 'Default' is now ready." in capsys.readouterr().out
+
+    # Single locked profile: user declines to re-check.
+    with (
+        patch("builtins.input", return_value="n"),
+        pytest.raises(ExporterError, match="cancelled"),
+    ):
+        web_cli._select_profile_interactive([locked_prof], auto_yes=False)
+
+    # Multi-profile: user picks locked profile, closes browser, re-check succeeds.
+    with (
+        patch("wab_helper.wa_web.cli.probe_profile_lock", return_value=(False, "")),
+        patch("builtins.input", side_effect=["1", "y"]),
+    ):
+        chosen_multi = web_cli._select_profile_interactive(
+            [locked_prof, unlocked_prof], auto_yes=False
+        )
+    assert chosen_multi.browser_name == "Chrome"
+    assert chosen_multi.is_locked is False
+
+    # Firefox/gecko re-check uses probe_firefox_lock.
+    ff_locked = DiscoveredProfile(
+        browser_name="Firefox",
+        user_data_dir=tmp_path / "Firefox",
+        profile_folder="abc.default",
+        profile_display_name="default",
+        profile_dir=tmp_path / "Firefox" / "abc.default",
+        leveldb_dir=tmp_path / "Firefox" / "abc.default" / "storage",
+        cache_dirs=(),
+        is_locked=True,
+        lock_reason="parent.lock in use",
+        engine="gecko",
+    )
+    with (
+        patch("wab_helper.wa_web.cli.probe_firefox_lock", return_value=(False, "")) as mock_ff,
+        patch("builtins.input", side_effect=["y", "y"]),
+    ):
+        chosen_ff = web_cli._select_profile_interactive([ff_locked], auto_yes=False)
+    assert chosen_ff.is_locked is False
+    mock_ff.assert_called_once()
 
 
 def test_select_profile_interactive_multi_paths(
