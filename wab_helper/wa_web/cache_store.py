@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import atexit
 import math
 import os
 import struct
+import sys
+import time
 import zlib
 from pathlib import Path
+from typing import BinaryIO, TextIO
 
 from .models import (
     _T61_PATH_RE,
@@ -290,6 +294,168 @@ def _scan_simple_cache(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tup
     return results
 
 
+_CACHE2_TAIL_READ_BYTES = 4096
+_PROGRESS_MILESTONE_STEP = 1000
+_PROGRESS_MIN_INTERVAL_SECONDS = 0.25
+
+
+def _enable_windows_vt() -> None:
+    """Enable Virtual Terminal Processing on Windows console handles if available."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        for handle_id in (-11, -12):
+            handle = kernel32.GetStdHandle(handle_id)
+            mode = ctypes.c_ulong()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+
+
+class _ScanProgress:
+    """Lightweight indeterminate progress reporter matching wab_archiver.progress."""
+
+    def __init__(self, description: str, stream: TextIO) -> None:
+        self._description = description
+        self._stream = stream
+        self._is_tty = hasattr(stream, "isatty") and stream.isatty()
+        self._last_update_time = 0.0
+        self._last_len = 0
+        self._last_rendered_line = ""
+        self._last_milestone = -1
+        self._last_current = 0
+        self._cursor_hidden = False
+        self._finished = False
+
+        if self._is_tty:
+            _enable_windows_vt()
+            atexit.register(self._show_cursor)
+
+    def _hide_cursor(self) -> None:
+        if self._is_tty and not self._cursor_hidden:
+            self._stream.write("\033[?25l")
+            self._stream.flush()
+            self._cursor_hidden = True
+
+    def _show_cursor(self) -> None:
+        if self._cursor_hidden:
+            self._stream.write("\033[?25h")
+            self._stream.flush()
+            self._cursor_hidden = False
+
+    def _format_line(self, current: int, matched: int) -> str:
+        return f"{self._description}: {current:,} | matched: {matched:,}"
+
+    def update(self, current: int, matched: int) -> None:
+        if self._finished:
+            return
+        self._last_current = current
+        now = time.monotonic()
+        is_first = current == 1
+
+        if self._is_tty:
+            if not is_first and (now - self._last_update_time) < _PROGRESS_MIN_INTERVAL_SECONDS:
+                return
+            line = self._format_line(current, matched)
+            if line != self._last_rendered_line or is_first:
+                self._hide_cursor()
+                self._last_update_time = now
+                self._last_rendered_line = line
+                padding = max(0, self._last_len - len(line))
+                self._stream.write("\r" + line + (" " * padding))
+                self._stream.flush()
+                self._last_len = len(line)
+        elif (
+            current > 0
+            and current % _PROGRESS_MILESTONE_STEP == 0
+            and current != self._last_milestone
+        ):
+            self._last_milestone = current
+            self._stream.write(self._format_line(current, matched) + "\n")
+            self._stream.flush()
+
+    def finish(self, current: int, matched: int) -> None:
+        if self._finished:
+            return
+        self._finished = True
+        final_count = current if current > 0 else self._last_current
+        try:
+            if self._is_tty:
+                self._show_cursor()
+                if final_count > 0 or self._last_len > 0:
+                    line = self._format_line(final_count, matched)
+                    padding = max(0, self._last_len - len(line))
+                    self._stream.write("\r" + line + (" " * padding) + "\n")
+                    self._stream.flush()
+                    self._last_len = 0
+            elif final_count > 0 and self._last_milestone != final_count:
+                self._last_milestone = final_count
+                self._stream.write(self._format_line(final_count, matched) + "\n")
+                self._stream.flush()
+        finally:
+            try:
+                atexit.unregister(self._show_cursor)
+            except Exception:
+                pass
+
+
+def _read_cache2_meta_and_key(handle: BinaryIO, file_size: int) -> tuple[int, str] | None:
+    """Read (meta_offset, key_text) from a cache2 entry using one tail read when possible."""
+    tail_len = min(file_size, _CACHE2_TAIL_READ_BYTES)
+    tail_start = file_size - tail_len
+    handle.seek(tail_start)
+    tail = handle.read(tail_len)
+    if len(tail) < 4:
+        return None
+
+    meta_offset = struct.unpack_from(">I", tail, len(tail) - 4)[0]
+    if meta_offset == 0 or meta_offset >= file_size - 4:
+        return None
+
+    hash_size = 4 + math.ceil(meta_offset / CACHE2_CHUNK_SIZE) * 2
+    hdr_pos = meta_offset + hash_size
+    if hdr_pos + 28 > file_size - 4:
+        return None
+
+    rel_hdr = hdr_pos - tail_start
+    if rel_hdr >= 0 and rel_hdr + 28 <= len(tail) - 4:
+        raw_hdr = tail[rel_hdr : min(rel_hdr + 32, len(tail) - 4)]
+    else:
+        handle.seek(hdr_pos)
+        raw_hdr = handle.read(32)
+    if len(raw_hdr) < 28:
+        return None
+
+    version = struct.unpack_from(">I", raw_hdr, 0)[0]
+    if version >= 2:
+        if len(raw_hdr) < 32:
+            return None
+        key_size = struct.unpack_from(">I", raw_hdr, 24)[0]
+        key_pos = hdr_pos + 32
+    else:
+        key_size = struct.unpack_from(">I", raw_hdr, 20)[0]
+        key_pos = hdr_pos + 28
+
+    if key_size <= 0 or key_size > CACHE2_MAX_KEY_BYTES:
+        return None
+    if key_pos + key_size > file_size - 4:
+        return None
+
+    rel_key = key_pos - tail_start
+    if rel_key >= 0 and rel_key + key_size <= len(tail) - 4:
+        raw_key = tail[rel_key : rel_key + key_size]
+    else:
+        handle.seek(key_pos)
+        raw_key = handle.read(key_size)
+
+    key_text = raw_key.decode("utf-8", errors="replace").rstrip("\x00")
+    return meta_offset, key_text
+
+
 def _scan_firefox_cache2(cache_dir: Path, wanted_paths: set[str]) -> dict[str, tuple[bytes, str]]:
     """Scan Firefox cache2/entries files for cached /v/t61 avatar payloads."""
     results: dict[str, tuple[bytes, str]] = {}
@@ -298,63 +464,45 @@ def _scan_firefox_cache2(cache_dir: Path, wanted_paths: set[str]) -> dict[str, t
     except OSError:
         return results
 
-    with scanner:
-        for entry in scanner:
-            if len(results) >= len(wanted_paths):
-                break
-            try:
-                if not entry.is_file():
+    progress = _ScanProgress("Scanning Firefox cache", sys.stdout)
+    scanned = 0
+    try:
+        with scanner:
+            for entry in scanner:
+                if len(results) >= len(wanted_paths):
+                    break
+                try:
+                    if not entry.is_file():
+                        continue
+                    file_size = entry.stat().st_size
+                except OSError:
                     continue
-                file_size = entry.stat().st_size
-            except OSError:
-                continue
-            if file_size < 40 or file_size > CACHE2_MAX_FILE_BYTES:
-                continue
+                scanned += 1
+                progress.update(scanned, len(results))
+                if file_size < 40 or file_size > CACHE2_MAX_FILE_BYTES:
+                    continue
 
-            try:
-                with open(entry.path, "rb") as handle:
-                    handle.seek(file_size - 4)
-                    meta_offset = struct.unpack(">I", handle.read(4))[0]
-                    if meta_offset == 0 or meta_offset >= file_size - 4:
-                        continue
-                    hash_size = 4 + math.ceil(meta_offset / CACHE2_CHUNK_SIZE) * 2
-                    hdr_pos = meta_offset + hash_size
-                    if hdr_pos + 28 > file_size - 4:
-                        continue
-                    handle.seek(hdr_pos)
-                    raw_hdr = handle.read(32)
-                    if len(raw_hdr) < 28:
-                        continue
-                    version = struct.unpack_from(">I", raw_hdr, 0)[0]
-                    if version >= 2:
-                        if len(raw_hdr) < 32:
+                try:
+                    with open(entry.path, "rb") as handle:
+                        parsed = _read_cache2_meta_and_key(handle, file_size)
+                        if parsed is None:
                             continue
-                        key_size = struct.unpack_from(">I", raw_hdr, 24)[0]
-                        key_pos = hdr_pos + 32
-                    else:
-                        key_size = struct.unpack_from(">I", raw_hdr, 20)[0]
-                        key_pos = hdr_pos + 28
-                    if key_size <= 0 or key_size > CACHE2_MAX_KEY_BYTES:
-                        continue
-                    if key_pos + key_size > file_size - 4:
-                        continue
-                    handle.seek(key_pos)
-                    key_text = (
-                        handle.read(key_size).decode("utf-8", errors="replace").rstrip("\x00")
-                    )
-                    t61 = _extract_t61_from_cache_key(key_text)
-                    if t61 is None or t61 not in wanted_paths or t61 in results:
-                        continue
-                    if meta_offset > MAX_AVATAR_BYTES:
-                        continue
-                    handle.seek(0)
-                    payload = handle.read(meta_offset)
-            except OSError:
-                continue
+                        meta_offset, key_text = parsed
+                        t61 = _extract_t61_from_cache_key(key_text)
+                        if t61 is None or t61 not in wanted_paths or t61 in results:
+                            continue
+                        if meta_offset > MAX_AVATAR_BYTES:
+                            continue
+                        handle.seek(0)
+                        payload = handle.read(meta_offset)
+                except OSError:
+                    continue
 
-            validated = _decode_and_validate_image(payload)
-            if validated is not None:
-                results[t61] = validated
+                validated = _decode_and_validate_image(payload)
+                if validated is not None:
+                    results[t61] = validated
+    finally:
+        progress.finish(scanned, len(results))
 
     return results
 

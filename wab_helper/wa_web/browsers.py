@@ -208,12 +208,12 @@ def _probe_windows_lock(leveldb_dir: Path) -> tuple[bool, str]:
                 try:
                     msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_NBLCK, 1)
                     msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_UNLCK, 1)
-                except OSError as exc:
-                    return True, f"LOCK held by another process ({exc})"
-    except PermissionError as exc:
-        return True, f"LOCK file in use by running browser ({exc})"
-    except OSError as exc:
-        return True, f"LOCK file inaccessible ({exc})"
+                except OSError:
+                    return True, "LOCK held by another process"
+    except PermissionError:
+        return True, "LOCK file in use"
+    except OSError:
+        return True, "LOCK file inaccessible"
     return False, ""
 
 
@@ -249,18 +249,18 @@ def _probe_posix_lock(user_data_dir: Path, leveldb_dir: Path) -> tuple[bool, str
         return False, ""
     except OSError as exc:
         if getattr(exc, "errno", None) in (11, 13, 35):
-            return True, f"LOCK held by running browser ({exc})"
-        return True, f"LOCK probe failed ({exc})"
+            return True, "LOCK held by running browser"
+        return True, "LOCK probe failed"
 
     try:
         fcntl_mod.lockf(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
         fcntl_mod.lockf(fd, fcntl_mod.LOCK_UN)
-    except BlockingIOError as exc:
-        return True, f"LOCK fcntl write lock held by running browser ({exc})"
+    except BlockingIOError:
+        return True, "LOCK fcntl write lock held"
     except OSError as exc:
         if getattr(exc, "errno", None) in (11, 13, 35):
-            return True, f"LOCK held by running browser ({exc})"
-        return True, f"LOCK probe failed ({exc})"
+            return True, "LOCK held by running browser"
+        return True, "LOCK probe failed"
     finally:
         os.close(fd)
     return False, ""

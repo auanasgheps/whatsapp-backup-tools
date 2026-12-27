@@ -74,7 +74,7 @@ flowchart LR
 ## Step 1: Export Data from WhatsApp Web
 
 1. Ensure you are signed in to [web.whatsapp.com](https://web.whatsapp.com/) in a supported desktop browser (Chromium-based or Firefox). 
-   - If you're doing this only for extraction purposes, use Whatsapp Web for a while, let it sync all info from your phone and scroll your chat / contact list to cache as many avatars as possible. Whatsapp Web does not load everything at once, and the script does only pull data that has been cached.
+   - Scroll your contact list as much as you can, including Archived chats as well. Whatsapp Web only loads recent profile pictures and group information, plus those you scroll.
 2. **Close your browser completely** (on Windows and macOS, check the system tray / menu bar to ensure background browser processes are not still running).
 3. Run the exporter using the installed `wab-helper` CLI (or download the standalone `wab-helper.pyz` from GitHub Releases and run `python3 wab-helper.pyz web-export` — no `whatsapp-backup-tools` installation or third-party packages required):
 

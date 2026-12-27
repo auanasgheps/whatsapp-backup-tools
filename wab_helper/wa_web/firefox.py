@@ -184,12 +184,12 @@ def _probe_firefox_windows_lock(profile_dir: Path) -> tuple[bool, str]:
                 try:
                     msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_NBLCK, 1)
                     msvcrt_mod.locking(handle.fileno(), msvcrt_mod.LK_UNLCK, 1)
-                except OSError as exc:
-                    return True, f"parent.lock held by running Firefox ({exc})"
-    except PermissionError as exc:
-        return True, f"parent.lock in use by running Firefox ({exc})"
-    except OSError as exc:
-        return True, f"parent.lock inaccessible ({exc})"
+                except OSError:
+                    return True, "parent.lock held by running Firefox"
+    except PermissionError:
+        return True, "parent.lock in use"
+    except OSError:
+        return True, "parent.lock inaccessible"
     return False, ""
 
 
@@ -224,18 +224,18 @@ def _probe_firefox_posix_lock(profile_dir: Path) -> tuple[bool, str]:
         return False, ""
     except OSError as exc:
         if getattr(exc, "errno", None) in (11, 13, 35):
-            return True, f".parentlock held by running Firefox ({exc})"
-        return True, f".parentlock probe failed ({exc})"
+            return True, ".parentlock held by running Firefox"
+        return True, ".parentlock probe failed"
 
     try:
         fcntl_mod.lockf(fd, fcntl_mod.LOCK_EX | fcntl_mod.LOCK_NB)
         fcntl_mod.lockf(fd, fcntl_mod.LOCK_UN)
-    except BlockingIOError as exc:
-        return True, f".parentlock fcntl write lock held by running Firefox ({exc})"
+    except BlockingIOError:
+        return True, ".parentlock fcntl write lock held"
     except OSError as exc:
         if getattr(exc, "errno", None) in (11, 13, 35):
-            return True, f".parentlock held by running Firefox ({exc})"
-        return True, f".parentlock probe failed ({exc})"
+            return True, ".parentlock held by running Firefox"
+        return True, ".parentlock probe failed"
     finally:
         os.close(fd)
     return False, ""

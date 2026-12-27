@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import io
 import math
 import sqlite3
 import struct
@@ -11,7 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from tests.helper.test_wa_web_gecko_sc import _encode_snappy_uncompressed, _sc_doc
-from wab_helper.wa_web.cache_store import extract_cached_avatars
+from wab_helper.wa_web.cache_store import _ScanProgress, extract_cached_avatars
 from wab_helper.wa_web.exporter import export_profile_to_zip
 from wab_helper.wa_web.firefox import _decode_lsng_value, discover_firefox_profiles
 from wab_helper.wa_web.models import CACHE2_CHUNK_SIZE, GECKO_ORIGIN_DIR, BrowserLockedError
@@ -248,3 +249,43 @@ def test_export_firefox_profile_raises_when_locked(tmp_path: Path) -> None:
     ):
         with pytest.raises(BrowserLockedError, match="Firefox"):
             export_profile_to_zip(prof, tmp_path / "out.zip", "windows")
+
+
+def test_extract_cached_avatars_cache2_large_key_beyond_tail_buffer(tmp_path: Path) -> None:
+    entries = tmp_path / "cache2" / "entries"
+    entries.mkdir(parents=True)
+    t61 = "/v/t61.24694-24/longkey.jpg"
+    # Key longer than the 4096-byte tail buffer forces the seek fallback path.
+    long_key = f"https://pps.whatsapp.net{t61}?pad=" + ("a" * 5000)
+    _write_cache2_entry(entries / "LONGKEY", long_key, _FAKE_JPEG, version=4)
+
+    out = extract_cached_avatars((entries,), {t61})
+    assert out == {t61: (_FAKE_JPEG, "jpg")}
+
+
+def test_scan_progress_tty_and_non_tty() -> None:
+    class _FakeTTY(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    tty = _FakeTTY()
+    with patch("wab_helper.wa_web.cache_store._enable_windows_vt"):
+        prog = _ScanProgress("Scanning Firefox cache", tty)
+        prog.update(1, 0)
+        prog.finish(12, 3)
+    tty_out = tty.getvalue()
+    assert "\033[?25l" in tty_out
+    assert "\033[?25h" in tty_out
+    assert "\rScanning Firefox cache: 1 | matched: 0" in tty_out
+    assert "\rScanning Firefox cache: 12 | matched: 3" in tty_out
+    assert tty_out.endswith("\n")
+
+    non_tty = io.StringIO()
+    prog_pipe = _ScanProgress("Scanning Firefox cache", non_tty)
+    prog_pipe.update(1, 0)
+    prog_pipe.update(1000, 2)
+    prog_pipe.finish(1005, 2)
+    assert non_tty.getvalue().splitlines() == [
+        "Scanning Firefox cache: 1,000 | matched: 2",
+        "Scanning Firefox cache: 1,005 | matched: 2",
+    ]
