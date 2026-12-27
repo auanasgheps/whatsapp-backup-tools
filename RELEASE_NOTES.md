@@ -3,6 +3,7 @@
 Version 0.110 is a polish, stability, and maintainability release with a focused set of new capabilities.
 
 This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker support**; alongside a major under-the-hood refactor and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
+This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker recognition** (audio extraction is not possible yet); alongside smoother chat loading/scrolling, a major under-the-hood refactor, and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
 
 As usual, your feedback is highly appreciated!
 
@@ -26,6 +27,7 @@ As usual, your feedback is highly appreciated!
 > - **Android Incremental Backups & Deleted Data Preservation**: Incremental updates now handle recreated entities and deleted chats cleanly without losing messages, preserve pre-edit text across updates, keep deleted call logs and group member lists intact, and protect messages revoked between backups.
 > - **Newer Android Contacts & Legacy Folder Cleanup**: Newer Android contacts now resolve properly to their real phone number and saved name, and legacy placeholder contact folders are automatically merged or cleaned up on your next run.
 > - **Broader WhatsApp Web Name Enrichment**: Cached push names from WhatsApp Web now also appear in quoted replies, polls, reactions, read receipts, group creator info, last-message previews, and system notices.
+> - **Smoother Chat Loading & Scrolling**: Background read-ahead prefetching and speed-adaptive lookahead load nearby message pages before you hit the edge, with a compact loading pill shown only when waiting at the top or bottom boundary.
 > - **Upgraded Preservation Database Repair**: Fixed a crash affecting older iOS preservation databases that were missing voice-note waveform data.
 
 ---
@@ -74,6 +76,8 @@ See the [Helper Guide](docs/helper/index.md) for details.
 #### ✨ New Features
 - **Chat Export (`.zip`) Import**: Import native WhatsApp `.zip` chat exports (single files or folders of exports) via the command line, with a dedicated `config generate zip` starter template, automatic date-order detection across 64 Android and 41 iOS languages, duplicate-safe upgrades from "without media" to "with media", optional merging into older chat history ahead of a live backup, and full `--dry-run` previews. See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
 - **Android Audio Stickers Support**: Archives audio files attached to Android audio stickers alongside the sticker images, includes them in orphaned media detection, and keeps them properly linked when messages are updated or deleted.
+- **Chat Export (`.zip`) Import**: Import native WhatsApp `.zip` chat exports (single files or folders of exports) via the command line, with a dedicated `config generate zip` starter template, automatic date-order detection across 64 Android and 41 iOS languages, call and system event classification, duplicate-safe upgrades from "without media" to "with media", optional merging into older chat history ahead of a live backup, and full `--dry-run` previews. See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
+- **Android Audio Stickers Recognition**: Recognizes Android audio stickers, keeps their metadata properly linked when messages are updated or deleted, and tracks them in orphaned media detection. Audio extraction is not possible yet.
 
 #### ⚡ Improvements
 - **Clearer Config Templates & Setup Guides**: Moved the encrypted backup key setting next to the WhatsApp folder setting with clearer instructions for encrypted backups, clarified the difference between the Android staging folder and final archive folder, and added expandable non-`pip` usage tips to both Android and iOS setup guides.
@@ -81,6 +85,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 
 #### 🐛 Bug Fixes
 - **Chat Export Import Reliability**: Hardened `.zip` import handling for very large archives and attachments (low memory usage), root `.txt` document attachments, 1-to-1 chat renames, spaced AM/PM timestamps, special international characters, poll and location parsing, edited/deleted markers, and extensionless documents. Also protected already-saved media if a final post-save health check fails.
+- **Chat Export Import Reliability**: Hardened `.zip` import handling for very large archives and attachments (low memory usage), root `.txt` document attachments, 1-to-1 chat renames, spaced AM/PM timestamps, special international characters, filenames with trailing dots or spaces, poll and location parsing, edited/deleted markers, and extensionless documents. Also protected already-saved media if a final post-save health check fails.
 - **Missing Waveform Data Repair on Upgraded Archives**: Automatically repairs older upgraded preservation databases that were missing voice-note waveform data instead of crashing during backup runs.
 - **Android Newer Contacts & Legacy Folder Cleanup**: Newer Android contacts whose 1-to-1 chats are stored behind internal hidden IDs instead of phone numbers now resolve to their real phone number and saved name when archiving media and contacts. Legacy placeholder contact folders are automatically renamed, merged, or cleaned up on your next run (preserving custom locked names and deduplicating identical files).
 - **Android Incremental Backup & Deleted Data Preservation**: Improved incremental replay to delete removed records before applying updates (preventing collisions with recreated chats or contacts), preserve messages belonging to chats deleted in the same update, keep deleted call logs and group member lists, save pre-revocation and pre-edit text across updates, fix admin-revoked message handling, validate backup header counts, and safely skip corrupted trailing ZIP entries when all declared files extract cleanly.
@@ -91,6 +96,9 @@ See the [Helper Guide](docs/helper/index.md) for details.
 
 #### ✨ New Features
 - **Firefox Support for WhatsApp Web Data Export**: `wab-helper web-export` now discovers and reads **Firefox** profiles across Windows, macOS, and Linux (including Flatpak and Snap), sharing the same deduplicated `.zip` export flow as Chromium browsers.
+
+#### ⚡ Improvements
+- **Faster Firefox Cache Scanning & Clearer Prompts**: Optimized Firefox cache scanning with live progress updates, and improved browser-lock notices with a built-in re-check prompt so you can close the browser and retry without restarting.
 
 ---
 
@@ -108,10 +116,13 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Reverse-Proxy Sign-In & Health Check**: Added opt-in reverse-proxy awareness, trusted proxy IP allowlists (blocking spoofed sign-in headers), forwarded user-header verification, login redirects, and a lightweight `/api/health` endpoint for Docker and reverse-proxy setups. See the [Viewer Guide](docs/viewer/index.md) and [Docker Guide](docs/docker.md).
 - **Android Audio Sticker Playback & Export**: Play audio attached to Android audio stickers directly from an accessible sound button on the sticker (stopping automatically when switching chats), and include sticker audio in offline HTML/ZIP exports.
 - **iOS Sound Sticker Badges**: Detects iOS sound stickers and shows a clear badge when the sticker sound file is not stored locally in the backup.
+- **Android Audio Sticker Recognition**: Recognizes Android audio stickers and displays a subtle corner badge on the sticker when audio is not available (audio extraction is not possible yet). Supports inline playback and offline export when sticker audio is present.
+- **iOS Sound Sticker Recognition**: Recognizes iOS sound stickers and shows a clear badge on the sticker indicating that the sticker sound is unavailable (audio extraction is not possible yet).
 
 #### ⚡ Improvements
 - **Export-Only Archive Mode**: Open **WhatsApp Viewer** on an archive containing only imported `.zip` chats—with no phone database required—complete with search, stats, media browsing, contact management, and subtle import attribution badges.
 - **Major Viewer Refactor & Cleaner Architecture**: Split oversized backend query, hydration, route, frontend statistics, and UI test modules into smaller, focused files for faster navigation, cleaner maintenance, and easier testing.
+- **Smoother Chat Loading & Scrolling**: Added background read-ahead prefetching and speed-adaptive lookahead so older and newer pages load before you reach the edge, paired with a compact loading pill that appears at the top or bottom edge only while waiting for more messages.
 
 #### 🐛 Bug Fixes
 - **Broader WhatsApp Web Name Enrichment**: Cached push names from WhatsApp Web now also fill in missing names for quoted replies, polls, reactions, read receipts, group creators, last-message previews, and system notices—while never overriding your saved contacts.

@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.110]
+
+### 📁 WhatsApp Backup Archiver (`wab-archiver`)
+
+- **Native WhatsApp Chat Export (`.zip`) Import (`wab_archiver/export_importer/`)**:
+  - Added CLI and programmatic import support for standard WhatsApp `.zip` chat exports (single file or directory) with `config generate zip`, automatic date-order detection across 64 Android and 41 iOS locales, duplicate-safe upgrades from "without media" to "with media", optional merging ahead of live phone backups, and `--dry-run` previews.
+  - Added call and system event classification across localized export strings (`attachments.py`, `export_locales.json`, `importer.py`, `inspect.py`).
+  - Hardened `safe_member_basename()` in `zipio.py` to strip trailing dots and spaces for Windows path safety, alongside low-memory streaming handling, root `.txt` attachments, 1-to-1 renames, spaced AM/PM timestamps, poll/location parsing, edited/deleted markers, and extensionless documents.
+- **Audio Sticker Recognition (Android & iOS)**:
+  - **Android**: Added `sticker_audio_media` recognition, orphan detection, incremental replay/re-parenting, and revoke cleanup (`android_handler.py`, `orphan_archiver.py`, `wab_archiver/merger/`). Note: Android audio stickers are recognized; audio extraction is not possible yet.
+  - **iOS**: Added sound sticker detection via `ZMETADATA` protobuf Tag `32.14` (`shared/protobuf.py`) and attached `Sticker.sqlite` (`backup_reader.py`, `preservation/`). Note: iOS sound stickers are recognized; audio extraction is not possible yet.
+- **Incremental Merger, Preservation & Contact Resolution Hardening**:
+  - Fixed `preservation` repair for existing v3/v4 databases missing the `waveform` column.
+  - Hardened incremental replay (`wab_archiver/merger/`) against WhatsApp 2.27.1.71 schema behavior, deleting removed records prior to updates, preserving messages in chats deleted in the same increment, retaining deleted call logs / group member lists, and preserving pre-revocation and pre-edit text across increments.
+  - Resolved Android 1-to-1 `@lid` chats to canonical phone numbers/contacts and migrated/cleaned legacy placeholder contact folders (`wab_archiver/android_handler.py`).
+- **Config & Documentation Polish**:
+  - Moved `e2e_key` under `wa_root` in config templates, clarified Android staging vs. output directories, and added expandable non-`pip` usage tips in Android/iOS setup guides.
+- **Major Modular Refactor**:
+  - Split `main.py`, `preservation.py`, and `increment_merger.py` into focused subpackages/modules with shared internal helpers.
+
+### 🛠️ WhatsApp Helper (`wab-helper`)
+
+- **Firefox (Gecko) Support in `wab-helper web-export`**:
+  - Added cross-OS Firefox profile discovery and reading across Windows, macOS, and Linux (including Flatpak and Snap) sharing the deduplicated `.zip` export pipeline.
+- **Firefox `cache2` Performance & Lock UX**:
+  - Optimized Firefox `cache2` scanning with live progress reporting (`wab_helper/wa_web/{cache_store,browsers,firefox}.py`).
+  - Clarified browser lock notices and added an interactive re-check prompt in `wab_helper/wa_web/cli.py`.
+
+### 🧹 WhatsApp Backup Sweeper (`wab-sweeper`)
+
+- **Export ZIP Media Protection**:
+  - Excluded media imported from WhatsApp `.zip` chat exports from device sweep and restore matching.
+
+### 🌐 WhatsApp Backup Viewer (`wab-viewer`)
+
+- **Browser Chat Export (`.zip`) Import Wizard & Export-Only Archive Mode**:
+  - Added in-browser 3-step `.zip` import UI and API (accessible from Settings, empty pane, and chat `⋮` menu) with speaker review, ambiguous date confirmation, merge-into-chat selection, and live progress.
+  - Enabled opening export-only archives without a phone database, including search, stats, media browsing, contact management, and fixes for document/link/media counts, merged chat storage sizes, extensionless detection, contact renames, and FTS locks.
+- **Reverse-Proxy Sign-In & Health Check**:
+  - Added opt-in `ProxyFix`, trusted-proxy CIDR allowlists, forward-auth user-header guard with IdP redirects, and `GET /api/health`.
+- **Chat Loading & Scrolling Performance (`03`, `04`, `05`, `06`, `20`, `26` JS, `05`/`09`/`13` CSS, `template.py`, locales)**:
+  - Added 1-page read-ahead prefetching (`schedulePrefetch()` / `resetMessagePrefetch()`), velocity-based dynamic lookahead (`_computeLookahead()`, capped at 35% of `scrollHeight` to protect anchor rows during window pruning), and `resetScrollTracker()` synchronization across chat open, jumps, and anchor restores.
+  - Added `#chat-page-hud` edge-only loading pill (`chat.loading_older` / `chat.loading_newer` across all 5 locales: `en`, `de`, `es`, `fr`, `it`) displayed only when waiting at the top/bottom scroll boundary.
+- **Audio Sticker Recognition & Unavailable Badge (`hydration/rows.py`, `07_media_bubbles.css`, `11_bubble_media_archived.js`)**:
+  - Updated `_hydrate_sticker_audio_android()` to set `has_sticker_audio = 1` even when `file_path` is `NULL`, displaying the corner `.msg-sticker-audio-btn.is-unavailable` badge aligned cleanly (`margin: 0`, refined padding/opacity) alongside iOS sound sticker badges. Audio stickers are recognized; audio extraction is not possible yet.
+- **WhatsApp Web Push Name Enrichment & Modular Refactor**:
+  - Extended cached WhatsApp Web push name enrichment to quoted replies, polls, reactions, receipts, group creators, last-message previews, and system events.
+  - Split remaining `wab_viewer` backend query/hydration/route monoliths, `32_stats.js`, and `test_viewer_ui.py` into focused modules under 600 lines.
+
+### 🧪 Test Suite & Architecture
+
+- Added 7 multi-run E2E ingestion simulation flows with synthetic builders, plus dedicated tests for audio stickers (`tests/merger/test_audio_stickers.py`, `tests/viewer/test_ios_audio_stickers.py`), export ZIP import (`tests/archiver/test_export_importer.py`), Firefox cache/CLI (`tests/helper/test_wa_web_firefox.py`, `tests/helper/test_wa_web_cli.py`), and chat scroll prefetching (`tests/ui/test_ui_messages_text.py`).
+
+---
+
 ## [0.100]
 
 ### 📁 WhatsApp Backup Archiver (`wab-archiver`)
