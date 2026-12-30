@@ -31,6 +31,38 @@ class TestSanitizeFilename:
     def test_empty_string(self):
         assert wa.sanitize_filename("") == ""
 
+    def test_control_chars_replaced(self):
+        assert wa.sanitize_filename("line1\nline2\t\x00.pdf") == "line1_line2__.pdf"
+
+    def test_trailing_dots_and_spaces_stripped(self):
+        assert wa.sanitize_filename("Notes....") == "Notes"
+        assert wa.sanitize_filename("file. ") == "file"
+        assert wa.sanitize_filename(".") == ""
+        assert wa.sanitize_filename("..") == ""
+        assert wa.sanitize_filename("...") == ""
+
+    def test_windows_reserved_device_names_escaped(self):
+        assert wa.sanitize_filename("CON") == "_CON"
+        assert wa.sanitize_filename("con.pdf") == "_con.pdf"
+        assert wa.sanitize_filename("NUL .txt") == "_NUL .txt"
+        assert wa.sanitize_filename("COM1.tar.gz") == "_COM1.tar.gz"
+        assert wa.sanitize_filename("LPT9") == "_LPT9"
+        assert wa.sanitize_filename("console.txt") == "console.txt"
+        assert wa.sanitize_filename("CON" + " " * 250 + "x") == "_CON"
+
+    def test_long_filename_truncated_preserving_extension_and_utf8(self):
+        from shared import db
+
+        long_ascii = "a" * 300 + ".webloc"
+        res = wa.sanitize_filename(long_ascii)
+        assert res.endswith(".webloc")
+        assert len(res.encode("utf-8")) <= db.MAX_FILENAME_BYTES
+
+        long_emoji = "😀" * 100 + ".jpg"
+        res_emoji = wa.sanitize_filename(long_emoji)
+        assert res_emoji.endswith(".jpg")
+        assert len(res_emoji.encode("utf-8")) <= db.MAX_FILENAME_BYTES
+
 
 class TestEscapeLike:
     def test_plain_string_unchanged(self):
@@ -77,6 +109,9 @@ class TestBuildContactFolderName:
         result = wa.build_contact_folder_name("Alice/Bob", "391234567890")
         assert "/" not in result
 
+    def test_dot_only_display_name_without_number_falls_back(self):
+        assert wa.build_contact_folder_name("...", "") == "Unknown Contact"
+
 
 class TestAppendSenderToFilename:
     def test_normal_case(self):
@@ -91,11 +126,32 @@ class TestAppendSenderToFilename:
         result = wa.append_sender_to_filename("file.jpg", "Alice/Bob")
         assert "/" not in result
 
+    def test_long_filename_and_sender_stay_within_byte_limit(self):
+        from shared import db
+
+        long_base = "a" * 235 + ".pdf"
+        result = wa.append_sender_to_filename(long_base, "JohnDoe")
+        assert result.endswith("_JohnDoe.pdf")
+        assert len(result.encode("utf-8")) <= db.MAX_FILENAME_BYTES
+
+        dotted_base = "Report." + "a" * 225 + ".final.pdf"
+        dotted_result = wa.append_sender_to_filename(dotted_base, "JohnDoe")
+        assert dotted_result.endswith("_JohnDoe.pdf")
+        assert ".final_" not in dotted_result
+        assert len(dotted_result.encode("utf-8")) <= db.MAX_FILENAME_BYTES
+
+    def test_dot_only_sender_does_not_leave_trailing_underscore(self):
+        assert wa.append_sender_to_filename("report.pdf", "...") == "report.pdf"
+
 
 class TestUniqueGroupName:
     def test_unused_name_returned_as_is(self):
         assert arc._unique_group_name("Family", set()) == "Family"
         assert arc._unique_group_name("Family", {"Other"}) == "Family"
+
+    def test_resolve_group_folder_falls_back_when_subject_sanitizes_empty(self):
+        index: dict = {}
+        assert arc.resolve_group_folder(42, "...", index) == "Unknown Group (42)"
 
     def test_collision_gets_counter_suffix(self):
         assert arc._unique_group_name("Family", {"Family"}) == "Family (2)"

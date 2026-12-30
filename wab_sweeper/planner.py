@@ -468,7 +468,10 @@ def _load_archive_catalog(
             }
             catalog[orig] = entry
         arc_rel = str(row["archive_path"]).replace("\\", "/")
-        abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
+        try:
+            abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
+        except OSError:
+            continue
         copies = entry["copies"]
         assert isinstance(copies, list)
         copies.append(

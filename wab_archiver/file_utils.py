@@ -107,7 +107,17 @@ def append_sender_to_filename(filename: str, sender: str) -> str:
     """
     root, ext = os.path.splitext(filename)
     safe_sender = sanitize_filename(sender)
-    return f"{root}_{safe_sender}{ext}"
+    if not safe_sender:
+        return filename
+    suffix = f"_{safe_sender}{ext}"
+    suffix_bytes = len(suffix.encode("utf-8"))
+    if len(root.encode("utf-8")) + suffix_bytes > db.MAX_FILENAME_BYTES:
+        root_budget = db.MAX_FILENAME_BYTES - suffix_bytes
+        if root_budget > 0:
+            root = db.truncate_utf8_prefix(root, root_budget).rstrip(". ")
+        else:
+            return db.truncate_filename(f"{root}{suffix}", db.MAX_FILENAME_BYTES)
+    return f"{root}{suffix}"
 
 
 def find_identical_variant(dest_path: str, src_hash: bytes) -> str | None:

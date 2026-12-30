@@ -390,7 +390,9 @@ def process_rows(
         ) = row[:10]
         thumb_path = row[10] if len(row) > 10 else None
         is_group = chat_subject is not None
-        filename = media_name if media_name else (os.path.basename(file_path) if file_path else "")
+        filename = db.sanitize_filename(media_name) if media_name else ""
+        if not filename and file_path:
+            filename = db.sanitize_filename(os.path.basename(file_path))
 
         if not filename and thumb_path:
             base_thumb = os.path.splitext(os.path.basename(thumb_path))[0]
@@ -710,7 +712,8 @@ def process_vcard_rows(
 
         is_group = chat_subject is not None
         disp_name = db.resolve_vcard_display_name(contact_name, vcard_text)
-        filename = db.sanitize_filename(disp_name) + ".vcf"
+        safe_disp = db.sanitize_filename(disp_name) or f"Contact_{msg_id}"
+        filename = db.truncate_filename(f"{safe_disp}.vcf", db.MAX_FILENAME_BYTES)
 
         year = get_year(timestamp_ms, tz)
 

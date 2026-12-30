@@ -184,7 +184,9 @@ def _load_android_candidates(
                 chat_jid = j_raw or (f"{j_user}@{j_server}" if j_user and j_server else None)
                 grp_folder, grp_subj = archive_groups.get(chat_id, ("", ""))
                 display_name = subj or grp_subj or f"Unknown Group ({chat_id})"
-                folder_name = grp_folder or db.sanitize_filename(display_name)
+                folder_name = (
+                    grp_folder or db.sanitize_filename(display_name) or f"Unknown Group ({chat_id})"
+                )
                 folder_root = f"Groups/{folder_name}"
             else:
                 if j_server == "broadcast" or j_raw.endswith("@broadcast"):
@@ -308,7 +310,9 @@ def _load_ios_candidates(
                 chat_type = "group"
                 grp_folder, grp_subj = archive_groups.get(chat_id, ("", ""))
                 display_name = partner_name or grp_subj or f"Unknown Group ({chat_id})"
-                folder_name = grp_folder or db.sanitize_filename(display_name)
+                folder_name = (
+                    grp_folder or db.sanitize_filename(display_name) or f"Unknown Group ({chat_id})"
+                )
                 folder_root = f"Groups/{folder_name}"
             else:
                 chat_type = "contact"

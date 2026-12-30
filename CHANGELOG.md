@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed `preservation` repair for existing v3/v4 databases missing the `waveform` column.
   - Hardened incremental replay (`wab_archiver/merger/`) against WhatsApp 2.27.1.71 schema behavior, deleting removed records prior to updates, preserving messages in chats deleted in the same increment, retaining deleted call logs / group member lists, and preserving pre-revocation and pre-edit text across increments.
   - Resolved Android 1-to-1 `@lid` chats to canonical phone numbers/contacts and migrated/cleaned legacy placeholder contact folders (`wab_archiver/android_handler.py`).
+- **Cross-Platform Filename Sanitization & Windows Copy Fix (Issue #35)**:
+  - Hardened `shared/db.py` (`sanitize_filename()`, `truncate_filename()`, `truncate_utf8_prefix()`, `MAX_FILENAME_BYTES = 240`) to replace ASCII control characters (`\x00`–`\x1f`, `\x7f`), strip trailing dots and spaces, cap filenames to 240 UTF-8 bytes preserving extensions and UTF-8 boundaries, and prefix Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, re-checked post-truncation).
+  - Updated `wab_archiver/copy_engine.py` (`process_rows()`, `process_vcard_rows()`) to sanitize `media_name` (falling back to sanitized `os.path.basename(file_path)` when empty) and cap `.vcf` filenames, `wab_archiver/file_utils.py` (`append_sender_to_filename()`) to stay within `MAX_FILENAME_BYTES`, and folder builders (`build_contact_folder_name()`, `archive_db.py`, `export_importer/{importer,live_merge}.py`) to fall back when names sanitize to empty.
 - **Config & Documentation Polish**:
   - Moved `e2e_key` under `wa_root` in config templates, clarified Android staging vs. output directories, and added expandable non-`pip` usage tips in Android/iOS setup guides.
 - **Major Modular Refactor**:
@@ -39,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Export ZIP Media Protection**:
   - Excluded media imported from WhatsApp `.zip` chat exports from device sweep and restore matching.
+- **Cross-OS Archive Path Resilience**:
+  - Guarded `_resolve_safe_archive_path()` against `OSError` in `wab_sweeper/planner.py` (`_load_archive_catalog()`) and `wab_sweeper/executor.py` (`execute_undo_last()`) so Windows runs skip unusable unsanitized `archive_copies` rows from Linux-created archives and pick up valid sanitized copies.
 
 ### 🌐 WhatsApp Backup Viewer (`wab-viewer`)
 

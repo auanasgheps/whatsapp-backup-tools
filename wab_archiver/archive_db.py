@@ -455,8 +455,8 @@ def sync_group_names(
             continue
 
         desired = (
-            _sanitize_filename(current_subject) if current_subject else f"Unknown Group ({key})"
-        )
+            _sanitize_filename(current_subject) if current_subject else ""
+        ) or f"Unknown Group ({key})"
         existing = {v["folder"] for k2, v in updated.items() if k2 != key}
         new_folder = _unique_group_name(desired, existing)
 
@@ -498,7 +498,9 @@ def resolve_group_folder(chat_row_id: int, chat_subject: str | None, group_index
     if key in group_index:
         return group_index[key]["folder"]
 
-    desired = _sanitize_filename(chat_subject) if chat_subject else f"Unknown Group ({chat_row_id})"
+    desired = (
+        _sanitize_filename(chat_subject) if chat_subject else ""
+    ) or f"Unknown Group ({chat_row_id})"
     existing = {v["folder"] for v in group_index.values()}
     folder = _unique_group_name(desired, existing)
     group_index[key] = {"folder": folder, "subject": chat_subject or ""}

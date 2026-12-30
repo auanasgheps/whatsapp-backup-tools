@@ -2118,3 +2118,122 @@ class TestDuplicateAndSkippedBreakdown:
         assert stats["missing"] == 0
         assert missing_rows == []
         assert new_file.read_bytes() == b"archived-bytes"
+
+    def test_process_rows_sanitizes_illegal_media_name_characters(self, tmp_path, logger):
+        src_dir = tmp_path / "staging" / "Media" / "WhatsApp Documents"
+        src_dir.mkdir(parents=True)
+        webloc_src = src_dir / "(1234) Example title - YouTube.webloc"
+        webloc_src.write_bytes(b"webloc-bytes")
+        pdf_src = src_dir / "Notes what next.pdf"
+        pdf_src.write_bytes(b"pdf-bytes")
+        dot_src = src_dir / "DOC-20240115-WA0001.pdf"
+        dot_src.write_bytes(b"dot-bytes")
+        con_src = src_dir / "DOC-20240115-WA0002.pdf"
+        con_src.write_bytes(b"con-bytes")
+
+        out = tmp_path / "out"
+        out.mkdir()
+        conn = arc.open_archive_db(str(out))
+        ts = 1705276800000
+        year = wa.get_year(ts, None)
+
+        rows = [
+            # Group chat with quotes in media_name (issue #35)
+            (
+                201,
+                ts,
+                "Media/WhatsApp Documents/(1234) Example title - YouTube.webloc",
+                "application/octet-stream",
+                10,
+                "Friends",
+                "111",
+                0,
+                None,
+                '(1234) "Example title" - YouTube.webloc',
+            ),
+            # 1:1 chat with colon and question mark in media_name
+            (
+                202,
+                ts,
+                "Media/WhatsApp Documents/Notes what next.pdf",
+                "application/pdf",
+                11,
+                None,
+                "111",
+                0,
+                None,
+                "Notes: what next?.pdf",
+            ),
+            # media_name that sanitizes to empty -> falls back to file_path basename
+            (
+                203,
+                ts,
+                "Media/WhatsApp Documents/DOC-20240115-WA0001.pdf",
+                "application/pdf",
+                11,
+                None,
+                "111",
+                0,
+                None,
+                "...",
+            ),
+            # Windows reserved device name in media_name
+            (
+                204,
+                ts,
+                "Media/WhatsApp Documents/DOC-20240115-WA0002.pdf",
+                "application/pdf",
+                11,
+                None,
+                "111",
+                0,
+                None,
+                "CON.pdf",
+            ),
+        ]
+
+        def _resolver(fp: str) -> str | None:
+            cand = tmp_path / "staging" / fp
+            return str(cand) if cand.is_file() else None
+
+        stats, _, _, missing_rows = wa.process_rows(
+            rows,
+            len(rows),
+            {"111": "John"},
+            {},
+            {},
+            {},
+            _resolver,
+            str(out),
+            logger,
+            False,
+            conn,
+            None,
+            False,
+            {},
+        )
+        conn.commit()
+
+        assert stats["copied"] == 4
+        assert stats["warnings"] == 0
+        assert stats["missing"] == 0
+        assert missing_rows == []
+
+        contact_dir = (
+            out / "Contacts" / wa.build_contact_folder_name("John", "111") / year / "Received"
+        )
+        assert (
+            out / "Groups" / "Friends" / year / "(1234) _Example title_ - YouTube_John.webloc"
+        ).read_bytes() == b"webloc-bytes"
+        assert (contact_dir / "Notes_ what next_.pdf").read_bytes() == b"pdf-bytes"
+        assert (contact_dir / "DOC-20240115-WA0001.pdf").read_bytes() == b"dot-bytes"
+        assert (contact_dir / "_CON.pdf").read_bytes() == b"con-bytes"
+
+        # Archive DB maps original phone file_path -> sanitized archive_path (needed by wab-sweeper)
+        stored = dict(
+            conn.execute("SELECT original_path, archive_path FROM archive_copies").fetchall()
+        )
+        assert stored["Media/WhatsApp Documents/(1234) Example title - YouTube.webloc"] == (
+            f"Groups/Friends/{year}/(1234) _Example title_ - YouTube_John.webloc"
+        )
+        conn.close()

@@ -41,9 +41,53 @@ ARCHIVE_COPIES_INDEXES_DDL = """
 """
 
 
+MAX_FILENAME_BYTES = 240
+
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+
+def truncate_utf8_prefix(text: str, max_bytes: int) -> str:
+    """Truncate *text* so its UTF-8 encoding fits within *max_bytes* without splitting characters."""
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def truncate_filename(name: str, max_bytes: int) -> str:
+    """Truncate a filename to at most *max_bytes* UTF-8 bytes while preserving its extension."""
+    if len(name.encode("utf-8")) <= max_bytes:
+        return name
+    root, ext = os.path.splitext(name)
+    ext_bytes = len(ext.encode("utf-8"))
+    if root and ext and ext_bytes <= 32 and ext_bytes < max_bytes:
+        truncated_root = truncate_utf8_prefix(root, max_bytes - ext_bytes).rstrip(". ")
+        if truncated_root:
+            return f"{truncated_root}{ext}"
+    return truncate_utf8_prefix(name, max_bytes).rstrip(". ")
+
+
 def sanitize_filename(name: str) -> str:
-    """Remove filesystem-unsafe characters from a name."""
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip()
+    """Remove filesystem-unsafe characters and Windows-illegal forms from a filename."""
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", name.strip()).strip().rstrip(". ")
+    cleaned = truncate_filename(cleaned, MAX_FILENAME_BYTES)
+    if not cleaned:
+        return ""
+    stem = cleaned.split(".", 1)[0].rstrip(" ").upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        cleaned = truncate_filename(f"_{cleaned}", MAX_FILENAME_BYTES)
+    return cleaned
 
 
 def escape_like(s: str) -> str:
@@ -63,7 +107,7 @@ def build_contact_folder_name(display_name: str, number: str) -> str:
         label = f"Unknown ({formatted})" if formatted else "Unknown Contact"
     else:
         label = f"{display_name} ({formatted})" if formatted else display_name
-    return sanitize_filename(label)
+    return sanitize_filename(label) or "Unknown Contact"
 
 
 def resolve_vcard_display_name(raw_name: str | None, vcard_text: str | None) -> str:

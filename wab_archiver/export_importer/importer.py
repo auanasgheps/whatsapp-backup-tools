@@ -264,7 +264,7 @@ def _compute_stanza_id(
 def _build_folder_root(chat_title: str, chat_type: str, other_phone: str | None) -> str:
     """Return archive-relative base folder matching standard Contacts/ or Groups/ layout."""
     if chat_type == "group":
-        return os.path.join("Groups", db.sanitize_filename(chat_title))
+        return os.path.join("Groups", db.sanitize_filename(chat_title) or "Unknown Group")
     if other_phone:
         label = "" if _extract_phone_if_phone_only(chat_title) else chat_title
         folder_name = db.build_contact_folder_name(label, other_phone)

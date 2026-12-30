@@ -886,13 +886,19 @@ def execute_undo_last(
                 )
                 continue
             arc_rel = str(row["archive_path"]).replace("\\", "/")
-            abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
+            try:
+                abs_arc = _resolve_safe_archive_path(archive_dir, arc_rel)
+            except OSError:
+                abs_arc = ""
             expected_md5, ts_ms, exif_st = md5_by_archive.get(arc_rel, (b"", None, 0))
-            if not os.path.isfile(abs_arc):
+            if not abs_arc or not os.path.isfile(abs_arc):
                 orig_rel = to_original_db_path(norm_remote)
                 if orig_rel is not None:
                     for fb_arc, fb_md5, fb_ts, fb_exif in by_original_path.get(orig_rel, []):
-                        fb_abs = _resolve_safe_archive_path(archive_dir, fb_arc)
+                        try:
+                            fb_abs = _resolve_safe_archive_path(archive_dir, fb_arc)
+                        except OSError:
+                            continue
                         if os.path.isfile(fb_abs):
                             arc_rel = fb_arc
                             abs_arc = fb_abs
@@ -900,6 +906,11 @@ def execute_undo_last(
                             ts_ms = fb_ts
                             exif_st = fb_exif
                             break
+            if not abs_arc:
+                logger.warning(
+                    f"Skipping undo entry with invalid local archive path on this OS: {arc_rel!r}"
+                )
+                continue
             if (exif_st != 0 or not expected_md5) and os.path.isfile(abs_arc):
                 expected_md5 = hashing.file_md5(abs_arc)
             size_bytes = os.path.getsize(abs_arc) if os.path.isfile(abs_arc) else row["size_bytes"]

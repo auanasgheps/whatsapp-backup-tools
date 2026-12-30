@@ -384,3 +384,55 @@ class TestPlanSweepAndRestoreEdgeCases:
         cfg = load_config(str(cfg_path))
         _, _, _, items = plan_restore(cfg, _make_logger())
         assert [i["remote_path"].rsplit("/", 1)[-1] for i in items] == ["IMG-LARGE.jpg"]
+
+    def test_load_archive_catalog_skips_os_invalid_archive_path_and_keeps_valid_copy(
+        self, tmp_path: Path, monkeypatch
+    ):
+        from wab_sweeper import planner as sweeper_planner
+
+        archive_dir = tmp_path / "archive"
+        valid_rel = "Groups/Friends/2024/Example_John.webloc"
+        valid_file = archive_dir / valid_rel
+        valid_file.parent.mkdir(parents=True)
+        valid_file.write_bytes(b"webloc-bytes")
+
+        db_path = archive_dir / ".wa_media_archiver.db"
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            """
+            CREATE TABLE files (original_path TEXT PRIMARY KEY, md5 BLOB, size INTEGER);
+            CREATE TABLE archive_copies (
+                original_path TEXT,
+                archive_path TEXT,
+                exif_stamped INTEGER,
+                timestamp_ms INTEGER
+            );
+            """
+        )
+        orig = "Media/WhatsApp Documents/Example.webloc"
+        conn.execute("INSERT INTO files VALUES (?, ?, ?)", (orig, b"\xaa" * 16, 12))
+        conn.execute(
+            "INSERT INTO archive_copies VALUES (?, ?, 0, 1705276800000)",
+            (orig, 'Groups/Friends/2024/"Example"_John.webloc'),
+        )
+        conn.execute(
+            "INSERT INTO archive_copies VALUES (?, ?, 0, 1705276800000)",
+            (orig, valid_rel),
+        )
+        conn.commit()
+
+        real_resolve = sweeper_planner._resolve_safe_archive_path
+
+        def _resolve_with_win_error(root_dir: str, arc_rel: str) -> str:
+            if '"' in arc_rel:
+                raise OSError("[WinError 123] Invalid filename syntax")
+            return real_resolve(root_dir, arc_rel)
+
+        monkeypatch.setattr(sweeper_planner, "_resolve_safe_archive_path", _resolve_with_win_error)
+
+        catalog = sweeper_planner._load_archive_catalog(conn, str(archive_dir))
+        conn.close()
+
+        assert orig in catalog
+        assert [c["archive_path"] for c in catalog[orig]["copies"]] == [valid_rel]
