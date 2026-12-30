@@ -531,8 +531,11 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                 tmp_dir, args.business, logger
             )
             args._staging_dir = tmp_dir
-            args.contacts = adb_extractor.pull_contacts(tmp_dir, logger)
-        except subprocess.CalledProcessError:
+            if not args.contacts:
+                args.contacts = adb_extractor.pull_contacts(tmp_dir, logger)
+            else:
+                logger.info(f"Using provided contacts file: {args.contacts}")
+        except (subprocess.CalledProcessError, RuntimeError):
             raise SystemExit(1)
 
         _decrypt_msgstore_if_needed(args, logger)

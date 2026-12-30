@@ -275,6 +275,57 @@ def pull_chat_settings(output_dir: str, business: bool, logger: logging.Logger) 
     return None
 
 
+_CONTACTS_ERROR_MARKERS = (
+    "Error while accessing provider",
+    "SecurityException",
+    "Permission Denial",
+)
+
+
+def _extract_contacts_error(stdout_text: str, stderr_text: str) -> str | None:
+    """Return provider error text if adb content query failed despite exiting 0."""
+    if stderr_text and (
+        any(marker in stderr_text for marker in _CONTACTS_ERROR_MARKERS)
+        or ("Row:" not in stdout_text and "No result found" not in stdout_text)
+    ):
+        return stderr_text
+    if "Row:" not in stdout_text and any(
+        marker in stdout_text for marker in _CONTACTS_ERROR_MARKERS
+    ):
+        return stdout_text.strip()
+    return None
+
+
+def _format_contacts_query_error(error_detail: str) -> str:
+    """Format a clear, actionable error message for a failed ADB contacts query."""
+    summary_lines = [
+        line.strip()
+        for line in error_detail.splitlines()
+        if line.strip()
+        and not line.lstrip().startswith("at ")
+        and not line.lstrip().startswith("Caused by:")
+    ][:2]
+    summary = "\n  ".join(summary_lines) if summary_lines else "Unknown ADB error"
+    is_permission_denial = any(
+        token in error_detail
+        for token in ("Permission Denial", "SecurityException", "READ_CONTACTS")
+    )
+    if is_permission_denial:
+        return (
+            f"ADB contacts query was blocked by device permissions:\n  {summary}\n"
+            "  Some phones restrict ADB from reading contacts by default:\n"
+            "  - Xiaomi / Redmi / POCO (MIUI / HyperOS): enable 'USB debugging (Security settings)' in Developer Options.\n"
+            "  - OPPO / OnePlus / Realme: enable 'Disable permission monitoring' in Developer Options.\n"
+            "  - If your device or ROM still blocks ADB contact access, export your contacts to a CSV file (phone,name) "
+            "and pass it with --contacts."
+        )
+    return (
+        f"ADB contacts query failed:\n  {summary}\n"
+        "  If your device cannot share contacts over ADB, export your contacts to a CSV file (phone,name) "
+        "and pass it with --contacts."
+    )
+
+
 def pull_contacts(output_dir: str, logger=None) -> str:
     dest = os.path.join(output_dir, "wa_contacts")
     if logger:
@@ -296,13 +347,29 @@ def pull_contacts(output_dir: str, logger=None) -> str:
             timeout=_ADB_TIMEOUT,
         )
     except subprocess.CalledProcessError as e:
+        raw_stderr = (
+            e.stderr.decode(errors="replace").strip() if isinstance(e.stderr, bytes) else ""
+        )
+        raw_stdout = (
+            e.stdout.decode(errors="replace").strip() if isinstance(e.stdout, bytes) else ""
+        )
         if logger:
-            logger.error(
-                f"ADB contacts query failed.\n  {e.stderr.decode(errors='replace').strip()}"
-            )
+            logger.error(_format_contacts_query_error(raw_stderr or raw_stdout))
         raise
 
-    lines = join_adb_query_rows(result.stdout.decode(errors="replace"))
+    stdout_text = result.stdout.decode(errors="replace")
+    raw_stderr = getattr(result, "stderr", b"")
+    stderr_text = (
+        raw_stderr.decode(errors="replace").strip() if isinstance(raw_stderr, bytes) else ""
+    )
+    provider_error = _extract_contacts_error(stdout_text, stderr_text)
+    if provider_error is not None:
+        message = _format_contacts_query_error(provider_error)
+        if logger:
+            logger.error(message)
+        raise RuntimeError(message)
+
+    lines = join_adb_query_rows(stdout_text)
     relevant_lines = [
         line
         for line in lines

@@ -331,6 +331,72 @@ class TestPullContacts:
             with pytest.raises(subprocess.CalledProcessError):
                 adb.pull_contacts(str(tmp_path), logger=logger)
 
+    def test_permission_denial_in_stderr_with_zero_exit_raises(self, logger, tmp_path):
+        err = (
+            "Error while accessing provider:com.android.contacts\n"
+            "java.lang.SecurityException: Permission Denial: opening provider "
+            "com.android.providers.contacts.ContactsProvider2 from (null) "
+            "(pid=16499, uid=2000) requires android.permission.READ_CONTACTS\n"
+            "\tat android.os.Parcel.createExceptionOrNull(Parcel.java:3361)\n"
+        )
+        mock_result = MagicMock(returncode=0, stdout=b"", stderr=err.encode())
+        with (
+            patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock_result),
+            patch.object(logger, "error") as mock_err,
+        ):
+            with pytest.raises(RuntimeError, match="blocked by device permissions"):
+                adb.pull_contacts(str(tmp_path), logger=logger)
+            err_msg = mock_err.call_args[0][0]
+            assert "USB debugging (Security settings)" in err_msg
+            assert "--contacts" in err_msg
+            assert "Parcel.java" not in err_msg
+
+    def test_permission_denial_merged_into_stdout_raises(self, logger, tmp_path):
+        err = (
+            "Error while accessing provider:com.android.contacts\n"
+            "java.lang.SecurityException: Permission Denial: requires android.permission.READ_CONTACTS\n"
+        )
+        mock_result = MagicMock(returncode=0, stdout=err.encode(), stderr=b"")
+        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock_result):
+            with pytest.raises(RuntimeError, match="blocked by device permissions"):
+                adb.pull_contacts(str(tmp_path), logger=logger)
+
+    def test_no_result_found_does_not_raise(self, logger, tmp_path):
+        mock_result = MagicMock(returncode=0, stdout=b"No result found.\n", stderr=b"")
+        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock_result):
+            dest = adb.pull_contacts(str(tmp_path), logger=logger)
+        assert os.path.isfile(dest)
+
+    def test_valid_row_with_error_marker_in_display_name_does_not_raise(self, logger, tmp_path):
+        raw = (
+            "Row: 0 display_name=SecurityException Bot, data1=+15550100001, "
+            "data4=+15550100001, mimetype=vnd.android.cursor.item/phone_v2\n"
+        )
+        mock_result = MagicMock(returncode=0, stdout=raw.encode(), stderr=b"")
+        with patch("wab_archiver.adb_extractor.subprocess.run", return_value=mock_result):
+            dest = adb.pull_contacts(str(tmp_path), logger=logger)
+        assert "SecurityException Bot" in open(dest, encoding="utf-8").read()
+
+    def test_nonzero_exit_with_error_in_stdout_logs_permission_guidance(self, logger, tmp_path):
+        err = (
+            "Error while accessing provider:com.android.contacts\n"
+            "java.lang.SecurityException: Permission Denial: requires android.permission.READ_CONTACTS\n"
+        )
+        with (
+            patch(
+                "wab_archiver.adb_extractor.subprocess.run",
+                side_effect=subprocess.CalledProcessError(
+                    1, "adb", output=err.encode(), stderr=b""
+                ),
+            ),
+            patch.object(logger, "error") as mock_err,
+        ):
+            with pytest.raises(subprocess.CalledProcessError):
+                adb.pull_contacts(str(tmp_path), logger=logger)
+            err_msg = mock_err.call_args[0][0]
+            assert "blocked by device permissions" in err_msg
+            assert "Permission Denial" in err_msg
+
 
 class TestGetDeviceSerial:
     def test_returns_serial(self, logger):
@@ -983,6 +1049,69 @@ class TestPrepareInputAdb:
         ):
             with pytest.raises(SystemExit):
                 wa._prepare_input(args, None, logger)
+
+    def test_prepare_input_adb_pull_contacts_runtime_error(self, tmp_path, logger):
+        args = argparse.Namespace(
+            ios_backup=None,
+            wa_roots=[str(tmp_path)],
+            from_adb=True,
+            pull_media=False,
+            staging=None,
+            business=False,
+            contacts=None,
+            msgstore="dummy",
+            output=str(tmp_path),
+        )
+        with (
+            patch("wab_archiver.adb_extractor.check_adb", return_value=True),
+            patch("wab_archiver.adb_extractor.check_device_connected", return_value=True),
+            patch(
+                "wab_archiver.adb_extractor.pull_msgstore_and_increments",
+                return_value=("/pulled/msgstore.db", []),
+            ),
+            patch("wab_archiver.adb_extractor.pull_chat_settings", return_value=None),
+            patch(
+                "wab_archiver.adb_extractor.pull_contacts",
+                side_effect=RuntimeError("ADB contacts query was blocked by device permissions"),
+            ),
+        ):
+            with pytest.raises(SystemExit):
+                wa._prepare_input(args, None, logger)
+
+    def test_prepare_input_adb_skips_pull_contacts_when_explicit_file_provided(
+        self, tmp_path, logger
+    ):
+        csv_path = str(tmp_path / "contacts.csv")
+        args = argparse.Namespace(
+            ios_backup=None,
+            wa_roots=[str(tmp_path)],
+            from_adb=True,
+            pull_media=False,
+            staging=None,
+            business=False,
+            contacts=csv_path,
+            msgstore="dummy",
+            output=str(tmp_path),
+        )
+        with (
+            patch("wab_archiver.adb_extractor.check_adb", return_value=True),
+            patch("wab_archiver.adb_extractor.check_device_connected", return_value=True),
+            patch(
+                "wab_archiver.adb_extractor.pull_msgstore_and_increments",
+                return_value=("/pulled/msgstore.db", []),
+            ),
+            patch("wab_archiver.adb_extractor.pull_chat_settings", return_value=None),
+            patch("wab_archiver.adb_extractor.pull_contacts") as mock_pull_contacts,
+            patch(
+                "wab_archiver.android_handler.load_contacts",
+                return_value={"15550100001": "Alice"},
+            ) as mock_load_contacts,
+        ):
+            _, _, _, contacts = wa._prepare_input(args, None, logger)
+
+        mock_pull_contacts.assert_not_called()
+        mock_load_contacts.assert_called_once_with(csv_path, logger)
+        assert contacts == {"15550100001": "Alice"}
 
     def test_prepare_input_loads_android_contacts(self, tmp_path, logger):
         args = argparse.Namespace(
