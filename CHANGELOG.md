@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added CLI and programmatic import support for standard WhatsApp `.zip` chat exports (single file or directory) with `config generate zip`, automatic date-order detection across 64 Android and 41 iOS locales, duplicate-safe upgrades from "without media" to "with media", optional merging ahead of live phone backups, and `--dry-run` previews.
   - Added call and system event classification across localized export strings (`attachments.py`, `export_locales.json`, `importer.py`, `inspect.py`).
   - Hardened `safe_member_basename()` in `zipio.py` to strip trailing dots and spaces for Windows path safety, alongside low-memory streaming handling, root `.txt` attachments, 1-to-1 renames, spaced AM/PM timestamps, poll/location parsing, edited/deleted markers, and extensionless documents.
+- **Secondary WhatsApp Account Support (iOS & Android, Issue #36)**:
+  - Added `--account <primary|secondary|ID>` CLI option and `account` TOML config key (defaulting to `"primary"` when omitted), with path-traversal validation and upfront rejection when combined with `--business`, `--import-zip`, or iOS E2E iCloud mode (`wab_archiver/{cli,config_templates,input_prep}.py`).
+  - Added iOS multi-account discovery and extraction (`_resolve_ios_account_prefix()` in `wab_archiver/backup_reader.py`) for plaintext and encrypted iPhone backups (`data/<UUID4>/ChatStorage.sqlite`, `ContactsV2.sqlite`, auxiliary DBs, and media) and pre-extracted local folders (`wab_archiver/input_prep.py`).
+  - Added Android Multi-Account Storage v2 (`accounts/<dir_id>/`) resolution across ADB (`resolve_remote_account_root()` and `remote_root` in `wab_archiver/adb_extractor.py`) and local/Syncthing `--wa-root` / directory `--msgstore` inputs (`_resolve_local_wa_roots_for_account()` in `wab_archiver/input_prep.py`), failing loudly if missing or ambiguous without falling back to primary.
 - **Audio Sticker Recognition (Android & iOS)**:
   - **Android**: Added `sticker_audio_media` recognition, orphan detection, incremental replay/re-parenting, and revoke cleanup (`android_handler.py`, `orphan_archiver.py`, `wab_archiver/merger/`). Note: Android audio stickers are recognized; audio extraction is not possible yet.
   - **iOS**: Added sound sticker detection via `ZMETADATA` protobuf Tag `32.14` (`shared/protobuf.py`) and attached `Sticker.sqlite` (`backup_reader.py`, `preservation/`). Note: iOS sound stickers are recognized; audio extraction is not possible yet.
@@ -66,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🧪 Test Suite & Architecture
 
-- Added 7 multi-run E2E ingestion simulation flows with synthetic builders, plus dedicated tests for audio stickers (`tests/merger/test_audio_stickers.py`, `tests/viewer/test_ios_audio_stickers.py`), export ZIP import (`tests/archiver/test_export_importer.py`), Firefox cache/CLI (`tests/helper/test_wa_web_firefox.py`, `tests/helper/test_wa_web_cli.py`), and chat scroll prefetching (`tests/ui/test_ui_messages_text.py`).
+- Added 7 multi-run E2E ingestion simulation flows with synthetic builders, plus dedicated tests for secondary WhatsApp accounts (`tests/archiver/test_secondary_account.py`), audio stickers (`tests/merger/test_audio_stickers.py`, `tests/viewer/test_ios_audio_stickers.py`), export ZIP import (`tests/archiver/test_export_importer.py`), Firefox cache/CLI (`tests/helper/test_wa_web_firefox.py`, `tests/helper/test_wa_web_cli.py`), and chat scroll prefetching (`tests/ui/test_ui_messages_text.py`).
 
 ---
 

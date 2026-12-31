@@ -2,7 +2,7 @@
 
 Version 0.110 is a polish, stability, and maintainability release with a focused set of new capabilities.
 
-This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker recognition** (audio extraction is not possible yet); alongside smoother chat loading/scrolling, a major under-the-hood refactor, and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
+This update introduces **native WhatsApp Chat Export (`.zip`) importing** directly from your browser or the command line, **secondary WhatsApp account support** on iOS and Android, **Firefox support** for WhatsApp Web data exports, **reverse-proxy sign-in protection** for self-hosted setups, and **audio sticker recognition** (audio extraction is not possible yet); alongside smoother chat loading/scrolling, a major under-the-hood refactor, and important reliability fixes for Android backups, deleted message preservation, and contact resolution.
 
 As usual, your feedback is highly appreciated!
 
@@ -12,6 +12,9 @@ As usual, your feedback is highly appreciated!
 
 > 📦 **WhatsApp Chat Export (`.zip`) Import (Browser & CLI)**:
 > Turn standard WhatsApp `.zip` exports into browsable, searchable archives—even if you do not have a full phone backup. Import one or many exports from the command line, or drag and drop them into the new 3-step wizard in **WhatsApp Viewer**. Older exports can also be safely merged ahead of an existing phone backup for the same chat without creating duplicates. Inspired by PR #29 (`@iX315`). See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
+
+> 👥 **Secondary WhatsApp Account Support (iOS & Android)**:
+> Using WhatsApp's built-in multi-account feature on iOS or Android? You can now archive your secondary account into its own separate archive folder by setting `account = "secondary"` in your config file (or passing `--account secondary`, or targeting a specific account folder ID)—covering encrypted and unencrypted iPhone backups, Android USB (ADB), and local or Syncthing folders (from #36). See the [Multi-Account Configuration Guide](docs/archiver/configuration.md#5-multi-account-configuration-account).
 
 > 🦊 **Firefox Support in WhatsApp Helper**:
 > `wab-helper web-export` now supports **Firefox** across Windows, macOS, and Linux (including Flatpak and Snap), so you can collect cached profile pictures, push names, and bios even if you do not use a Chromium-based browser.
@@ -78,6 +81,7 @@ See the [Helper Guide](docs/helper/index.md) for details.
 - **Chat Export (`.zip`) Import**: Import native WhatsApp `.zip` chat exports (single files or folders of exports) via the command line, with a dedicated `config generate zip` starter template, automatic date-order detection across 64 Android and 41 iOS languages, duplicate-safe upgrades from "without media" to "with media", optional merging into older chat history ahead of a live backup, and full `--dry-run` previews. See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
 - **Android Audio Stickers Support**: Archives audio files attached to Android audio stickers alongside the sticker images, includes them in orphaned media detection, and keeps them properly linked when messages are updated or deleted.
 - **Chat Export (`.zip`) Import**: Import native WhatsApp `.zip` chat exports (single files or folders of exports) via the command line, with a dedicated `config generate zip` starter template, automatic date-order detection across 64 Android and 41 iOS languages, call and system event classification, duplicate-safe upgrades from "without media" to "with media", optional merging into older chat history ahead of a live backup, and full `--dry-run` previews. See the [Chat Export Import Guide](docs/archiver/import-export-zip.md).
+- **Secondary WhatsApp Account Support**: Archive secondary accounts created with WhatsApp's built-in multi-account feature on both iOS and Android using `account = "secondary"` (or a specific account folder ID) in your config file or `--account` on the command line. Works with encrypted and unencrypted iPhone backups, Android USB (ADB), and local or Syncthing folders—failing clearly if the account is missing or ambiguous rather than falling back to your main account (from #36). See the [Multi-Account Configuration Guide](docs/archiver/configuration.md#5-multi-account-configuration-account).
 - **Android Audio Stickers Recognition**: Recognizes Android audio stickers, keeps their metadata properly linked when messages are updated or deleted, and tracks them in orphaned media detection. Audio extraction is not possible yet.
 
 #### ⚡ Improvements
