@@ -17,7 +17,7 @@ wab-archiver config generate ios       # iOS-only config
 wab-archiver config generate zip       # Chat export .zip import config (writes example-import-config.toml)
 ```
 
-For Android, iOS, or full templates, this writes `example-config.toml` — open it, fill in your settings, and save it as `config.toml`. For `zip`, it writes a separate **`example-import-config.toml`** so any regular Android/iOS `config.toml` stays untouched (see [Export ZIP Import Configuration](#5-export-zip-import-configuration) below).
+For Android, iOS, or full templates, this writes `example-config.toml` — open it, fill in your settings, and save it as `config.toml`. For `zip`, it writes a separate **`example-import-config.toml`** so any regular Android/iOS `config.toml` stays untouched (see [Export ZIP Import Configuration](#6-export-zip-import-configuration) below).
 
 ---
 
@@ -54,6 +54,11 @@ output = "/path/to/archive"
 
 # Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
 # business = false
+
+# Which WhatsApp account to archive when using multi-account on the same phone.
+# Options: "primary" (default), "secondary" (auto-detect), or a specific account folder ID
+# (UUID on iOS, folder ID on Android). Always use a separate 'output' folder per account.
+# account = "primary"
 
 # -----------------------------------------------------------------------------
 # Archiving Features & Filtering
@@ -207,7 +212,29 @@ When running `wab-archiver`, the configuration file is resolved using the follow
 
 ---
 
-## 5. Export ZIP Import Configuration
+## 5. Multi-Account Configuration (`account`)
+
+If you use WhatsApp's built-in multi-account feature on iOS or Android, archive each account with its own config file (for example `config-primary.toml` and `config-secondary.toml`) and its own separate `output` folder (plus a separate `staging` folder if using Android `pull_media = true`).
+
+```toml
+output     = "/path/to/archive-secondary"
+account    = "secondary"
+ios_backup = "~/Library/Application Support/MobileSync/Backup/<UDID>"
+```
+
+| Value | Behavior |
+| :--- | :--- |
+| `"primary"` *(default)* | Archives your main WhatsApp account. Existing config files without `account` automatically use `"primary"`. |
+| `"secondary"` | Automatically finds your secondary account folder inside the iPhone backup (`data/<UUID>/`) or Android WhatsApp folder (`accounts/<id>/`). Fails clearly if none is found or if multiple secondary folders exist. |
+| `"<folder-id>"` | Targets a specific secondary account folder by ID (the UUID on iOS, or folder ID on Android) — useful if multiple secondary accounts exist or to pin a config file to one account. |
+
+> **Notes:**
+> - Never point two accounts at the same `output` folder — each account needs its own archive directory.
+> - `account` cannot be combined with `business = true`, `import_zip`, or iOS E2E iCloud backups (each iCloud E2E backup is already stored per account).
+
+---
+
+## 6. Export ZIP Import Configuration
 
 To import WhatsApp "Export chat" `.zip` files without mixing settings into your regular Android or iOS `config.toml`, generate the dedicated template:
 

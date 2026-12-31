@@ -42,7 +42,7 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH | --import-zip PATH]
                      [--me NAME_OR_PHONE] [--date-order ORDER] [--chat-title NAME]
                      [--group] [--extra-marker TEXT] [--extra-attached PATTERN]
                      [--merge-into CHAT_ID | --no-merge]
-                     [--business] [--pull-media] [--staging PATH]
+                     [--business] [--account ACCOUNT] [--pull-media] [--staging PATH]
                      -o PATH [-l PATH] [--timezone TZ] [--config PATH]
                      [--dry-run] [--limit N] [--since DATE]
                      [--link-duplicates] [-P] [--exif-timestamps]
@@ -63,6 +63,7 @@ wab-archiver archive [--wa-root PATH | --ios-backup PATH | --import-zip PATH]
 | `--ios-password PASSWORD` | String | No | Password for decrypting an encrypted iPhone backup. |
 | `--ios-contacts PATH` | Path | No | Path to `ContactsV2.sqlite`. Auto-extracted from `--ios-backup` if omitted. |
 | `--business` | Flag | No | Target **WhatsApp Business** (`com.whatsapp.w4b`) instead of regular WhatsApp. |
+| `--account ACCOUNT` | String | No | Choose which WhatsApp account to archive when using multi-account on the same phone: `primary` (default), `secondary` (auto-detects the secondary account), or a specific account folder ID (UUID on iOS, folder ID on Android). Use a separate `--output` folder for each account. Not supported with `--business`, `--import-zip`, or iOS E2E iCloud backups. |
 | `--pull-media` | Flag | No | Pull WhatsApp media files over USB via ADB. Only valid with `--from-adb`. Mutually exclusive with `--wa-root`. |
 | `--staging PATH` | Path | If `--pull-media` | Permanent local folder where ADB-pulled media is stored (treated as `--wa-root`). |
 | `-l`, `--log PATH` | Path | No | Custom log file path. Defaults to `<output>/wab-archiver.log`. |

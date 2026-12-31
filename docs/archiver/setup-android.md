@@ -154,7 +154,10 @@ from_adb   = true
 pull_media = true
 staging    = "/path/to/wa-staging"
 # business = false                      # Set to true for WhatsApp Business
+# account  = "primary"                  # Set to "secondary" (or an account folder ID) for a second account
 ```
+
+> 💡 **Archiving a secondary WhatsApp account?** Create a separate config file (e.g. `config-secondary.toml`) with `account = "secondary"` (or pass `--account secondary`), using a separate `output` folder (and a separate `staging` folder if `pull_media = true`). This works with ADB, Syncthing, and local `wa_root` folders.
 
 Preview with a dry run, then run the live archive:
 

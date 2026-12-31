@@ -239,6 +239,14 @@ def parse_args() -> argparse.Namespace:
         "Affects the ADB pull path (Android) and backup domain (iOS).",
     )
     archive_p.add_argument(
+        "--account",
+        dest="account",
+        default="primary",
+        metavar="ACCOUNT",
+        help="WhatsApp account to archive: 'primary' (default), 'secondary' (auto-detect), "
+        "or an explicit account folder ID (UUID on iOS, directory ID on Android).",
+    )
+    archive_p.add_argument(
         "--pull-media",
         dest="pull_media",
         action="store_true",
@@ -583,7 +591,39 @@ def parse_args() -> argparse.Namespace:
     if not args.output:
         archive_p.error("the following arguments are required: -o/--output")
 
+    raw_account = getattr(args, "account", None)
+    if raw_account is None:
+        args.account = "primary"
+    elif not isinstance(raw_account, str):
+        archive_p.error(
+            f"invalid --account value: expected string, got {type(raw_account).__name__}"
+        )
+    else:
+        args.account = raw_account.strip() or "primary"
+        if args.account.lower() in ("primary", "secondary"):
+            args.account = args.account.lower()
+
+    if args.account not in ("primary", "secondary"):
+        if (
+            "/" in args.account
+            or "\\" in args.account
+            or ".." in args.account
+            or "\x00" in args.account
+        ):
+            archive_p.error(
+                f"invalid --account value {args.account!r}: must be 'primary', 'secondary', "
+                "or a single folder name without path separators."
+            )
+
+    if args.account != "primary" and getattr(args, "business", False):
+        archive_p.error(
+            "--account cannot be combined with --business "
+            "(WhatsApp Business does not support secondary accounts)."
+        )
+
     if args.import_zip:
+        if args.account != "primary":
+            archive_p.error("--account cannot be used with --import-zip.")
         if args.wa_roots:
             archive_p.error("--import-zip and --wa-root are mutually exclusive.")
         if args.from_adb:
@@ -609,6 +649,11 @@ def parse_args() -> argparse.Namespace:
     args._is_e2e_mode = e2e_state == "e2e"
 
     if args._is_e2e_mode:
+        if args.account != "primary":
+            archive_p.error(
+                "--account is not needed for iOS E2E iCloud backups; "
+                "point --wa-root directly to that account's collected backup folder."
+            )
         if len(args.wa_roots or []) > 1:
             archive_p.error("multiple --wa-root paths are only supported for Android backups.")
         if not args.e2e_key:

@@ -17,6 +17,7 @@ _VALID_CONFIG_KEYS = {
     "log",
     "debug",
     "business",
+    "account",
     "timezone",
     "since",
     "ios_backup",
@@ -76,6 +77,11 @@ output = "/path/to/archive"
 
 # Set to true only if you are archiving WhatsApp Business instead of personal WhatsApp.
 # business = false
+
+# Which WhatsApp account to archive when using multi-account on the same phone.
+# Options: "primary" (default), "secondary" (auto-detect), or a specific account folder ID
+# (UUID on iOS, folder ID on Android). Always use a separate 'output' folder per account.
+# account = "primary"
 """
 
 _CONFIG_ADVANCED = """\

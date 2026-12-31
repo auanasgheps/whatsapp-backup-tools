@@ -85,6 +85,99 @@ def _discover_msgstore_in_wa_roots(wa_roots: list[str]) -> str | None:
     return None
 
 
+def _pick_account_subdir(
+    parent_dir: str,
+    candidates: list[str],
+    account: str,
+    platform_label: str,
+    logger: logging.Logger,
+) -> str:
+    """Select the requested secondary account folder from discovered subdirectory names."""
+    discovered = sorted(set(candidates))
+    if account == "secondary":
+        if not discovered:
+            logger.error(f"No secondary {platform_label} account folder found under: {parent_dir}")
+            raise SystemExit(1)
+        if len(discovered) > 1:
+            ids_list = "\n".join(f"  - {item}" for item in discovered)
+            logger.error(
+                f"Multiple secondary {platform_label} accounts found under {parent_dir}:\n"
+                f"{ids_list}\n"
+                "  Specify which account to archive with --account <id> (or set account in config.toml)."
+            )
+            raise SystemExit(1)
+        chosen = discovered[0]
+        logger.info(f"Targeting secondary {platform_label} account: {chosen}")
+        return os.path.join(parent_dir, chosen)
+
+    if account in discovered:
+        logger.info(f"Targeting {platform_label} account: {account}")
+        return os.path.join(parent_dir, account)
+
+    ci_matches = [item for item in discovered if item.lower() == account.lower()]
+    if len(ci_matches) == 1:
+        chosen = ci_matches[0]
+        logger.info(f"Targeting {platform_label} account: {chosen}")
+        return os.path.join(parent_dir, chosen)
+
+    hint = (
+        "  Discovered secondary account ID(s):\n" + "\n".join(f"  - {d}" for d in discovered)
+        if discovered
+        else f"  No secondary account folders were found under '{parent_dir}'."
+    )
+    logger.error(f"Requested {platform_label} account '{account}' not found.\n{hint}")
+    raise SystemExit(1)
+
+
+def _resolve_local_wa_roots_for_account(
+    wa_roots: list[str], account: str, logger: logging.Logger
+) -> list[str]:
+    """Resolve each --wa-root path to its secondary account subdirectory when account != 'primary'."""
+    if account == "primary":
+        return wa_roots
+
+    resolved_roots: list[str] = []
+    for root in wa_roots:
+        ios_data_dir = os.path.join(root, "data")
+        android_accounts_dir = os.path.join(root, "accounts")
+
+        if os.path.isdir(ios_data_dir):
+            ios_candidates = [
+                entry
+                for entry in os.listdir(ios_data_dir)
+                if os.path.isdir(os.path.join(ios_data_dir, entry))
+                and (
+                    os.path.isfile(os.path.join(ios_data_dir, entry, "ChatStorage.sqlite"))
+                    or os.path.isdir(os.path.join(ios_data_dir, entry, "Message"))
+                )
+            ]
+            resolved_roots.append(
+                _pick_account_subdir(ios_data_dir, ios_candidates, account, "iOS", logger)
+            )
+        elif os.path.isdir(android_accounts_dir):
+            android_candidates = [
+                entry
+                for entry in os.listdir(android_accounts_dir)
+                if os.path.isdir(os.path.join(android_accounts_dir, entry))
+                and (
+                    os.path.isdir(os.path.join(android_accounts_dir, entry, "Databases"))
+                    or os.path.isdir(os.path.join(android_accounts_dir, entry, "Media"))
+                )
+            ]
+            resolved_roots.append(
+                _pick_account_subdir(
+                    android_accounts_dir, android_candidates, account, "Android", logger
+                )
+            )
+        else:
+            logger.error(
+                f"No secondary account folder found in --wa-root: {root}\n"
+                "  Expected 'data/<UUID>/' (iOS pre-extracted) or 'accounts/<id>/' (Android)."
+            )
+            raise SystemExit(1)
+    return resolved_roots
+
+
 def _discover_chat_settings_source(args: argparse.Namespace) -> str | None:
     """Locate chatsettingsbackup.db(.crypt15/.crypt14) from ADB staging or local backup folders."""
     staged = getattr(args, "_staged_chat_settings", None)
@@ -291,6 +384,8 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
 
         return "ios", _e2e_media_resolver, getattr(args, "ios_contacts", None), {}
 
+    account = getattr(args, "account", "primary") or "primary"
+
     # -------------------------------------------------------------------------
     # iOS backup mode
     # -------------------------------------------------------------------------
@@ -306,27 +401,49 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
             logger.error("Your iPhone backup is encrypted. Re-run with --ios-password <password>.")
             raise SystemExit(1)
 
+        def _extract_ios(target_root: str):
+            if is_encrypted:
+                if account != "primary":
+                    return backup_reader.extract_encrypted(
+                        args.ios_backup,
+                        args.ios_password,
+                        target_root,
+                        args.ios_contacts,
+                        args.business,
+                        logger,
+                        account=account,
+                    )
+                return backup_reader.extract_encrypted(
+                    args.ios_backup,
+                    args.ios_password,
+                    target_root,
+                    args.ios_contacts,
+                    args.business,
+                    logger,
+                )
+            if account != "primary":
+                manifest_map, msg_p, cnt_p = backup_reader.extract_plaintext(
+                    args.ios_backup,
+                    target_root,
+                    args.ios_contacts,
+                    args.business,
+                    logger,
+                    account=account,
+                )
+            else:
+                manifest_map, msg_p, cnt_p = backup_reader.extract_plaintext(
+                    args.ios_backup,
+                    target_root,
+                    args.ios_contacts,
+                    args.business,
+                    logger,
+                )
+            return msg_p, cnt_p, (lambda fp: manifest_map.get(fp))
+
         if is_dry_run:
             extraction_root = tempfile.mkdtemp(prefix="wab_dry_ios_")
             atexit.register(shutil.rmtree, extraction_root, ignore_errors=True)
-            if is_encrypted:
-                msgstore_path, ios_contacts_path, media_resolver = backup_reader.extract_encrypted(
-                    args.ios_backup,
-                    args.ios_password,
-                    extraction_root,
-                    args.ios_contacts,
-                    args.business,
-                    logger,
-                )
-            else:
-                manifest_map, msgstore_path, ios_contacts_path = backup_reader.extract_plaintext(
-                    args.ios_backup,
-                    extraction_root,
-                    args.ios_contacts,
-                    args.business,
-                    logger,
-                )
-                media_resolver = lambda fp: manifest_map.get(fp)  # noqa: E731
+            msgstore_path, ios_contacts_path, media_resolver = _extract_ios(extraction_root)
             if getattr(args, "preserve_deleted", False):
                 logger.info(
                     "Preserve-deleted: [DRY RUN] Skipping database preservation (0 messages preserved across 0 chats)."
@@ -348,28 +465,7 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                         rotated_dbs.append((live_p, old_p))
 
                 try:
-                    if is_encrypted:
-                        msgstore_path, ios_contacts_path, media_resolver = (
-                            backup_reader.extract_encrypted(
-                                args.ios_backup,
-                                args.ios_password,
-                                args.output,
-                                args.ios_contacts,
-                                args.business,
-                                logger,
-                            )
-                        )
-                    else:
-                        manifest_map, msgstore_path, ios_contacts_path = (
-                            backup_reader.extract_plaintext(
-                                args.ios_backup,
-                                args.output,
-                                args.ios_contacts,
-                                args.business,
-                                logger,
-                            )
-                        )
-                        media_resolver = lambda fp: manifest_map.get(fp)  # noqa: E731
+                    msgstore_path, ios_contacts_path, media_resolver = _extract_ios(args.output)
 
                     archive_db_path = os.path.join(args.output, ".wa_media_archiver.db")
                     args._preservation_stats = preservation.preserve_deleted_messages(
@@ -398,47 +494,9 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
                     "Preserve-deleted: First run detected in output directory; establishing baseline database snapshot (0 messages preserved across 0 chats)."
                 )
                 args._preservation_stats = preservation.PreservationResult(messages=0, chats=0)
-                if is_encrypted:
-                    msgstore_path, ios_contacts_path, media_resolver = (
-                        backup_reader.extract_encrypted(
-                            args.ios_backup,
-                            args.ios_password,
-                            args.output,
-                            args.ios_contacts,
-                            args.business,
-                            logger,
-                        )
-                    )
-                else:
-                    manifest_map, msgstore_path, ios_contacts_path = (
-                        backup_reader.extract_plaintext(
-                            args.ios_backup,
-                            args.output,
-                            args.ios_contacts,
-                            args.business,
-                            logger,
-                        )
-                    )
-                    media_resolver = lambda fp: manifest_map.get(fp)  # noqa: E731
+                msgstore_path, ios_contacts_path, media_resolver = _extract_ios(args.output)
         else:
-            if is_encrypted:
-                msgstore_path, ios_contacts_path, media_resolver = backup_reader.extract_encrypted(
-                    args.ios_backup,
-                    args.ios_password,
-                    args.output,
-                    args.ios_contacts,
-                    args.business,
-                    logger,
-                )
-            else:
-                manifest_map, msgstore_path, ios_contacts_path = backup_reader.extract_plaintext(
-                    args.ios_backup,
-                    args.output,
-                    args.ios_contacts,
-                    args.business,
-                    logger,
-                )
-                media_resolver = lambda fp: manifest_map.get(fp)  # noqa: E731
+            msgstore_path, ios_contacts_path, media_resolver = _extract_ios(args.output)
 
         args.msgstore = msgstore_path
         platform = "ios"
@@ -451,6 +509,9 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
         platform = None
 
         wa_roots = getattr(args, "wa_roots", None) or []
+        if account != "primary" and wa_roots:
+            wa_roots = _resolve_local_wa_roots_for_account(wa_roots, account, logger)
+            args.wa_roots = wa_roots
         _conflict_rows = []
         _root_hits = {root: 0 for root in wa_roots}
         _zero_byte_count = [0]
@@ -521,14 +582,27 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
             raise SystemExit(1)
         if not adb_extractor.check_device_connected(logger):
             raise SystemExit(1)
+        remote_root = (
+            adb_extractor.resolve_remote_account_root(args.business, account, logger)
+            if account != "primary"
+            else None
+        )
         tmp_dir = tempfile.mkdtemp(prefix="wab_adb_")
         atexit.register(shutil.rmtree, tmp_dir, ignore_errors=True)
         try:
-            args.msgstore, args._staged_increments = adb_extractor.pull_msgstore_and_increments(
-                tmp_dir, args.business, logger
+            args.msgstore, args._staged_increments = (
+                adb_extractor.pull_msgstore_and_increments(
+                    tmp_dir, args.business, logger, remote_root=remote_root
+                )
+                if remote_root is not None
+                else adb_extractor.pull_msgstore_and_increments(tmp_dir, args.business, logger)
             )
-            args._staged_chat_settings = adb_extractor.pull_chat_settings(
-                tmp_dir, args.business, logger
+            args._staged_chat_settings = (
+                adb_extractor.pull_chat_settings(
+                    tmp_dir, args.business, logger, remote_root=remote_root
+                )
+                if remote_root is not None
+                else adb_extractor.pull_chat_settings(tmp_dir, args.business, logger)
             )
             args._staging_dir = tmp_dir
             if not args.contacts:
@@ -558,12 +632,23 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
             staging_dir = args.staging
             with contextlib.closing(archive_db.open_archive_db(args.output)) as conn_for_pull:
                 try:
-                    pulled, skipped, conflicts = adb_extractor.pull_media(
-                        staging_dir,
-                        args.business,
-                        conn_for_pull,
-                        logger,
-                        target_paths,
+                    pulled, skipped, conflicts = (
+                        adb_extractor.pull_media(
+                            staging_dir,
+                            args.business,
+                            conn_for_pull,
+                            logger,
+                            target_paths,
+                            remote_root=remote_root,
+                        )
+                        if remote_root is not None
+                        else adb_extractor.pull_media(
+                            staging_dir,
+                            args.business,
+                            conn_for_pull,
+                            logger,
+                            target_paths,
+                        )
                     )
                 except (RuntimeError, KeyboardInterrupt) as e:
                     logger.error(f"ADB media pull stopped: {e}")
@@ -586,9 +671,14 @@ def _prepare_input(args: argparse.Namespace, since_ms: int | None, logger: loggi
         explicit_msgstore = getattr(args, "msgstore", None)
         if explicit_msgstore:
             if os.path.isdir(explicit_msgstore):
+                msgstore_dir = (
+                    _resolve_local_wa_roots_for_account([explicit_msgstore], account, logger)[0]
+                    if account != "primary"
+                    else explicit_msgstore
+                )
                 resolved = _discover_msgstore_in_dir(
-                    os.path.join(explicit_msgstore, "Databases")
-                ) or _discover_msgstore_in_dir(explicit_msgstore)
+                    os.path.join(msgstore_dir, "Databases")
+                ) or _discover_msgstore_in_dir(msgstore_dir)
                 if not resolved:
                     logger.error(
                         f"No msgstore database found in folder: {explicit_msgstore}\n"

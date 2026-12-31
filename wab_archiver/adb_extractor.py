@@ -66,27 +66,86 @@ from shared.adb import (
 from .merger import filter_active_increments
 from .progress import ProgressReporter
 
-_MSGSTORE_PATH = (
-    "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt15"
-)
-_MSGSTORE_BUSINESS_PATH = (
-    "/storage/emulated/0/Android/media/com.whatsapp.w4b"
-    "/WhatsApp Business/Databases/msgstore.db.crypt15"
-)
-_BACKUPS_DIR = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Backups"
-_BACKUPS_BUSINESS_DIR = (
-    "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Backups"
-)
-_WA_MEDIA_ROOT = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media"
-_WA_BUSINESS_MEDIA_ROOT = (
-    "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media"
-)
+_WA_ANDROID_ROOT = "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp"
+_WA_BUSINESS_ANDROID_ROOT = "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business"
+_MSGSTORE_PATH = f"{_WA_ANDROID_ROOT}/Databases/msgstore.db.crypt15"
+_MSGSTORE_BUSINESS_PATH = f"{_WA_BUSINESS_ANDROID_ROOT}/Databases/msgstore.db.crypt15"
+_BACKUPS_DIR = f"{_WA_ANDROID_ROOT}/Backups"
+_BACKUPS_BUSINESS_DIR = f"{_WA_BUSINESS_ANDROID_ROOT}/Backups"
+_WA_MEDIA_ROOT = f"{_WA_ANDROID_ROOT}/Media"
+_WA_BUSINESS_MEDIA_ROOT = f"{_WA_BUSINESS_ANDROID_ROOT}/Media"
 _CONTACTS_URI = "content://com.android.contacts/data"
 _CONTACTS_PROJECTION = "display_name:data1:data4:mimetype"
 
 
-def pull_msgstore(output_dir: str, business: bool = False, logger=None) -> str:
-    remote = _MSGSTORE_BUSINESS_PATH if business else _MSGSTORE_PATH
+def resolve_remote_account_root(business: bool, account: str, logger: logging.Logger) -> str:
+    """Resolve the remote Android WhatsApp root directory for the requested account."""
+    base_root = _WA_BUSINESS_ANDROID_ROOT if business else _WA_ANDROID_ROOT
+    if account == "primary":
+        return base_root
+
+    accounts_dir = f"{base_root}/accounts"
+    logger.info(f"Scanning for secondary Android accounts in {accounts_dir}...")
+    discovered: list[str] = []
+    try:
+        result = _run_adb(
+            ["adb", "shell", f"ls -1p {sh_quote(accounts_dir)}"],
+            logger,
+        )
+        for raw_line in result.stdout.decode(errors="replace").splitlines():
+            entry = raw_line.strip()
+            if not entry or entry.startswith(("ls:", ".")) or not entry.endswith("/"):
+                continue
+            dir_name = entry.rstrip("/")
+            if dir_name and "/" not in dir_name:
+                discovered.append(dir_name)
+    except Exception as exc:
+        logger.debug(f"Could not list remote accounts directory {accounts_dir}: {exc}")
+    discovered = sorted(set(discovered))
+
+    if account == "secondary":
+        if not discovered:
+            logger.error(
+                f"No secondary WhatsApp account folder found on device at '{accounts_dir}'.\n"
+                "  Ensure a second account is active in WhatsApp (Multi-Account Storage v2) "
+                "and a local backup has been created."
+            )
+            raise SystemExit(1)
+        if len(discovered) > 1:
+            ids_list = "\n".join(f"  - {dir_id}" for dir_id in discovered)
+            logger.error(
+                f"Multiple secondary WhatsApp accounts found on device:\n{ids_list}\n"
+                "  Specify which account to archive with --account <id> (or set account in config.toml)."
+            )
+            raise SystemExit(1)
+        chosen = discovered[0]
+        logger.info(f"Targeting secondary Android account: {chosen}")
+        return f"{accounts_dir}/{chosen}"
+
+    if account in discovered:
+        logger.info(f"Targeting Android account: {account}")
+        return f"{accounts_dir}/{account}"
+
+    hint = (
+        "  Discovered secondary account ID(s):\n" + "\n".join(f"  - {d}" for d in discovered)
+        if discovered
+        else f"  No secondary account folders were found under '{accounts_dir}'."
+    )
+    logger.error(f"Requested Android account '{account}' not found on device.\n{hint}")
+    raise SystemExit(1)
+
+
+def pull_msgstore(
+    output_dir: str,
+    business: bool = False,
+    logger=None,
+    remote_root: str | None = None,
+) -> str:
+    remote = (
+        f"{remote_root}/Databases/msgstore.db.crypt15"
+        if remote_root
+        else (_MSGSTORE_BUSINESS_PATH if business else _MSGSTORE_PATH)
+    )
     dest = os.path.join(output_dir, "msgstore.db.crypt15")
     if logger:
         logger.info("Pulling msgstore backup via ADB...")
@@ -117,14 +176,20 @@ def pull_msgstore(output_dir: str, business: bool = False, logger=None) -> str:
 
 
 def enumerate_remote_backup_files(
-    business: bool, logger: logging.Logger
+    business: bool,
+    logger: logging.Logger,
+    remote_root: str | None = None,
 ) -> tuple[str | None, list[str]]:
     """Discover the base msgstore.db.crypt15 and any msgstore-increment-*.crypt15 on the device."""
 
     remote_dir = (
-        posixpath.dirname(_MSGSTORE_BUSINESS_PATH)
-        if business
-        else posixpath.dirname(_MSGSTORE_PATH)
+        f"{remote_root}/Databases"
+        if remote_root
+        else (
+            posixpath.dirname(_MSGSTORE_BUSINESS_PATH)
+            if business
+            else posixpath.dirname(_MSGSTORE_PATH)
+        )
     )
 
     logger.info(f"Checking for database backups in {remote_dir}...")
@@ -205,13 +270,24 @@ def enumerate_remote_backup_files(
 
 
 def pull_msgstore_and_increments(
-    staging_dir: str, business: bool, logger: logging.Logger
+    staging_dir: str,
+    business: bool,
+    logger: logging.Logger,
+    remote_root: str | None = None,
 ) -> tuple[str, list[str]]:
     """Pull the base msgstore database and all active incremental diffs into staging_dir."""
 
-    base_remote, inc_remotes = enumerate_remote_backup_files(business, logger)
+    base_remote, inc_remotes = (
+        enumerate_remote_backup_files(business, logger, remote_root=remote_root)
+        if remote_root is not None
+        else enumerate_remote_backup_files(business, logger)
+    )
     if base_remote is None:
-        local_base = pull_msgstore(staging_dir, business, logger)
+        local_base = (
+            pull_msgstore(staging_dir, business, logger, remote_root=remote_root)
+            if remote_root is not None
+            else pull_msgstore(staging_dir, business, logger)
+        )
         return local_base, []
 
     os.makedirs(staging_dir, exist_ok=True)
@@ -250,9 +326,18 @@ def pull_msgstore_and_increments(
     return local_base, local_increments
 
 
-def pull_chat_settings(output_dir: str, business: bool, logger: logging.Logger) -> str | None:
+def pull_chat_settings(
+    output_dir: str,
+    business: bool,
+    logger: logging.Logger,
+    remote_root: str | None = None,
+) -> str | None:
     """Pull optional chatsettingsbackup.db(.crypt15/.crypt14) from device Backups/ if present."""
-    backups_dir = _BACKUPS_BUSINESS_DIR if business else _BACKUPS_DIR
+    backups_dir = (
+        f"{remote_root}/Backups"
+        if remote_root
+        else (_BACKUPS_BUSINESS_DIR if business else _BACKUPS_DIR)
+    )
     os.makedirs(output_dir, exist_ok=True)
     for filename in ("chatsettingsbackup.db.crypt15", "chatsettingsbackup.db.crypt14"):
         remote = f"{backups_dir}/{filename}"
@@ -442,6 +527,7 @@ def pull_media(
     conn: sqlite3.Connection,
     logger,
     target_paths: set[str] | None,
+    remote_root: str | None = None,
 ) -> tuple:
     """
     Pull WhatsApp media from a connected device to staging_dir.
@@ -455,7 +541,11 @@ def pull_media(
     """
     from . import archive_db as _arc
 
-    wa_media_root = _WA_BUSINESS_MEDIA_ROOT if business else _WA_MEDIA_ROOT
+    wa_media_root = (
+        f"{remote_root}/Media"
+        if remote_root
+        else (_WA_BUSINESS_MEDIA_ROOT if business else _WA_MEDIA_ROOT)
+    )
     os.makedirs(staging_dir, exist_ok=True)
 
     device_serial = get_device_serial(logger)

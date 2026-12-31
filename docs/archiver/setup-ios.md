@@ -119,6 +119,8 @@ wab-archiver archive --dry-run
 wab-archiver archive
 ```
 
+> 💡 **Archiving a secondary WhatsApp account?** Create a second config file (e.g. `config-secondary.toml`) with its own `output` folder and add `account = "secondary"` (or pass `--account secondary` on the CLI). Both accounts are read from the same iPhone backup; if you omit `account`, your primary account is archived as usual. *(Not applicable to Method 2 E2E iCloud backups, which are already stored separately per account.)*
+
 <details>
 <summary>Prefer CLI flags instead of config.toml?</summary>
 

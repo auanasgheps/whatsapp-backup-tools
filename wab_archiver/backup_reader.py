@@ -5,11 +5,12 @@ import logging
 import ntpath
 import os
 import plistlib
+import re
 import shutil
 import sqlite3
 import tempfile
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from shared import db as shared_db
 from shared.source_detection import WA_DATABASES_DIR_NAME
@@ -21,6 +22,7 @@ from shared.source_detection import WA_DATABASES_DIR_NAME
 
 _WA_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
 _WA_BUSINESS_DOMAIN = "AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared"
+_IOS_SECONDARY_CHATSTORAGE_RE = re.compile(r"^data/([^/]+)/ChatStorage\.sqlite$")
 
 _IOS_AUXILIARY_DATABASES: list[tuple[list[str], str]] = [
     (["ExtChatDB/ExtChatDatabase.sqlite", "ExtChatDatabase.sqlite"], "ExtChatDatabase.sqlite"),
@@ -166,8 +168,65 @@ def _extract_auxiliary_databases_unencrypted(
         )
 
 
+def _resolve_ios_account_prefix(
+    relative_paths: Iterable[str], account: str, logger: logging.Logger
+) -> str:
+    """Resolve the domain-relative path prefix for an iOS WhatsApp account."""
+    if account == "primary":
+        return ""
+
+    discovered = sorted(
+        {
+            match.group(1)
+            for path in relative_paths
+            if (match := _IOS_SECONDARY_CHATSTORAGE_RE.match(path))
+        }
+    )
+
+    if account == "secondary":
+        if not discovered:
+            logger.error(
+                "No secondary WhatsApp account found in this iOS backup.\n"
+                "  Looked for 'data/<UUID>/ChatStorage.sqlite' in the WhatsApp backup domain.\n"
+                "  Ensure a second account is active in WhatsApp and included in the backup."
+            )
+            raise SystemExit(1)
+        if len(discovered) > 1:
+            ids_list = "\n".join(f"  - {uid}" for uid in discovered)
+            logger.error(
+                f"Multiple secondary WhatsApp accounts found in this iOS backup:\n{ids_list}\n"
+                "  Specify which account to archive with --account <UUID> (or set account in config.toml)."
+            )
+            raise SystemExit(1)
+        chosen = discovered[0]
+        logger.info(f"Targeting secondary iOS account: {chosen}")
+        return f"data/{chosen}/"
+
+    if account in discovered:
+        logger.info(f"Targeting iOS account: {account}")
+        return f"data/{account}/"
+
+    ci_matches = [uid for uid in discovered if uid.lower() == account.lower()]
+    if len(ci_matches) == 1:
+        chosen = ci_matches[0]
+        logger.info(f"Targeting iOS account: {chosen}")
+        return f"data/{chosen}/"
+
+    hint = (
+        "  Discovered secondary account ID(s):\n" + "\n".join(f"  - {uid}" for uid in discovered)
+        if discovered
+        else "  No secondary accounts (data/<UUID>/ChatStorage.sqlite) were found in this backup."
+    )
+    logger.error(f"Requested iOS account '{account}' not found in backup.\n{hint}")
+    raise SystemExit(1)
+
+
 def _extract_auxiliary_databases_encrypted(
-    backup: typing.Any, domain_like: str, output_dir: str, logger: logging.Logger
+    backup: typing.Any,
+    domain_like: str,
+    output_dir: str,
+    logger: logging.Logger,
+    account_prefix: str = "",
 ) -> None:
     """Decrypt optional auxiliary iOS databases if present in the encrypted backup."""
     extracted_names: list[str] = []
@@ -179,7 +238,7 @@ def _extract_auxiliary_databases_encrypted(
             try:
                 _extract_sqlite_with_sidecars_encrypted(
                     backup=backup,
-                    relative_path=cand,
+                    relative_path=f"{account_prefix}{cand}",
                     domain_like=domain_like,
                     output_filename=tmp.name,
                     logger=logger,
@@ -392,6 +451,7 @@ def extract_plaintext(
     ios_contacts_override: str | None,
     business: bool,
     logger: logging.Logger,
+    account: str = "primary",
 ) -> tuple[dict, str, str | None]:
     """
     Extract WhatsApp files from a plaintext (unencrypted) iPhone backup.
@@ -413,6 +473,18 @@ def extract_plaintext(
         )
     else:
         logger.info(f"Manifest map built: {len(manifest_map)} WhatsApp file(s).")
+
+    account_prefix = _resolve_ios_account_prefix(manifest_map.keys(), account, logger)
+    if account_prefix:
+        manifest_map = {
+            rel[len(account_prefix) :]: abs_path
+            for rel, abs_path in manifest_map.items()
+            if rel.startswith(account_prefix)
+        }
+        logger.info(
+            f"Scoped manifest map to account prefix '{account_prefix}': "
+            f"{len(manifest_map)} file(s)."
+        )
 
     db_output_dir = os.path.join(output_dir, WA_DATABASES_DIR_NAME)
     logger.info("Extracting ChatStorage.sqlite from backup...")
@@ -595,6 +667,7 @@ def extract_encrypted(
     ios_contacts_override: str | None,
     business: bool,
     logger: logging.Logger,
+    account: str = "primary",
 ) -> tuple[str, str | None, Callable[[str], str | None]]:
     """
     Decrypt an encrypted iPhone backup and return a lazy media resolver.
@@ -615,6 +688,18 @@ def extract_encrypted(
     _domain = _WA_BUSINESS_DOMAIN if business else _WA_DOMAIN
     domain_like = f"%{_domain.split('-', 1)[1]}%"
 
+    account_prefix = ""
+    if account != "primary":
+        with backup.manifest_db_cursor() as cur:
+            rows = cur.execute(
+                "SELECT relativePath FROM Files "
+                "WHERE domain LIKE ? "
+                "  AND relativePath LIKE 'data/%/ChatStorage.sqlite' "
+                "  AND flags = 1",
+                (domain_like,),
+            ).fetchall()
+        account_prefix = _resolve_ios_account_prefix([row[0] for row in rows], account, logger)
+
     os.makedirs(output_dir, exist_ok=True)
     db_output_dir = os.path.join(output_dir, WA_DATABASES_DIR_NAME)
 
@@ -626,7 +711,7 @@ def extract_encrypted(
         try:
             _extract_sqlite_with_sidecars_encrypted(
                 backup=backup,
-                relative_path="ChatStorage.sqlite",
+                relative_path=f"{account_prefix}ChatStorage.sqlite",
                 domain_like=domain_like,
                 output_filename=tmp_db.name,
                 logger=logger,
@@ -651,7 +736,7 @@ def extract_encrypted(
             try:
                 _extract_sqlite_with_sidecars_encrypted(
                     backup=backup,
-                    relative_path="ContactsV2.sqlite",
+                    relative_path=f"{account_prefix}ContactsV2.sqlite",
                     domain_like=domain_like,
                     output_filename=tmp_contacts.name,
                     logger=logger,
@@ -680,7 +765,9 @@ def extract_encrypted(
                 backup, os.path.join(db_output_dir, "AddressBook.sqlitedb"), logger
             )
 
-    _extract_auxiliary_databases_encrypted(backup, domain_like, db_output_dir, logger)
+    _extract_auxiliary_databases_encrypted(
+        backup, domain_like, db_output_dir, logger, account_prefix=account_prefix
+    )
 
     # --- Lazy media resolver ---
     # Decrypt each media file on demand, caching in a temp dir.
@@ -717,7 +804,7 @@ def extract_encrypted(
         try:
             _extract_file_safely(
                 backup=backup,
-                relative_path=relative_path,
+                relative_path=f"{account_prefix}{relative_path}",
                 domain_like=domain_like,
                 output_filename=dest,
                 logger=logger,
