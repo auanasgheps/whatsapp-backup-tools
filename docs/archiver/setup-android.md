@@ -53,6 +53,7 @@ ADB (Android Debug Bridge) lets `wab-archiver` pull encrypted databases, contact
 2. Tap **Build number** **7 times** until you see *"You are now a developer!"* (enter your phone PIN if prompted).
 3. Go back to **Settings → System → Developer options** (on Samsung, **Developer options** appears at the bottom of the main Settings menu).
 4. Toggle **USB debugging** **ON**, then connect your phone to your computer with a USB cable and tap **Allow** (check *"Always allow from this computer"*) when prompted on your phone.
+5. **Xiaomi / Redmi / POCO (MIUI / HyperOS):** Also toggle **USB debugging (Security settings)** **ON** in Developer options so ADB is allowed to read your contacts. *(On **OPPO / OnePlus / Realme**, enable **Disable permission monitoring** if ADB contact access is blocked.)*
 
 </details>
 
@@ -454,6 +455,11 @@ Then set `contacts = "/path/to/wa_contacts"` in `config.toml` (or pass `--contac
 > 💡 This command runs directly on Linux, macOS, and Windows **Command Prompt (`cmd.exe`)** without external tools like `grep`. It exports both WhatsApp profile links and device phone contacts.
 >
 > ⚠️ **Windows users:** Use **Command Prompt (`cmd.exe`)** rather than **Windows PowerShell**. Windows PowerShell 5.1 intercepts `adb` output using the legacy console codepage and writes the redirected file as UTF-16 LE, which corrupts emojis and non-ASCII contact names. (If you must use PowerShell, run `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` first, or run `cmd /c "adb shell content query ... > wa_contacts"`.)
+>
+> ⚠️ **Permission error reading contacts (`Permission Denial` / `READ_CONTACTS`)?** Some phones restrict ADB from reading contacts by default:
+> - **Xiaomi / Redmi / POCO (MIUI / HyperOS):** Enable **USB debugging (Security settings)** in Developer Options.
+> - **OPPO / OnePlus / Realme:** Enable **Disable permission monitoring** in Developer Options.
+> - If your device still blocks ADB contact access, use **Option 2 — Plain Text / CSV File** below (you can also pass `--contacts` or set `contacts` in `config.toml` alongside `from_adb = true`).
 
 ### Option 2 — Plain Text / CSV File
 
